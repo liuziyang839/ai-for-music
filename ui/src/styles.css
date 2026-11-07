@@ -363,6 +363,10 @@ select.input { padding: 0 4px; }
 .modal h4 { grid-column: 1 / -1; margin: 10px 0 2px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 .stem-dialog { width: min(610px, calc(100vw - 32px)); }
 .stem-options { padding: 12px 14px; overflow: auto; }
+.frozen-indicator { color: #78c6eb; }
+.freeze-info { color: var(--muted); line-height: 1.45; margin: 4px 0 2px; }
+.freeze-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.freeze-actions .btn { display: inline-flex; gap: 4px; align-items: center; }
 .stem-settings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .stem-field { display: flex; flex-direction: column; gap: 5px; }
 .stem-explainer { margin: 7px 0 12px; line-height: 1.5; color: var(--text-2); }

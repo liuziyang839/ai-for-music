@@ -1,4 +1,4 @@
-AI for Music exposes 45 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 50 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -14,6 +14,7 @@ The tools are:
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
 | Audio | `import_audio`, `set_audio_clip`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
+| Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Automation | `get_automation_params`, `write_automation` |
 | Recording | `get_inputs`, `set_track_input`, `arm_track`, `record` |
@@ -90,6 +91,16 @@ last clip. By default the batch includes a separate full master reference.
 Poll `get_stem_export(job_id)` for progress, the published folder and file paths.
 `cancel_stem_export(job_id)` discards an unfinished batch.
 
+`freeze_track` renders a stopped, disarmed track while preserving its clips and
+devices inside the project. Choose `mode="instrument"` to leave following effects
+live, or use `pre_fader` to commit the inserts as well. `unfreeze_track` restores
+the original editable track. `bounce_track_to_audio` creates an editable audio
+track, optionally restricted by both beat bounds. A whole-track bounce defaults
+to muting the source. The new track copies live mix controls and sends.
+Poll `get_track_render(job_id)` for the published track, clip, and WAV. Use
+`cancel_track_render(job_id)` before publication. A project change before the
+job finishes prevents a stale bounce or freeze from modifying the project.
+
 `get_project` shows `sidechain_channels` and `sidechain_source_track_id` on
 supported inserts. Use `set_plugin_sidechain(instance_id, source_track_id)`
 to route a post-fader detector signal, or pass `null` as the source to clear
@@ -154,7 +165,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 45
+test launches the actual server, completes the MCP handshake, discovers the 50
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

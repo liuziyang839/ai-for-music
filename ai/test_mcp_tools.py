@@ -116,6 +116,7 @@ class ToolTests(unittest.TestCase):
                       "routing.send_set": {"sendId": "s1"},
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
                       "render.stems": {"jobId": "s1", "total": 3},
+                      "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -147,9 +148,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_45_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_50_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 45)
+        self.assertEqual(len(tools), 50)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -328,7 +329,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 45)
+                self.assertEqual(len(tools), 50)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -748,6 +749,34 @@ class ToolTests(unittest.TestCase):
                 self.tool("export_stems", **args)
         self.assertEqual(self.mutations(), [])
 
+    def test_track_freeze_bounce_and_restore_share_the_native_jobs(self):
+        result = self.tool("freeze_track", track_id="t1", mode="instrument", tail_seconds=2)
+        self.assertEqual(result["job_id"], "f1")
+        self.assert_request("track.freeze", {"trackId": "t1", "mode": "instrument", "tailSeconds": 2})
+        self.state["tracks"][0].update(canFreeze=True, frozen={"mode": "instrument", "sourceClips": 2,
+                                                             "sourcePlugins": ["Serum"], "missingAudio": False})
+        self.assertEqual(self.tool("get_project")["tracks"][0]["frozen"]["source_plugins"], ["Serum"])
+        self.tool("unfreeze_track", track_id="t1")
+        self.assert_request("track.unfreeze", {"trackId": "t1"})
+        result = self.tool("bounce_track_to_audio", track_id="t1", start_beat=1, end_beat=4, mute_source=False)
+        self.assertEqual(result["job_id"], "f1")
+        self.assert_request("track.bounce", {"trackId": "t1", "startBeat": 1, "endBeat": 4, "tailSeconds": 0, "muteSource": False})
+        self.jobs = [{"jobId": "f1", "kind": "track_render", "running": True,
+                      "result": {"trackId": "t1", "operation": "bounce"}}]
+        self.assertEqual(self.tool("get_track_render", job_id="f1")["result"]["track_id"], "t1")
+        self.tool("cancel_track_render", job_id="f1")
+        self.assert_request("jobs.cancel", {"jobId": "f1"})
+
+    def test_track_render_validates_range_and_mode_before_editing(self):
+        for method, args in [
+            ("freeze_track", {"mode": "master"}), ("freeze_track", {"tail_seconds": 31}),
+            ("bounce_track_to_audio", {"start_beat": 2}), ("bounce_track_to_audio", {"start_beat": 2, "end_beat": 1}),
+            ("bounce_track_to_audio", {"mute_source": 1}),
+        ]:
+            with self.subTest(method=method, args=args), self.assertRaises(ToolError):
+                self.tool(method, track_id="t1", **args)
+        self.assertEqual(self.mutations(), [])
+
     def test_render_default_range_polls_and_converts_linear_amplitudes(self):
         self.jobs.insert(0, {"jobId": "j1", "running": True, "result": None})
         with patch.object(server, "JOB_POLL_SECONDS", 0):
@@ -811,7 +840,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 45)
+                self.assertEqual(len(tools.tools), 50)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

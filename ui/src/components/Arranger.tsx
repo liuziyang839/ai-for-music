@@ -8,6 +8,7 @@ import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap
 import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
+import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { openMenu, type MenuItem } from "./Menu";
 
 const RULER = 28;
@@ -481,6 +482,12 @@ export function Arranger() {
 
     const h = hit(x, y);
     const ti = rowIndexAt(y);
+    if (tracks[ti]?.frozen) {
+      st.selectTrack(tracks[ti].id);
+      st.selectClips(h ? [h.clip.id] : [], null);
+      if (tool !== "pointer") st.toast("解冻后可以编辑轨道片段");
+      return;
+    }
 
     if (tool === "split" && h) {
       const b = snapTo(x2b(x), grid);
@@ -491,7 +498,7 @@ export function Arranger() {
     if (tool === "erase") {
       const doomed = new Set<string>();
       if (h) doomed.add(h.clip.id);
-      dragPointer(e, (dx, dy) => { const hh = hit(x + dx, y + dy); if (hh) doomed.add(hh.clip.id); }, () => { if (doomed.size) cmd("clip.delete", { clipIds: [...doomed] }); });
+      dragPointer(e, (dx, dy) => { const hh = hit(x + dx, y + dy); if (hh && !hh.track.frozen) doomed.add(hh.clip.id); }, () => { if (doomed.size) cmd("clip.delete", { clipIds: [...doomed] }); });
       return;
     }
     if (tool === "draw" && !h && tracks[ti]) {
@@ -562,6 +569,7 @@ export function Arranger() {
     }
 
     const sel = ids.includes(clip.id) ? ids : [clip.id];
+    if (tracks.some((t) => t.frozen && t.clips.some((c) => sel.includes(c.id)))) return;
     const clipsSel = tracks.flatMap((t) => t.clips).filter((c) => sel.includes(c.id));
     const minStart = Math.min(...clipsSel.map((c) => c.startBeat));
     let moved = false;
@@ -579,8 +587,8 @@ export function Arranger() {
         const owner = tracks.findIndex((t) => t.clips.some((x) => x.id === c.id));
         return { clip: c, target: tracks[Math.max(0, Math.min(tracks.length - 1, owner + d.dTrack))] };
       });
-      if (destinations.some(({ target }) => isMixTrack(target.kind))) {
-        useStore.getState().toast("分组轨和返回轨用于混音，片段可以放在音频轨或乐器轨。", "error");
+      if (destinations.some(({ target }) => isMixTrack(target.kind) || target.frozen)) {
+        useStore.getState().toast("请把片段放在可编辑的音频轨或乐器轨。", "error");
         drag.current = null;
         return;
       }
@@ -607,7 +615,7 @@ export function Arranger() {
       return;
     }
     const t = tracks[rowIndexAt(y)];
-    if (t && t.kind === "instrument") createClipAt(t, snapFloor(x2b(x), bpb));
+    if (t && t.kind === "instrument" && !t.frozen) createClipAt(t, snapFloor(x2b(x), bpb));
   };
 
   const onMouseMove = (e: React.MouseEvent) => {
@@ -618,6 +626,7 @@ export function Arranger() {
     if (y < RULER) return setCursor("zoom-in");
     if (rowAt(y)?.inLane) return setCursor(tool === "erase" ? "pointer" : "crosshair");
     const h = hit(x, y);
+    if (tracks[rowIndexAt(y)]?.frozen) return setCursor("default");
     if (tool === "draw") return setCursor(h ? "grab" : "crosshair");
     if (tool === "split") return setCursor(h ? "col-resize" : "default");
     if (tool === "erase" || tool === "mute") return setCursor(h ? "pointer" : "default");
@@ -633,13 +642,23 @@ export function Arranger() {
     const st = useStore.getState();
     const beat = x2b(x);
     if (h) {
+      st.selectTrack(h.track.id);
       const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];
       if (!st.selectedClipIds.includes(h.clip.id)) st.selectClips(ids);
+      if (h.track.frozen) {
+        openMenu(e, [
+          { label: "解冻轨道", icon: <I.Freeze />, action: () => cmd("track.unfreeze", { trackId: h.track.id }) },
+          { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", [h.clip.id]) },
+          { label: "缩放到所选", kbd: "Z", action: zoomToFit },
+        ]);
+        return;
+      }
       openMenu(e, [
         ...(h.clip.type === "midi" ? [
           { label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
           { label: "在步进格中编辑", icon: <I.Midi />, action: () => set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
         ] : [{ label: "片段增益和淡入淡出", icon: <I.Wave />, kbd: "双击", action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) }]),
+        { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapTo(beat, grid) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
@@ -652,7 +671,7 @@ export function Arranger() {
     }
     const t = tracks[rowIndexAt(y)];
     openMenu(e, [
-      ...(t && !isMixTrack(t.kind) ? [
+      ...(t && !isMixTrack(t.kind) && !t.frozen ? [
         ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, snapFloor(beat, bpb)) }] : []),
         { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapFloor(beat, grid || 1)) },
         { sep: true } as MenuItem,
@@ -813,11 +832,17 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
     state.set({ dock: "devices", dockOpen: true });
   };
   const hasAuto = (t.automation?.length ?? 0) > 0;
+  const canBounce = canBounceTrack(t, useStore.getState().session);
+  const unfreeze = () => cmd("track.unfreeze", { trackId: t.id });
   const menu = (e: React.MouseEvent) => openMenu(e, [
     { header: t.name },
     ...(instrument ? [{ label: `打开 ${instrument.name} 界面`, icon: <I.Window />,
       disabled: !instrument.hasEditor || !instrument.ready || !!instrument.error, action: () => openPluginEditor(instrument) }] : []),
     { label: "显示设备链", icon: <I.Chain />, action: showDevices },
+    ...(t.frozen ? [{ label: "解冻轨道", icon: <I.Freeze />, action: unfreeze }] : !isMixTrack(t.kind) ? [{
+      label: "冻结轨道…", icon: <I.Freeze />, disabled: !canBounce || t.canFreeze === false, action: () => openTrackRender(t.id, "freeze"),
+    }] : []),
+    ...(canBounce ? [{ label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(t.id, "bounce") }] : []),
     { label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) },
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
     { sep: true },
@@ -842,13 +867,16 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
             {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>}
-            {!isMixTrack(t.kind) && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
+            {!isMixTrack(t.kind) && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
+            {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>
           </div>
           {height >= 48 && (
             <div className="row">
-              {instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
+              {t.frozen ? <button className="track-plugin frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}>
+                <I.Freeze size={12} /><span>已冻结</span>
+              </button> : instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
                 disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error} onClick={() => openPluginEditor(instrument)}>
                 <I.Window size={12} /><span>{instrument.name}</span>
               </button> : t.plugins.length > 0
@@ -890,6 +918,10 @@ export async function createClipAt(t: Track, beat: number, dock: "editor" | "ste
 export async function duplicateClips(ids: string[]) {
   const s = useStore.getState().session;
   if (!s) return;
+  if (s.tracks.some((t) => t.frozen && t.clips.some((c) => ids.includes(c.id)))) {
+    useStore.getState().toast("解冻后可以复制片段", "error");
+    return;
+  }
   const clips = s.tracks.flatMap((t) => t.clips).filter((c) => ids.includes(c.id));
   if (!clips.length) return;
   const start = Math.min(...clips.map((c) => c.startBeat));

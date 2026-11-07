@@ -24,6 +24,7 @@ var Session::transportSnapshot() const {
         {"bpm", edit->tempoSequence.getTempo(0)->getBpm()}});
 }
 var Session::snapshot() {
+    for (auto& job : jobs) updateJob(*job);
     auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
     Array<var> tracks, jobList;
     double length = 0;
@@ -68,11 +69,12 @@ var Session::snapshot() {
             {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
             {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
             {"instrumentOutput", instrumentOutputSource(*t)},
+            {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
             {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
             {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
             {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}}));
     }
-    for (auto& job : jobs) { updateJob(*job); jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}})); }
+    for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));
     auto& transport = edit->getTransport();
     auto loop = transport.getLoopRange();
     auto* ts = edit->tempoSequence.getTimeSig(0);

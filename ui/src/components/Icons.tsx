@@ -31,6 +31,7 @@ export const SidebarRight = ({ size, ...p }: P) => <svg {...base(size)} {...p}><
 export const Panel = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M2.5 9.5h11" /></svg>;
 export const Sparkle = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 2l1.3 3.7L13 7l-3.7 1.3L8 12l-1.3-3.7L3 7l3.7-1.3z" fill="currentColor" stroke="none" /><path d="M12.5 11.5l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5z" fill="currentColor" stroke="none" /></svg>;
 export const Wave = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M2 8h1.5M4.5 5v6M7 3v10M9.5 6v4M12 4.5v7M14 8h0" /></svg>;
+export const Freeze = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 2v12M2.8 5l10.4 6M2.8 11l10.4-6M6.5 3.5 8 5l1.5-1.5M6.5 12.5 8 11l1.5 1.5" /></svg>;
 export const Midi = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="3" y="4" width="4" height="2" rx=".6" fill="currentColor" stroke="none" /><rect x="7" y="7" width="5" height="2" rx=".6" fill="currentColor" stroke="none" /><rect x="5" y="10" width="4" height="2" rx=".6" fill="currentColor" stroke="none" /></svg>;
 export const Magnet = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4 3v5a4 4 0 0 0 8 0V3" /><path d="M4 5.5h2.5M9.5 5.5H12M6.5 3v5a1.5 1.5 0 0 0 3 0V3" /></svg>;
 export const Follow = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M3 8h8" /><path d="M8.5 5l3 3-3 3" /><path d="M13.5 3v10" /></svg>;

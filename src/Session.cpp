@@ -129,6 +129,7 @@ Session::~Session() {
             j->process.waitForProcessToFinish(1000);
         }
         if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
+        if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
     }
     if (edit) edit->getTransport().stop(false, false);
     commandTransactions.reset();
@@ -363,7 +364,9 @@ var Session::request(const var& envelope, Source source) {
             require(cached.second.first == fingerprint, "Request ID reused with different content");
             return report(cached.second.second);
         }
+        for (auto& job : jobs) updateJob(*job);
         const bool readOnly = isReadOnly(method);
+        const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
         if (!readOnly) {
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
@@ -378,7 +381,7 @@ var Session::request(const var& envelope, Source source) {
         }
         auto result = execute(method, envelope["params"]);
         if (!readOnly) {
-            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel") {
+            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender) {
                 // Serialising the render snapshot flushes temporary plugin state
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();
@@ -386,7 +389,7 @@ var Session::request(const var& envelope, Source source) {
             } else if (!method.startsWith("edit.")) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
-            ++revision;
+            if (!startsTrackRender) ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

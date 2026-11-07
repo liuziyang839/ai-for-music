@@ -59,7 +59,13 @@ private:
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
     var startStemExport(const var&);
-    var cancelStemExport(const String&);
+    var cancelExport(const String&);
+    var startTrackRender(const String&, const var&);
+    var unfreezeTrack(te::AudioTrack&);
+    void collectTrackRender(Job&, const var&);
+    void cleanTrackRenderFiles(Job&);
+    void restoreArchivedPlugins(const juce::Array<te::EditItemID>&);
+    bool isFreezing(const te::AudioTrack&) const;
     var audioPeaks(const var&);
     void timerCallback() override;
     void updateJob(Job&);
@@ -84,6 +90,16 @@ private:
         juce::Array<var> files;
         bool cancelled = false;
     };
+    struct TrackRender {
+        juce::File project, stage, destination;
+        te::EditItemID trackId;
+        String mode, trackName;
+        juce::int64 revision = 0;
+        double startSeconds = 0, seconds = 0, tailSeconds = 0;
+        int sampleRate = 48000;
+        bool freeze = false, muteSource = false, cancelled = false;
+        juce::ValueTree nativeChunks{"AFM_CHUNKS"};
+    };
     struct Job {
         String id, kind;
         juce::ChildProcess process;
@@ -95,6 +111,7 @@ private:
         int scanIndex = 0, added = 0;
         juce::Array<var> failed;
         std::unique_ptr<StemBatch> stems;
+        std::unique_ptr<TrackRender> trackRender;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

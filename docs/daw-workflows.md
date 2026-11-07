@@ -49,6 +49,13 @@
 - **Ableton Live** 在目标轨的输入处选择音源及其具名输出。独奏这条轨仍能听到对应声音。本项目先从音源启用副输出，接收通道能回到来源，也可独奏。 [单独获取音源输出](https://www.ableton.com/en/live-manual/12/routing-and-i-o/#tapping-individual-outs-from-an-instrument)
 - **Logic Pro** 把主立体声留在乐器条上，用 Aux 通道接更多输出，鼓件具体去向由音源内部设置。本项目采用同样的主、副通道区分，并在关闭副输出时保留已经做好的混音设置。 [多输出乐器](https://support.apple.com/en-ca/guide/logicpro/lgcp8e887f45/mac)
 
+## 冻结轨道与就地转音频
+
+- **Cubase Pro** 把冻结和 Render in Place 分开。冻结适合暂时停用处理量高的音源，也可包含插入效果。转音频可选择逐片段或合为一段，还能决定纳入哪些混音处理和尾音。本项目也将两项操作分开，可只冻结音源或连同插入效果一起冻结。转音频可追加尾音并生成对齐的可编辑片段。批量冻结、逐片段输出和烘入整条混音链仍待补。 [冻结选项](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_instruments/vst_instruments_freeze_options_r.html) · [Render in Place](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/rendering_to_audio/rendering_to_audio_render_tracks_r.html)
+- **FL Studio** 从 Playlist 合并所选素材或整轨，并可从素材起点或歌曲起点生成 WAV。源片段保留下来并静音，方便回到原来的编配。本项目的整轨转音频默认从首个片段开始并静音源轨，也支持只取所选片段的时间范围或循环范围。 [Playlist](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/playlist.htm)
+- **Ableton Live** 的 Bounce to New Track 在插入效果之后、混音推子之前取音，可继续用混音控制编辑新轨。其 Freeze 独立保留可恢复的原始内容。本项目也在推子前取音，把源轨的推子、声像、自动化、发送及分组路由复制给新轨，避免把分组、发送或主输出效果重复算入音频。 [Bounce to Audio](https://www.ableton.com/en/live-manual/12/bounce-to-audio/) · [Track Freeze](https://www.ableton.com/en/live-manual/12/computer-audio-resources-and-strategies/#track-freeze)
+- **Logic Pro** 的 Source Only 冻结可让耗时的音源退到后台，插入效果仍能继续调。Pre Fader 还可以一并冻结插入效果。本项目采用这两个冻结位置。转音频时可以保留或静音源轨，缓存缺失时可解冻恢复原始素材。多输出机架可按通道转音频。 [Freeze tracks](https://support.apple.com/en-au/guide/logicpro/lgcpf1cbfd51/10.7/mac/11.0) · [Bounce regions in place](https://support.apple.com/en-in/guide/logicpro/lgcp8ae5826e/mac)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -56,7 +63,7 @@
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数与自动化 | 做可搜索的收藏与设备链预设。保存后在另一个工程载入，比较音频和插件状态。补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变，基础音频与 MIDI 录制 | 接入片段手柄和交叉淡变、补录和多录次合成，之后实现 Warp。用含瞬态和持续音的素材实测拼接及同步，保存重开后能切回原录次 |
-| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、整段混音和对齐的分轨 WAV | 补齐冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
+| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP | 增加恢复、缺失素材定位、音色快照、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 

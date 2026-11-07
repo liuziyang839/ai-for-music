@@ -52,7 +52,7 @@ export function Strip({ t, index, selected, showRouting }: { t: Track; index: nu
       <div className="btns">
         <button className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
         {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
-        {!isMixTrack(t.kind) && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
+        {!isMixTrack(t.kind) && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
       </div>
       {showRouting && <div className="strip-routing">
         <OutputPicker track={t} />

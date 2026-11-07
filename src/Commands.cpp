@@ -4,9 +4,11 @@ namespace afm {
 using namespace juce;
 
 void Session::saveAs(File folder) {
-    for (auto& job : jobs) if (job->stems && job->stems->stage.isAChildOf(projectFolder)) {
-        updateJob(*job);
-        require(job->collected, "Wait for stem export before copying this project");
+    for (auto& job : jobs) {
+        if (job->stems && job->stems->stage.isAChildOf(projectFolder))
+            require(job->collected, "Wait for stem export before copying this project");
+        if (job->trackRender && job->trackRender->project == projectFolder)
+            require(job->collected, "Wait for track rendering before copying this project");
     }
     require(folder != projectFolder && !folder.isAChildOf(projectFolder), "Choose a different project folder outside the current project");
     require(!folder.exists() || (folder.isDirectory() && folder.getNumberOfChildFiles(File::findFilesAndDirectories) == 0),
@@ -16,12 +18,18 @@ void Session::saveAs(File folder) {
     require(previous.copyDirectoryTo(folder), "Could not copy project folder");
     openProject(folder.getChildFile("project.aimusic"));
     // Existing versions may have written absolute asset paths. Rebind those too.
-    for (auto* t : te::getAudioTracks(*edit)) for (auto* c : t->getClips()) {
-        auto file = c->getCurrentSourceFile();
+    auto rebind = [&](ValueTree state) {
+        if (!state.hasProperty(te::IDs::source)) return;
+        te::SourceFileReference reference(*edit, state, te::IDs::source);
+        const auto file = reference.getFile();
         if (file.isAChildOf(previous)) {
-            te::SourceFileReference reference(*edit, c->state, te::IDs::source);
             reference.setToFile(folder.getChildFile(file.getRelativePathFrom(previous)), te::SourceFileReference::PathStyle::chooseBest, true);
         }
+    };
+    for (auto* t : te::getAudioTracks(*edit)) {
+        for (auto* c : t->getClips()) rebind(c->state);
+        if (auto archive = frozenSource(*t); archive.isValid())
+            for (const auto& child : archive) if (te::Clip::isClipState(child)) rebind(child);
     }
     save();
 }
@@ -30,7 +38,8 @@ var Session::execute(const String& method, const var& p) {
     if (method == "session.get") return snapshot();
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "render.stems") return startStemExport(p);
-    if (method == "jobs.cancel") return cancelStemExport(stringField(p, "jobId"));
+    if (method == "jobs.cancel") return cancelExport(stringField(p, "jobId"));
+    if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
@@ -76,6 +85,9 @@ var Session::execute(const String& method, const var& p) {
     }
     if (method == "tempo.set") {
         auto bpm = numberField(p, "bpm", 20, 400);
+        if (bpm != edit->tempoSequence.getTempo(0)->getBpm())
+            for (auto* track : te::getAudioTracks(*edit))
+                require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
         edit->tempoSequence.getTempo(0)->setBpm(bpm);
         return true;
     }
@@ -140,6 +152,7 @@ var Session::execute(const String& method, const var& p) {
     }
     if (method.startsWith("track.")) {
         auto* t = track(stringField(p, "trackId"));
+        if (method == "track.unfreeze") return unfreezeTrack(*t);
         if (method == "track.duplicate") {
             require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");

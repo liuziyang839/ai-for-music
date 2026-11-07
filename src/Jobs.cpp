@@ -40,6 +40,10 @@ void Session::updateJob(Job& job) {
         if (!job.process.isRunning()) collectStem(job, object({{"ok", false}, {"cancelled", true}, {"error", "Export cancelled"}}));
         return;
     }
+    if (job.trackRender && job.trackRender->cancelled) {
+        if (!job.process.isRunning()) collectTrackRender(job, object({{"ok", false}, {"error", "Track render cancelled"}}));
+        return;
+    }
     if (job.process.isRunning() && Time::getMillisecondCounterHiRes() - job.started > (job.kind == "scan" ? 90000 : 300000)) {
         job.process.kill();
         job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Worker timed out"}})));
@@ -49,6 +53,10 @@ void Session::updateJob(Job& job) {
     if (!result.isObject()) result = object({{"ok", false}, {"error", "Worker exited without result (exit " + String(job.process.getExitCode()) + ")"}});
     if (job.stems) {
         collectStem(job, result);
+        return;
+    }
+    if (job.trackRender) {
+        collectTrackRender(job, result);
         return;
     }
     if (job.kind == "scan") {

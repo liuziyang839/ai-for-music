@@ -5,6 +5,7 @@ using namespace juce;
 
 bool isInstrumentTrack(te::AudioTrack& track) {
     if (track.state["AFM_KIND"].toString() == "instrument") return true;
+    if (auto source = frozenSource(track); source.isValid()) return (bool)source["instrument"];
     auto plugins = userPlugins(track.pluginList);
     if (!plugins.isEmpty() && plugins[0]->isSynth()) return true;
     for (auto* clip : track.getClips()) if (dynamic_cast<te::MidiClip*>(clip)) return true;
@@ -131,6 +132,7 @@ var Session::executeRecording(const String& method, const var& p) {
     }
     auto* t = track(stringField(p, "trackId"));
     require(!isMixerTrack(*t), "Assign recording inputs to an audio or instrument track");
+    require(!isFrozenTrack(*t), "Unfreeze the track before assigning inputs or arming it");
     if (method == "track.input") {
         require(p.hasProperty("inputId") && (p["inputId"].isVoid() || p["inputId"].isUndefined()
             || (p["inputId"].isString() && p["inputId"].toString().isNotEmpty())), "inputId must be a device ID or null");

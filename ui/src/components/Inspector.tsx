@@ -11,19 +11,22 @@ import * as I from "./Icons";
 import { type MenuItem } from "./Menu";
 import { MasterStrip, Strip } from "./Mixer";
 import { RoutingPanel } from "./Routing";
+import { canBounceTrack, openTrackRender } from "./TrackRender";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
   const list = cachedPlugins();
   const track = useStore.getState().session?.tracks.find((t) => t.id === trackId);
+  if (track?.frozen?.mode === "pre_fader")
+    return [{ label: "解冻轨道", icon: <I.Freeze />, action: () => cmd("track.unfreeze", { trackId }) }];
   const onNewTrack = track?.kind !== "instrument" || track.plugins.some((p) => p.type === "instrument");
-  const inst = list.filter((p) => p.instrument), fx = list.filter((p) => !p.instrument);
+  const inst = list.filter((p) => p.instrument && !track?.frozen), fx = list.filter((p) => !p.instrument);
   return [
     ...(fx.length ? [{ header: "VST3 效果器" } as MenuItem, ...fx.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
     ...(inst.length && trackId !== "master" ? [{ header: onNewTrack ? "VST3 音源 · 新建轨道" : "VST3 音源" } as MenuItem,
       ...inst.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
     { header: "内置" },
-    ...BUILTINS.filter((b) => trackId !== "master" || !b.instrument).map((b) => ({
+    ...BUILTINS.filter((b) => !b.instrument || (trackId !== "master" && !track?.frozen)).map((b) => ({
       label: b.instrument && onNewTrack ? `${b.name} · 新建轨道` : b.name,
       action: () => addPlugin({ ...b, builtin: b.type }, trackId),
     })),
@@ -34,6 +37,7 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
 
 export const METHOD_NAMES: Record<string, string> = {
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
+  "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
   "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "routing.sidechain_set": "设置侧链",
@@ -47,7 +51,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "tempo.set": "速度", "timesig.set": "拍号", "transport.loop": "循环", "transport.metronome": "节拍器",
   "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",
   "render.start": "导出音频",
-  "render.stems": "分轨导出", "jobs.cancel": "取消分轨导出",
+  "render.stems": "分轨导出", "jobs.cancel": "取消渲染",
 };
 const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor"]);
 
@@ -149,6 +153,7 @@ function AudioClipSettings({ clip }: { clip: Clip }) {
 export function Inspector() {
   useTheme((s) => s.base);
   const t = useSelectedTrack();
+  const canBounce = useStore((s) => !!t && canBounceTrack(t, s.session));
   const selectedClip = useStore((s) => {
     if (s.selectedClipIds.length !== 1) return undefined;
     for (const track of s.session?.tracks ?? []) {
@@ -158,12 +163,14 @@ export function Inspector() {
     return undefined;
   });
   const index = useStore((s) => s.session?.tracks.findIndex((x) => x.id === t?.id) ?? -1);
+  const frozenClip = useStore((s) => s.session?.tracks.some((track) =>
+    track.frozen && track.clips.some((clip) => clip.id === selectedClip?.id)));
   usePluginList();
   return (
     <div className="side right inspector">
       <div className="phead"><span className="title">检查器</span></div>
       <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
-        {selectedClip?.type === "audio" && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
+        {selectedClip?.type === "audio" && !frozenClip && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
         {selectedClip?.type === "midi" && <Section title="MIDI 片段">
           <div className="sec-body"><div className="kv route-pick">
             <span className="label">通道</span>
@@ -182,12 +189,25 @@ export function Inspector() {
                 <span className="label">名称</span>
                 <EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} />
               </div>
-              {!isMixTrack(t.kind) && <InputPicker trackId={t.id} kind={t.kind} input={t.input} />}
+              {!isMixTrack(t.kind) && !t.frozen && <InputPicker trackId={t.id} kind={t.kind} input={t.input} />}
               <div className="swatches">
                 {trackColors().map((c: string) => (
                   <span key={c} className={"swatch" + (c.toLowerCase() === t.color.toLowerCase() ? " on" : "")} style={{ background: c }} title="轨道颜色" onClick={() => cmd("track.color", { trackId: t.id, color: c })} />
                 ))}
               </div>
+              {t.frozen && <p className="freeze-info">
+                {t.frozen.missingAudio ? "冻结音频缺失，解冻可恢复原始素材和设备。"
+                  : t.frozen.mode === "instrument" ? "已冻结音源，插入效果仍可调整。" : "正在播放冻结音频。"}
+                {!t.frozen.missingAudio && ` 已保留 ${t.frozen.sourceClips} 个片段和 ${t.frozen.sourcePlugins.length} 个设备。`}
+              </p>}
+              {(t.frozen || canBounce) && <div className="freeze-actions">
+                {t.frozen
+                  ? <button className="btn small frozen-indicator" onClick={() => cmd("track.unfreeze", { trackId: t.id })}><I.Freeze size={12} />解冻</button>
+                  : !isMixTrack(t.kind) && <button className="btn small" disabled={t.canFreeze === false}
+                    title={t.canFreeze === false ? "多输出音源可以按通道转为音频" : "用音频暂代原来的片段与插件"}
+                    onClick={() => openTrackRender(t.id, "freeze")}><I.Freeze size={12} />冻结…</button>}
+                {canBounce && <button className="btn small" onClick={() => openTrackRender(t.id, "bounce")}><I.Wave size={12} />转为音频…</button>}
+              </div>}
             </div>
           </Section>
         ) : <div className="empty">选择一条轨道</div>}

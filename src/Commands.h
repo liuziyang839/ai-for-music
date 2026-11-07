@@ -40,6 +40,14 @@ inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_
 inline bool isReturnTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "return"; }
 inline bool isInstrumentOutputTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "instrument_output"; }
 inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track) || isInstrumentOutputTrack(track); }
+inline juce::ValueTree frozenSource(const te::AudioTrack& track) { return track.state.getChildWithName("AFM_FROZEN_SOURCE"); }
+inline bool isFrozenTrack(const te::AudioTrack& track) { return frozenSource(track).isValid(); }
+inline void requireEditableClips(const te::AudioTrack& track) {
+    require(!isFrozenTrack(track), "Unfreeze the track to edit clips");
+}
+bool canFreezeTrack(te::AudioTrack&);
+var frozenTrackSnapshot(te::AudioTrack&);
+juce::Array<te::Plugin*> pluginsToFreeze(te::AudioTrack&, bool sourceOnly);
 inline constexpr auto outputRouteProperty = "AFM_OUTPUT";
 inline constexpr auto staticSendProperty = "AFM_STATIC_SEND";
 void beginParameterEdit(te::Edit&);

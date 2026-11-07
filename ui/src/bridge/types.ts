@@ -74,6 +74,8 @@ export interface Track {
   plugins: Plugin[];
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
+  canFreeze?: boolean;
+  frozen?: { mode: "pre_fader" | "instrument"; sourceClips: number; sourcePlugins: string[]; missingAudio: boolean } | null;
   sends?: Send[];
   automation?: AutomationLane[];
   input?: string | null;
@@ -92,7 +94,7 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems";
+  kind: "scan" | "render" | "stems" | "track_render";
   running: boolean;
   result: any;
 }

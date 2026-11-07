@@ -78,6 +78,7 @@ python tests/test_v3.py
 python tests/test_webhost.py
 python tests/test_routing.py
 python tests/test_stems.py
+python tests/test_track_render.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
@@ -108,13 +109,15 @@ python tests/test_multiout.py
 
 多输出测试扫描实际 VST3 文件，测量主立体声、独立立体声和单声道输出，检查 MIDI 通道、音源实例、撤销重做、独奏、分组及分轨。测试插件留在构建目录。报告在 `.runtime/multiout-verification.json`。
 
+`test_track_render.py` 比较冻结、解冻和转音频前后的实际采样，覆盖推子、声像、发送自动化、分组、侧链、另存为、冻结副本和撤销。传入 Serum 可测试 VST3 状态与缓存缺失恢复。报告在 `.runtime/track-render-verification.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
 - 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
-- 后续验收包括实体录音设备、补录与多次录制管理、侧链推子前与多来源、商业多输出音源、冻结轨道及更完整的监听流程。
+- 后续验收包括实体录音设备、补录与多次录制管理、侧链推子前与多来源、商业多输出音源、多轨同时冻结及更完整的监听流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。

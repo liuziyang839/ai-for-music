@@ -11,12 +11,13 @@ import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
 import { InstrumentOutputs } from "./components/InstrumentOutputs";
+import { TrackRenderDialog } from "./components/TrackRender";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
 import { snapTo } from "./lib/music";
 import { openPluginEditor } from "./plugins";
-import { arrangerApi, backend, cmd, transportRef, useStore } from "./store";
+import { arrangerApi, backend, cmd, translateError, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
 function Dock() {
@@ -63,25 +64,39 @@ function HintBar() {
     return () => window.removeEventListener("mouseover", over);
   }, []);
   const running = s?.jobs.filter((j) => j.running) ?? [];
-  const last = s?.jobs.find((j) => !j.running && (j.kind === "render" || j.kind === "stems"));
+  const last = s?.jobs.filter((j) => !j.running && j.kind !== "scan").at(-1);
+  const lastTrackRender = last?.kind === "track_render";
   const t = TOOLS.find((x) => x.id === tool)!;
   return (
     <div className="hintbar">
       <span className="hint">{hint ? <><I.Help size={12} />{hint}</> : <span style={{ color: "var(--text-3)" }}>{t.name}工具 · 把鼠标放在任何按钮上，这里会显示它的作用 · 按 F1 查看快捷键</span>}</span>
-      {running.map((j) => j.kind === "stems"
+      {running.map((j) => j.kind === "track_render"
+        ? <span key={j.jobId} className="item job" role="status" title={j.result?.trackName}>
+          {j.result?.operation === "freeze" ? "正在冻结轨道…" : "正在生成音频轨…"}
+          <button className="btn flat small" onClick={() => cmd("jobs.cancel", { jobId: j.jobId })}>取消</button>
+        </span>
+        : j.kind === "stems"
         ? <span key={j.jobId} className="item job" role="status" title={j.result?.trackName}>
           正在导出 {j.result?.completed ?? 0}/{j.result?.total ?? "…"}
           <button className="btn flat small" onClick={() => cmd("jobs.cancel", { jobId: j.jobId })}>取消导出</button>
         </span>
         : <span key={j.jobId} className="item job">{j.kind === "scan" ? "● 正在扫描插件…" : "● 正在导出…"}</span>)}
-      {!running.length && last?.result?.ok && <button className="btn flat small item" title={last.result.path}
+      {!running.length && last?.result?.ok && lastTrackRender && s?.tracks.some((t) => t.id === last.result.trackId
+        && t.clips.some((c) => c.id === last.result.clipId)) && <button className="btn flat small item" title={last.result.path}
+        onClick={() => {
+          const state = useStore.getState();
+          state.selectTrack(last.result.trackId);
+          state.selectClips([last.result.clipId]);
+        }}>{last.result.operation === "freeze" ? "已冻结轨道 · 选中片段" : "已生成音频轨 · 选中片段"}</button>}
+      {!running.length && last?.result?.ok && !lastTrackRender && <button className="btn flat small item" title={last.result.path}
         onClick={async () => {
           if (!await backend.revealExport(last.jobId)) useStore.getState().toast("无法打开导出位置", "error");
         }}>
         {last.kind === "stems" ? `已导出 ${last.result.files.length} 个 WAV · 打开位置` : `已导出 ${String(last.result.path).split(/[\\/]/).pop()}`}
       </button>}
       {!running.length && last?.result && !last.result.ok && <span className="item" role="status" title={last.result.error}>
-        {last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
+        {lastTrackRender ? last.result.cancelled ? "轨道渲染已取消" : "轨道渲染失败 · " + translateError(last.result.error)
+          : last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
       </span>}
       <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
       {!backend.native && <span className="item" style={{ color: "var(--accent)" }}>演示模式</span>}
@@ -130,8 +145,8 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
-      if (st.showStemExport || st.instrumentOutputsId) {
-        if (e.key === "Escape") st.set({ showStemExport: false, instrumentOutputsId: null });
+      if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction) {
+        if (e.key === "Escape") st.set({ showStemExport: false, instrumentOutputsId: null, trackRenderAction: null });
         return;
       }
       const target = e.target as HTMLElement;
@@ -149,8 +164,10 @@ function useShortcuts() {
       if (k === "f6") return go(() => st.set({ inspectorOpen: !st.inspectorOpen }));
       if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
       if (k === "f8") return go(() => {
-        const instrument = s?.tracks.find((t) => t.id === st.selectedTrackId)?.plugins.find((p) => p.type === "instrument");
-        if (!instrument) st.toast("先选择加载了音源的轨道");
+        const track = s?.tracks.find((t) => t.id === st.selectedTrackId);
+        const instrument = track?.plugins.find((p) => p.type === "instrument");
+        if (track?.frozen) st.toast("先解冻轨道，再打开音源换音色");
+        else if (!instrument) st.toast("先选择加载了音源的轨道");
         else if (!instrument.ready || instrument.error) st.toast(instrument.error || "音源正在加载", instrument.error ? "error" : "info");
         else void openPluginEditor(instrument);
       });
@@ -229,6 +246,7 @@ export function App() {
       <Settings />
       <StemExport />
       <InstrumentOutputs />
+      <TrackRenderDialog />
     </div>
   );
 }

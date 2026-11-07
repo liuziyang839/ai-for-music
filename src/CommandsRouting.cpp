@@ -100,6 +100,12 @@ void removeTrackRoutes(te::AudioTrack& removed) {
     }
     for (auto* plugin : te::getAllPlugins(removed.edit, true))
         if (plugin->getSidechainSourceID() == removed.itemID) setSidechainSource(*plugin, {});
+    for (auto* track : te::getAudioTracks(removed.edit)) if (auto archive = frozenSource(*track); archive.isValid())
+        for (auto child : archive)
+            if (child.hasType(te::IDs::PLUGIN) && te::EditItemID::fromVar(child[te::IDs::sidechainSourceID]) == removed.itemID) {
+                child.removeProperty(te::IDs::sidechainSourceID, undo);
+                child.removeProperty(te::IDs::sidechainTrigger, undo);
+            }
 }
 
 te::AudioTrack* sendDestination(te::AuxSendPlugin& send) {
@@ -128,9 +134,14 @@ Array<var> sendSnapshot(te::AudioTrack& track) {
 
 static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
     std::multimap<te::EditItemID, te::AudioTrack*> sidechains;
-    for (auto* track : te::getAudioTracks(start.edit))
+    for (auto* track : te::getAudioTracks(start.edit)) {
         for (auto* plugin : track->pluginList)
             if (auto source = plugin->getSidechainSourceID(); source.isValid()) sidechains.emplace(source, track);
+        if (auto archive = frozenSource(*track); archive.isValid())
+            for (const auto& child : archive) if (child.hasType(te::IDs::PLUGIN))
+                if (auto source = te::EditItemID::fromVar(child[te::IDs::sidechainSourceID]); source.isValid())
+                    sidechains.emplace(source, track);
+    }
     std::vector<te::AudioTrack*> pending{&start};
     std::set<te::AudioTrack*> visited;
     while (!pending.empty()) {

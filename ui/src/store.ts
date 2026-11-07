@@ -10,6 +10,7 @@ const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "
 export type DockTab = "editor" | "steps" | "mixer" | "devices";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
+export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -37,6 +38,7 @@ interface State {
   showSettings: boolean;
   showStemExport: boolean;
   instrumentOutputsId: string | null;
+  trackRenderAction: TrackRenderAction | null;
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
 
@@ -71,6 +73,7 @@ export const useStore = create<State>((set, get) => ({
   showSettings: false,
   showStemExport: false,
   instrumentOutputsId: null,
+  trackRenderAction: null,
   autoLanes: {},
   scale: { root: 9, mode: "off" },
 
@@ -86,6 +89,8 @@ export const useStore = create<State>((set, get) => ({
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
       selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
       editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
+      trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
+        ? st.trackRenderAction : null,
     });
   },
   selectTrack: (id) => set({ selectedTrackId: id }),
@@ -117,7 +122,7 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
   }
 }
 
-function translateError(e: string): string {
+export function translateError(e: string): string {
   const map: [RegExp, string][] = [
     [/Plugin unavailable/i, "插件不可用，请先扫描"],
     [/Plugin is still loading/i, "插件正在加载，请稍后打开"],
@@ -132,6 +137,14 @@ function translateError(e: string): string {
     [/does not have a supported sidechain input/i, "此效果器没有可用的外部侧链输入"],
     [/ready instrument with additional|Instrument output is unavailable/i, "此音源没有可用的额外输出，请检查插件的输出设置"],
     [/clip not found/i, "找不到这个片段"],
+    [/Unfreeze tracks before changing the tempo/i, "请先解冻轨道，再调整工程速度"],
+    [/Unfreeze the track/i, "请先解冻这条轨道"],
+    [/Stop playback before freezing/i, "请先停止播放，再冻结轨道"],
+    [/Stop recording before (unfreezing|rendering a track)/i, "请先停止录音"],
+    [/Disarm the track/i, "请先关闭这条轨道的录音准备 R"],
+    [/Freeze is unavailable for multi-output/i, "请将多输出通道分别转为音频"],
+    [/Project changed during the track render/i, "渲染期间工程已改动，请重新开始"],
+    [/Wait for the track freeze/i, "请等冻结完成，再操作插件"],
     [/Another scan or render/i, "已有扫描或导出任务在运行"],
     [/Stop recording before exporting stems/i, "请先停止录音，再导出分轨"],
     [/Not enough free space/i, "磁盘剩余空间不足，无法导出这些文件"],

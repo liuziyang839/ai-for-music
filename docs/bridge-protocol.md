@@ -73,6 +73,8 @@ interface Track {
   plugins: Plugin[];              // insert effects and instruments
   outputId: string;               // group ID or "master"
   instrumentOutput: { trackId: string; busIndex: number; enabled: boolean } | null;
+  canFreeze: boolean;             // channel supports freeze
+  frozen: { mode: "pre_fader" | "instrument"; sourceClips: number; sourcePlugins: string[]; missingAudio: boolean } | null;
   sends: { id: string; returnId: string; db: number; preFader: boolean; enabled: boolean }[];
 }
 
@@ -181,10 +183,15 @@ Track IDs may be the literal `"master"` where noted.
 ### Edit / render / jobs
 - `edit.undo` · `edit.redo`
 - `render.start` {seconds | ★startBeat+endBeat} · `jobs.get` {jobId}
+- `track.freeze` {trackId, mode?: "pre_fader" | "instrument", tailSeconds?} → {jobId}. Queues the entire track while transport is stopped and the track disarmed. The default `pre_fader` commits clips, the instrument and inserts. `instrument` commits clips through the instrument and keeps following inserts live. Either preserves the live fader, pan, sends, routing and their automation. Channels associated with a multi-output instrument rack can be bounced individually. Frozen clips and archived devices stay locked. Tempo changes require thawing.
+- `track.unfreeze` {trackId} restores the archived source clips, IDs, device states and insert automation in one edit. It remains available if the managed cache WAV is missing.
+- `track.bounce` {trackId, startBeat?, endBeat?, tailSeconds?, muteSource?} → {jobId}. Creates an editable audio track after the source's inserts and before its mixer, with a copy of its mixer settings and automation. Supply both beats for an explicit range. Omission renders from the first source clip through its end and defaults to muting the source track. Partial bounces keep the source. A positive tail requires the range to reach the last clip. Includes active individual instrument outputs.
+- Freeze and bounce produce stereo 32-bit float WAVs in project `Assets` at the current device rate (48 kHz when headless). Tails accept 0–30 seconds. The render must end within 30 minutes of project start. The worker plays preroll before an in-song range so the audio retains note, automation and detector history. The `track_render` job reports `operation`, `trackName`, and on success the target track and clip IDs, WAV path, sample rate, frame count and start seconds.
+- Queueing a track render leaves the revision and undo history unchanged. The finished file and track update publish as one edit if the project path and revision still match. If the project changed, the job fails without applying the edit. Undo retains the managed file for redo.
 - `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be 0.1 to 1800 seconds including a tail of 0 to 30 seconds. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, 48000 Hz, 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
 - `mix_stems` renders each selected top-level channel before master processing. Groups include their sources, returns include their sends, and track mute and solo are respected. `tracks` renders individual material tracks with inserts, gain, pan and automation, independent of downstream groups and returns. This mode bypasses track mute and solo and preserves clip mute. `includeMix` adds the entire original master mix with master processing in either mode.
 - While a stem job runs, `jobs.get` reports `{completed, total, trackName}` in its result. On success, the result contains the export folder `path`, start/end beats, absolute start seconds, format, common frame count, and file entries with absolute paths, relative names, track IDs, peak and RMS. The on-disk `stems.json` has relative file names and no machine-specific paths.
-- `jobs.cancel` {jobId} cancels a running stem job. Each job renders one immutable snapshot and publishes a directory only after all files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting a batch requires no active scan/render or recording. `project.save_as` reports an error if a stem job is exporting the project being copied. Export and cancellation are outside the edit undo history.
+- `jobs.cancel` {jobId} cancels a running stem or track render job. Each job renders one immutable snapshot and publishes only after the files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting either kind requires no active scan/render or recording. `project.save_as` reports an error while either job is running in the project being copied. Stem export and job cancellation are outside the edit undo history.
 
 ## 5. Native host requirements
 

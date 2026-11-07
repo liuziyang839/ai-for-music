@@ -162,12 +162,13 @@ void Session::collectStem(Job& job, const var& result) {
     job.collected = true;
 }
 
-var Session::cancelStemExport(const String& id) {
+var Session::cancelExport(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
-        require(job->stems && !job->collected, "No running stem export for this job");
+        require((job->stems || job->trackRender) && !job->collected, "No running stem export or track render for this job");
         if (job->process.isRunning() && !job->process.kill())
-            require(!job->process.isRunning(), "Could not stop the stem worker");
-        job->stems->cancelled = true;
+            require(!job->process.isRunning(), "Could not stop the render worker");
+        if (job->stems) job->stems->cancelled = true;
+        else job->trackRender->cancelled = true;
         updateJob(*job);
         return true;
     }

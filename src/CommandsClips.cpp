@@ -73,6 +73,7 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "midi.add") {
         auto* t = track(stringField(p, "trackId"));
         require(!isMixerTrack(*t), "Mixer channels do not contain clips");
+        requireEditableClips(*t);
         auto start = numberField(p, "startBeat", 0, 1000000);
         auto length = numberField(p, "lengthBeats", 0.0625, 4096);
         const auto channel = p.hasProperty("midiChannel") ? integerField(p, "midiChannel", 1, 16) : 0;
@@ -87,6 +88,7 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "audio.import") {
         auto* t = track(stringField(p, "trackId"));
         require(!isMixerTrack(*t), "Mixer channels do not contain clips");
+        requireEditableClips(*t);
         auto source = File(stringField(p, "path"));
         auto start = p.hasProperty("startBeat") ? beatTime(*edit, numberField(p, "startBeat", 0, 1000000))
             : te::TimePosition::fromSeconds(numberField(p, "startSeconds", 0, 86400));
@@ -106,12 +108,15 @@ var Session::executeClips(const String& method, const var& p) {
         te::Clip::Array clips;
         for (const auto& id : *ids) {
             require(id.isString(), "clipIds must contain strings");
-            clips.addIfNotAlreadyThere(clip(id.toString()));
+            auto* item = clip(id.toString());
+            if (auto* owner = dynamic_cast<te::AudioTrack*>(item->getTrack())) requireEditableClips(*owner);
+            clips.addIfNotAlreadyThere(item);
         }
         for (auto c : clips) c->removeFromParent();
         return true;
     }
     auto* c = clip(stringField(p, "clipId"));
+    if (auto* owner = dynamic_cast<te::AudioTrack*>(c->getTrack())) requireEditableClips(*owner);
     const auto start = timeBeat(*edit, c->getPosition().getStart());
     const auto length = clipLength(*c);
     if (method == "clip.move" || method == "clip.duplicate") {
@@ -120,6 +125,7 @@ var Session::executeClips(const String& method, const var& p) {
         auto* target = p.hasProperty("trackId") ? track(stringField(p, "trackId")) : dynamic_cast<te::AudioTrack*>(c->getTrack());
         require(target != nullptr, "Target track unavailable");
         require(!isMixerTrack(*target), "Mixer channels do not contain clips");
+        requireEditableClips(*target);
         auto* moved = c;
         if (method == "clip.duplicate") {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));

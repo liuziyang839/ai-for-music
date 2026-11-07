@@ -50,6 +50,7 @@ JOB_TIMEOUT_SECONDS = 300.0
 JOB_POLL_SECONDS = 0.5
 MidiChannel = Annotated[int, Field(strict=True, ge=1, le=16)]
 InstrumentBusIndex = Annotated[int, Field(strict=True, gt=0, description="Additional bus index from get_project.")]
+TailSeconds = Annotated[float, Field(strict=True, ge=0, le=30, allow_inf_nan=False)]
 
 
 def _tool(*, annotations: ToolAnnotations | None = None):
@@ -183,6 +184,10 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
         summary["result"] = {key: result[key] for key in ("ok", "path", "added", "error", "completed", "total", "cancelled") if key in result}
         if isinstance(result.get("failed"), list):
             summary["result"].update(failed_count=len(result["failed"]), failures=result["failed"][:10])
+        if job["kind"] == "track_render":
+            for native, key in (("operation", "operation"), ("trackId", "track_id"), ("trackName", "track_name"), ("clipId", "clip_id")):
+                if native in result:
+                    summary["result"][key] = result[native]
     return summary
 
 
@@ -205,11 +210,15 @@ def get_project() -> dict[str, Any]:
                              "fade_out_ms": clip.get("fadeOutMs", 0)})
             clips.append(item)
         output = track.get("instrumentOutput")
+        frozen = track.get("frozen")
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
                        "armed": track.get("armed", False), "input": track.get("input"),
                        "output_id": track.get("outputId", "master"),
+                       "can_freeze": track.get("canFreeze", False),
+                       "frozen": {"mode": frozen["mode"], "source_clips": frozen["sourceClips"],
+                                  "source_plugins": frozen["sourcePlugins"], "missing_audio": frozen["missingAudio"]} if frozen else None,
                        "instrument_output": {"source_track_id": output["trackId"], "bus_index": output["busIndex"],
                                              "enabled": output["enabled"]} if output else None,
                        "sends": [{"id": send["id"], "return_id": send["returnId"], "gain_db": send["db"],
@@ -284,6 +293,64 @@ def delete_track(track_id: TrackId) -> dict[str, Any]:
 def duplicate_track(track_id: TrackId) -> dict[str, Any]:
     """Duplicate a track below itself, including independent clips, notes, plugin state, automation and mix. Return the new track ID."""
     return _result(_mutate("track.duplicate", {"trackId": track_id}), "Duplicated track.")
+
+
+@_tool()
+def freeze_track(
+    track_id: TrackId,
+    mode: Annotated[Literal["pre_fader", "instrument"], Field(description="pre_fader commits clips and inserts; instrument keeps downstream effects live.")] = "pre_fader",
+    tail_seconds: TailSeconds = 0,
+) -> dict[str, Any]:
+    """Freeze a disarmed track while stopped. Poll get_track_render; the completed job is one reversible edit."""
+    response = _mutate("track.freeze", {"trackId": track_id, "mode": mode, "tailSeconds": tail_seconds})
+    return _result(response, "Started track freeze.", track_id=track_id)
+
+
+@_tool()
+def unfreeze_track(track_id: TrackId) -> dict[str, Any]:
+    """Restore the original clips, device chain and device automation of a frozen track."""
+    return _result(_mutate("track.unfreeze", {"trackId": track_id}), "Unfroze track.", track_id=track_id)
+
+
+@_tool()
+def bounce_track_to_audio(
+    track_id: TrackId,
+    start_beat: Beat | None = None,
+    end_beat: Beat | None = None,
+    tail_seconds: TailSeconds = 0,
+    mute_source: Annotated[bool, Field(strict=True)] | None = None,
+) -> dict[str, Any]:
+    """Create an editable audio track after inserts, before the fader. Supply both beat bounds for a range. By default only whole-track bounces mute their source."""
+    params = {"trackId": track_id, "tailSeconds": tail_seconds}
+    if start_beat is not None or end_beat is not None:
+        if start_beat is None or end_beat is None or start_beat >= end_beat:
+            raise ValueError("Provide both beats with end_beat greater than start_beat")
+        params.update(startBeat=start_beat, endBeat=end_beat)
+    if mute_source is not None:
+        params["muteSource"] = mute_source
+    return _result(_mutate("track.bounce", params), "Started bounce to audio.", source_track_id=track_id)
+
+
+@_tool(annotations=READ_ONLY)
+def get_track_render(job_id: Id) -> dict[str, Any]:
+    """Check a freeze or bounce job and return the finished track, clip and managed WAV path."""
+    job = _read("jobs.get", {"jobId": job_id})
+    if job["kind"] != "track_render":
+        raise ValueError("Use a job ID from freeze_track or bounce_track_to_audio")
+    result = job["result"]
+    names = {"trackId": "track_id", "trackName": "track_name", "sourceTrackId": "source_track_id",
+             "clipId": "clip_id", "sampleRate": "sample_rate", "startSeconds": "start_seconds",
+             "tailSeconds": "tail_seconds", "sourceMuted": "source_muted"}
+    return {"job_id": job_id, "running": job["running"], "result": {names.get(k, k): v for k, v in result.items()}}
+
+
+@_tool()
+def cancel_track_render(job_id: Id) -> dict[str, Any]:
+    """Cancel a running freeze or bounce before it changes the project."""
+    job = get_track_render(job_id)
+    if not job["running"]:
+        raise ValueError("This track render has already finished")
+    return _result(_mutate("jobs.cancel", {"jobId": job_id}), "Cancelled track render.", job_id=job_id)
 
 
 @_tool()
@@ -649,7 +716,7 @@ def export_stems(
     track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=128, description="Optional track IDs. Omit for all channels eligible in this mode.")] = None,
     sample_rate: Literal[44100, 48000, 96000] = 48000,
     bit_depth: Literal[24, 32] = 32,
-    tail_seconds: Annotated[float, Field(strict=True, ge=0, le=30, allow_inf_nan=False)] = 0,
+    tail_seconds: TailSeconds = 0,
     include_mix: Annotated[bool, Field(strict=True)] = True,
 ) -> dict[str, Any]:
     """Start an aligned WAV batch from a frozen project snapshot. Returns a job ID. Poll get_stem_export for progress and output paths."""

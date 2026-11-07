@@ -15,10 +15,14 @@ var Session::executePlugins(const String& method, const var& p) {
         const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
         require(!newTrack || !p.hasProperty("trackId"), "Choose an existing or a new track");
         String id;
+        te::AudioTrack* destination = nullptr;
         te::PluginList* list = nullptr;
         if (!newTrack) {
             id = stringField(p, "trackId");
-            list = id == "master" ? &edit->getMasterPluginList() : &track(id)->pluginList;
+            destination = id == "master" ? nullptr : track(id);
+            require(!destination || !isFrozenTrack(*destination) || frozenSource(*destination)["mode"].toString() == "instrument",
+                "Unfreeze the track before adding plugins");
+            list = destination ? &destination->pluginList : &edit->getMasterPluginList();
         }
         const int pluginCount = list ? userPlugins(*list).size() : 0;
         int index = p.hasProperty("index") ? integerField(p, "index", 0, pluginCount) : pluginCount;
@@ -49,6 +53,7 @@ var Session::executePlugins(const String& method, const var& p) {
             list = &track(id)->pluginList;
         }
         if (instance->isSynth()) {
+            require(!destination || !isFrozenTrack(*destination), "Unfreeze the track before adding an instrument");
             require(id == "master" || !isMixerTrack(*track(id)), "Mixer channels accept effects only");
             if (!p.hasProperty("index")) index = 0;
         }
@@ -117,6 +122,8 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
+        if (auto* owner = dynamic_cast<te::AudioTrack*>(plug->getOwnerTrack()))
+            require(!isFreezing(*owner), "Wait for the track freeze before opening this plugin");
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get()))
             require(external->getLoadError().isEmpty(), external->getLoadError());
         require(isPluginReady(*plug), "Plugin is still loading");

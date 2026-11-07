@@ -112,9 +112,24 @@ private:
         auto& edit = *worker->edit;
         auto* target = worker->track(trackId);
         const auto tracks = te::getAudioTracks(edit);
-        if (mode == "tracks") {
+        const bool trackPrint = mode.startsWith("track_");
+        if (mode == "tracks" || trackPrint) {
             target->getOutput().setOutputToDefaultDevice(false);
-            for (auto* track : tracks) { track->setMute(false); track->setSolo(false); }
+            for (auto* track : tracks) {
+                if (!trackPrint || track == target) track->setMute(false);
+                track->setSolo(false);
+            }
+        }
+        if (trackPrint) {
+            if (mode == "track_source") {
+                const auto prefix = pluginsToFreeze(*target, true);
+                for (auto* plugin : userPlugins(target->pluginList))
+                    if (!prefix.contains(plugin)) plugin->deleteFromParent();
+            }
+            const auto plugins = target->pluginList.getPlugins();
+            for (auto* plugin : plugins)
+                if (dynamic_cast<te::AuxSendPlugin*>(plugin) || dynamic_cast<te::VolumeAndPanPlugin*>(plugin))
+                    plugin->deleteFromParent();
         }
         // Silencing an output with a fader preserves all its upstream processing
         // and aux sends. Muting the track would also cut the signal feeding a return.
@@ -127,6 +142,19 @@ private:
             if (track != target && track->getOutput().getDestinationTrack() == nullptr)
                 track->getOutput().setOutputToTrack(sink);
         edit.dispatchPendingUpdatesSynchronously();
+    }
+    static void trimPreroll(WavAudioFormat& wav, const File& source, const File& output, double start) {
+        std::unique_ptr<AudioFormatReader> reader(wav.createReaderFor(source.createInputStream().release(), true));
+        require(reader != nullptr, "Could not read the rendered track");
+        const auto first = (int64)std::llround(start * reader->sampleRate);
+        require(reader->lengthInSamples > first, "The rendered track has no samples after preroll");
+        std::unique_ptr<OutputStream> stream = output.createOutputStream();
+        require(stream != nullptr, "Could not open the trimmed audio");
+        auto options = AudioFormatWriterOptions{}.withSampleRate(reader->sampleRate).withNumChannels(2)
+            .withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto writer = wav.createWriterFor(stream, options);
+        require(writer && writer->writeFromAudioReader(*reader, first, reader->lengthInSamples - first),
+            "Could not trim rendered audio to the selected range");
     }
     void timerCallback() override {
         try {
@@ -141,13 +169,17 @@ private:
             worker->restoreNativeParameterState();
             WavAudioFormat wav;
             te::Renderer::Parameters params(*worker->edit);
-            params.destFile = File(args[2]); params.audioFormat = &wav;
+            const File destination(args[2]);
+            const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
+            const bool needsPreroll = args.size() == 11 && args[7].startsWith("track_") && startSeconds > 0.0;
+            params.destFile = needsPreroll ? destination.getSiblingFile(destination.getFileNameWithoutExtension() + ".preroll.wav") : destination;
+            params.audioFormat = &wav;
             params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
             params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
             params.blockSizeForAudio = 512;
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
-            const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
-            params.time = {te::TimePosition::fromSeconds(startSeconds), te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
+            params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
+                te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
             params.usePlugins = true;
             params.useMasterPlugins = args.size() != 11 || args[8] == "master";
             params.canRenderInMono = false;
@@ -155,8 +187,9 @@ private:
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
             while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
             require(task.errorMessage.isEmpty() && params.destFile.existsAsFile(), "Render failed: " + task.errorMessage);
+            if (needsPreroll) trimPreroll(wav, params.destFile, destination, startSeconds);
             AudioFormatManager formats; formats.registerBasicFormats();
-            std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(params.destFile));
+            std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(destination));
             require(reader && reader->lengthInSamples > 0, "No audio frames were rendered");
             AudioBuffer<float> buffer((int)reader->numChannels, 4096);
             double energy = 0, peak = 0; int64 samples = 0;
@@ -168,7 +201,7 @@ private:
                     energy += v * v; peak = jmax(peak, std::abs(v)); ++samples;
                 }
             }
-            finish(object({{"ok", true}, {"path", params.destFile.getFullPathName()}, {"sampleRate", reader->sampleRate},
+            finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
                 {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
