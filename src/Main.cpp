@@ -34,8 +34,9 @@ public:
         lock = std::make_unique<InterProcessLock>("AIForMusic-" + String::toHexString(workspace.getFullPathName().hashCode64()));
         if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
         try {
-            session = std::make_unique<Session>(workspace, !args.contains("--headless"));
-            if (args.contains("--headless") && args.contains("--test-inputs")) testDevices = std::make_unique<RecordingTestDevice>(*session);
+            const bool testInputs = args.contains("--test-inputs");
+            session = std::make_unique<Session>(workspace, !args.contains("--headless") && !testInputs);
+            if (testInputs) testDevices = std::make_unique<RecordingTestDevice>(*session);
             server = std::make_unique<ControlServer>(*session);
             if (!args.contains("--headless")) {
                 String devUrl;

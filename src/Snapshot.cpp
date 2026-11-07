@@ -58,6 +58,7 @@ var Session::snapshot() {
                     item.getDynamicObject()->setProperty("fadeInMs", ac->getFadeIn().inSeconds() * 1000.0);
                     item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
                 }
+                if (auto takes = takeStackSnapshot(*c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
             }
             clips.add(item);
         }
@@ -89,7 +90,8 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
-        {"metronome", edit->clickTrackEnabled.get()},
+        {"metronome", edit->clickTrackEnabled.get()}, {"recordingNotice", recordingNotice},
+        {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
         {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},

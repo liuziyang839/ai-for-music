@@ -80,6 +80,10 @@ class ToolTests(unittest.TestCase):
                         {"id": "eq", "name": "Equalizer", "manufacturer": "Other", "instrument": False, "category": "EQ"}]
         self.jobs = [{"jobId": "j1", "running": False,
                       "result": {"ok": True, "path": "C:/mix.wav", "peak": 0.5, "rms": 0.1}}]
+        self.take_stack = {"crossfadeMs": 8, "takes": [
+            {"takeId": 1, "startBeat": 8, "endBeat": 16, "name": "Original", "file": "C:/a.wav", "missing": False},
+            {"takeId": 2, "startBeat": 8, "endBeat": 12, "name": "Another", "file": "C:/b.wav", "missing": False}],
+            "sections": [{"takeId": 1, "startBeat": 8, "endBeat": 16}]}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -103,6 +107,8 @@ class ToolTests(unittest.TestCase):
             result = copy.deepcopy(self.automation_params)
         elif method == "plugin.state":
             result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
+        elif method == "takes.get":
+            result = self.take_stack
         elif method == "jobs.get":
             result = copy.deepcopy(self.jobs[0])
             if len(self.jobs) > 1:
@@ -117,6 +123,7 @@ class ToolTests(unittest.TestCase):
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
                       "render.stems": {"jobId": "s1", "total": 3},
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
+                      "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -148,9 +155,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_50_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_57_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 50)
+        self.assertEqual(len(tools), 57)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -329,7 +336,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 50)
+                self.assertEqual(len(tools), 57)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -777,6 +784,38 @@ class ToolTests(unittest.TestCase):
                 self.tool(method, track_id="t1", **args)
         self.assertEqual(self.mutations(), [])
 
+    def test_audio_takes_discovery_and_edits(self):
+        self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
+        self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
+        result = self.tool("get_audio_takes", clip_id="a1")
+        self.assertEqual(result["sections"], [{"take_id": 1, "start_beat": 8, "end_beat": 16}])
+        self.assertEqual(result["takes"][1]["end_beat"], 12)
+        self.assertEqual(self.mutations(), [])
+        added = self.tool("add_audio_take", clip_id="a1", path="C:/takes/alto.wav", name="Alto", offset_seconds=0.125)
+        self.assertEqual((added["clip_id"], added["take_id"]), ("a2", 2))
+        self.assert_request("takes.import", {"clipId": "a1", "path": "C:/takes/alto.wav", "name": "Alto", "offsetSeconds": 0.125})
+        self.tool("choose_audio_take", clip_id="a2", take_id=2, start_beat=8, end_beat=10)
+        self.assert_request("takes.choose", {"clipId": "a2", "takeId": 2, "startBeat": 8, "endBeat": 10})
+        self.tool("rename_audio_take", clip_id="a2", take_id=2, name="Verse")
+        self.assert_request("takes.rename", {"clipId": "a2", "takeId": 2, "name": "Verse"})
+        self.tool("set_take_crossfade", clip_id="a2", milliseconds=12)
+        self.assert_request("takes.crossfade_set", {"clipId": "a2", "milliseconds": 12})
+        self.tool("audition_audio_take", clip_id="a2", take_id=2)
+        self.assert_request("takes.audition", {"clipId": "a2", "takeId": 2})
+        self.tool("stop_take_audition")
+        self.assert_request("takes.audition_stop", {})
+
+    def test_audio_takes_reject_invalid_ranges_and_ids(self):
+        for method, args in [
+            ("choose_audio_take", {"take_id": 0}), ("audition_audio_take", {"take_id": True}),
+            ("choose_audio_take", {"take_id": 2, "start_beat": 3}),
+            ("audition_audio_take", {"take_id": 2, "start_beat": 3, "end_beat": 2}),
+            ("set_take_crossfade", {"milliseconds": 101}),
+        ]:
+            with self.subTest(method=method, args=args), self.assertRaises(ToolError):
+                self.tool(method, clip_id="a1", **args)
+        self.assertEqual(self.mutations(), [])
+
     def test_render_default_range_polls_and_converts_linear_amplitudes(self):
         self.jobs.insert(0, {"jobId": "j1", "running": True, "result": None})
         with patch.object(server, "JOB_POLL_SECONDS", 0):
@@ -840,7 +879,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 50)
+                self.assertEqual(len(tools.tools), 57)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

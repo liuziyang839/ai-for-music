@@ -12,6 +12,7 @@ import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
 import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
+import { Takes } from "./components/Takes";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
@@ -37,6 +38,7 @@ function Dock() {
         <div className="seg">
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
           <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
+          <button className={"btn" + (dock === "takes" ? " on" : "")} onClick={() => set({ dock: "takes", editClipId: null })} title="录音录次与选段"><I.Wave size={13} />录次</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
         </div>
@@ -44,7 +46,7 @@ function Dock() {
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );
 }
@@ -99,6 +101,7 @@ function HintBar() {
           : last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
       </span>}
       <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
+      {s?.recordingNotice && <span className="item" role="status" title={s.recordingNotice}>录音文件已保留，部分录次尚未整理</span>}
       {!backend.native && <span className="item" style={{ color: "var(--accent)" }}>演示模式</span>}
     </div>
   );

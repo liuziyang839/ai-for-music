@@ -12,6 +12,7 @@ import { type MenuItem } from "./Menu";
 import { MasterStrip, Strip } from "./Mixer";
 import { RoutingPanel } from "./Routing";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
+import { importTake, openTakes } from "./Takes";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -38,6 +39,7 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
 export const METHOD_NAMES: Record<string, string> = {
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
+  "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",
   "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
   "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "routing.sidechain_set": "设置侧链",
@@ -53,7 +55,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "render.start": "导出音频",
   "render.stems": "分轨导出", "jobs.cancel": "取消渲染",
 };
-const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor"]);
+const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor", "takes.audition", "takes.audition_stop"]);
 
 function Section({ title, right, children, defaultOpen = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -119,6 +121,12 @@ function AudioClipSettings({ clip }: { clip: Clip }) {
   return (
     <Section title="音频片段" right={<span className="label" title={clip.name}>{duration.toFixed(0)} ms</span>}>
       <div className="sec-body">
+        <div className="freeze-actions">
+          {clip.takeStack && <button className="btn small" onClick={() => openTakes(clip.id)}>
+            <I.Wave size={12} />录次 · {clip.takeStack.takes.length} 遍
+          </button>}
+          <button className="btn small" onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次…</button>
+        </div>
         <div className="kv clip-settings">
           {fields.map(({ key, label, value, min, max }) => {
             const shown = String(Number(value.toFixed(3)));

@@ -89,10 +89,15 @@ interface Clip {
   muted: boolean;
   notes?: Note[];                 // midi only, startBeat relative to clip start
   midiChannel?: number;           // MIDI clip's channel, 1..16
-  file?: string;                  // audio only, absolute path of the source asset
+  file?: string;                  // audio source path, empty for composite clips
   gainDb?: number;                // audio only
   fadeInMs?: number; fadeOutMs?: number;
   looped?: boolean;                // MIDI only
+  takeStack?: {
+    crossfadeMs: number;
+    takes: { takeId: number; name: string; file: string; startBeat: number; endBeat: number; missing: boolean }[];
+    sections: { takeId: number; startBeat: number; endBeat: number }[];
+  };
 }
 
 interface Note { pitch: number; startBeat: number; lengthBeats: number; velocity: number; startsBeforeClip?: boolean }
@@ -137,7 +142,7 @@ Track IDs may be the literal `"master"` where noted.
 - `track.gain` {trackId | "master", db -100..12}
 - ★`track.pan` {trackId | "master", pan -1..1}
 - `track.mute` / `track.solo` {trackId, enabled}
-- ★`track.arm` {trackId, enabled} (state only for now; recording is a later milestone)
+- `track.arm` {trackId, enabled} arms the assigned input for recording.
 
 ### Mixer routing
 
@@ -168,6 +173,14 @@ Track IDs may be the literal `"master"` where noted.
 - ★`midi.quantize` {clipId, grid: beats e.g. 0.25, strength?: 0..1 default 1, lengths?: bool}
 - `audio.import` {trackId, path, startSeconds | ★startBeat}
 - ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only; peaks are interleaved min,max pairs (per channel merged to mono is fine) covering the **visible clip range** (offset → offset+length). Cache per file.
+
+### Audio takes
+
+- `takes.get` {clipId} returns the take stack with absolute beat ranges. Each take has a local numeric ID. A partial take can end before the visible clip ends. `audio.peaks` accepts an optional `takeId` for one aligned lane. Omitting it previews the active comp.
+- `takes.import` {clipId, path, name?, offsetSeconds?} copies audio into project assets and adds it as an alternative. When the existing clip is a plain waveform, this returns a new composite `clipId` and `takeId`. Existing trim, gain and fades are retained. The source offset refers to the imported file.
+- `takes.choose` {clipId, takeId, startBeat?, endBeat?} changes the selection and returns the new stack. Provide both absolute bounds to choose a range. Omitting both bounds selects the available part of that take and preserves the rest of the comp.
+- `takes.rename` {clipId, takeId, name} changes the lane label. `takes.crossfade_set` {clipId, milliseconds} chooses 0–100 ms for take transitions. The actual overlap fits the source material at each seam.
+- `takes.audition` {clipId, takeId, startBeat?, endBeat?} plays the original audio through the current device with the project transport stopped. `takes.audition_stop` {} stops it. These operations leave project revision and undo unchanged. The snapshot's `takePreview` identifies the active preview or is null.
 
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
@@ -229,7 +242,7 @@ Commands (each mutating one is a single undo transaction):
 - Track gains `input: string | null` (assigned input device id).
 - `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
 - `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). Arming an instrument track also enables MIDI monitoring through its instrument.
-- `transport.record {}` — toggles recording; starts playback if stopped. On stop, new clips appear on armed tracks (one undo transaction "Record").
+- `transport.record {}` toggles recording. With an enabled loop of at least two seconds, recording starts at the left marker and captures separate audio passes. A subsequent recording can add takes to an existing untrimmed stack at the same loop range. Stopping, including before the end of a pass, commits available recordings in the "Record" undo transaction.
 - MIDI input from all connected MIDI devices should be usable without extra setup.
 
 ### Tracks

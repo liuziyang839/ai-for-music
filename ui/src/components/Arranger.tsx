@@ -9,6 +9,7 @@ import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
+import { importTake, openTakes } from "./Takes";
 import { openMenu, type MenuItem } from "./Menu";
 
 const RULER = 28;
@@ -29,13 +30,19 @@ type Drag =
 interface Row { t: Track; i: number; y: number; h: number; lane: string | null }
 
 const peakCache = new Map<string, number[] | "loading">();
+const peakSignatures = new WeakMap<Clip, string>();
 function getPeaks(c: Clip): number[] | null {
-  const key = `${c.id}:${c.offsetBeats.toFixed(3)}:${c.lengthBeats.toFixed(3)}`;
+  let key = peakSignatures.get(c);
+  if (!key) {
+    key = `${c.id}:${c.file}:${c.offsetBeats.toFixed(3)}:${c.lengthBeats.toFixed(3)}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
+    peakSignatures.set(c, key);
+  }
   const hit = peakCache.get(key);
   if (hit === "loading") return null;
   if (hit) return hit;
   peakCache.set(key, "loading");
   backend.request<{ peaks: number[] }>("audio.peaks", { clipId: c.id, points: 1024 }).then((r) => {
+    if (peakCache.size > 96) peakCache.delete(peakCache.keys().next().value!);
     if (r.ok && r.result) peakCache.set(key, r.result.peaks);
     else peakCache.delete(key);
   });
@@ -248,7 +255,7 @@ export function Arranger() {
         ctx.fillStyle = "rgba(10,11,12,.88)";
         ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
         ctx.textBaseline = "middle";
-        ctx.fillText(c.name, x + 6, y + 8, cw - 10);
+        ctx.fillText(c.takeStack ? `${c.name} · ${c.takeStack.takes.length} 遍` : c.name, x + 6, y + 8, cw - 10);
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
@@ -611,6 +618,7 @@ export function Arranger() {
     const h = hit(x, y);
     if (h) {
       if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
+      else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
       else set({ selectedClipIds: [h.clip.id], inspectorOpen: true });
       return;
     }
@@ -657,7 +665,11 @@ export function Arranger() {
         ...(h.clip.type === "midi" ? [
           { label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
           { label: "在步进格中编辑", icon: <I.Midi />, action: () => set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
-        ] : [{ label: "片段增益和淡入淡出", icon: <I.Wave />, kbd: "双击", action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) }]),
+        ] : [
+          ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
+          { label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) },
+          { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },
+        ]),
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapTo(beat, grid) }) },

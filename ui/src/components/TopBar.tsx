@@ -194,7 +194,9 @@ export function TopBar() {
           <button title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
           <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
           <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
-          <button className={"rec" + (s?.recording ? " active" : "")} title="录音 (R)：录到已按下 R（录音准备）的轨道" onClick={() => cmd("transport.record")}><I.Record /></button>
+          <button className={"rec" + (s?.recording ? " active" : "")}
+            title={s?.loop.enabled ? "循环录音 (R) · 每圈保留一遍音频录次" : "录音 (R) · 录到已按下录音准备的轨道"}
+            onClick={() => cmd("transport.record")}><I.Record /></button>
         </div>
         <div className="tp">
           <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>

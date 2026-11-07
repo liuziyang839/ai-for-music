@@ -74,6 +74,7 @@ void Session::updateJob(Job& job) {
     job.collected = true;
 }
 void Session::timerCallback() {
+    if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();
     enableMidiInputs();
     restoreInputAssignments();
     for (auto it = pendingNativeRestores.begin(); it != pendingNativeRestores.end();) {

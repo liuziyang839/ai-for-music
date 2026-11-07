@@ -1,4 +1,4 @@
-AI for Music exposes 50 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 57 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -18,6 +18,7 @@ The tools are:
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Automation | `get_automation_params`, `write_automation` |
 | Recording | `get_inputs`, `set_track_input`, `arm_track`, `record` |
+| Audio takes | `get_audio_takes`, `add_audio_take`, `choose_audio_take`, `rename_audio_take`, `set_take_crossfade`, `audition_audio_take`, `stop_take_audition` |
 | Project / history | `edit_history` (`undo` / `redo`), `save_project` |
 
 Every musical position and duration is in **quarter-note beats**. A sixteenth note
@@ -90,6 +91,14 @@ bit depth (24-bit PCM or 32-bit float), and a tail when the range reaches the
 last clip. By default the batch includes a separate full master reference.
 Poll `get_stem_export(job_id)` for progress, the published folder and file paths.
 `cancel_stem_export(job_id)` discards an unfinished batch.
+
+Use `transport` with `set_loop`, then arm an audio track and call `record` to
+capture cycle takes. The loop must be at least two seconds. When recording
+stops, `get_project` reports take stacks. `get_audio_takes` lists the source
+files, each take's available absolute beat range and the currently chosen
+sections. `choose_audio_take` applies a range in one reversible edit.
+`audition_audio_take` plays a source on the local audio device while transport
+is stopped, independently of the project mix and undo history.
 
 `freeze_track` renders a stopped, disarmed track while preserving its clips and
 devices inside the project. Choose `mode="instrument"` to leave following effects
@@ -165,7 +174,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 50
+test launches the actual server, completes the MCP handshake, discovers the 57
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

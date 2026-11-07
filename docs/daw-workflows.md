@@ -5,7 +5,7 @@
 ## Cubase Pro
 
 - **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，以及在检查器中设置输出和发送。轨道版本、和弦轨和乐器奏法映射还需要完整模型和编辑入口。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
-- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。已接入独立片段增益和淡入淡出。接下来需要时间线淡变手柄、相邻音频交叉淡变、录音通道和分段试听，以及瞬态标记和节奏修正。录次和合成选择要分别保存，方便改选和撤销。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
+- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、淡入淡出、循环录音和按范围选录次。时间线淡变手柄、任意相邻音频交叉淡变、区间补录、瞬态标记和节奏修正仍待补齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
 ## FL Studio
@@ -19,13 +19,13 @@
 - **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化和打开原厂界面。并联设备链、鼓 Rack、宏映射和预设还待补齐。宏映射适合让一个旋钮或一条 AI 命令同时驱动多项已绑定参数。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Send 和 Return。** 多个源轨可共享同一条处理链，各自决定送入多少。我们的返回轨使用独立推子和插入效果，发送量能画自动化，也可从混音台和检查器访问。 [Live 混音](https://www.ableton.com/en/live-manual/12/mixing/)
 - **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验段落组合，再把演奏录进时间线。我们当前有时间线、循环范围和片段复制。场景网格、触发量化、轨道播放优先权、捕捉 MIDI 和演奏落地都待实现。场景素材和编曲片段应复用同一组工程对象，才能保存、撤销和由 AI 读写。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/) · [录制片段与 Capture MIDI](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
-- **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。我们已有波形、裁剪和基础录音。要补可保存的 Warp 锚点、保音高拉伸、录次选择和拼接渲染，并验证速度变化和不规则拍号下的同步。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
+- **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。我们已有波形、裁剪和音频录次合成。待补可保存的 Warp 锚点和保音高拉伸，并验证速度地图和不规则拍号下的同步。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 
 ## Logic Pro
 
 - **插件插入与音色库。** 插入插件会打开窗口，也可单击插槽重新打开。Library 的 Patch 能保存整条通道的乐器、效果、路由和控制映射。我们已实现手动插入 VST3 后打开窗口、单击重新打开；当前工程也会保存插件状态。待补可搜索的轨道音色库、设备链预设、缺失插件提示和参数映射。不同 VST3 的工厂音色继续从厂商窗口选择；宿主库应先支持可靠保存和复用用户实际调好的状态。 [插件窗口](https://support.apple.com/en-nz/guide/logicpro/lgcpbc21a1fd/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
 - **发送的取样位置。** Logic 区分推子前、推子后声像前、推子及声像后。我们提供推子前和推子及声像后两种常用位置。需要把发送跟随音量而与声像分离的工作流仍待补充。 [Logic 发送信号流](https://support.apple.com/en-mo/guide/logicpro/lgcp8ea0091c/10.7/mac/11.0)
-- **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。应把录次合成做成主轨下的可展开内容，并在混音路由稳定后增加文件夹和可汇总混音的轨道组。Flex Pitch 的音高编辑属于后续独立的音频工作流。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
+- **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。我们的音频录次已可在下方编辑器划选，合成片段保留在原轨。文件夹、可汇总混音的轨道组和 Flex Pitch 类音高编辑仍待补。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
 - **Step Sequencer 与 Live Loops。** 步进可以编辑 Pattern，网格演奏可以写回 Tracks 区域。我们的步进和线性 MIDI 已共享编辑结果。待补可重复使用的 Pattern、每行播放长度、逐格时值与力度，以及按拍触发、录制到编曲区的场景。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
 ## 分轨交付
@@ -56,13 +56,20 @@
 - **Ableton Live** 的 Bounce to New Track 在插入效果之后、混音推子之前取音，可继续用混音控制编辑新轨。其 Freeze 独立保留可恢复的原始内容。本项目也在推子前取音，把源轨的推子、声像、自动化、发送及分组路由复制给新轨，避免把分组、发送或主输出效果重复算入音频。 [Bounce to Audio](https://www.ableton.com/en/live-manual/12/bounce-to-audio/) · [Track Freeze](https://www.ableton.com/en/live-manual/12/computer-audio-resources-and-strategies/#track-freeze)
 - **Logic Pro** 的 Source Only 冻结可让耗时的音源退到后台，插入效果仍能继续调。Pre Fader 还可以一并冻结插入效果。本项目采用这两个冻结位置。转音频时可以保留或静音源轨，缓存缺失时可解冻恢复原始素材。多输出机架可按通道转音频。 [Freeze tracks](https://support.apple.com/en-au/guide/logicpro/lgcpf1cbfd51/10.7/mac/11.0) · [Bounce regions in place](https://support.apple.com/en-in/guide/logicpro/lgcp8ae5826e/mac)
 
+## 循环录音和选段合成
+
+- **Cubase Pro** 在同一条时间线上显示录次。拖过一段就把该遍相应范围带到最前面，还可按网格定位。我们把录次和合成选择分开保存。划选沿用编曲网格，按 Shift 可细调，每次选择都可以撤销。 [Lanes and Takes](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_lanes_working_with_c.html) · [Assembling Operations](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html)
+- **FL Studio** 用 Playlist 区间连续捕获音频，每圈写成一段，还能让前面的录音作为下一圈的伴奏。本项目复用编曲的循环标记。继续录相同区间时，音频会追加到原录次组，已选好的合成继续保留。 [Playlist Loop Recording](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/recording_audio.htm)
+- **Ableton Live** 将录次和主轨区分开，支持单独试听和把导入素材放到备选录次。我们同样提供独立的试听按钮和添加录次。试听适用于停止编曲播放时，对比原录音的细节。 [Comping](https://www.ableton.com/en/live-manual/12/comping/)
+- **Logic Pro** 的 Take Folder 把原始录音和合成集中在一起，Quick Swipe 适合快速拼出一遍主唱。本项目用一个可编辑音频片段容纳多遍原录音，逐段改选，接缝自动交叉淡化。未录完的末遍按实际覆盖范围显示。 [Quick Swipe Comping](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数与自动化 | 做可搜索的收藏与设备链预设。保存后在另一个工程载入，比较音频和插件状态。补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
-| 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变，基础音频与 MIDI 录制 | 接入片段手柄和交叉淡变、补录和多录次合成，之后实现 Warp。用含瞬态和持续音的素材实测拼接及同步，保存重开后能切回原录次 |
+| 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化 | 接入区间补录、任意片段交叉淡变、录前倒数、同组多麦选段、MIDI 录次和 Warp。用多输入与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP | 增加恢复、缺失素材定位、音色快照、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |

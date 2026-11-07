@@ -25,6 +25,25 @@ export interface Clip {
   fadeOutMs?: number;
   looped?: boolean;
   midiChannel?: number;
+  takeStack?: TakeStack;
+}
+
+export interface TakeSection {
+  takeId: number;
+  startBeat: number;
+  endBeat: number;
+}
+
+export interface AudioTake extends TakeSection {
+  name: string;
+  file: string;
+  missing: boolean;
+}
+
+export interface TakeStack {
+  takes: AudioTake[];
+  sections: TakeSection[];
+  crossfadeMs: number;
 }
 
 export interface InstrumentBus {
@@ -123,6 +142,8 @@ export interface Session {
   tracks: Track[];
   jobs: Job[];
   recording?: boolean;
+  recordingNotice?: string;
+  takePreview?: { clipId: string; takeId: number } | null;
   inputs?: { id: string; name: string; type: "audio" | "midi" }[];
 }
 

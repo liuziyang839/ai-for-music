@@ -123,6 +123,7 @@ Session::Session(File folder, bool devices, bool initialiseProject)
 }
 Session::~Session() {
     stopTimer();
+    stopTakePreview();
     for (auto& j : jobs) {
         if (j->process.isRunning()) {
             j->process.kill();
@@ -131,16 +132,21 @@ Session::~Session() {
         if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
     }
-    if (edit) edit->getTransport().stop(false, false);
+    if (edit) {
+        edit->getTransport().stop(false, false);
+        edit->getTransport().removeListener(this);
+    }
     commandTransactions.reset();
     edit.reset();
 }
 void Session::newProject() {
+    stopTakePreview();
     finishRecording();
     if (edit) save();
     projectId = Uuid().toString();
     projectFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + projectId.substring(0, 8), "", true);
     require(projectFolder.createDirectory().wasOk(), "Cannot create project folder");
+    if (edit) edit->getTransport().removeListener(this);
     commandTransactions.reset();
     edit = te::createEmptyEdit(engine, projectFolder.getChildFile("session.tracktionedit"));
     pendingNativeRestores.clear();
@@ -161,10 +167,12 @@ void Session::openProject(File manifest) {
     stringField(data, "id");
     auto source = manifest.getSiblingFile("session.tracktionedit");
     require(source.existsAsFile() && XmlDocument::parse(source) != nullptr, "Missing or invalid session file");
+    stopTakePreview();
     finishRecording();
     if (edit) save();
     auto loaded = te::loadEditFromFile(engine, source);
     require(loaded != nullptr, "Cannot load session");
+    if (edit) edit->getTransport().removeListener(this);
     commandTransactions.reset();
     edit = std::move(loaded);
     pendingNativeRestores.clear();
@@ -184,6 +192,9 @@ void Session::prepareEdit() {
     transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
     transport.loopPoint2.referTo(transport.state, te::IDs::loopPoint2, undo);
     transport.looping.referTo(transport.state, te::IDs::looping, undo);
+    transport.addListener(this);
+    recordingNotice.clear();
+    restoreLegacyTakes();
     for (auto p : te::getAllPlugins(*edit, true)) seedParameterState(*p);
     enableMidiInputs();
     inputRestorePending = true;
@@ -299,7 +310,7 @@ te::Plugin* Session::plugin(const String& id) const {
 }
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
-        || method == "jobs.get" || method == "audio.peaks" || method == "automation.params" || method == "plugin.state";
+        || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -336,7 +347,7 @@ void beginParameterEdit(te::Edit& edit) {
 }
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
-        || method.startsWith("routing.")
+        || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
         || method == "automation.set";
@@ -367,12 +378,13 @@ var Session::request(const var& envelope, Source source) {
         for (auto& job : jobs) updateJob(*job);
         const bool readOnly = isReadOnly(method);
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
+        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop";
         if (!readOnly) {
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
             }
-            transaction = !method.startsWith("edit.");
+            transaction = !method.startsWith("edit.") && !isAudition;
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -386,10 +398,10 @@ var Session::request(const var& envelope, Source source) {
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();
                 edit->getUndoManager().beginNewTransaction();
-            } else if (!method.startsWith("edit.")) settleClipOrder(*edit);
+            } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
-            if (!startsTrackRender) ++revision;
+            if (!startsTrackRender && !isAudition) ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

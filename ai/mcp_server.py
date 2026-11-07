@@ -51,6 +51,7 @@ JOB_POLL_SECONDS = 0.5
 MidiChannel = Annotated[int, Field(strict=True, ge=1, le=16)]
 InstrumentBusIndex = Annotated[int, Field(strict=True, gt=0, description="Additional bus index from get_project.")]
 TailSeconds = Annotated[float, Field(strict=True, ge=0, le=30, allow_inf_nan=False)]
+TakeId = Annotated[int, Field(strict=True, ge=1, le=1024, description="Take ID from get_audio_takes, scoped to its clip.")]
 
 
 def _tool(*, annotations: ToolAnnotations | None = None):
@@ -191,6 +192,15 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def _take_summary(stack: dict[str, Any]) -> dict[str, Any]:
+    def segment(item):
+        return {"take_id": item["takeId"], "start_beat": item["startBeat"], "end_beat": item["endBeat"]}
+    return {"crossfade_ms": stack["crossfadeMs"],
+            "takes": [{**segment(take), "name": take["name"], "file": take["file"], "missing": take["missing"]}
+                      for take in stack["takes"]],
+            "sections": [segment(section) for section in stack["sections"]]}
+
+
 @_tool(annotations=READ_ONLY)
 def get_project() -> dict[str, Any]:
     """Compact project overview: mix, clip ranges (no notes), plugin chains and recent jobs. All times are quarter-note beats."""
@@ -208,6 +218,8 @@ def get_project() -> dict[str, Any]:
                 item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                              "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
                              "fade_out_ms": clip.get("fadeOutMs", 0)})
+                if stack := clip.get("takeStack"):
+                    item["take_stack"] = {"count": len(stack["takes"]), "crossfade_ms": stack["crossfadeMs"]}
             clips.append(item)
         output = track.get("instrumentOutput")
         frozen = track.get("frozen")
@@ -435,7 +447,7 @@ def arm_track(track_id: TrackId, enabled: Annotated[bool, Field(description="Ena
 
 @_tool()
 def record() -> dict[str, Any]:
-    """Toggle recording on armed tracks, starting playback if stopped. Toggling off stops playback and creates clips in one Record undo transaction. Missing inputs produce an error."""
+    """Toggle recording on armed tracks. With an enabled loop of at least two seconds, each audio pass becomes a take. Stopping creates clips in one Record undo transaction."""
     return _result(_mutate("transport.record", {}), "Toggled recording.")
 
 
@@ -574,6 +586,68 @@ def quantize(clip_id: Id,
 def import_audio(track_id: TrackId, path: HostPath, start_beat: Beat) -> dict[str, Any]:
     """Copy an audio file into project assets and create a clip at an absolute quarter-note beat."""
     return _result(_mutate("audio.import", {"trackId": track_id, "path": path, "startBeat": start_beat}), "Imported audio clip.")
+
+
+@_tool(annotations=READ_ONLY)
+def get_audio_takes(clip_id: Id) -> dict[str, Any]:
+    """Read the source audio takes, their available beat ranges, and chosen sections of the current comp."""
+    return {"clip_id": clip_id, **_take_summary(_read("takes.get", {"clipId": clip_id}))}
+
+
+@_tool()
+def add_audio_take(
+    clip_id: Id, path: HostPath, name: Name | None = None,
+    offset_seconds: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False, description="Source-file trim, not a project position.")] = 0,
+) -> dict[str, Any]:
+    """Copy a recording into the project as an alternative take. A plain audio clip becomes a take stack and gets a new clip ID."""
+    params = {"clipId": clip_id, "path": path, "offsetSeconds": offset_seconds}
+    if name is not None:
+        params["name"] = name
+    response = _mutate("takes.import", params)
+    return _result(response, "Added audio take.", take_id=response["result"]["takeId"])
+
+
+def _take_range(clip_id: str, take_id: int, start: float | None, end: float | None) -> dict[str, Any]:
+    params = {"clipId": clip_id, "takeId": take_id}
+    if start is not None or end is not None:
+        if start is None or end is None or start >= end:
+            raise ValueError("Provide both beats with end_beat greater than start_beat")
+        params.update(startBeat=start, endBeat=end)
+    return params
+
+
+@_tool()
+def choose_audio_take(clip_id: Id, take_id: TakeId, start_beat: Beat | None = None, end_beat: Beat | None = None) -> dict[str, Any]:
+    """Use a take for an absolute beat range in the clip. Omit both beats to use the entire available part and keep the remaining selections."""
+    response = _mutate("takes.choose", _take_range(clip_id, take_id, start_beat, end_beat))
+    return _result(response, "Updated comp selection.", clip_id=clip_id, **_take_summary(response["result"]))
+
+
+@_tool()
+def rename_audio_take(clip_id: Id, take_id: TakeId, name: Name) -> dict[str, Any]:
+    """Rename a take within the clip without changing its source file."""
+    return _result(_mutate("takes.rename", {"clipId": clip_id, "takeId": take_id, "name": name}),
+                   "Renamed take.", clip_id=clip_id, take_id=take_id)
+
+
+@_tool()
+def set_take_crossfade(clip_id: Id, milliseconds: Annotated[float, Field(strict=True, ge=0, le=100, allow_inf_nan=False)]) -> dict[str, Any]:
+    """Set transition length between selected takes. The host limits each crossfade to actual overlapping audio."""
+    return _result(_mutate("takes.crossfade_set", {"clipId": clip_id, "milliseconds": milliseconds}),
+                   "Updated take crossfade.", clip_id=clip_id, crossfade_ms=milliseconds)
+
+
+@_tool()
+def audition_audio_take(clip_id: Id, take_id: TakeId, start_beat: Beat | None = None, end_beat: Beat | None = None) -> dict[str, Any]:
+    """Play the original take through the local audio device while transport is stopped, without changing the comp or edit history."""
+    return _result(_mutate("takes.audition", _take_range(clip_id, take_id, start_beat, end_beat)),
+                   "Started local take audition.", clip_id=clip_id, take_id=take_id)
+
+
+@_tool()
+def stop_take_audition() -> dict[str, Any]:
+    """Stop the original take's local preview."""
+    return _result(_mutate("takes.audition_stop", {}), "Stopped take audition.")
 
 
 @_tool()

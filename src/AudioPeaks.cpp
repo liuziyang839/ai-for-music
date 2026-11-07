@@ -7,7 +7,44 @@ var Session::audioPeaks(const var& p) {
     auto* c = dynamic_cast<te::AudioClipBase*>(clip(stringField(p, "clipId")));
     require(c != nullptr, "Audio clip required");
     const int points = integerField(p, "points", 16, 4096);
-    auto file = c->getCurrentSourceFile();
+    const auto position = c->getPosition();
+    const auto length = position.getLength().inSeconds();
+    const auto offset = position.offset.inSeconds();
+    if (auto stack = takeStack(*c); stack.isValid()) {
+        auto forTake = [&](int id) -> var {
+            for (const auto& take : stack) if (take.hasType("AFM_TAKE") && (int)take["takeId"] == id) {
+                const auto file = takeFile(*edit, take);
+                if (file.existsAsFile()) return filePeaks(file, (double)take["offset"] + offset, length, points);
+            }
+            return {};
+        };
+        if (p.hasProperty("takeId")) {
+            auto result = forTake(integerField(p, "takeId", 1, maxAudioTakes));
+            require(result.isObject(), "Take audio is unavailable");
+            return result;
+        }
+        // The main preview follows the chosen takes. The playback graph
+        // applies the crossfades and the clip's outer gain/fades.
+        std::map<int, var> lanes;
+        Array<var> preview;
+        preview.insertMultiple(0, 0.0f, points * 2);
+        for (const auto& section : stack) if (section.hasType("AFM_COMP_SECTION")) {
+            const auto start = jlimit(0, points, (int)std::floor(((double)section["start"] - offset) / length * points));
+            const auto end = jlimit(0, points, (int)std::ceil(((double)section["end"] - offset) / length * points));
+            if (end <= start) continue;
+            const auto id = (int)section["takeId"];
+            if (!lanes.contains(id)) lanes.emplace(id, forTake(id));
+            if (const auto* peaks = lanes.at(id)["peaks"].getArray())
+                for (int i = start * 2; i < end * 2; ++i) preview.set(i, peaks->getUnchecked(i));
+        }
+        return object({{"channels", 1}, {"peaks", preview}});
+    }
+    require(!p.hasProperty("takeId"), "This clip has no take stack");
+    const auto speed = c->getSpeedRatio();
+    return filePeaks(c->getCurrentSourceFile(), offset * speed, length * speed, points);
+}
+
+var Session::filePeaks(const File& file, double fromSeconds, double lengthSeconds, int points) {
     require(file.existsAsFile(), "Audio source file not found");
     AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(file));
@@ -36,10 +73,8 @@ var Session::audioPeaks(const var& p) {
             }
         }
     }
-    const auto position = c->getPosition();
-    const double speed = c->getSpeedRatio();
-    const double from = position.offset.inSeconds() * cache.sampleRate * speed;
-    const double frames = position.getLength().inSeconds() * cache.sampleRate * speed;
+    const double from = fromSeconds * cache.sampleRate;
+    const double frames = lengthSeconds * cache.sampleRate;
     auto rangeKey = String(from, 9) + ":" + String(frames, 9) + ":" + String(points);
     if (auto found = cache.ranges.find(rangeKey); found != cache.ranges.end()) return found->second;
     Array<var> peaks;

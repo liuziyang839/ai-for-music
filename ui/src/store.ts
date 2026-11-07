@@ -5,9 +5,9 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "automation.params"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params"]);
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -84,6 +84,10 @@ export const useStore = create<State>((set, get) => ({
     const ids = new Set(s.tracks.map((t) => t.id));
     const clipIds = new Set(s.tracks.flatMap((t) => t.clips.map((c) => c.id)));
     const st = get();
+    const lastTrack = s.tracks.find((t) => t.id === st.selectedTrackId);
+    const prevClips = cur?.tracks.find((t) => t.id === st.selectedTrackId)?.clips ?? [];
+    const recorded = cur?.recording && !s.recording ? lastTrack?.clips.find((clip) => clip.takeStack
+      && clip.takeStack.takes.length > (prevClips.find((c) => c.id === clip.id)?.takeStack?.takes.length ?? 0)) : null;
     set({
       session: s,
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
@@ -91,6 +95,7 @@ export const useStore = create<State>((set, get) => ({
       editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
+      ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
   selectTrack: (id) => set({ selectedTrackId: id }),
@@ -137,6 +142,14 @@ export function translateError(e: string): string {
     [/does not have a supported sidechain input/i, "此效果器没有可用的外部侧链输入"],
     [/ready instrument with additional|Instrument output is unavailable/i, "此音源没有可用的额外输出，请检查插件的输出设置"],
     [/clip not found/i, "找不到这个片段"],
+    [/Cycle recording requires/i, "循环录音的区间至少要有 2 秒"],
+    [/Stop recording before (changing the loop|moving the playhead|editing takes|changing the tempo|deleting an armed track)/i, "请先停止录音"],
+    [/Selection extends beyond this take/i, "这遍录音没有覆盖所选范围"],
+    [/Choose a range inside the visible clip/i, "请选择片段内有录音的范围"],
+    [/The selected take's audio file is missing|Take audio is unavailable/i, "找不到这遍录音的音频文件"],
+    [/Stop playback before previewing a take/i, "先暂停播放，就能单独试听录次"],
+    [/No audio output device for take preview/i, "没有可用的音频输出设备"],
+    [/Choose an unwarped audio clip/i, "请选一段未经时间拉伸的音频来添加录次"],
     [/Unfreeze tracks before changing the tempo/i, "请先解冻轨道，再调整工程速度"],
     [/Unfreeze the track/i, "请先解冻这条轨道"],
     [/Stop playback before freezing/i, "请先停止播放，再冻结轨道"],

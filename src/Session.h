@@ -15,7 +15,7 @@ using juce::var;
 var object(std::initializer_list<std::pair<juce::Identifier, var>> fields);
 void require(bool condition, const String& message);
 
-class Session : private juce::Timer {
+class Session : private juce::Timer, private te::TransportControl::Listener {
 public:
     explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true);
     ~Session();
@@ -50,6 +50,11 @@ private:
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);
     var executeRecording(const String&, const var&);
+    var executeTakes(const String&, const var&);
+    void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);
+    void restoreLegacyTakes();
+    void recordingStopped(te::SyncPoint, bool discard) override;
+    void stopTakePreview();
     var executeRouting(const String&, const var&);
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);
@@ -67,6 +72,7 @@ private:
     void restoreArchivedPlugins(const juce::Array<te::EditItemID>&);
     bool isFreezing(const te::AudioTrack&) const;
     var audioPeaks(const var&);
+    var filePeaks(const juce::File&, double fromSeconds, double lengthSeconds, int points);
     void timerCallback() override;
     void updateJob(Job&);
     void startScanWorker(Job&);
@@ -127,6 +133,14 @@ private:
     std::map<String, PeakFile> peakCache;
     std::set<String> seenMidiInputs;
     std::set<String> pendingNativeRestores;
+    std::set<te::EditItemID> clipsBeforeCycle;
+    std::optional<te::TimeRange> recordingCycle;
+    String recordingNotice;
+    juce::TimeSliceThread takePreviewThread{"Take preview"};
+    juce::AudioTransportSource takePreview;
+    juce::AudioSourcePlayer takePreviewPlayer;
+    std::unique_ptr<juce::AudioFormatReaderSource> takePreviewSource;
+    var takePreviewState;
     bool inputRestorePending = false;
     std::deque<std::pair<String, std::pair<String, var>>> responses;
 };

@@ -123,10 +123,21 @@ var Session::executeRecording(const String& method, const var& p) {
         require(armed, "No armed tracks. Arm a track with an input device before recording.");
         require(engine.getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr,
             "Cannot record: no audio device is available");
+        const auto loop = transport.getLoopRange();
+        const bool cycle = transport.looping.get();
+        require(!cycle || loop.getLength().inSeconds() >= 2.0, "Cycle recording requires a loop of at least 2 seconds");
+        stopTakePreview();
+        if (cycle && transport.isPlaying()) transport.stop(false, false);
         // Restore persisted assignments after device/context changes as needed.
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"])
             assignInput(*t, t->state["AFM_INPUT"].toString());
+        recordingNotice.clear();
+        clipsBeforeCycle.clear();
+        recordingCycle = cycle ? std::optional(loop) : std::nullopt;
+        if (cycle) for (auto* t : te::getAudioTracks(*edit))
+            for (auto* clip : t->getClips()) clipsBeforeCycle.insert(clip->itemID);
         transport.record(false);
+        if (!transport.isRecording()) { recordingCycle.reset(); clipsBeforeCycle.clear(); }
         require(transport.isRecording(), "Could not start recording; check the assigned input devices and recording range");
         return true;
     }
@@ -156,5 +167,21 @@ var Session::executeRecording(const String& method, const var& p) {
         if (auto* destination = te::getDestination(*instance, *t, 0))
             destination->recordEnabled.setValue(enabled, &edit->getUndoManager());
     return true;
+}
+
+void Session::recordingStopped(te::SyncPoint, bool discard) {
+    const auto cycle = std::exchange(recordingCycle, std::nullopt);
+    if (cycle && !discard) {
+        for (auto* track : te::getAudioTracks(*edit)) {
+            const auto clips = track->getClips();
+            for (auto* clip : clips) if (!clipsBeforeCycle.contains(clip->itemID)) {
+                if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) {
+                    try { adoptAudioTakes(*track, *wave, cycle->getLength().inSeconds()); }
+                    catch (const std::exception& e) { recordingNotice = "Recorded media kept. Could not organise takes: " + String(e.what()); }
+                }
+            }
+        }
+    }
+    clipsBeforeCycle.clear();
 }
 }

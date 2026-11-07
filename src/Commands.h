@@ -42,6 +42,12 @@ inline bool isInstrumentOutputTrack(const te::AudioTrack& track) { return track.
 inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track) || isInstrumentOutputTrack(track); }
 inline juce::ValueTree frozenSource(const te::AudioTrack& track) { return track.state.getChildWithName("AFM_FROZEN_SOURCE"); }
 inline bool isFrozenTrack(const te::AudioTrack& track) { return frozenSource(track).isValid(); }
+inline juce::ValueTree takeStack(const te::Clip& clip) { return clip.state.getChildWithName("AFM_TAKE_STACK"); }
+inline constexpr int maxAudioTakes = 1024;
+var takeStackSnapshot(te::Clip&);
+juce::File takeFile(te::Edit&, const juce::ValueTree&);
+void setTakeCompGain(te::AudioClipBase&, float);
+void updateTakeCompTempo(te::Edit&);
 inline void requireEditableClips(const te::AudioTrack& track) {
     require(!isFrozenTrack(track), "Unfreeze the track to edit clips");
 }

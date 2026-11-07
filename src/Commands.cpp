@@ -4,6 +4,7 @@ namespace afm {
 using namespace juce;
 
 void Session::saveAs(File folder) {
+    require(!edit->getTransport().isRecording(), "Stop recording before copying the project");
     for (auto& job : jobs) {
         if (job->stems && job->stems->stage.isAChildOf(projectFolder))
             require(job->collected, "Wait for stem export before copying this project");
@@ -26,11 +27,11 @@ void Session::saveAs(File folder) {
             reference.setToFile(folder.getChildFile(file.getRelativePathFrom(previous)), te::SourceFileReference::PathStyle::chooseBest, true);
         }
     };
-    for (auto* t : te::getAudioTracks(*edit)) {
-        for (auto* c : t->getClips()) rebind(c->state);
-        if (auto archive = frozenSource(*t); archive.isValid())
-            for (const auto& child : archive) if (te::Clip::isClipState(child)) rebind(child);
-    }
+    const auto rebindClips = [&](const auto& visit, ValueTree state) -> void {
+        if (te::Clip::isClipState(state) || state.hasType("AFM_TAKE") || state.hasType(te::IDs::TAKE)) rebind(state);
+        for (const auto& child : state) visit(visit, child);
+    };
+    for (auto* t : te::getAudioTracks(*edit)) rebindClips(rebindClips, t->state);
     save();
 }
 
@@ -42,6 +43,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("takes.")) return executeTakes(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record") return executeRecording(method, p);
@@ -52,6 +54,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "project.save_as") { saveAs(File(stringField(p, "path"))); return object({{"path", projectFolder.getFullPathName()}}); }
     auto& transport = edit->getTransport();
     if (method == "transport.play" || method == "transport.stop" || method == "transport.toggle") {
+        stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
         if (!play && transport.isRecording()) { transport.stop(false, false); return true; }
@@ -60,6 +63,8 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "transport.seek") {
+        stopTakePreview();
+        require(!transport.isRecording(), "Stop recording before moving the playhead");
         const auto before = transport.getPosition();
         const auto after = p.hasProperty("beat") ? beatTime(*edit, numberField(p, "beat", 0, 1000000))
             : te::TimePosition::fromSeconds(numberField(p, "seconds", 0, 86400));
@@ -67,6 +72,7 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "transport.loop") {
+        require(!transport.isRecording(), "Stop recording before changing the loop");
         auto range = transport.getLoopRange();
         auto start = p.hasProperty("startBeat") ? numberField(p, "startBeat", 0, 1000000) : timeBeat(*edit, range.getStart());
         auto end = p.hasProperty("endBeat") ? numberField(p, "endBeat", 0, 1000000) : timeBeat(*edit, range.getEnd());
@@ -84,11 +90,14 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "tempo.set") {
+        require(!transport.isRecording(), "Stop recording before changing the tempo");
         auto bpm = numberField(p, "bpm", 20, 400);
         if (bpm != edit->tempoSequence.getTempo(0)->getBpm())
             for (auto* track : te::getAudioTracks(*edit))
                 require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
         edit->tempoSequence.getTempo(0)->setBpm(bpm);
+        edit->tempoSequence.updateTempoData();
+        updateTakeCompTempo(*edit);
         return true;
     }
     if (method == "timesig.set") {
@@ -179,6 +188,7 @@ var Session::execute(const String& method, const var& p) {
         }
         if (method == "track.delete") {
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
+            require(!transport.isRecording() || !(bool)t->state["AFM_ARMED"], "Stop recording before deleting an armed track");
             for (auto* slot : userPlugins(t->pluginList))
                 if (auto* primary = managedInstrumentRack(*slot)) {
                     require(!transport.isRecording(), "Stop recording before changing routing");
@@ -215,6 +225,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
     if (method.startsWith("plugin.") || method == "plugins.list") return executePlugins(method, p);
     if (method == "edit.undo" || method == "edit.redo") {
+        stopTakePreview();
         finishRecording();
         const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
         if (method == "edit.undo") edit->undo(); else edit->redo();

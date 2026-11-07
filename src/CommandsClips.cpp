@@ -181,7 +181,10 @@ var Session::executeClips(const String& method, const var& p) {
                 audio->setFadeIn(in);
             }
         }
-        if (hasGain) audio->setGainDB(gain);
+        if (hasGain) {
+            audio->setGainDB(gain);
+            setTakeCompGain(*audio, gain);
+        }
         return true;
     }
     auto* mc = dynamic_cast<te::MidiClip*>(c);
