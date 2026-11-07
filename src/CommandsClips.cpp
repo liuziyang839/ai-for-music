@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Warp.h"
 
 namespace afm {
 using namespace juce;
@@ -149,6 +150,16 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.resize") {
         auto newStart = numberField(p, "startBeat", 0, 1000000);
         auto newLength = numberField(p, "lengthBeats", 0.001, 1000000);
+        if (warpState(*c).isValid()) {
+            const auto offset = c->getOffsetInBeats().inBeats() + newStart - start;
+            require(offset >= -1e-7, "Cannot extend an audio clip before its source begins");
+            const auto time = beatTime(*edit, newStart);
+            const auto end = beatTime(*edit, newStart + newLength);
+            require(end <= te::Edit::getMaximumEditEnd() && end - time >= te::Clip::minimumLength,
+                "Warp clip trim exceeds the project time limits");
+            c->setPosition({{time, end}, warpOffsetAt(*edit, time, std::max(0.0, offset))});
+            return true;
+        }
         // Preserve the source's location in the timeline when trimming either edge.
         auto offset = c->getPosition().offset + (beatTime(*edit, newStart) - c->getPosition().getStart());
         if (offset < te::TimeDuration()) {
@@ -162,8 +173,10 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.split") {
         auto beat = numberField(p, "beat", 0, 1000000);
         require(beat > start && beat < start + length, "Split must be inside clip");
+        const auto offset = c->getOffsetInBeats().inBeats() + beat - start;
         auto* right = te::split(*c, beatTime(*edit, beat));
         require(right != nullptr, "Cannot split clip (split is too close to an edge)");
+        if (warpState(*right).isValid()) right->setOffset(warpOffsetAt(*edit, right->getPosition().getStart(), offset));
         return object({{"clipIds", Array<var>{c->itemID.toString(), right->itemID.toString()}}});
     }
     if (method == "clip.rename") { c->setName(stringField(p, "name").substring(0, 128)); return true; }

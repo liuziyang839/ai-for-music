@@ -26,17 +26,17 @@ if __package__:
     from .client import HostClient
     from .tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                              TimelinePositions, TrackId, TrackKind, TransportCommand)
+                              TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                            TimelinePositions, TrackId, TrackKind, TransportCommand)
+                            TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 
 mcp = FastMCP(
     "AI for Music",
     instructions=(
-        "All musical positions and durations use quarter-note beats, never seconds. "
+        "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
@@ -223,6 +223,8 @@ def get_project() -> dict[str, Any]:
                              "fade_out_ms": clip.get("fadeOutMs", 0)})
                 if stack := clip.get("takeStack"):
                     item["take_stack"] = {"count": len(stack["takes"]), "crossfade_ms": stack["crossfadeMs"]}
+                if warp := clip.get("warp"):
+                    item["warp"] = {"anchor_count": warp["anchorCount"]}
             clips.append(item)
         output = track.get("instrumentOutput")
         frozen = track.get("frozen")
@@ -348,6 +350,50 @@ def arrange_section(
         details["marker"] = _marker_summary(plan["marker"])
     return _result(response, "Previewed the section edit." if preview else f"Section {operation} applied.",
                    preview=preview, operation=operation, **details)
+
+
+def _warp_summary(response: dict[str, Any]) -> dict[str, Any]:
+    warp = response["result"]
+    return {
+        "revision": response["revision"], "clip_id": warp["clipId"], "enabled": warp["enabled"],
+        "available": warp["available"], "reason": warp["reason"],
+        "source_duration": warp["sourceDuration"], "source_start": warp["sourceStart"], "source_end": warp["sourceEnd"],
+        "start_beat": warp["startBeat"], "length_beats": warp["lengthBeats"], "offset_beats": warp["offsetBeats"],
+        "anchors": [{"source_seconds": anchor["sourceSeconds"], "target_beat": anchor["targetBeat"]} for anchor in warp["anchors"]],
+    }
+
+
+@_tool(annotations=READ_ONLY)
+def get_audio_warp(
+    clip_id: Id,
+    waveform_points: Annotated[int | None, Field(strict=True, ge=16, le=1024,
+        description="Include this many original waveform bins, each a pair of minimum/maximum amplitudes.")] = None,
+) -> dict[str, Any]:
+    """Read an audio clip's Warp map, editable status and visible source range. Convert a target anchor to project beat as start_beat - offset_beats + target_beat. Source positions are in seconds from the start of the original file."""
+    params = {"clipId": clip_id}
+    result = _warp_summary(_check(_send("warp.get", params), "warp.get"))
+    if waveform_points is not None and result["available"]:
+        waveform = _check(_send("audio.peaks", {**params, "view": "source", "points": waveform_points}), "audio.peaks")
+        if waveform["revision"] != result["revision"]:
+            raise ValueError("Project changed while reading Warp; read it again")
+        result["source_waveform"] = {"seconds_per_bin": result["source_duration"] / waveform_points,
+                                     "min_max": waveform["result"]["peaks"]}
+    return result
+
+
+@_tool()
+def edit_audio_warp(clip_id: Id, command: WarpCommand) -> dict[str, Any]:
+    """Enable, disable, or replace the pitch-preserving Warp anchors of one audio clip. To replace anchors, read get_audio_warp and pass its revision. Include the fixed (0 seconds, 0 beats) start and the original file's end in the anchor list. The visible portion of the source is preserved."""
+    params: dict[str, Any] = {"clipId": clip_id}
+    if command.action == "replace_anchors":
+        params["anchors"] = [{"sourceSeconds": a.source_seconds, "targetBeat": a.target_beat} for a in command.anchors]
+        with _mutation_lock:
+            response = _check(_send("warp.set", params, revision=command.revision), "warp.set")
+    else:
+        if command.action == "enable" and command.source_bpm is not None:
+            params["sourceBpm"] = command.source_bpm
+        response = _mutate(f"warp.{command.action}", params)
+    return _warp_summary(response)
 
 
 @_tool()

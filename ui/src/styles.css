@@ -247,6 +247,29 @@ select.input { padding: 0 4px; }
 .take-peaks, .take-range, .take-gap { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .take-peaks { fill: none; stroke-width: 1; }
 .take-ink { stroke: color-mix(in srgb, var(--take-color) 65%, var(--text)); }
+.warp-editor { height: 100%; overflow: auto; background: var(--lane); }
+.warp-toolbar, .warp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; padding: 6px 8px; background: var(--panel-2); border-bottom: 1px solid var(--seam); }
+.warp-controls { border-top: 1px solid var(--seam); }
+.warp-field { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); white-space: nowrap; }
+.warp-field .input { width: 86px; height: 23px; }
+.warp-hint { margin-left: auto; color: var(--text-2); }
+.warp-message { color: var(--text-2); padding: 8px; }
+.warp-lanes { display: grid; grid-template-columns: 102px minmax(0, 1fr); gap: 1px; padding: 6px 8px; }
+.warp-label { display: flex; flex-direction: column; justify-content: center; padding: 5px 7px; background: var(--panel); }
+.warp-label span { color: var(--text-2); font: 10px var(--mono); margin-top: 3px; }
+.warp-wave { position: relative; height: 56px; overflow: hidden; background: var(--inset); }
+.warp-wave.add-anchor { cursor: crosshair; }
+.warp-window, .warp-target-wave { position: absolute; inset: 0 auto 0 0; pointer-events: none; }
+.warp-window { background: color-mix(in srgb, var(--take-color) 12%, transparent); border-inline: 1px solid var(--seam); }
+.warp-target-wave { background: color-mix(in srgb, var(--take-color) 9%, var(--inset)); }
+.warp-tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--seam); padding-left: 3px; color: var(--text-2); font: 9px var(--mono); pointer-events: none; }
+.warp-tick.major { border-left-color: var(--text-2); color: var(--text); }
+.warp-anchor { position: absolute; top: 0; bottom: 0; transform: translateX(-50%); width: 16px; padding: 0; border: 0; display: grid; align-items: start; background: transparent; color: var(--text); font: 10px/17px var(--mono); touch-action: none; }
+.warp-anchor::after { content: ""; position: absolute; top: 17px; bottom: 0; left: 50%; border-left: 1px solid currentColor; opacity: .6; }
+.warp-anchor.source { cursor: pointer; }
+.warp-anchor.target { cursor: ew-resize; top: 13px; }
+.warp-anchor.selected { color: var(--take-color); background: color-mix(in srgb, var(--take-color) 20%, transparent); }
+.warp-anchor:focus-visible { outline: 1px solid var(--take-color); outline-offset: -1px; }
 .take-midline { stroke: color-mix(in srgb, var(--text-3) 45%, transparent); }
 .take-range { inset: 0 auto 0 0; background: color-mix(in srgb, var(--take-color) 33%, transparent); border-inline: 1px solid var(--take-color); }
 .take-range.draft { z-index: 1; background: color-mix(in srgb, var(--accent) 32%, transparent); border-color: var(--accent); }

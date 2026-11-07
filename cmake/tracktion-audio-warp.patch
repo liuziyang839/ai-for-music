@@ -1,0 +1,454 @@
+diff --git a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+index 7cd796b..899a351 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -2682,6 +2682,8 @@ void AudioClipBase::valueTreeChildAdded (juce::ValueTree& parentState, juce::Val
+             patternGenerator = std::make_unique<PatternGenerator> (*this, child);
+         else if (child.hasType (IDs::LOOPINFO) && isInitialised)
+             loopInfo.state = child;
++        else if (child.hasType (IDs::AFM_WARP))
++            edit.restartPlayback();
+     }
+     else if (parentState.hasType (IDs::LOOPINFO) || child.hasType (IDs::WARPMARKER))
+     {
+@@ -2705,6 +2707,8 @@ void AudioClipBase::valueTreeChildRemoved (juce::ValueTree& parentState, juce::V
+             patternGenerator = nullptr;
+         else if (child.hasType (IDs::LOOPINFO) && isInitialised)
+             copyValueTree (loopInfo.state, LoopInfo (edit.engine).state, nullptr); // Resets to default
++        else if (child.hasType (IDs::AFM_WARP))
++            edit.restartPlayback();
+     }
+     else if (parentState.hasType (IDs::LOOPINFO) || child.hasType (IDs::WARPMARKER))
+     {
+diff --git a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.h b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.h
+index 45733ad..b50fa58 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.h
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.h
+@@ -544,7 +544,7 @@ public:
+     void setUsesProxy (bool canUseProxy) noexcept;
+ 
+     /** Retuns true if this clip can use a proxy file. */
+-    bool canUseProxy() const noexcept               { return proxyAllowed && edit.canRenderProxies(); }
++    bool canUseProxy() const noexcept               { return proxyAllowed && edit.canRenderProxies() && ! state.getChildWithName (IDs::AFM_WARP).isValid(); }
+ 
+     /** Retuns true if this clip use a proxy file due to timestretching.
+         This can be because auto-tempo, auto-pitch or a pitch change has been set.
+diff --git a/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp b/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
+index baa98b3..23a36b1 100644
+--- a/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
+@@ -715,6 +715,8 @@ void EditTimecodeRemapperSnapshot::savePreChangeState (Edit& ed)
+         cp.startBeat        = tempoSequence.toBeats (pos.getStart());
+         cp.endBeat          = tempoSequence.toBeats (pos.getEnd());
+         cp.contentStartBeat = toDuration (tempoSequence.toBeats (pos.getStartOfSource()));
++        if (clip->state.getChildWithName (IDs::AFM_WARP).isValid())
++            cp.contentStartBeat = toDuration (cp.startBeat) - clip->getOffsetInBeats();
+         clips.add (cp);
+     };
+ 
+@@ -787,10 +789,14 @@ void EditTimecodeRemapperSnapshot::remapEdit (Edit& ed)
+             auto newStart  = tempoSequence.toTime (cp.startBeat);
+             auto newEnd    = tempoSequence.toTime (cp.endBeat);
+             auto newOffset = newStart - tempoSequence.toTime (toPosition (cp.contentStartBeat));
++            const bool warped = c->state.getChildWithName (IDs::AFM_WARP).isValid();
++            if (warped)
++                newOffset = TimeDuration::fromSeconds ((toDuration (cp.startBeat) - cp.contentStartBeat).inBeats()
++                                                       / tempoSequence.getBeatsPerSecondAt (newStart));
+ 
+             auto pos = c->getPosition();
+ 
+-            if (std::abs ((pos.getStart() - newStart).inSeconds())
++            if (warped || std::abs ((pos.getStart() - newStart).inSeconds())
+                  + std::abs ((pos.getEnd() - newEnd).inSeconds())
+                  + std::abs ((pos.getOffset() - newOffset).inSeconds()) > 0.001)
+             {
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 9cd248e..4b9c2b5 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -262,6 +262,29 @@ namespace
+         return map;
+     }
+ 
++    // A source tempo step at each Warp anchor maps target beats straight to
++    // file seconds. WaveNode can stretch once, using both this and edit tempo.
++    std::vector<tempo::TempoChange> getWarpSourceTempos (const juce::ValueTree& state)
++    {
++        std::vector<tempo::TempoChange> result;
++        auto left = state.getChild (0);
++        for (int i = 1; i < state.getNumChildren(); ++i)
++        {
++            const auto right = state.getChild (i);
++            const double beat = left[IDs::startBeat];
++            const double seconds = (double) right[IDs::sourceTime] - (double) left[IDs::sourceTime];
++            const double beats = (double) right[IDs::startBeat] - beat;
++            if (! std::isfinite (seconds) || ! std::isfinite (beats) || seconds <= 0 || beats <= 0)
++                return {};
++            const double bpm = 60 * beats / seconds;
++            if (bpm < 10.0 - 1.0e-7 || bpm > 600.0 + 1.0e-7)
++                return {};
++            result.push_back ({ BeatPosition::fromBeats (beat), bpm, 1.0 });
++            left = right;
++        }
++        return result;
++    }
++
+     /**
+         Returns a tempo::Sequence with the key changes required for a clip to sync to the chord track.
+     */
+@@ -394,19 +417,20 @@ std::unique_ptr<tracktion::graph::Node> createFadeNodeForClip (AudioClipBase& cl
+         // A section splice can expose the middle of a gain fade. Keep its
+         // original envelope in source seconds while limiting the clip itself.
+         const auto sourceOrigin = pos.getStart() - clip.getPosition().offset;
+-        const auto anchored = [&clip, sourceOrigin] (const char* start, const char* end, TimeRange fallback)
++        const auto anchored = [&clip] (const char* start, const char* end, TimeRange fallback, TimePosition origin)
+         {
+             if (! clip.state.hasProperty (start) || ! clip.state.hasProperty (end))
+                 return fallback;
+ 
+-            return TimeRange (sourceOrigin + TimeDuration::fromSeconds (static_cast<double> (clip.state[start])),
+-                              sourceOrigin + TimeDuration::fromSeconds (static_cast<double> (clip.state[end])));
++            return TimeRange (origin + TimeDuration::fromSeconds (static_cast<double> (clip.state[start])),
++                              origin + TimeDuration::fromSeconds (static_cast<double> (clip.state[end])));
+         };
+ 
++        const bool warped = clip.state.getChildWithName (IDs::AFM_WARP).isValid();
+         if (! speedIn && fIn > 0_td)
+-            in = anchored ("AFM_FADE_IN_START", "AFM_FADE_IN_END", in);
++            in = anchored ("AFM_FADE_IN_START", "AFM_FADE_IN_END", in, warped ? pos.getStart() : sourceOrigin);
+         if (! speedOut && fOut > 0_td)
+-            out = anchored ("AFM_FADE_OUT_START", "AFM_FADE_OUT_END", out);
++            out = anchored ("AFM_FADE_OUT_START", "AFM_FADE_OUT_END", out, warped ? pos.getEnd() : sourceOrigin);
+ 
+         node = makeNode<FadeInOutNode> (std::move (node), params.processState,
+                                         in, out,
+@@ -532,6 +556,8 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
+     }
+     else
+     {
++        auto warpSourceTempos = getWarpSourceTempos (clip.state.getChildWithName (IDs::AFM_WARP));
++        const bool hasSourceWarp = ! warpSourceTempos.empty();
+         const auto timeStretcherMode = clip.getActualTimeStretchMode();
+         const auto timeStretcherOpts = clip.elastiqueProOptions.get();
+         const auto readAhead = params.readAheadTimeStretchNodes ? WaveNodeRealTime::ReadAhead::yes
+@@ -553,7 +579,13 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
+             auto wi = clip.getWaveInfo();
+             auto& li = clip.getLoopInfo();
+ 
+-            if (clip.getAutoTempo() && li.getNumBeats() > 0 && wi.hashCode != 0)
++            if (hasSourceWarp)
++            {
++                tempos = std::move (warpSourceTempos);
++                timeSigs.push_back ({ 0_bp, 4, 4, false });
++                syncTempo = WaveNodeRealTime::SyncTempo::yes;
++            }
++            else if (clip.getAutoTempo() && li.getNumBeats() > 0 && wi.hashCode != 0)
+             {
+                 tempos.push_back ({ 0_bp, li.getBpm (wi), 1.0 });
+                 timeSigs.push_back ({ 0_bp, li.getNumerator(), li.getDenominator(), false });
+@@ -577,7 +609,29 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
+                                  clip.edit.engine.getEngineBehaviour().lengthOfOneBeatDependsOnTimeSignature() ? tempo::LengthOfOneBeat::dependsOnTimeSignature
+                                                                                                                : tempo::LengthOfOneBeat::isAlwaysACrotchet);
+ 
+-            if (role == ClipRole::launcher)
++            if (hasSourceWarp)
++            {
++                const auto channels = clip.getActiveChannelConfiguration();
++                WaveNodeRealTime::BeatConfig config
++                {
++                    .processState = params.processState,
++                    .audioFile = playFile,
++                    .editTime = toBeats (clipTimeRangeToUse, clip.edit.tempoSequence),
++                    .offset = clip.getOffsetInBeats(),
++                    .liveClipLevel = clip.getLiveClipLevel(),
++                    .sourceChannelsToUse = channels,
++                    .destChannelsToFill = ChannelConfiguration::discreteChannels (channels.getNumChannels()),
++                    .itemID = idToUse,
++                    .isOfflineRender = params.forRendering,
++                    .sourceFileTempoMap = std::move (seq),
++                    .syncTempo = syncTempo,
++                    .pitchChangeSemitones = 0.0f,
++                    .playhead = params.forRendering ? nullptr : clip.getPlayhead(),
++                    .warpEditTempo = clip.edit.tempoSequence.getInternalSequence()
++                };
++                node = makeNode<WaveNodeRealTime> (std::move (config));
++            }
++            else if (role == ClipRole::launcher)
+             {
+                 WaveNodeRealTime::BeatConfig config
+                 {
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+index 1993f02..176c8df 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+@@ -12,6 +12,17 @@
+  #define REPLACE_ELASTIQUE_WITH_DIRECT_MODE 1
+ #endif
+ 
++#if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++ #if JUCE_MSVC
++  #pragma warning (push)
++  #pragma warning (disable: 4127 4244 4267 4305 4456)
++ #endif
++ #include "../../3rd_party/signalsmith-stretch/signalsmith-stretch.h"
++ #if JUCE_MSVC
++  #pragma warning (pop)
++ #endif
++#endif
++
+ namespace tracktion::inline engine {
+ 
+ //==============================================================================
+@@ -1406,6 +1417,126 @@ private:
+ };
+ 
+ 
++//==============================================================================
++/** Reads the actual source position needed at each output block. A fixed
++    amount of input pre-roll is insufficient when a tempo or Warp slope
++    changes inside the stretcher's look-ahead.
++*/
++#if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++class AnchoredWarpReader
++{
++public:
++    AnchoredWarpReader (std::unique_ptr<AudioReader> input, const tempo::Sequence& edit,
++                        const tempo::Sequence& file, BeatRange clip, BeatDuration offset)
++        : source (std::move (input)), editPosition (edit), sourcePosition (file),
++          clipRange (clip), origin (clip.getStart() - offset),
++          sampleRate (source->getSampleRate())
++    {
++        const auto channels = (int) getNumChannels();
++        // A shorter window retains percussion attacks while still giving
++        // pitched material several periods of overlap at typical frequencies.
++        stretch.configure (channels, juce::roundToInt (sampleRate * 0.036),
++                           juce::roundToInt (sampleRate * 0.009));
++        inputBuffer.setSize (channels, std::max (chunkSize * 32, stretch.seekLength()));
++        discard.setSize (channels, stretch.outputLatency() * 2);
++    }
++
++    choc::buffer::ChannelCount getNumChannels() const { return source->getNumChannels(); }
++
++    bool read (BeatRange editBeats, TimeRange editTime, choc::buffer::ChannelArrayView<float>& output,
++               bool contiguous)
++    {
++        const auto frames = (int) output.getNumFrames();
++        if (frames == 0 || editTime.isEmpty())
++            return true;
++
++        const auto start = editTime.getStart();
++        const auto step = editTime.getLength() / frames;
++        if (! valid || ! contiguous || std::abs ((start - lastEnd).inSeconds()) > 0.5 / sampleRate)
++        {
++            const auto preRoll = discard.getNumSamples();
++            const auto warmStart = start - step * preRoll;
++            const auto firstFeed = feedPosition (warmStart + step * stretch.outputLatency());
++            const auto seekLength = stretch.seekLength();
++            source->setPosition (firstFeed - seekLength);
++            if (! readInput (seekLength))
++                return invalidate (output);
++
++            stretch.reset();
++            const auto speed = (double) (feedPosition (warmStart + step * (stretch.outputLatency() + chunkSize)) - firstFeed) / chunkSize;
++            stretch.seek (inputBuffer.getArrayOfReadPointers(), seekLength, std::max (speed, 1.0 / 32));
++            fed = firstFeed;
++            auto warm = toBufferView (discard);
++            if (! process (warmStart, step, warm))
++                return invalidate (output);
++        }
++
++        if (! process (start, step, output))
++            return invalidate (output);
++
++        valid = true;
++        lastEnd = editTime.getEnd();
++        utils::zeroSamplesOutsideClipRange (output, editBeats, clipRange);
++        return true;
++    }
++
++private:
++    static constexpr int chunkSize = 256;
++    std::unique_ptr<AudioReader> source;
++    tempo::Sequence::Position editPosition, sourcePosition;
++    const BeatRange clipRange;
++    const BeatPosition origin;
++    const double sampleRate;
++    signalsmith::stretch::SignalsmithStretch<float> stretch { 7243 };
++    juce::AudioBuffer<float> inputBuffer, discard;
++    SampleCount fed = 0;
++    TimePosition lastEnd;
++    bool valid = false;
++
++    SampleCount feedPosition (TimePosition time)
++    {
++        editPosition.set (time);
++        sourcePosition.set (toPosition (editPosition.getBeats() - origin));
++        return toSamples (sourcePosition.getTime(), sampleRate) + stretch.inputLatency();
++    }
++
++    bool readInput (int frames)
++    {
++        if (frames == 0)
++            return true;
++        auto buffer = toBufferView (inputBuffer).getStart ((choc::buffer::FrameCount) frames);
++        return source->readSamples (buffer);
++    }
++
++    bool process (TimePosition start, TimeDuration step, choc::buffer::ChannelArrayView<float>& output)
++    {
++        using choc::buffer::FrameCount;
++        for (FrameCount first = 0; first < output.getNumFrames();)
++        {
++            const auto end = std::min (first + (FrameCount) chunkSize, output.getNumFrames());
++            const auto next = feedPosition (start + step * (end + stretch.outputLatency()));
++            const auto frames = std::max (SampleCount (0), next - fed);
++            if (frames > inputBuffer.getNumSamples() || ! readInput ((int) frames))
++                return false;
++
++            auto dest = toAudioBuffer (output.getFrameRange ({ first, end }));
++            stretch.process (inputBuffer.getArrayOfReadPointers(), (int) frames,
++                             dest.getArrayOfWritePointers(), (int) (end - first));
++            fed += frames;
++            first = end;
++        }
++        return true;
++    }
++
++    bool invalidate (choc::buffer::ChannelArrayView<float>& output)
++    {
++        valid = false;
++        output.clear();
++        return false;
++    }
++};
++#endif
++
+ //==============================================================================
+ class EditReader
+ {
+@@ -1418,11 +1549,19 @@ public:
+         assert ((editToClipBeatReader || editToClipTimeReader) && "Must supply one valid reader");
+     }
+ 
+-    bool isBeatBased() const            { return editToClipBeatReader != nullptr; }
++   #if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++    explicit EditReader (std::unique_ptr<AnchoredWarpReader> reader) : warpReader (std::move (reader)) {}
++   #endif
++
++    bool isBeatBased() const            { return editToClipBeatReader != nullptr || ! isTimeBased(); }
+     bool isTimeBased() const            { return editToClipTimeReader != nullptr; }
+ 
+     choc::buffer::ChannelCount getNumChannels() const
+     {
++       #if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++        if (warpReader)
++            return warpReader->getNumChannels();
++       #endif
+         return editToClipBeatReader ? editToClipBeatReader->getNumChannels()
+                                     : editToClipTimeReader->getNumChannels();
+     }
+@@ -1433,6 +1572,10 @@ public:
+                bool isContiguous,
+                double playbackSpeedRatio)
+     {
++       #if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++        if (warpReader)
++            return warpReader->read (editBeatRange, editTimeRange, destBuffer, isContiguous);
++       #endif
+         const auto editDuration = editTimeRange.getLength();
+ 
+         if (editToClipBeatReader)
+@@ -1445,6 +1588,9 @@ public:
+     }
+ 
+ private:
++   #if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++    std::unique_ptr<AnchoredWarpReader> warpReader;
++   #endif
+     std::unique_ptr<EditToClipBeatReader> editToClipBeatReader;
+     std::unique_ptr<EditToClipTimeReader> editToClipTimeReader;
+ };
+@@ -2005,6 +2151,7 @@ WaveNodeRealTime::WaveNodeRealTime (BeatConfig c)
+       destChannels (c.destChannelsToFill),
+       pitchChangeSemitones (c.pitchChangeSemitones),
+       readAhead (c.readAhead),
++      warpEditTempo (std::move (c.warpEditTempo)),
+       syncTempo (c.syncTempo),
+       syncPitch (c.syncPitch)
+ {
+@@ -2040,6 +2187,8 @@ WaveNodeRealTime::WaveNodeRealTime (BeatConfig c)
+     hash_combine (stateHash, elastiqueProOptions.toString().hashCode());
+ 
+     hash_combine (stateHash, fileTempoSequence->hash());
++    if (warpEditTempo)
++        hash_combine (stateHash, warpEditTempo->hash());
+     hash_combine (stateHash, syncTempo);
+     hash_combine (stateHash, syncPitch);
+ 
+@@ -2217,6 +2366,22 @@ bool WaveNodeRealTime::buildAudioReaderGraph()
+ 
+     auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,
+                                                                         destChannels, channelsToUse);
++   #if TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH
++    if (warpEditTempo)
++    {
++        std::unique_ptr<AudioReader> reader = std::move (audioFileCacheReader);
++        if (reader->getSampleRate() != outputSampleRate)
++            reader = std::make_unique<HighQualityResamplerReader> (std::move (reader), outputSampleRate, ResamplingQuality::sincFast);
++        auto warpReader = std::make_unique<AnchoredWarpReader> (std::move (reader), *warpEditTempo,
++                                                               *fileTempoSequence, editPositionBeats, offsetBeats);
++        editReader = std::make_shared<SpeedFadeEditReader> (std::make_unique<EditReader> (std::move (warpReader)),
++                                                          SpeedFadeDescription(), std::nullopt);
++        if (! channelState)
++            channelState = std::make_shared<std::vector<float>> ((size_t) destChannels.getNumChannels(), 0.0f);
++        isFirstBlock = ! isOfflineRender;
++        return true;
++    }
++   #endif
+     std::unique_ptr<AudioReader> loopReader;
+ 
+     if (warpMap)
+@@ -2456,6 +2621,10 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
+         isFirstBlock = true; // Fade in the next block to avoid clicks
+     }
+ 
++    if (warpEditTempo)
++        for (choc::buffer::ChannelCount channel = 0; channel < numChannels; ++channel)
++            choc::buffer::applyGain (destBuffer.getChannel (channel), gains[std::min (channel, 1u)]);
++
+     // Crossfade if a fade needs to be applied
+     jassert (numChannels <= (choc::buffer::ChannelCount) channelState->size()); // this should always have been made big enough
+ 
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
+index e857871..a251655 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
+@@ -162,6 +162,7 @@ public:
+         float pitchChangeSemitones = 1.0f;
+         ReadAhead readAhead = ReadAhead::no;
+         std::shared_ptr<AudioClipPlayhead> playhead;
++        std::optional<tempo::Sequence> warpEditTempo;
+     };
+ 
+     /** Constructs a beat-based WaveNodeRealTime. */
+@@ -239,6 +240,7 @@ private:
+     int outputBlockSize = 0;
+     bool isFirstBlock = false;
+     const ReadAhead readAhead;
++    const std::optional<tempo::Sequence> warpEditTempo;
+ 
+     size_t stateHash = 0;
+     ResamplerReader* resamplerReader = nullptr;
+diff --git a/modules/tracktion_engine/utilities/tracktion_Identifiers.h b/modules/tracktion_engine/utilities/tracktion_Identifiers.h
+index ca7edbc..271392e 100644
+--- a/modules/tracktion_engine/utilities/tracktion_Identifiers.h
++++ b/modules/tracktion_engine/utilities/tracktion_Identifiers.h
+@@ -430,6 +430,8 @@ namespace IDs
+     DECLARE_ID (warpEndMarkerTime)
+     DECLARE_ID (WARPMARKERS)
+     DECLARE_ID (WARPMARKER)
++    DECLARE_ID (AFM_WARP)
++    DECLARE_ID (AFM_WARP_ANCHOR)
+     DECLARE_ID (sourceTime)
+     DECLARE_ID (SEQUENCE)
+     DECLARE_ID (channelNumber)

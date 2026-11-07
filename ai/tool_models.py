@@ -202,6 +202,39 @@ class TempoMap(InputModel):
 TimelineSeconds = Annotated[float, Field(ge=0, allow_inf_nan=False, description="Position in elapsed seconds.")]
 
 
+class WarpAnchor(InputModel):
+    source_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False, description="Seconds from the start of the original audio file.")]
+    target_beat: Annotated[Beat, Field(description="Quarter-note beat measured from the warped position of source second zero.")]
+
+
+class EnableWarp(InputModel):
+    action: Literal["enable"]
+    source_bpm: Annotated[float, Field(ge=10, le=600, allow_inf_nan=False,
+        description="Known source BPM. Omit to keep the current clip start and length on the grid.")] | None = None
+
+
+class SetWarpAnchors(InputModel):
+    action: Literal["replace_anchors"]
+    revision: Annotated[int, Field(strict=True, ge=0, description="Revision returned by get_audio_warp. Stale changes are rejected.")]
+    anchors: Annotated[list[WarpAnchor], Field(min_length=2, max_length=256)]
+
+    @model_validator(mode="after")
+    def ordered_anchors(self) -> SetWarpAnchors:
+        if self.anchors[0].source_seconds != 0 or self.anchors[0].target_beat != 0:
+            raise ValueError("The first Warp anchor must be at source 0, beat 0")
+        for left, right in zip(self.anchors, self.anchors[1:]):
+            if right.source_seconds <= left.source_seconds or right.target_beat - left.target_beat < 0.001 - 1e-7:
+                raise ValueError("Warp anchors must advance in source time and target beats")
+        return self
+
+
+class DisableWarp(InputModel):
+    action: Literal["disable"]
+
+
+WarpCommand = Annotated[EnableWarp | SetWarpAnchors | DisableWarp, Field(discriminator="action")]
+
+
 class TimelinePositions(InputModel):
     beats: Annotated[list[Beat], Field(min_length=1, max_length=64)] | None = None
     seconds: Annotated[list[TimelineSeconds], Field(min_length=1, max_length=64)] | None = None

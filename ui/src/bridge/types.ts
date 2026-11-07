@@ -26,6 +26,26 @@ export interface Clip {
   looped?: boolean;
   midiChannel?: number;
   takeStack?: TakeStack;
+  warp?: { version: string; anchorCount: number };
+}
+
+export interface WarpAnchor {
+  sourceSeconds: number;
+  targetBeat: number;
+}
+
+export interface AudioWarp {
+  clipId: string;
+  enabled: boolean;
+  available: boolean;
+  reason: string;
+  sourceDuration: number;
+  sourceStart: number;
+  sourceEnd: number;
+  startBeat: number;
+  lengthBeats: number;
+  offsetBeats: number;
+  anchors: WarpAnchor[];
 }
 
 export interface TakeSection {

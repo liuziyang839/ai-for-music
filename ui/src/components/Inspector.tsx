@@ -13,6 +13,7 @@ import { MasterStrip, Strip } from "./Mixer";
 import { RoutingPanel } from "./Routing";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
+import { openWarp } from "./Warp";
 import { openPresetSave } from "./Presets";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
@@ -59,6 +60,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
   "tempo.set": "保存速度点", "tempo.remove": "删除速度点", "tempo.replace": "替换速度图",
   "timesig.set": "保存拍号", "timesig.remove": "删除拍号", "section.apply": "重排段落",
+  "warp.enable": "启用 Warp", "warp.set": "编辑 Warp 锚点", "warp.disable": "关闭 Warp",
   "marker.set": "保存标记", "marker.remove": "删除标记", "marker.jump": "跳到标记", "marker.loop": "循环段落",
   "transport.loop": "循环", "transport.metronome": "节拍器",
   "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",
@@ -135,7 +137,8 @@ function AudioClipSettings({ clip }: { clip: Clip }) {
           {clip.takeStack && <button className="btn small" onClick={() => openTakes(clip.id)}>
             <I.Wave size={12} />录次 · {clip.takeStack.takes.length} 遍
           </button>}
-          <button className="btn small" onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次…</button>
+          {!clip.warp && <button className="btn small" onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次…</button>}
+          {!clip.takeStack && <button className="btn small" onClick={() => openWarp(clip.id)}><I.Wave size={12} />{clip.warp ? "编辑 Warp" : "Warp 对齐"}</button>}
         </div>
         <div className="kv clip-settings">
           {fields.map(({ key, label, value, min, max }) => {

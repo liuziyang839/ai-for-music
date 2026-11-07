@@ -10,6 +10,7 @@ import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
+import { openWarp } from "./Warp";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 
@@ -35,7 +36,7 @@ const peakSignatures = new WeakMap<Clip, string>();
 function getPeaks(c: Clip, tempoKey: string): number[] | null {
   let key = peakSignatures.get(c);
   if (!key) {
-    key = `${c.id}:${c.file}:${c.startBeat}:${c.offsetBeats}:${c.lengthBeats}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
+    key = `${c.id}:${c.file}:${c.startBeat}:${c.offsetBeats}:${c.lengthBeats}:${c.warp?.version ?? ""}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
     peakSignatures.set(c, key);
   }
   key += tempoKey;
@@ -272,7 +273,7 @@ export function Arranger() {
         ctx.fillStyle = "rgba(10,11,12,.88)";
         ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
         ctx.textBaseline = "middle";
-        ctx.fillText(c.takeStack ? `${c.name} · ${c.takeStack.takes.length} 遍` : c.name, x + 6, y + 8, cw - 10);
+        ctx.fillText(c.takeStack ? `${c.name} · ${c.takeStack.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name, x + 6, y + 8, cw - 10);
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
@@ -664,7 +665,7 @@ export function Arranger() {
     if (h) {
       if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
       else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
-      else set({ selectedClipIds: [h.clip.id], inspectorOpen: true });
+      else openWarp(h.clip.id, h.track.id);
       return;
     }
     const t = tracks[rowIndexAt(y)];
@@ -716,7 +717,8 @@ export function Arranger() {
           { label: "在步进格中编辑", icon: <I.Midi />, action: () => set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
-          { label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) },
+          ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
+          ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },
         ]),
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },

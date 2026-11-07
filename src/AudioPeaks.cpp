@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Warp.h"
 #include <limits>
 
 namespace afm {
@@ -13,11 +14,31 @@ var Session::audioPeaks(const var& p) {
     require(length > 0, "Audio clip is empty");
     const auto startBeat = timeBeat(*edit, position.getStart());
     const auto beats = timeBeat(*edit, position.getEnd()) - startBeat;
+    std::vector<double> edges((size_t)points + 1);
+    if (p.hasProperty("view")) {
+        require(p["view"].toString() == "source" && !p.hasProperty("takeId"), "Choose the clip's source view or a take");
+        const auto* wave = dynamic_cast<const te::WaveAudioClip*>(c);
+        require(wave && !wave->hasAnyTakes() && !takeStack(*c).isValid(), "Source view needs an individual audio clip");
+        const auto source = c->getCurrentSourceFile();
+        const auto duration = te::AudioFile(engine, source).getLength();
+        require(duration > 0, "Audio source is unavailable");
+        for (int i = 0; i <= points; ++i) edges[(size_t)i] = duration * i / points;
+        return filePeaks(source, 0, 1, edges, {});
+    }
+    if (const auto state = warpState(*c); state.isValid()) {
+        require(!p.hasProperty("takeId"), "This clip has no take stack");
+        const auto anchors = readWarp(state);
+        require(anchors.size() >= 2, "Warp map is unavailable");
+        const auto offsetBeats = c->getOffsetInBeats().inBeats();
+        for (int i = 0; i <= points; ++i)
+            edges[(size_t)i] = warpSourceAtBeat(anchors, offsetBeats + beats * i / points);
+        const auto key = state["version"].toString() + ":" + String(offsetBeats, 12) + ":" + String(beats, 12);
+        return filePeaks(c->getCurrentSourceFile(), 0, 1, edges, key);
+    }
     const auto& sequence = edit->tempoSequence;
     const bool variableTempo = sequence.getNumTempos() > 1;
     const auto gridKey = variableTempo
         ? String((int64)sequence.getInternalSequence().hash()) + ":" + String(startBeat, 12) : String();
-    std::vector<double> edges((size_t)points + 1);
     for (int i = 1; i < points; ++i)
         edges[(size_t)i] = variableTempo
             ? (beatTime(*edit, startBeat + beats * i / points) - position.getStart()).inSeconds()

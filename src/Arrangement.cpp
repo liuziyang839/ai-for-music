@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "Warp.h"
 #include <limits>
 #include <set>
 
@@ -202,9 +203,9 @@ struct Fade {
     double length() const { return end - start; }
 };
 
-Fade sourceFade(const te::AudioClipBase& clip, const char* first, const char* last, Fade fallback) {
+Fade sourceFade(const te::AudioClipBase& clip, const char* first, const char* last, Fade fallback, double edge) {
     if (clip.state.hasProperty(first) && clip.state.hasProperty(last))
-        return {(double)clip.state[first], (double)clip.state[last]};
+        return {(double)clip.state[first] + edge, (double)clip.state[last] + edge};
     return fallback;
 }
 
@@ -212,6 +213,7 @@ struct ClipPart {
     const Piece* piece;
     te::ClipPosition position;
     bool trimmed;
+    double fadeShift;
 };
 
 struct ClipEdit {
@@ -227,13 +229,14 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
         const auto position = clip->getPosition();
         const auto clipStart = position.getStart().inSeconds(), clipEnd = position.getEnd().inSeconds();
         const auto* audio = dynamic_cast<te::AudioClipBase*>(clip);
+        const auto warped = warpState(*clip).isValid();
         const auto musical = !audio || audio->getAutoTempo() || audio->getAutoPitch();
         const auto originBeat = timeBeat(edit, position.getStartOfSource());
         ClipEdit change{clip, {}, {}, {}};
         if (audio) {
             const auto from = position.offset.inSeconds(), to = from + position.getLength().inSeconds();
-            change.in = sourceFade(*audio, fadeInStart, fadeInEnd, {from, from + audio->getFadeIn().inSeconds()});
-            change.out = sourceFade(*audio, fadeOutStart, fadeOutEnd, {to - audio->getFadeOut().inSeconds(), to});
+            change.in = sourceFade(*audio, fadeInStart, fadeInEnd, {from, from + audio->getFadeIn().inSeconds()}, warped ? from : 0);
+            change.out = sourceFade(*audio, fadeOutStart, fadeOutEnd, {to - audio->getFadeOut().inSeconds(), to}, warped ? to : 0);
         }
         for (const auto& piece : pieces) {
             const auto first = std::max(clipStart, piece.fromSeconds), last = std::min(clipEnd, piece.endSeconds);
@@ -262,7 +265,8 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
                     && (audio->getFadeOutBehaviour() == te::AudioClipBase::gainFade || !cutsFade(change.out)),
                     "A section cut crosses a clip speed fade");
             }
-            change.parts.push_back({&piece, {{start, end}, offset}, trimmed});
+            const auto fadeShift = warped ? (offset - position.offset).inSeconds() - (first - clipStart) : 0.0;
+            change.parts.push_back({&piece, {{start, end}, offset}, trimmed, fadeShift});
         }
         const auto& parts = change.parts;
         if (!parts.empty() && (parts.size() > 1 || parts.front().trimmed || parts.front().piece->copy
@@ -273,18 +277,22 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
     return edits;
 }
 
-void setFades(te::AudioClipBase& clip, Fade in, Fade out) {
+void setFades(te::AudioClipBase& clip, Fade in, Fade out, double shift) {
     const auto position = clip.getPosition();
     const auto first = position.offset.inSeconds(), last = first + position.getLength().inSeconds();
     auto* undo = clip.getUndoManager();
+    const auto warped = warpState(clip).isValid();
     auto set = [&](Fade fade, const char* start, const char* end, bool isIn) {
+        fade.start += shift;
+        fade.end += shift;
         const auto overlap = std::max(0.0, std::min(fade.end, last) - std::max(fade.start, first));
         const auto native = te::TimeDuration::fromSeconds(overlap);
         if (isIn) clip.setFadeIn(native); else clip.setFadeOut(native);
         const auto edgeShift = isIn ? std::abs(fade.start - first) : std::abs(fade.end - last);
         if (overlap > 0 && (edgeShift > timeEpsilon || overlap < fade.length() - timeEpsilon)) {
-            clip.state.setProperty(start, fade.start, undo);
-            clip.state.setProperty(end, fade.end, undo);
+            const auto edge = warped ? (isIn ? first : last) : 0.0;
+            clip.state.setProperty(start, fade.start - edge, undo);
+            clip.state.setProperty(end, fade.end - edge, undo);
         } else {
             clip.state.removeProperty(start, undo);
             clip.state.removeProperty(end, undo);
@@ -467,7 +475,8 @@ var Session::executeArrangement(const String& method, const var& p) {
     tempo.updateTempoData();
     for (const auto& [clip, part, change] : placements) {
         clip->setPosition(part.position);
-        if (part.trimmed) if (auto* audio = dynamic_cast<te::AudioClipBase*>(clip)) setFades(*audio, change.in, change.out);
+        if (part.trimmed) if (auto* audio = dynamic_cast<te::AudioClipBase*>(clip))
+            setFades(*audio, change.in, change.out, part.fadeShift);
     }
 
     {

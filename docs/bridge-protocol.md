@@ -97,6 +97,7 @@ interface Clip {
   file?: string;                  // audio source path, empty for composite clips
   gainDb?: number;                // audio only
   fadeInMs?: number; fadeOutMs?: number;
+  warp?: { version: string; anchorCount: number };  // present on enabled Warp clips
   looped?: boolean;                // MIDI only
   takeStack?: {
     crossfadeMs: number;
@@ -201,7 +202,13 @@ Track IDs may be the literal `"master"` where noted.
 - `midi.toggle_note` (existing)
 - ★`midi.quantize` {clipId, grid: beats e.g. 0.25, strength?: 0..1 default 1, lengths?: bool}
 - `audio.import` {trackId, path, startSeconds | ★startBeat}
-- ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only; peaks are interleaved min,max pairs (per channel merged to mono is fine) covering the **visible clip range** (offset → offset+length). Cache per file.
+- ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only. Peaks are interleaved min/max pairs covering the visible clip. Warped clip bins follow target beats. For an individual audio clip, `view: "source"` returns equal-duration bins across the original file in seconds.
+
+### Audio Warp
+
+- Read-only `warp.get` {clipId} returns {clipId, enabled, available, reason, sourceDuration, sourceStart, sourceEnd, startBeat, lengthBeats, offsetBeats, anchors}. Source bounds and duration are in seconds. Each anchor has {sourceSeconds, targetBeat}. The anchor's project beat is `startBeat - offsetBeats + targetBeat`.
+- `warp.enable` {clipId, sourceBpm?} initializes the two file boundary anchors. With no source BPM, it infers the rate from the current clip length. `warp.set` {clipId, anchors} replaces the map in one undoable edit. Use 2–256 anchors with increasing source time and target beats. Include the fixed {sourceSeconds: 0, targetBeat: 0} and the end of the original file. Segment rates are 10–600 BPM. The visible source window is retained when anchor positions change.
+- `warp.disable` {clipId} restores source-speed playback of the current source window. The three edits return the same shape as `warp.get`. Warp clip trims and positions follow the project beat grid.
 
 ### Audio takes
 

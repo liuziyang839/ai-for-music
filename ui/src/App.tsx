@@ -13,6 +13,7 @@ import { openStemExport, StemExport } from "./components/StemExport";
 import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
+import { Warp } from "./components/Warp";
 import { PresetDialog } from "./components/Presets";
 import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/SongMap";
 import { useTheme } from "./lib/theme";
@@ -41,6 +42,7 @@ function Dock() {
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
           <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
           <button className={"btn" + (dock === "takes" ? " on" : "")} onClick={() => set({ dock: "takes", editClipId: null })} title="录音录次与选段"><I.Wave size={13} />录次</button>
+          <button className={"btn" + (dock === "warp" ? " on" : "")} onClick={() => set({ dock: "warp", editClipId: null })} title="对齐音频到拍点并保持音高"><I.Wave size={13} />Warp</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
         </div>
@@ -48,7 +50,7 @@ function Dock() {
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );
 }

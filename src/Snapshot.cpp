@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Warp.h"
 
 namespace afm {
 using namespace juce;
@@ -70,6 +71,8 @@ var Session::snapshot() {
                     item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
                 }
                 if (auto takes = takeStackSnapshot(*c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
+                if (auto warp = warpState(*c); warp.isValid())
+                    item.getDynamicObject()->setProperty("warp", object({{"version", warp["version"]}, {"anchorCount", warp.getNumChildren()}}));
             }
             clips.add(item);
         }

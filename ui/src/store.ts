@@ -5,9 +5,9 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get"]);
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -209,6 +209,14 @@ export function translateError(e: string): string {
     [/A section cut crosses a curved automation/i, "切口落在旧式曲线自动化中，请在自动化点处切分"],
     [/A section cut crosses a legacy tempo curve|would change the duration of a tempo curve/i, "这个切口会改变旧式速度曲线，请换一个切点"],
     [/A section cut crosses a clip speed fade/i, "切口落在音频变速淡变中，请调整切点"],
+    [/Warp needs an individual audio clip/i, "Warp 适用于单个音频片段。录次合成可先转为音频轨"],
+    [/Warp needs a forward audio clip/i, "这个片段已有倒放、循环或变速变调处理"],
+    [/Stop recording before changing Warp/i, "请先停止录音，再编辑 Warp"],
+    [/Unfreeze the track to edit Warp/i, "请先解冻轨道，再编辑 Warp"],
+    [/Audio source is unavailable/i, "找不到原始音频"],
+    [/Warp anchors must advance/i, "锚点须按原始时间和目标拍的顺序排列"],
+    [/Warp segment tempo must be/i, "相邻锚点之间的源速度须在 10–600 BPM 内"],
+    [/Warp.*project time limits/i, "调整后的片段超出工程时长范围"],
     [/Section edit would exceed/i, "重排后的标记或时间点超过工程上限"],
     [/Section edit exceeds/i, "重排后会超出工程时长上限"],
     [/Project changed; read state again/i, "工程已改动，请核对刷新后的预览"],

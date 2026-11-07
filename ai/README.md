@@ -1,4 +1,4 @@
-AI for Music exposes 65 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 67 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -15,6 +15,7 @@ The tools are:
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
 | Audio | `import_audio`, `set_audio_clip`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
+| Audio Warp | `get_audio_warp`, `edit_audio_warp` |
 | Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Sound presets | `list_sound_presets`, `save_sound_preset`, `load_sound_preset`, `update_sound_preset` |
@@ -75,6 +76,21 @@ pass `null` to return to that behavior.
 Call `convert_timeline` with `{"positions": {"beats": [16, 20, 24]}}`
 or supply `seconds` in place of `beats`. Each result contains its beat,
 elapsed seconds and instantaneous BPM.
+
+Call `get_audio_warp(clip_id=..., waveform_points=256)` to read the original
+waveform, visible source bounds, anchors and current revision. To calculate
+the project beat of an anchor, add `target_beat` to `start_beat - offset_beats`.
+`edit_audio_warp` accepts `enable` with optional `source_bpm`, `disable`, or
+`replace_anchors` with the revision and complete anchor list. The example
+sets the middle anchor at target beat 3.5 for a four-second source.
+
+```json
+{"clip_id": "<audio clip ID>", "command": {"action": "replace_anchors", "revision": 17, "anchors": [
+  {"source_seconds": 0, "target_beat": 0},
+  {"source_seconds": 1.65, "target_beat": 3.5},
+  {"source_seconds": 4, "target_beat": 8}
+]}}
+```
 
 ```json
 {"command": {"action": "create", "name": "Chorus", "start_beat": 32, "end_beat": 48}}

@@ -87,6 +87,9 @@ class ToolTests(unittest.TestCase):
         self.sound = {"id": "ab" * 16, "name": "Warm Pad", "kind": "device", "favorite": True,
                       "devices": [{"name": "4OSC", "manufacturer": "Tracktion"}], "missingDevices": []}
         self.marker = {"id": "cd" * 16, "name": "副歌", "startBeat": 4.0, "endBeat": 7.5, "color": "#e8913a"}
+        self.warp = {"clipId": "a1", "enabled": True, "available": True, "reason": "", "sourceDuration": 4.0,
+                     "sourceStart": 1.0, "sourceEnd": 4.0, "startBeat": 8.0, "lengthBeats": 6.0, "offsetBeats": 2.0,
+                     "anchors": [{"sourceSeconds": 0.0, "targetBeat": 0.0}, {"sourceSeconds": 4.0, "targetBeat": 8.0}]}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -112,6 +115,10 @@ class ToolTests(unittest.TestCase):
             result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
         elif method == "takes.get":
             result = self.take_stack
+        elif method == "warp.get":
+            result = self.warp
+        elif method == "audio.peaks":
+            result = {"channels": 1, "peaks": [-0.3, 0.5] * params["points"]}
         elif method == "tempo.convert":
             result = [{"beat": 4.0, "seconds": 2.0, "bpm": 120.0}]
         elif method == "section.preview":
@@ -124,6 +131,9 @@ class ToolTests(unittest.TestCase):
             if len(self.jobs) > 1:
                 self.jobs.pop(0)
         else:
+            if method == "warp.set" and expected_revision != self.state["revision"]:
+                return {"id": request_id, "ok": False, "revision": self.state["revision"],
+                        "error": "Project changed; read state again"}
             self.assertEqual(expected_revision, self.state["revision"])
             result = {"track.add": {"trackId": "t2"}, "track.duplicate": {"trackId": "t2"}, "midi.add": {"clipId": "c2"},
                       "clip.duplicate": {"clipId": "c2"}, "clip.split": {"clipIds": ["left", "right"]},
@@ -134,6 +144,8 @@ class ToolTests(unittest.TestCase):
                       "render.stems": {"jobId": "s1", "total": 3},
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
+                      "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
+                      "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
@@ -171,11 +183,12 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_65_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_67_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 65)
+        self.assertEqual(len(tools), 67)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -355,7 +368,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 65)
+                self.assertEqual(len(tools), 67)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -428,6 +441,37 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(applied["marker"]["end_beat"], 3.5)
         self.assert_request("section.apply", {"markerId": self.marker["id"], "operation": "move", "beforeBeat": 0})
         self.assertEqual(self.mutations()[-1].kwargs["expected_revision"], 7)
+
+    def test_audio_warp_discovery_and_source_waveform(self):
+        self.state["tracks"][0]["clips"][1]["warp"] = {"version": "test", "anchorCount": 2}
+        self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["warp"], {"anchor_count": 2})
+        result = self.tool("get_audio_warp", clip_id="a1", waveform_points=16)
+        self.assertEqual((result["revision"], result["source_start"], result["offset_beats"]), (7, 1.0, 2.0))
+        self.assertEqual(result["source_waveform"], {"seconds_per_bin": 0.25, "min_max": [-0.3, 0.5] * 16})
+        self.assertEqual(self.calls("audio.peaks")[-1].args, ("audio.peaks", {"clipId": "a1", "view": "source", "points": 16}))
+        self.assertEqual(self.mutations(), [])
+
+    def test_warp_uses_exact_reviewed_revision_and_converts_anchor_units(self):
+        result = self.tool("edit_audio_warp", clip_id="a1", command={"action": "enable", "source_bpm": 96})
+        self.assert_request("warp.enable", {"clipId": "a1", "sourceBpm": 96})
+        anchors = [{"source_seconds": 0, "target_beat": 0}, {"source_seconds": 1.5, "target_beat": 4},
+                   {"source_seconds": 4, "target_beat": 8}]
+        command = {"action": "replace_anchors", "revision": result["revision"], "anchors": anchors}
+        self.assertEqual(self.tool("edit_audio_warp", clip_id="a1", command=command)["anchors"], anchors)
+        self.assert_request("warp.set", {"clipId": "a1", "anchors": [
+            {"sourceSeconds": a["source_seconds"], "targetBeat": a["target_beat"]} for a in anchors]})
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("edit_audio_warp", clip_id="a1", command=command)
+        self.assertEqual(len(self.calls("warp.set")), 2)
+        self.assertFalse(self.tool("edit_audio_warp", clip_id="a1", command={"action": "disable"})["enabled"])
+        self.assert_request("warp.disable", {"clipId": "a1"})
+
+    def test_warp_rejects_reversed_anchors_before_reaching_host(self):
+        anchors = [{"source_seconds": 0, "target_beat": 0}, {"source_seconds": 2, "target_beat": 4},
+                   {"source_seconds": 4, "target_beat": 3}]
+        with self.assertRaisesRegex(ToolError, "must advance"):
+            self.tool("edit_audio_warp", clip_id="a1", command={"action": "replace_anchors", "revision": 7, "anchors": anchors})
+        self.assertEqual(self.calls(), [])
 
     def test_song_map_discovery_and_marker_requests(self):
         self.state.update(markers=[self.marker],
@@ -1012,7 +1056,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 65)
+                self.assertEqual(len(tools.tools), 67)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
