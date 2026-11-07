@@ -1,0 +1,85 @@
+import type { Plugin, Session } from "./bridge/types";
+import { trackColors } from "./lib/music";
+import { backend, cmd, useStore } from "./store";
+
+export interface PluginChoice {
+  id?: string;
+  builtin?: string;
+  instrument: boolean;
+  name: string;
+}
+
+export function editorLabel(p: Plugin) {
+  if (p.error) return `${p.name} · ${p.error}`;
+  if (!p.ready) return `正在加载 ${p.name}…`;
+  return p.type === "instrument" && !p.builtin ? `打开 ${p.name}，在插件内换音色` : `打开 ${p.name} 界面`;
+}
+
+export function openPluginEditor(p: Plugin) {
+  if (!p.hasEditor || !p.ready || p.error) return;
+  if (!backend.native) {
+    useStore.getState().toast("在桌面程序中可以打开插件窗口");
+    return;
+  }
+  return cmd("plugin.editor", { instanceId: p.id });
+}
+
+let pendingOpen: (() => void) | undefined;
+let latestInsert = 0;
+
+export async function addPlugin(choice: PluginChoice, targetId: string | null) {
+  const insert = ++latestInsert;
+  const initial = useStore.getState().session;
+  const target = initial?.tracks.find((t) => t.id === targetId);
+  // Give an additional instrument its own signal path. Effects use the selected chain.
+  const fits = target && (!choice.instrument ||
+    (target.kind === "instrument" && !target.plugins.some((p) => p.type === "instrument")));
+  const colors = trackColors();
+  const destination = targetId === "master" || fits
+    ? { trackId: targetId }
+    : { newTrack: true, name: choice.name, color: colors[(initial?.tracks.length ?? 0) % colors.length] };
+  pendingOpen?.();
+  const method = choice.builtin ? "plugin.builtin" : "plugin.load";
+  const plugin = choice.builtin ? { type: choice.builtin } : { pluginId: choice.id };
+  const result = await cmd<{ instanceId: string; trackId: string }>(method, { ...destination, ...plugin });
+  const state = useStore.getState();
+  if (!result || insert !== latestInsert || state.session?.projectPath !== initial?.projectPath) return;
+  if (result.trackId === "master") state.set({ dock: "mixer", dockOpen: true });
+  else {
+    state.selectTrack(result.trackId);
+    state.set({ dock: "devices", dockOpen: true });
+  }
+  if (choice.builtin || !backend.native) return;
+
+  // Some VST3s initialise asynchronously. Follow the engine's ready state,
+  // and leave focus alone after another insert or a switch to another project.
+  const cancel = () => {
+    unsubscribe();
+    clearTimeout(timeout);
+    if (pendingOpen === cancel) pendingOpen = undefined;
+  };
+  const check = (session: Session | null) => {
+    const chain = result.trackId === "master"
+      ? session?.master.plugins
+      : session?.tracks.find((t) => t.id === result.trackId)?.plugins;
+    const instance = chain?.find((p) => p.id === result.instanceId);
+    if (session?.projectPath !== initial?.projectPath || !instance) cancel();
+    else if (instance.error) {
+      cancel();
+      useStore.getState().toast(editorLabel(instance), "error");
+    } else if (instance.ready) {
+      cancel();
+      void openPluginEditor(instance);
+    }
+  };
+  const unsubscribe = useStore.subscribe((current, previous) => {
+    if (current.selectedTrackId !== previous.selectedTrackId || current.dock !== previous.dock || !current.dockOpen) cancel();
+    else if (current.session !== previous.session) check(current.session);
+  });
+  const timeout = setTimeout(() => {
+    cancel();
+    useStore.getState().toast(`${choice.name} 正在加载。就绪后可点击插件名打开。`);
+  }, 15000);
+  pendingOpen = cancel;
+  check(useStore.getState().session);
+}

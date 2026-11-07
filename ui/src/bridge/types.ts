@@ -5,6 +5,7 @@ export interface Note {
   startBeat: number;
   lengthBeats: number;
   velocity: number;
+  startsBeforeClip?: boolean;
 }
 
 export interface Clip {
@@ -15,10 +16,14 @@ export interface Clip {
   startBeat: number;
   lengthBeats: number;
   offsetBeats: number;
+  lengthSeconds?: number;
   muted: boolean;
   notes?: Note[];
   file?: string;
   gainDb?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+  looped?: boolean;
 }
 
 export interface Plugin {

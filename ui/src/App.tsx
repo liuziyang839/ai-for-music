@@ -7,11 +7,13 @@ import { MenuHost } from "./components/Menu";
 import { Mixer } from "./components/Mixer";
 import { PianoRoll } from "./components/PianoRoll";
 import { Devices } from "./components/Devices";
+import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
 import { snapTo } from "./lib/music";
+import { openPluginEditor } from "./plugins";
 import { arrangerApi, backend, cmd, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
@@ -31,13 +33,15 @@ function Dock() {
       <div className="dock-head">
         <div className="seg">
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
+          <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
         </div>
         <div ref={setToolbar} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }} />
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
-      <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+      <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
+        dock === "steps" ? <Steps /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );
 }
@@ -76,6 +80,8 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
   ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
+  ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
+  ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["双击音频片段", "查看片段增益和淡入淡出"]]],
   ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出 WAV"], ["Ctrl+T", "新建乐器轨"]]],
 ];
 
@@ -108,8 +114,9 @@ function Toasts() {
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const target = e.target as HTMLElement;
+      if (target.matches("input, textarea, select, [contenteditable=true]")) return;
+      if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible")) return;
       const st = useStore.getState();
       const s = st.session;
       const k = e.key.toLowerCase();
@@ -122,6 +129,13 @@ function useShortcuts() {
       if (k === "f5") return go(() => st.set({ browserOpen: !st.browserOpen }));
       if (k === "f6") return go(() => st.set({ inspectorOpen: !st.inspectorOpen }));
       if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
+      if (k === "f8") return go(() => {
+        const instrument = s?.tracks.find((t) => t.id === st.selectedTrackId)?.plugins.find((p) => p.type === "instrument");
+        if (!instrument) st.toast("先选择加载了音源的轨道");
+        else if (!instrument.ready || instrument.error) st.toast(instrument.error || "音源正在加载", instrument.error ? "error" : "info");
+        else void openPluginEditor(instrument);
+      });
+      if (k === "f9") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "steps"), dock: "steps" }));
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);

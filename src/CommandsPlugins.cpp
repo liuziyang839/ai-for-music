@@ -12,9 +12,16 @@ var Session::executePlugins(const String& method, const var& p) {
         return list;
     }
     if (method == "plugin.load" || method == "plugin.builtin") {
-        auto id = stringField(p, "trackId");
-        auto& list = id == "master" ? edit->getMasterPluginList() : track(id)->pluginList;
-        int index = p.hasProperty("index") ? integerField(p, "index", 0, userPlugins(list).size()) : userPlugins(list).size();
+        const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
+        require(!newTrack || !p.hasProperty("trackId"), "Choose an existing or a new track");
+        String id;
+        te::PluginList* list = nullptr;
+        if (!newTrack) {
+            id = stringField(p, "trackId");
+            list = id == "master" ? &edit->getMasterPluginList() : &track(id)->pluginList;
+        }
+        const int pluginCount = list ? userPlugins(*list).size() : 0;
+        int index = p.hasProperty("index") ? integerField(p, "index", 0, pluginCount) : pluginCount;
         te::Plugin::Ptr instance;
         if (method == "plugin.builtin") {
             auto type = p.hasProperty("type") ? stringField(p, "type") : "4osc";
@@ -34,10 +41,17 @@ var Session::executePlugins(const String& method, const var& p) {
                     instance = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, d);
         }
         require(instance != nullptr, "Plugin unavailable; scan it first");
+        if (newTrack) {
+            auto args = object({{"name", p.hasProperty("name") ? stringField(p, "name") : instance->getName()},
+                {"kind", instance->isSynth() ? "instrument" : "audio"}, {"instrument", false}});
+            if (p.hasProperty("color")) args.getDynamicObject()->setProperty("color", p["color"]);
+            id = execute("track.add", args)["trackId"].toString();
+            list = &track(id)->pluginList;
+        }
         if (!p.hasProperty("index") && instance->isSynth()) index = 0;
-        list.insertPlugin(instance, pluginInsertIndex(list, index), nullptr);
+        list->insertPlugin(instance, pluginInsertIndex(*list, index), nullptr);
         seedParameterState(*instance);
-        return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}});
+        return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
     if (method == "plugin.parameters") {
@@ -88,7 +102,17 @@ var Session::executePlugins(const String& method, const var& p) {
         parent.moveChild(old, target, &edit->getUndoManager());
         return true;
     }
-    if (method == "plugin.editor") { plug->windowState->showWindowExplicitly(); return true; }
+    if (method == "plugin.editor") {
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get()))
+            require(external->getLoadError().isEmpty(), external->getLoadError());
+        require(isPluginReady(*plug), "Plugin is still loading");
+        auto& window = *plug->windowState;
+        if (auto* existing = dynamic_cast<DocumentWindow*>(window.pluginWindow.get()))
+            if (existing->isMinimised()) existing->setMinimised(false);
+        window.showWindowExplicitly();
+        require(window.isWindowShowing(), "Could not open the plugin window");
+        return true;
+    }
     throw std::runtime_error("Unknown plugin method: " + method.toStdString());
 }
 }

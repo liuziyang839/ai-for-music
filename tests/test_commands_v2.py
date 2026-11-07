@@ -186,6 +186,28 @@ def main():
                                       and abs(get_clip(s, clip_id)["notes"][0]["lengthBeats"] - 0.31) < 1e-6, "Partial quantize failed"),
                    "quantize strength and lengths")
 
+        step = {"clipId": clip_id, "pitch": 36, "startBeat": 1.25, "lengthBeats": 0.2, "velocity": 78, "enabled": True}
+        added_note = {"pitch": 36, "startBeat": 1.25, "lengthBeats": 0.2, "velocity": 78}
+        reversible("midi.step_set", step,
+                   lambda s, r: check(stable(get_clip(s, clip_id)["notes"]) == [notes[0], added_note, notes[1]],
+                                      "Step editing disturbed off-grid notes"), "step grid uses the existing MIDI clip and undo history")
+        reject("midi.step_set", {**step, "startBeat": 7.9})
+        step_clip = edit("midi.add", {"trackId": t1, "startBeat": 4, "lengthBeats": 8, "notes": notes})["clipId"]
+        edit("clip.resize", {"clipId": step_clip, "startBeat": 7, "lengthBeats": 5})
+        trimmed = get_clip(read(), step_clip)
+        check(trimmed["notes"][0]["startsBeforeClip"], "Left-edge sustain was not distinguished from a new attack")
+        trimmed_step = {**step, "clipId": step_clip}
+        edit("midi.step_set", trimmed_step)
+        edit("midi.step_set", trimmed_step)
+        check(len(get_clip(read(), step_clip)["notes"]) == 2, "Repeating step insertion duplicated a note")
+        edit("midi.step_set", {"clipId": step_clip, "pitch": 67, "startBeat": 0, "enabled": False})
+        check(get_clip(read(), step_clip)["notes"][0]["startsBeforeClip"], "Disabling a step deleted a held note that began before the trim")
+        edit("clip.resize", {"clipId": step_clip, "startBeat": 4, "lengthBeats": 8})
+        restored = get_clip(read(), step_clip)
+        check(stable(restored["notes"]) == [*notes, {**added_note, "startBeat": 4.25}], "Editing the step erased trimmed source notes")
+        edit("clip.delete", {"clipIds": [step_clip]})
+        checks.append("idempotent MIDI steps preserve notes outside a trimmed clip and at its left edge")
+
         source = workspace / "levels.wav"
         with wave.open(str(source), "wb") as output:
             output.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
@@ -229,6 +251,23 @@ def main():
         reject("audio.peaks", {"clipId": clip_id, "points": 64})
         reject("clip.resize", {"clipId": audio, "startBeat": 11, "lengthBeats": 5})
         checks.append("audio.peaks cache, schema and read-only revision")
+        fade_settings = {"clipId": audio, "gainDb": -6, "fadeInMs": 500, "fadeOutMs": 500}
+        reversible("clip.audio_set", fade_settings,
+                   lambda s, r: check(all(abs(get_clip(s, audio)[k] - fade_settings[k]) < 0.001
+                                          for k in ("gainDb", "fadeInMs", "fadeOutMs")), "Audio clip controls did not update"),
+                   "clip gain and two fades share one undo transaction")
+        reject("clip.audio_set", {"clipId": clip_id, "gainDb": -6})
+        reject("clip.audio_set", {**fade_settings, "fadeInMs": 1600})
+        reject("clip.audio_set", {"clipId": audio})
+
+        def verify_new_plugin_track(s, result):
+            new = get_track(s, result["trackId"])
+            check(new["name"] == "New synth" and new["kind"] == "instrument" and new["color"] == "#123456"
+                  and [p["id"] for p in new["plugins"]] == [result["instanceId"]], "New track and instrument disagree")
+        reversible("plugin.builtin", {"newTrack": True, "name": "New synth", "color": "#123456", "type": "4osc"},
+                   verify_new_plugin_track, "new track and plugin insertion undo together")
+        reject("plugin.load", {"newTrack": True, "pluginId": "missing"})
+        reject("plugin.builtin", {"newTrack": True, "trackId": t1, "type": "4osc"})
 
         for builtin in ("4osc", "eq", "reverb", "delay", "compressor", "chorus"):
             def verify_plugin(s, result, builtin=builtin):
@@ -368,6 +407,24 @@ def main():
         rendered = wait(edit("render.start", {"startBeat": 12, "endBeat": 14})["jobId"])
         check(rendered["frames"] == 48000 and rendered["rms"] > 0.001, "Beat render range failed")
         checks.append("render.start beat range with nonzero start")
+        baseline = wait(edit("render.start", {"startBeat": 12, "endBeat": 16})["jobId"])
+        edit("clip.audio_set", fade_settings)
+        faded = wait(edit("render.start", {"startBeat": 12, "endBeat": 16})["jobId"])
+
+        def window_rms(path, start, end):
+            with wave.open(path, "rb") as wav:
+                size = wav.getsampwidth()
+                wav.setpos(round(wav.getframerate() * start))
+                data = wav.readframes(round(wav.getframerate() * (end - start)))
+            return math.sqrt(sum(int.from_bytes(data[i:i + size], "little", signed=True) ** 2
+                                 for i in range(0, len(data), size)) / (len(data) / size))
+
+        def gain_ratio(start, end):
+            return window_rms(faded["path"], start, end) / window_rms(baseline["path"], start, end)
+
+        check(0.48 < gain_ratio(0.7, 0.9) < 0.52, "Clip gain was not applied to the rendered audio")
+        check(gain_ratio(0.05, 0.1) < 0.25 and gain_ratio(1.9, 1.95) < 0.25, "Fades did not attenuate both edges of the rendered WAV")
+        checks.append("rendered WAV reflects clip gain and fade-in/fade-out")
         original = Path(read()["projectPath"]).parent
         copied = workspace / "Copied Project"
         edit("project.save_as", {"path": str(copied)})
@@ -379,7 +436,9 @@ def main():
         check(read("audio.peaks", {"clipId": audio, "points": 64}) == full, "Save As changed waveform")
         edit("project.save")
         edit("project.open", {"path": str(copied / "project.aimusic")})
-        check(get_clip(read(), audio)["file"] == copied_audio["file"], "Reopen lost relocated asset")
+        reopened = get_clip(read(), audio)
+        check(reopened["file"] == copied_audio["file"], "Reopen lost relocated asset")
+        check(all(abs(reopened[k] - fade_settings[k]) < 0.001 for k in ("gainDb", "fadeInMs", "fadeOutMs")), "Reopen lost clip gain or fades")
         checks.append("project.save_as copy, switch, assets and reopen")
 
         report = {"ok": True, "checksPassed": len(checks), "undoChecksPassed": undo_count,

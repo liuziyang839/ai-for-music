@@ -1,4 +1,4 @@
-AI for Music exposes 25 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 36 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -10,15 +10,18 @@ The tools are:
 | --- | --- |
 | Read | `get_project`, `get_clip_notes` |
 | Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_tempo`, `set_time_signature`, `set_metronome` |
-| Tracks | `add_track`, `delete_track`, `update_track`, `set_mix` |
-| MIDI / clips | `create_midi_clip`, `write_notes`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
-| Audio | `import_audio`, `render_and_analyze` |
-| Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters` |
+| Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
+| MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
+| Audio | `import_audio`, `set_audio_clip`, `render_and_analyze` |
+| Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
+| Automation | `get_automation_params`, `write_automation` |
+| Recording | `get_inputs`, `set_track_input`, `arm_track`, `record` |
 | Project / history | `edit_history` (`undo` / `redo`), `save_project` |
 
 Every musical position and duration is in **quarter-note beats**. A sixteenth note
 is `0.25` beats, regardless of the time signature. Clip positions are absolute;
-note starts are relative to the clip. Gain uses dB (`-100..12`), pan uses `-1..1`,
+note starts are relative to the clip. Clip fade lengths are in milliseconds.
+Gain uses dB (`-100..12`), pan uses `-1..1`,
 and plugin values use normalized `0..1`. MIDI notes accept pitches `0..127` or
 names such as `C4`, `F#3`, `Bb2`; **C4 = 60**. Velocity is `1..127`, default `100`.
 The advertised schemas describe every argument and validate ranges before edits.
@@ -42,8 +45,9 @@ Example arguments for `create_midi_clip`:
 ```
 
 For `add_plugin`, supply exactly one of `plugin_id` (from the scanned catalog) or
-`builtin_type` (`4osc`, `eq`, `reverb`, `delay`, `compressor`, `chorus`). Instrument
-tracks already include 4OSC. `control_plugin` takes `instance_id` and a command
+`builtin_type` (`4osc`, `eq`, `reverb`, `delay`, `compressor`, `chorus`). Use
+`track_id` for an existing track or `new_track_name` to insert on a new track in
+one undoable action. `control_plugin` takes `instance_id` and a command
 such as `{"action":"set_enabled","enabled":false}`, `{"action":"open_editor"}`
 or `{"action":"remove"}`. Master supports gain/pan and external VST3 loading;
 mute/solo require a regular track ID.
@@ -115,9 +119,6 @@ The endpoint environment variable is optional; the default is the repository's
 `ai/client.py` retains its existing `request` / `call` API and response envelopes.
 The old MCP names (`edit_project`, `get_session`, `list_plugins`, `get_job`) have
 been replaced by the typed catalog. Consumers of those names must migrate.
-The existing `tests/integration.py` discovery check still expects the old names;
-it is outside this change's `ai/` ownership.
-
 Run the mocked unit tests and real SDK stdio discovery test from the repo root:
 
 ```powershell
@@ -126,7 +127,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 25
+test launches the actual server, completes the MCP handshake, discovers the 36
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

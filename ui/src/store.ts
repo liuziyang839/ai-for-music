@@ -7,7 +7,7 @@ export const backend: Backend = hasNativeBackend() ? createNativeBackend() : cre
 
 const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "automation.params"]);
 
-export type DockTab = "editor" | "mixer" | "devices";
+export type DockTab = "editor" | "steps" | "mixer" | "devices";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 
@@ -116,6 +116,10 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 function translateError(e: string): string {
   const map: [RegExp, string][] = [
     [/Plugin unavailable/i, "插件不可用，请先扫描"],
+    [/Plugin is still loading/i, "插件正在加载，请稍后打开"],
+    [/Could not open the plugin window/i, "插件窗口未打开，请关闭其他弹窗后重试"],
+    [/Fades cannot overlap/i, "淡入和淡出的总长度不能超过片段"],
+    [/Out of range: fade/i, "淡变长度必须在片段时长内"],
     [/Track not found/i, "找不到这条轨道"],
     [/clip not found/i, "找不到这个片段"],
     [/Another scan or render/i, "已有扫描或导出任务在运行"],

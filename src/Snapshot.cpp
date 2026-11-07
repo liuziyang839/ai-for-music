@@ -7,7 +7,7 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
     Array<var> plugins;
     for (auto* p : list) if (isUserPlugin(p)) {
         auto* ext = dynamic_cast<te::ExternalPlugin*>(p);
-        const bool ready = !p->isInitialising() && (!ext || (ext->getAudioPluginInstance() && !ext->isInitialisingAsync()));
+        const bool ready = isPluginReady(*p);
         plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
             {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
             {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true}}));
@@ -44,10 +44,16 @@ var Session::snapshot() {
                 {"offsetBeats", c->getOffsetInBeats().inBeats()}, {"muted", c->isMuted()},
                 // Compatibility with pre-bridge clients.
                 {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
-            if (mc) item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
-            else {
+            if (mc) {
+                item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
+                item.getDynamicObject()->setProperty("looped", mc->isLooping());
+            } else {
                 item.getDynamicObject()->setProperty("file", c->getCurrentSourceFile().getFullPathName());
-                if (auto* ac = dynamic_cast<te::AudioClipBase*>(c)) item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
+                if (auto* ac = dynamic_cast<te::AudioClipBase*>(c)) {
+                    item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
+                    item.getDynamicObject()->setProperty("fadeInMs", ac->getFadeIn().inSeconds() * 1000.0);
+                    item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
+                }
             }
             clips.add(item);
         }

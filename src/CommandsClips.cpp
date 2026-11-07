@@ -36,11 +36,15 @@ Array<var> visibleNotes(te::MidiClip& c) {
     const auto offset = c.getOffsetInBeats().inBeats();
     const auto length = clipLength(c);
     for (auto* n : c.getSequence().getNotes()) {
-        auto start = jmax(0.0, n->getStartBeat().inBeats() - offset);
-        auto end = jmin(length, n->getStartBeat().inBeats() + n->getLengthBeats().inBeats() - offset);
-        if (end > start + 1e-9)
-            result.add(object({{"pitch", n->getNoteNumber()}, {"startBeat", start},
-                {"lengthBeats", end - start}, {"velocity", n->getVelocity()}}));
+        const auto onset = n->getStartBeat().inBeats() - offset;
+        const auto start = jmax(0.0, onset);
+        const auto end = jmin(length, onset + n->getLengthBeats().inBeats());
+        if (end > start + 1e-9) {
+            auto note = object({{"pitch", n->getNoteNumber()}, {"startBeat", start},
+                {"lengthBeats", end - start}, {"velocity", n->getVelocity()}});
+            if (onset < -1e-6) note.getDynamicObject()->setProperty("startsBeforeClip", true);
+            result.add(note);
+        }
     }
     return result;
 }
@@ -143,9 +147,61 @@ var Session::executeClips(const String& method, const var& p) {
     }
     if (method == "clip.rename") { c->setName(stringField(p, "name").substring(0, 128)); return true; }
     if (method == "clip.mute") { c->setMuted(boolField(p, "enabled")); return true; }
+    if (method == "clip.audio_set") {
+        auto* audio = dynamic_cast<te::AudioClipBase*>(c);
+        require(audio != nullptr, "Audio clip required");
+        const bool hasGain = p.hasProperty("gainDb");
+        const bool hasFades = p.hasProperty("fadeInMs") || p.hasProperty("fadeOutMs");
+        require(hasGain || hasFades, "Provide gain or a fade length");
+        const auto gain = hasGain ? (float)numberField(p, "gainDb", -100, 12) : audio->getGainDB();
+        if (hasFades) {
+            const auto currentIn = audio->getFadeIn();
+            const auto currentOut = audio->getFadeOut();
+            const auto duration = c->getPosition().getLength();
+            const auto in = p.hasProperty("fadeInMs")
+                ? te::TimeDuration::fromSeconds(numberField(p, "fadeInMs", 0, duration.inSeconds() * 1000.0 + 1e-6) / 1000.0) : currentIn;
+            const auto out = p.hasProperty("fadeOutMs")
+                ? te::TimeDuration::fromSeconds(numberField(p, "fadeOutMs", 0, duration.inSeconds() * 1000.0 + 1e-6) / 1000.0) : currentOut;
+            require((in + out - duration).inSeconds() <= 1e-9, "Fades cannot overlap inside the clip");
+            if (in != currentIn || out != currentOut) {
+                // Update both ends without Tracktion scaling an intermediate pair.
+                audio->setFadeIn({});
+                audio->setFadeOut(out);
+                audio->setFadeIn(in);
+            }
+        }
+        if (hasGain) audio->setGainDB(gain);
+        return true;
+    }
     auto* mc = dynamic_cast<te::MidiClip*>(c);
     require(mc != nullptr, "MIDI clip required");
     if (method == "midi.set_notes") { writeNotes(*mc, validatedNotes(p, length)); return true; }
+    if (method == "midi.step_set") {
+        require(!mc->isLooping(), "Edit a non-looped MIDI clip in the step grid");
+        const int pitch = integerField(p, "pitch", 0, 127);
+        const auto at = numberField(p, "startBeat", 0, length);
+        const bool enabled = boolField(p, "enabled");
+        require(at < length, "Step must start inside the clip");
+        const auto duration = enabled ? numberField(p, "lengthBeats", 0.001, 16) : 0.0;
+        require(at + duration <= length + 1e-9, "Step extends beyond the clip");
+        const int velocity = p.hasProperty("velocity") ? integerField(p, "velocity", 1, 127) : 96;
+        const auto sourceBeat = at + mc->getOffsetInBeats().inBeats();
+        auto& sequence = mc->getSequence();
+        Array<te::MidiNote*> matching;
+        for (auto* note : sequence.getNotes())
+            if (note->getNoteNumber() == pitch && std::abs(note->getStartBeat().inBeats() - sourceBeat) < 1e-6)
+                matching.add(note);
+        auto* undo = &edit->getUndoManager();
+        if (!enabled) {
+            for (auto* note : matching) sequence.removeNote(*note, undo);
+        } else if (matching.isEmpty()) {
+            require(sequence.getNumNotes() < 10000, "A MIDI clip can have up to 10000 notes");
+            sequence.addNote(pitch, te::BeatPosition::fromBeats(sourceBeat), te::BeatDuration::fromBeats(duration), velocity, 0, undo);
+        } else if (p.hasProperty("velocity")) {
+            for (auto* note : matching) note->setVelocity(velocity, undo);
+        }
+        return true;
+    }
     if (method == "midi.toggle_note") {
         auto pitch = integerField(p, "pitch", 0, 127);
         auto at = numberField(p, "startBeat", 0, 4096);

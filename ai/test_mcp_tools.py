@@ -140,9 +140,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_34_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_36_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 34)
+        self.assertEqual(len(tools), 36)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -321,7 +321,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 34)
+                self.assertEqual(len(tools), 36)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -415,6 +415,26 @@ class ToolTests(unittest.TestCase):
         self.tool("import_audio", track_id="t1", path="C:/Samples/kick.wav", start_beat=4)
         self.assert_request("audio.import", {"trackId": "t1", "path": "C:/Samples/kick.wav", "startBeat": 4})
 
+    def test_clip_gain_fades_and_midi_steps_use_one_native_edit_each(self):
+        self.tool("set_audio_clip", clip_id="a1", gain_db=-3, fade_in_ms=0, fade_out_ms=120)
+        self.assert_request("clip.audio_set", {"clipId": "a1", "gainDb": -3, "fadeInMs": 0, "fadeOutMs": 120})
+        self.tool("set_midi_step", clip_id="c1", pitch=36, start_beat=0.5, enabled=True, length_beats=0.2, velocity=90)
+        self.assert_request("midi.step_set", {"clipId": "c1", "pitch": 36, "startBeat": 0.5,
+                                             "enabled": True, "lengthBeats": 0.2, "velocity": 90})
+        self.tool("set_midi_step", clip_id="c1", pitch=36, start_beat=0.5, enabled=False)
+        self.assert_request("midi.step_set", {"clipId": "c1", "pitch": 36, "startBeat": 0.5, "enabled": False})
+
+    def test_new_clip_tools_validate_before_sending_mutations(self):
+        for name, args in [
+            ("set_audio_clip", {"clip_id": "a1"}),
+            ("set_audio_clip", {"clip_id": "a1", "fade_in_ms": -1}),
+            ("set_midi_step", {"clip_id": "c1", "pitch": 36, "start_beat": 0.5, "enabled": True}),
+            ("set_midi_step", {"clip_id": "c1", "pitch": 128, "start_beat": 0.5, "enabled": False}),
+        ]:
+            with self.subTest(name=name, args=args), self.assertRaises(ToolError):
+                self.tool(name, **args)
+        self.assertEqual(self.mutations(), [])
+
     def test_plugin_list_filters_name_manufacturer_category_and_type(self):
         result = self.tool("list_available_plugins", filter="ACME", type="instrument")
         self.assertEqual([plugin["id"] for plugin in result["plugins"]], ["synth"])
@@ -439,6 +459,13 @@ class ToolTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.tool("add_plugin", track_id="t1", builtin_type=kind)
                 self.assert_request("plugin.builtin", {"trackId": "t1", "type": kind})
+
+    def test_add_plugin_can_create_its_track_in_one_request(self):
+        self.tool("add_plugin", new_track_name="Bass", plugin_id="synth")
+        self.assert_request("plugin.load", {"newTrack": True, "name": "Bass", "pluginId": "synth"})
+        with self.assertRaises(ToolError):
+            self.tool("add_plugin", track_id="t1", new_track_name="Bass", plugin_id="synth")
+        self.assertEqual(len(self.mutations()), 1)
 
     def test_plugin_controls(self):
         for command, method, extras in [({"action": "remove"}, "plugin.remove", {}),
@@ -686,7 +713,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 34)
+                self.assertEqual(len(tools.tools), 36)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

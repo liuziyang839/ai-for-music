@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AvailablePlugin } from "../bridge/types";
 import { backend, cmd, useStore } from "../store";
+import { addPlugin, type PluginChoice } from "../plugins";
 import { importAudio } from "./Arranger";
 import * as I from "./Icons";
 
@@ -37,32 +38,19 @@ export async function scanFile() {
   if (r) useStore.getState().toast("正在扫描插件…");
 }
 
-type Payload = { id?: string; builtin?: string; instrument: boolean; name: string };
-
-export async function addPluginToSelection(payload: Payload) {
-  const st = useStore.getState();
-  let trackId = st.selectedTrackId;
-  const t = st.session?.tracks.find((x) => x.id === trackId);
-  // An instrument gets its own new track unless the selected track has no instrument yet.
-  if (!t || (payload.instrument && t.plugins.some((p) => p.type === "instrument"))) {
-    const r = await cmd<{ trackId: string }>("track.add", { name: payload.name, kind: payload.instrument ? "instrument" : "audio", instrument: false });
-    trackId = r?.trackId ?? null;
-  }
-  if (!trackId) return;
-  if (payload.builtin) await cmd("plugin.builtin", { trackId, type: payload.builtin });
-  else await cmd("plugin.load", { trackId, pluginId: payload.id });
-  useStore.getState().selectTrack(trackId);
-}
-
-function Item({ name, sub, instrument, payload }: { name: string; sub: string; instrument: boolean; payload: Payload }) {
+function Item({ name, sub, instrument, payload }: { name: string; sub: string; instrument: boolean; payload: PluginChoice }) {
+  const add = () => addPlugin(payload, useStore.getState().selectedTrackId);
   return (
     <div className="bitem" draggable
       onDragStart={(e) => { e.dataTransfer.setData("application/x-afm-plugin", JSON.stringify(payload)); e.dataTransfer.effectAllowed = "copy"; }}
-      onDoubleClick={() => addPluginToSelection(payload)}
-      title={`${name} — 拖到轨道上，或双击加到当前轨道`}>
+      onDoubleClick={add}
+      title={`${name} · 双击添加，或拖到编曲区`}>
       <span className={"ico " + (instrument ? "inst" : "fx")}>{instrument ? <I.Note size={13} /> : <I.Plug size={13} />}</span>
       <span className="n">{name}</span>
       <span className="m">{sub}</span>
+      <button className="btn flat icon small" draggable={false} aria-label={`添加 ${name}`} title={`添加 ${name}`}
+        onClick={(e) => { if (e.detail < 2) void add(); }}
+        onDoubleClick={(e) => e.stopPropagation()}><I.Plus size={12} /></button>
     </div>
   );
 }

@@ -79,14 +79,17 @@ interface Clip {
   name: string;
   color?: string;
   startBeat: number; lengthBeats: number;
+  lengthSeconds: number;          // physical duration, used for fades and display
   offsetBeats: number;            // content offset (audio trim)
   muted: boolean;
   notes?: Note[];                 // midi only, startBeat relative to clip start
   file?: string;                  // audio only, absolute path of the source asset
   gainDb?: number;                // audio only
+  fadeInMs?: number; fadeOutMs?: number;
+  looped?: boolean;                // MIDI only
 }
 
-interface Note { pitch: number; startBeat: number; lengthBeats: number; velocity: number }
+interface Note { pitch: number; startBeat: number; lengthBeats: number; velocity: number; startsBeforeClip?: boolean }
 
 interface Plugin {
   id: string; name: string;
@@ -136,7 +139,9 @@ Track IDs may be the literal `"master"` where noted.
 - ★`clip.split` {clipId, beat} → {clipIds: [left, right]}
 - ★`clip.rename` {clipId, name}
 - ★`clip.mute` {clipId, enabled}
+- `clip.audio_set` {clipId, gainDb?, fadeInMs?, fadeOutMs?} — updates the supplied clip gain and fades in one transaction. Pass 0 to clear a fade. The combined fade lengths must fit the clip.
 - ★`midi.set_notes` {clipId, notes: Note[]} — replaces all notes in one transaction (UI commits a whole drag gesture this way). Validate like `midi.add`; notes may not start before 0; clamp nothing silently — reject invalid.
+- `midi.step_set` {clipId, pitch, startBeat, enabled, lengthBeats?, velocity?} — sets a MIDI step in a non-looped clip. Start is relative to the visible clip. Supply a duration when enabling. A matching note keeps its length and changes velocity only if provided. Disabling removes matching note onsets. Other notes, including the trimmed source range, are preserved.
 - `midi.toggle_note` (existing)
 - ★`midi.quantize` {clipId, grid: beats e.g. 0.25, strength?: 0..1 default 1, lengths?: bool}
 - `audio.import` {trackId, path, startSeconds | ★startBeat}
@@ -146,11 +151,12 @@ Track IDs may be the literal `"master"` where noted.
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.
 - `plugin.load` {trackId | "master", pluginId, ★index?} · `plugin.builtin` {trackId, ★type?: "4osc" (default) | "eq" | "reverb" | "delay" | "compressor" | "chorus"} — map to Tracktion built-ins (FourOscPlugin, EqualiserPlugin, ReverbPlugin, DelayPlugin, CompressorPlugin, ChorusPlugin)
+  Both commands accept `newTrack: true` with optional `name` and `color` in place of `trackId`. The host creates the appropriate track and inserts the plugin in one undoable action. The result includes `trackId`, `instanceId` and `name`.
 - ★`plugin.remove` {instanceId}
 - ★`plugin.enable` {instanceId, enabled}
 - ★`plugin.move` {instanceId, index}
 - `plugin.parameters` {instanceId} · `plugin.parameter_set` {instanceId, parameterId, normalized}
-- `plugin.editor` {instanceId} — for built-ins open a generic editor window instead of failing.
+- `plugin.editor` {instanceId} — opens or raises a ready plugin's editor. Built-ins have a generic editor. The desktop opens the editor after a manual VST3 insert once the instance is ready.
 
 ### Edit / render / jobs
 - `edit.undo` · `edit.redo`

@@ -2,6 +2,7 @@
 // with its automatable parameters as knobs (works for built-ins and VST3s).
 import { useEffect, useRef, useState } from "react";
 import type { Plugin } from "../bridge/types";
+import { editorLabel, openPluginEditor } from "../plugins";
 import { backend, cmd, useStore } from "../store";
 import { toggleLane, useSelectedTrack } from "./Arranger";
 import { Knob } from "./Controls";
@@ -38,21 +39,23 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
     if (r) setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, ...r } : x)));
   };
   const cols = Math.max(2, Math.min(8, Math.ceil(shown.length / 2)));
+  const canOpen = p.hasEditor && p.ready && !p.error;
   return (
     <div className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
-        {p.hasEditor && <button className="btn flat icon small" title="打开插件原生界面" onClick={() => cmd("plugin.editor", { instanceId: p.id })}><I.Window size={13} /></button>}
+        {p.hasEditor && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
+          onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
         <button className="btn flat icon small" title="更多" onClick={(e) => openMenu(e, [
-          { label: "打开插件界面", icon: <I.Window />, action: () => cmd("plugin.editor", { instanceId: p.id }) },
+          { label: "打开插件界面", icon: <I.Window />, disabled: !canOpen, action: () => openPluginEditor(p) },
           { label: p.enabled ? "旁通" : "启用", icon: <I.Power />, action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
           { sep: true },
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
-        {!p.ready && <div className="empty">加载中…</div>}
+        {!p.ready && !p.error && <div className="empty">加载中…</div>}
         {p.error && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
         {shown.map((x) => (
           <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
@@ -64,7 +67,7 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
             <span className="pv">{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
         ))}
-        {p.ready && !p.error && !params.length && <div className="empty">这个插件没有公开参数，点 <I.Window size={11} /> 打开它自己的界面</div>}
+        {p.ready && !p.error && !params.length && <div className="empty">点击“打开界面”进入插件窗口</div>}
       </div>
       {params.length > PAGE || q ? (
         <div className="dfoot">

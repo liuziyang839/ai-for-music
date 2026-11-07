@@ -187,7 +187,9 @@ def get_project() -> dict[str, Any]:
             if clip["type"] == "midi":
                 item["note_count"] = len(clip.get("notes", []))
             else:
-                item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0)})
+                item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
+                             "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
+                             "fade_out_ms": clip.get("fadeOutMs", 0)})
             clips.append(item)
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
@@ -434,6 +436,34 @@ def import_audio(track_id: TrackId, path: HostPath, start_beat: Beat) -> dict[st
     return _result(_mutate("audio.import", {"trackId": track_id, "path": path, "startBeat": start_beat}), "Imported audio clip.")
 
 
+@_tool()
+def set_audio_clip(clip_id: Id, gain_db: Gain | None = None,
+                   fade_in_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-in duration in milliseconds; 0 clears the fade.")] = None,
+                   fade_out_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-out duration in milliseconds; 0 clears the fade.")] = None) -> dict[str, Any]:
+    """Set clip gain and/or fades in one undoable edit. The combined fades must fit the clip."""
+    params = {key: value for key, value in (("gainDb", gain_db), ("fadeInMs", fade_in_ms), ("fadeOutMs", fade_out_ms)) if value is not None}
+    if not params:
+        raise ValueError("Provide gain_db, fade_in_ms or fade_out_ms")
+    return _result(_mutate("clip.audio_set", {"clipId": clip_id, **params}), "Updated audio clip gain or fades.", clip_id=clip_id)
+
+
+@_tool()
+def set_midi_step(clip_id: Id, pitch: Annotated[int, Field(strict=True, ge=0, le=127, description="MIDI pitch, 0..127 (C4 = 60).")],
+                  start_beat: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False, description="Start relative to the clip in quarter-note beats.")],
+                  enabled: Annotated[bool, Field(strict=True)],
+                  length_beats: Annotated[float | None, Field(ge=0.001, le=16, allow_inf_nan=False)] = None,
+                  velocity: Annotated[int | None, Field(strict=True, ge=1, le=127)] = None) -> dict[str, Any]:
+    """Set or clear a MIDI step by pitch and onset. Enabling requires a length for new notes. Existing notes keep their length. An optional velocity updates matching notes."""
+    params = {"clipId": clip_id, "pitch": pitch, "startBeat": start_beat, "enabled": enabled}
+    if enabled:
+        if length_beats is None:
+            raise ValueError("Provide length_beats when enabling a step")
+        params["lengthBeats"] = length_beats
+        if velocity is not None:
+            params["velocity"] = velocity
+    return _result(_mutate("midi.step_set", params), "Updated MIDI step.", clip_id=clip_id)
+
+
 @_tool(annotations=READ_ONLY)
 def list_available_plugins(filter: Annotated[str | None, Field(description="Case-insensitive substring of plugin name, ID, manufacturer or category.")] = None,
                             type: Annotated[Literal["instrument", "effect"] | None, Field(description="Only instruments or effects; omit for both.")] = None) -> dict[str, Any]:
@@ -456,18 +486,22 @@ def scan_plugins(path: HostPath | None = None) -> dict[str, Any]:
 
 
 @_tool()
-def add_plugin(track_id: MixTrackId,
+def add_plugin(track_id: MixTrackId | None = None,
                 plugin_id: Annotated[str | None, Field(min_length=1, description="Scanned VST3 ID from list_available_plugins; supply this OR builtin_type.")] = None,
-                builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None) -> dict[str, Any]:
-    """Insert a scanned VST3 or a built-in and return its instance ID. External VST3s also support track_id='master'."""
+                builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None,
+                new_track_name: Name | None = None) -> dict[str, Any]:
+    """Insert a scanned VST3 or built-in into track_id, or create a track and insert in one edit with new_track_name."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
+    if (track_id is None) == (new_track_name is None):
+        raise ValueError("Supply exactly one of track_id or new_track_name")
+    target = {"trackId": track_id} if track_id is not None else {"newTrack": True, "name": new_track_name}
     if builtin_type is not None:
         if track_id == "master":
             raise ValueError("The bridge documents master support for external VST3s only")
-        method, params = "plugin.builtin", {"trackId": track_id, "type": builtin_type}
+        method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
-        method, params = "plugin.load", {"trackId": track_id, "pluginId": plugin_id}
+        method, params = "plugin.load", {**target, "pluginId": plugin_id}
     return _result(_mutate(method, params), "Added plugin; inspect readiness with get_project.")
 
 

@@ -5,6 +5,7 @@ import { rgba } from "../lib/color";
 import { beatsPerBar, snapFloor, snapTo, trackColors } from "../lib/music";
 import { T } from "../lib/theme";
 import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap } from "../store";
+import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
@@ -272,6 +273,16 @@ export function Arranger() {
             ctx.fillRect(x + px, y0, 1, Math.max(1, y1 - y0));
           }
         } else ctx.fillRect(x, mid, cw, 1);
+        const duration = c.lengthSeconds;
+        if (duration && duration > 0) {
+          const inWidth = cw * (c.fadeInMs ?? 0) / 1000 / duration;
+          const outWidth = cw * (c.fadeOutMs ?? 0) / 1000 / duration;
+          ctx.strokeStyle = T.regionInk;
+          ctx.beginPath();
+          if (inWidth > 0) { ctx.moveTo(x, y + ch); ctx.lineTo(x + inWidth, cy); }
+          if (outWidth > 0) { ctx.moveTo(x + cw - outWidth, cy); ctx.lineTo(x + cw, y + ch); }
+          ctx.stroke();
+        }
       }
       ctx.restore();
       if (selected) {
@@ -583,7 +594,11 @@ export function Arranger() {
     if (y < RULER || tool !== "pointer") return;
     if (rowAt(y)?.inLane) return;
     const h = hit(x, y);
-    if (h) { if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }); return; }
+    if (h) {
+      if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
+      else set({ selectedClipIds: [h.clip.id], inspectorOpen: true });
+      return;
+    }
     const t = tracks[rowIndexAt(y)];
     if (t && t.kind === "instrument") createClipAt(t, snapFloor(x2b(x), bpb));
   };
@@ -614,7 +629,10 @@ export function Arranger() {
       const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];
       if (!st.selectedClipIds.includes(h.clip.id)) st.selectClips(ids);
       openMenu(e, [
-        ...(h.clip.type === "midi" ? [{ label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) }] : []),
+        ...(h.clip.type === "midi" ? [
+          { label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
+          { label: "在步进格中编辑", icon: <I.Midi />, action: () => set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
+        ] : [{ label: "片段增益和淡入淡出", icon: <I.Wave />, kbd: "双击", action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) }]),
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapTo(beat, grid) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
@@ -659,17 +677,9 @@ export function Arranger() {
     setDropTrack(null);
     if (!data) return;
     e.preventDefault();
-    const p = JSON.parse(data) as { id?: string; builtin?: string; instrument: boolean; name: string };
+    const p = JSON.parse(data) as PluginChoice;
     const [, y] = local(e);
-    let trackId: string | undefined = tracks[rowIndexAt(y)]?.id;
-    if (!trackId) {
-      const r = await cmd<{ trackId: string }>("track.add", { name: p.name, kind: p.instrument ? "instrument" : "audio", instrument: false });
-      trackId = r?.trackId;
-    }
-    if (!trackId) return;
-    if (p.builtin) cmd("plugin.builtin", { trackId, type: p.builtin });
-    else cmd("plugin.load", { trackId, pluginId: p.id });
-    useStore.getState().selectTrack(trackId);
+    await addPlugin(p, tracks[rowIndexAt(y)]?.id ?? null);
   };
 
   const maxScrollX = Math.max(0, contentBeats - laneW() / ppb);
@@ -791,9 +801,17 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
     ctx.fillRect(0, h - lit, w, lit);
   });
   const instrument = t.plugins.find((p) => p.type === "instrument");
+  const showDevices = () => {
+    const state = useStore.getState();
+    state.selectTrack(t.id);
+    state.set({ dock: "devices", dockOpen: true });
+  };
   const hasAuto = (t.automation?.length ?? 0) > 0;
   const menu = (e: React.MouseEvent) => openMenu(e, [
     { header: t.name },
+    ...(instrument ? [{ label: `打开 ${instrument.name} 界面`, icon: <I.Window />,
+      disabled: !instrument.hasEditor || !instrument.ready || !!instrument.error, action: () => openPluginEditor(instrument) }] : []),
+    { label: "显示设备链", icon: <I.Chain />, action: showDevices },
     { label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) },
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
     { sep: true },
@@ -812,6 +830,9 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
           <div className="row">
             <span className="kind">{t.kind === "instrument" ? <I.Note size={13} /> : <I.Wave size={13} />}</span>
             <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
+            {height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
+              disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
+              onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
             <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>
             <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>
@@ -820,7 +841,12 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
           </div>
           {height >= 48 && (
             <div className="row">
-              <span className="sub" title={instrument?.name}>{instrument ? instrument.name : t.kind === "audio" ? "音频" : "无音源 · 从浏览器拖入"}</span>
+              {instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
+                disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error} onClick={() => openPluginEditor(instrument)}>
+                <I.Window size={12} /><span>{instrument.name}</span>
+              </button> : t.plugins.length > 0
+                ? <button className="track-plugin" title="显示设备链" onClick={showDevices}><I.Chain size={12} /><span>设备</span></button>
+                : <span className="sub">{t.kind === "audio" ? "音频" : "无音源 · 从浏览器拖入"}</span>}
               <span className="gain">{t.gainDb <= -99 ? "-∞" : t.gainDb.toFixed(1)} dB</span>
             </div>
           )}
@@ -841,10 +867,10 @@ export async function addTrack(kind: "instrument" | "audio") {
   if (r) useStore.getState().selectTrack(r.trackId);
 }
 
-export async function createClipAt(t: Track, beat: number) {
+export async function createClipAt(t: Track, beat: number, dock: "editor" | "steps" = "editor") {
   const s = useStore.getState().session;
-  const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: beat, lengthBeats: beatsPerBar(s) * 2, notes: [] });
-  if (r) useStore.setState({ selectedClipIds: [r.clipId], editClipId: r.clipId, dock: "editor", dockOpen: true });
+  const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: beat, lengthBeats: beatsPerBar(s) * (dock === "steps" ? 1 : 2), notes: [] });
+  if (r) useStore.setState({ selectedClipIds: [r.clipId], editClipId: r.clipId, dock, dockOpen: true });
 }
 
 export async function duplicateClips(ids: string[]) {

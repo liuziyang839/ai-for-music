@@ -1,25 +1,27 @@
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan } from "../lib/music";
 import { cmd, useStore } from "../store";
+import { editorLabel, openPluginEditor } from "../plugins";
 import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
+import * as I from "./Icons";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
     <div className="slots">
       {plugins.map((p) => (
         <div key={p.id} className={"slot" + (p.type === "instrument" ? " inst" : "") + (p.enabled ? "" : " off")}
-          title={`${p.name}${p.error ? " · " + p.error : ""} — 双击打开界面，右键更多`}
-          onDoubleClick={() => cmd("plugin.editor", { instanceId: p.id })}
           onContextMenu={(e) => openMenu(e, [
-            { label: "打开插件界面", action: () => cmd("plugin.editor", { instanceId: p.id }) },
+            { label: "打开插件界面", disabled: !p.hasEditor || !p.ready || !!p.error, action: () => openPluginEditor(p) },
             { label: p.enabled ? "旁通" : "启用", action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
             { sep: true },
             { label: "移除", danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
           ])}>
-          <i className="pw" onClick={(e) => { e.stopPropagation(); cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }); }} />
-          <span>{p.name}</span>
+          <button className="pw" title={p.enabled ? "旁通" : "启用"}
+            onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })} />
+          <button className="slot-editor" title={editorLabel(p)} aria-label={editorLabel(p)} disabled={!p.hasEditor || !p.ready || !!p.error}
+            onClick={() => openPluginEditor(p)}><span>{p.name}</span><I.Window size={11} /></button>
         </div>
       ))}
       <div className="slot add" title="添加插件" onClick={(e) => openMenu(e, pluginMenuItems(trackId))}>+</div>

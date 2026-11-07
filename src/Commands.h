@@ -31,6 +31,12 @@ inline juce::Colour colourField(const var& p) {
 inline bool isUserPlugin(te::Plugin* p) {
     return !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p);
 }
+inline bool isPluginReady(te::Plugin& plugin) {
+    if (plugin.isInitialising()) return false;
+    if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin))
+        return external->getAudioPluginInstance() && !external->isInitialisingAsync();
+    return true;
+}
 var builtinStateProperties(te::Plugin&);
 inline void seedParameterState(te::Plugin& plugin) {
     // Materialise attached defaults while creating/loading an object, so an

@@ -112,11 +112,31 @@ export function createMockBackend(): Backend {
     throw new Error("Plugin instance not found");
   };
   const recompute = () => {
+    for (const track of s.tracks) for (const clip of track.clips)
+      if (clip.type === "audio") clip.lengthSeconds = clip.lengthBeats * 60 / s.bpm;
     s.lengthBeats = Math.max(0, ...s.tracks.flatMap((t) => t.clips.map((c) => c.startBeat + c.lengthBeats)));
     s.canUndo = undoStack.length > 0; s.canRedo = redoStack.length > 0;
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
   };
   const secondsPerBeat = () => 60 / s.bpm;
+  const addTrack = (p: { name: string; kind?: Track["kind"]; color?: string; instrument?: boolean; index?: number }) => {
+    const kind = p.kind ?? "instrument";
+    const t: Track = {
+      id: uid(), name: p.name, color: p.color ?? palette[s.tracks.length % palette.length], kind, muted: false, solo: false,
+      armed: false, gainDb: -12, pan: 0, clips: [],
+      plugins: kind === "instrument" && p.instrument !== false ? [plugin("4OSC 合成器", "instrument", true)] : [],
+    };
+    s.tracks.splice(p.index ?? s.tracks.length, 0, t);
+    return { trackId: t.id };
+  };
+  const insertPlugin = (p: Record<string, any>, inst: Plugin) => {
+    const trackId = p.newTrack ? addTrack({
+      name: p.name ?? inst.name, kind: inst.type === "instrument" ? "instrument" : "audio", color: p.color, instrument: false,
+    }).trackId : p.trackId;
+    const list = trackId === "master" ? s.master.plugins : findTrack(trackId).plugins;
+    list.splice(p.index ?? (inst.type === "instrument" ? 0 : list.length), 0, inst);
+    return { instanceId: inst.id, name: inst.name, trackId };
+  };
 
   const read: Record<string, Handler> = {
     "session.get": () => clone(s),
@@ -156,16 +176,7 @@ export function createMockBackend(): Backend {
     "transport.metronome": (p) => { s.metronome = !!p.enabled; },
     "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
     "timesig.set": (p) => { s.timeSig = { numerator: p.numerator, denominator: p.denominator }; },
-    "track.add": (p) => {
-      const kind = p.kind ?? "instrument";
-      const t: Track = {
-        id: uid(), name: p.name, color: p.color ?? palette[s.tracks.length % palette.length], kind, muted: false, solo: false,
-        armed: false, gainDb: -12, pan: 0, clips: [],
-        plugins: kind === "instrument" && p.instrument !== false ? [plugin("4OSC 合成器", "instrument", true)] : [],
-      };
-      s.tracks.splice(p.index ?? s.tracks.length, 0, t);
-      return { trackId: t.id };
-    },
+    "track.add": addTrack,
     "track.delete": (p) => { findTrack(p.trackId); s.tracks = s.tracks.filter((t) => t.id !== p.trackId); },
     "track.rename": (p) => { findTrack(p.trackId).name = p.name; },
     "track.color": (p) => { findTrack(p.trackId).color = p.color; },
@@ -226,7 +237,28 @@ export function createMockBackend(): Backend {
     },
     "clip.rename": (p) => { findClip(p.clipId)[1].name = p.name; },
     "clip.mute": (p) => { findClip(p.clipId)[1].muted = p.enabled; },
+    "clip.audio_set": (p) => {
+      const [, c] = findClip(p.clipId);
+      if (c.type !== "audio") throw new Error("Audio clip required");
+      const fadeInMs = p.fadeInMs ?? c.fadeInMs ?? 0, fadeOutMs = p.fadeOutMs ?? c.fadeOutMs ?? 0;
+      if (fadeInMs + fadeOutMs > c.lengthBeats * secondsPerBeat() * 1000) throw new Error("Fades cannot overlap inside the clip");
+      Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb });
+      return true;
+    },
     "midi.set_notes": (p) => { findClip(p.clipId)[1].notes = clone(p.notes); },
+    "midi.step_set": (p) => {
+      const [, c] = findClip(p.clipId);
+      if (c.type !== "midi" || c.looped) throw new Error("Edit a non-looped MIDI clip in the step grid");
+      const notes = c.notes ?? [];
+      const matches = (n: Note) => !n.startsBeforeClip && n.pitch === p.pitch && Math.abs(n.startBeat - p.startBeat) < 1e-6;
+      if (!p.enabled) c.notes = notes.filter((n) => !matches(n));
+      else if (notes.some(matches)) {
+        if (p.velocity !== undefined) c.notes = notes.map((n) => matches(n) ? { ...n, velocity: p.velocity } : n);
+      } else {
+        c.notes = [...notes, { pitch: p.pitch, startBeat: p.startBeat, lengthBeats: p.lengthBeats, velocity: p.velocity ?? 96 }];
+      }
+      return true;
+    },
     "midi.quantize": (p) => {
       const [, c] = findClip(p.clipId);
       const g = p.grid, k = p.strength ?? 1;
@@ -242,18 +274,11 @@ export function createMockBackend(): Backend {
     "plugin.load": (p) => {
       const d = AVAILABLE.find((a) => a.id === p.pluginId);
       if (!d) throw new Error("Plugin unavailable; scan it first");
-      const list = p.trackId === "master" ? s.master.plugins : findTrack(p.trackId).plugins;
-      const inst = plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer);
-      if (d.instrument) { const i = list.findIndex((x) => x.type === "instrument"); if (i >= 0) list.splice(i, 1); list.unshift(inst); }
-      else list.splice(p.index ?? list.length, 0, inst);
-      return { instanceId: inst.id, name: inst.name };
+      return insertPlugin(p, plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer));
     },
     "plugin.builtin": (p) => {
       const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];
-      const list = p.trackId === "master" ? s.master.plugins : findTrack(p.trackId).plugins;
-      const inst = plugin(name, type, true);
-      if (type === "instrument") list.unshift(inst); else list.push(inst);
-      return { instanceId: inst.id, name };
+      return insertPlugin(p, plugin(name, type, true));
     },
     "plugin.remove": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); },
     "plugin.enable": (p) => { findPlugin(p.instanceId)[1].enabled = p.enabled; },
