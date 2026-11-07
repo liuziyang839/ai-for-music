@@ -65,12 +65,13 @@ std::vector<Section> replaceSection(const std::vector<Section>& original, Sectio
     return result;
 }
 
-ValueTree makeTake(te::Edit& edit, const File& file, double offset, double length, const String& name, int index) {
+ValueTree makeTake(te::Edit& edit, const File& file, double offset, double end, const String& name, int index, double start = 0) {
     ValueTree state(takeType);
     state.setProperty("takeId", index, nullptr);
     state.setProperty("name", name, nullptr);
     state.setProperty("offset", offset, nullptr);
-    state.setProperty("length", length, nullptr);
+    state.setProperty("length", end, nullptr);
+    if (start != 0) state.setProperty("start", start, nullptr);
     te::SourceFileReference(edit, state, te::IDs::source).setToFile(file, te::SourceFileReference::PathStyle::chooseBest, false);
     return state;
 }
@@ -98,18 +99,18 @@ void rebuildComp(te::ContainerClip& comp, const ValueTree& stack, const std::vec
     struct Part {
         File file;
         String name;
-        double start, end, offset, available, in = 0, out = 0;
+        double start, end, offset, availableStart, availableEnd, in = 0, out = 0;
     };
     std::vector<Part> parts;
     require(!ranges.empty() && ranges.size() <= maxSections, "Use 1..512 comp sections");
     for (const auto& range : ranges) {
         auto take = findTake(stack, range.take);
         auto file = takeFile(comp.edit, take);
-        const double available = take["length"];
+        const double first = take["start"], last = take["length"];
         require(file.existsAsFile(), "The selected take's audio file is missing");
-        require(range.start >= 0 && range.end <= available + epsilon && range.end > range.start,
+        require(range.start >= first - epsilon && range.end <= last + epsilon && range.end > range.start,
             "Comp range extends beyond the recorded take");
-        parts.push_back({file, take["name"].toString(), range.start, range.end, (double)take["offset"], available});
+        parts.push_back({file, take["name"].toString(), range.start, range.end, (double)take["offset"], first, last});
     }
     for (size_t i = 1; i < parts.size(); ++i) {
         auto& left = parts[i - 1];
@@ -118,34 +119,41 @@ void rebuildComp(te::ContainerClip& comp, const ValueTree& stack, const std::vec
         if (std::abs(left.end - boundary) > epsilon) continue;
         // Cross the boundary only where both files have samples. A take that
         // stops at the seam can still crossfade on the earlier side.
-        const auto before = jmax(0.0, jmin(fadeMs * 0.0005, (ranges[i - 1].end - ranges[i - 1].start) * 0.5, boundary));
-        const auto after = jmax(0.0, jmin(fadeMs * 0.0005, (ranges[i].end - ranges[i].start) * 0.5, left.available - boundary));
+        const auto before = jmax(0.0, jmin(fadeMs * 0.0005, (ranges[i - 1].end - ranges[i - 1].start) * 0.5, boundary - right.availableStart));
+        const auto after = jmax(0.0, jmin(fadeMs * 0.0005, (ranges[i].end - ranges[i].start) * 0.5, left.availableEnd - boundary));
         left.end += after;
         right.start -= before;
         left.out = right.in = before + after;
     }
     const auto oldClips = comp.getClips();
-    for (auto* old : oldClips) old->removeFromParent();
-    for (const auto& part : parts) {
-        auto child = te::insertWaveClip(comp, part.name, part.file,
-            {{te::TimePosition::fromSeconds(part.start), te::TimePosition::fromSeconds(part.end)},
-             te::TimeDuration::fromSeconds(part.offset + part.start)}, te::DeleteExistingClips::no);
-        require(child != nullptr, "Could not build the comp audio section");
-        child->setSyncType(te::Clip::syncAbsolute);
-        // The container's offset node moves its children in beat time.
-        // Match the child's source tempo to the project to play the samples
-        // at their original speed while using that beat-time graph.
-        child->setUsesProxy(false);
-        setPartTempo(*child, comp.edit.tempoSequence.getTempo(0)->getBpm());
-        child->setAutoTempo(true);
-        child->setAutoPitch(false);
-        child->setAutoCrossfade(false);
-        child->setGainDB(comp.getGainDB());
-        child->setFadeInType(te::AudioFadeCurve::convex);
-        child->setFadeOutType(te::AudioFadeCurve::convex);
-        child->setFadeIn(te::TimeDuration::fromSeconds(part.in));
-        child->setFadeOut(te::TimeDuration::fromSeconds(part.out));
+    Array<te::WaveAudioClip*> created;
+    try {
+        for (const auto& part : parts) {
+            auto child = te::insertWaveClip(comp, part.name, part.file,
+                {{te::TimePosition::fromSeconds(part.start), te::TimePosition::fromSeconds(part.end)},
+                 te::TimeDuration::fromSeconds(jmax(0.0, part.offset + part.start))}, te::DeleteExistingClips::no);
+            require(child != nullptr, "Could not build the comp audio section");
+            created.add(child.get());
+            child->setSyncType(te::Clip::syncAbsolute);
+            // The container's offset node moves its children in beat time.
+            // Match the child's source tempo to the project to play the samples
+            // at their original speed while using that beat-time graph.
+            child->setUsesProxy(false);
+            setPartTempo(*child, comp.edit.tempoSequence.getTempo(0)->getBpm());
+            child->setAutoTempo(true);
+            child->setAutoPitch(false);
+            child->setAutoCrossfade(false);
+            child->setGainDB(comp.getGainDB());
+            child->setFadeInType(te::AudioFadeCurve::convex);
+            child->setFadeOutType(te::AudioFadeCurve::convex);
+            child->setFadeIn(te::TimeDuration::fromSeconds(part.in));
+            child->setFadeOut(te::TimeDuration::fromSeconds(part.out));
+        }
+    } catch (...) {
+        for (auto* child : created) child->removeFromParent();
+        throw;
     }
+    for (auto* old : oldClips) old->removeFromParent();
     comp.edit.restartPlayback();
 }
 
@@ -182,6 +190,9 @@ te::ContainerClip& replaceWithComp(te::AudioTrack& owner, te::WaveAudioClip& ori
 
 bool supportsTakeImport(const te::WaveAudioClip& clip) {
     return !clip.getAutoTempo() && !clip.getAutoPitch() && !clip.getWarpTime() && !clip.isLooping()
+        && !clip.getIsReversed() && !clip.effectsEnabled() && !clip.getAutoCrossfade()
+        && clip.getPan() == 0 && clip.getPitchChange() == 0
+        && clip.getFadeInBehaviour() == te::AudioClipBase::gainFade && clip.getFadeOutBehaviour() == te::AudioClipBase::gainFade
         && std::abs(clip.getSpeedRatio() - 1.0) < epsilon;
 }
 }
@@ -202,9 +213,10 @@ var takeStackSnapshot(te::Clip& clip) {
     Array<var> takes, active;
     for (const auto& child : stack) if (child.hasType(takeType)) {
         const auto file = takeFile(clip.edit, child);
-        const auto end = jlimit(offset, visibleEnd, (double)child["length"]);
+        const auto start = jlimit(offset, visibleEnd, (double)child["start"]);
+        const auto end = jlimit(start, visibleEnd, (double)child["length"]);
         takes.add(object({{"takeId", (int)child["takeId"]}, {"name", child["name"].toString()},
-            {"startBeat", beat(offset)}, {"endBeat", beat(end)}, {"file", file.getFullPathName()},
+            {"startBeat", beat(start)}, {"endBeat", beat(end)}, {"file", file.getFullPathName()},
             {"missing", !file.existsAsFile()}}));
     }
     for (const auto& range : sections(stack)) {
@@ -306,6 +318,74 @@ void Session::restoreLegacyTakes() {
     }
 }
 
+void Session::applyAudioPunch(te::WaveAudioClip& captured, te::TimeRange range) {
+    const auto raw = captured.getPosition();
+    const auto covered = raw.time.getIntersectionWith(range);
+    if (covered.getLength().inSeconds() <= 0.01) {
+        captured.removeFromParent();
+        return;
+    }
+    const auto source = captured.getCurrentSourceFile();
+    const auto sourceOffset = raw.offset + (covered.getStart() - raw.getStart());
+    captured.setSyncType(te::Clip::syncAbsolute);
+    captured.setPosition({covered, sourceOffset});
+    captured.setName("Punch · " + captured.getName());
+    auto& owner = *dynamic_cast<te::AudioTrack*>(captured.getTrack());
+    te::Clip::Array originals;
+    for (auto* clip : owner.getClips())
+        if (clip != &captured && !clip->isMuted() && clip->getPosition().time.overlaps(covered)) originals.add(clip);
+    if (originals.isEmpty()) return;
+
+    auto& undo = edit->getUndoManager();
+    if (originals.size() == 1 && originals[0]->getPosition().time.contains(covered)) {
+        auto* original = originals[0].get();
+        auto* comp = dynamic_cast<te::ContainerClip*>(original);
+        auto* wave = dynamic_cast<te::WaveAudioClip*>(original);
+        auto stack = takeStack(*original);
+        const auto pos = original->getPosition();
+        const auto origin = comp ? pos.getStartOfSource() : pos.getStart();
+        const auto localStart = (covered.getStart() - origin).inSeconds();
+        const auto localEnd = (covered.getEnd() - origin).inSeconds();
+        const auto addPunchTake = [&](int id) {
+            return makeTake(*edit, source, sourceOffset.inSeconds() - localStart, localEnd, "Punch " + String(id), id, localStart);
+        };
+        if (comp && stack.isValid() && localStart >= 0 && localEnd <= (double)stack["duration"] + epsilon && takeCount(stack) < maxAudioTakes) {
+            const auto number = takeCount(stack) + 1;
+            const auto take = addPunchTake(number);
+            const auto updated = replaceSection(sections(stack), {localStart, localEnd, number});
+            stack.addChild(take, -1, &undo);
+            try { rebuildComp(*comp, stack, updated, (double)stack["crossfadeMs"]); }
+            catch (...) { stack.removeChild(take, &undo); throw; }
+            writeSections(stack, updated, undo);
+            captured.removeFromParent();
+            return;
+        }
+        if (wave && supportsTakeImport(*wave) && pos.offset.inSeconds() >= 0) {
+            const te::AudioFile file(engine, wave->getCurrentSourceFile());
+            const auto duration = pos.getLength().inSeconds();
+            const auto oldEnd = jmin(duration, file.getLength() - pos.offset.inSeconds());
+            if (file.isValid() && oldEnd > epsilon) {
+                stack = makeStack(duration);
+                stack.addChild(makeTake(*edit, file.getFile(), pos.offset.inSeconds(), oldEnd, wave->getName(), 1), -1, nullptr);
+                stack.addChild(addPunchTake(2), -1, nullptr);
+                replaceWithComp(owner, *wave, stack, replaceSection({{0, oldEnd, 1}}, {localStart, localEnd, 2}), duration);
+                captured.removeFromParent();
+                return;
+            }
+        }
+    }
+
+    // A recording across several events is a single new event. Only trim
+    // the intersections; all original sources are retained for undo.
+    for (auto* original : originals) {
+        const auto time = original->getPosition().time;
+        if (time.getStart() < covered.getStart() && time.getEnd() > covered.getEnd())
+            require(!original->isGrouped() && time.reduced(te::TimeDuration::fromSeconds(0.001)).contains(covered.getStart()),
+                "Cannot split an existing event at the punch boundary");
+    }
+    for (auto* original : originals) te::deleteRegion(*original, covered);
+}
+
 void Session::stopTakePreview() {
     if (!takePreviewSource) return;
     engine.getDeviceManager().deviceManager.removeAudioCallback(&takePreviewPlayer);
@@ -386,15 +466,16 @@ var Session::executeTakes(const String& method, const var& p) {
     const auto position = comp->getPosition();
     const auto offset = position.offset.inSeconds();
     const auto last = offset + position.getLength().inSeconds();
+    const double firstAvailable = take["start"];
     const auto available = (double)take["length"];
     const bool range = p.hasProperty("startBeat") || p.hasProperty("endBeat");
     const auto local = [&](const Identifier& key) {
         return (beatTime(*edit, numberField(p, key, 0, 1000000)) - position.getStart()).inSeconds() + offset;
     };
-    const double start = range ? local("startBeat") : offset;
+    const double start = range ? local("startBeat") : jmax(offset, firstAvailable);
     const double end = range ? local("endBeat") : jmin(last, available);
     require(start >= offset - epsilon && end <= last + epsilon && end > start + epsilon, "Choose a range inside the visible clip");
-    require(end <= available + epsilon, "Selection extends beyond this take");
+    require(start >= firstAvailable - epsilon && end <= available + epsilon, "Selection extends beyond this take");
     if (audition) {
         require(!edit->getTransport().isPlaying(), "Stop playback before previewing a take");
         auto& devices = engine.getDeviceManager().deviceManager;

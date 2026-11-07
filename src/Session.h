@@ -31,7 +31,7 @@ public:
     void newProject();
     void openProject(juce::File manifest);
     void save();
-    void finishRecording();
+    void finishRecording(bool keepPlaying = false);
     void saveAs(juce::File folder);
     void captureNativeParameterState();
     void restoreNativeParameterState(te::Plugin* instance = nullptr);
@@ -52,8 +52,22 @@ private:
     var executeRecording(const String&, const var&);
     var executeTakes(const String&, const var&);
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);
+    void applyAudioPunch(te::WaveAudioClip&, te::TimeRange);
     void restoreLegacyTakes();
     void recordingStopped(te::SyncPoint, bool discard) override;
+    void recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array&) override;
+    void stopRecordingPass();
+    void updatePunch();
+    void clearPunchPostRoll();
+    String punchPhase() const;
+    var punchSnapshot() const;
+    struct PunchSettings {
+        bool enabled, countIn;
+        double startBeat, endBeat;
+        int preRollBars, postRollBars;
+    };
+    PunchSettings punchSettings() const;
+    var setPunch(const var&);
     void stopTakePreview();
     var executeRouting(const String&, const var&);
     var setInstrumentOutputs(const var&);
@@ -72,7 +86,8 @@ private:
     void restoreArchivedPlugins(const juce::Array<te::EditItemID>&);
     bool isFreezing(const te::AudioTrack&) const;
     var audioPeaks(const var&);
-    var filePeaks(const juce::File&, double fromSeconds, double lengthSeconds, int points);
+    var filePeaks(const juce::File&, double fromSeconds, double lengthSeconds, int points,
+                  std::optional<te::TimeRange> sourceRange = {});
     void timerCallback() override;
     void updateJob(Job&);
     void startScanWorker(Job&);
@@ -135,6 +150,13 @@ private:
     std::set<String> pendingNativeRestores;
     std::set<te::EditItemID> clipsBeforeCycle;
     std::optional<te::TimeRange> recordingCycle;
+    struct PunchCapture {
+        te::TimeRange range;
+        te::TimePosition stopAt, flushAt;
+        te::Clip::Array clips;
+    };
+    std::optional<PunchCapture> punchCapture;
+    std::optional<te::TimePosition> punchPostRollEnd;
     String recordingNotice;
     juce::TimeSliceThread takePreviewThread{"Take preview"};
     juce::AudioTransportSource takePreview;

@@ -122,6 +122,7 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
             aria-label={`${take.name}波形，拖动选择录音`}>
             {highlights(active)}
             {!unavailable && <TakeWave clip={clip} takeId={take.takeId} />}
+            {take.startBeat > clip.startBeat && <span className="take-gap before" style={{ width: asPercent(take.startBeat) + "%" }} />}
             {take.endBeat < endBeat && <span className="take-gap" style={{ left: asPercent(take.endBeat) + "%" }} />}
             {take.missing && <span className="take-missing">音频文件缺失</span>}
             {selection?.takeId === take.takeId && highlights([selection], true)}

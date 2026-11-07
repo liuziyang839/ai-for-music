@@ -101,7 +101,9 @@ function HintBar() {
           : last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
       </span>}
       <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
-      {s?.recordingNotice && <span className="item" role="status" title={s.recordingNotice}>录音文件已保留，部分录次尚未整理</span>}
+      {s?.recordingNotice && <span className="item" role="status" title={s.recordingNotice}>
+        {s.recordingNotice.startsWith("Punch recording kept muted") ? "补录已保留为静音片段" : "录音文件已保留，部分录次尚未整理"}
+      </span>}
       {!backend.native && <span className="item" style={{ color: "var(--accent)" }}>演示模式</span>}
     </div>
   );

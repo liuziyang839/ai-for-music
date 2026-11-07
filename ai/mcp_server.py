@@ -240,9 +240,13 @@ def get_project() -> dict[str, Any]:
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
+    punch = state.get("punch")
     return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
             "bpm": state["bpm"], "time_signature": state["timeSig"],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
+            "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
+                      "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
+                      "count_in": punch["countIn"], "phase": punch["phase"]} if punch else None,
             "metronome": state["metronome"], "playing": state["playing"], "recording": state.get("recording", False),
             "inputs": state.get("inputs", []), "position_beat": state["positionBeats"],
             "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
@@ -264,13 +268,14 @@ def get_clip_notes(clip_id: Id) -> dict[str, Any]:
 
 @_tool()
 def transport(command: TransportCommand) -> dict[str, Any]:
-    """Play, stop, seek, set_loop, set_tempo, set_time_signature or set_metronome. Positions/ranges use quarter-note beats."""
+    """Play, stop, seek, set_loop, set_punch, set_tempo, set_time_signature or set_metronome. Positions/ranges use quarter-note beats."""
     action = command.action
     methods = {"play": "transport.play", "stop": "transport.stop", "seek": "transport.seek",
                "set_loop": "transport.loop", "set_tempo": "tempo.set", "set_time_signature": "timesig.set",
-               "set_metronome": "transport.metronome"}
+               "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
     fields = command.model_dump(exclude={"action"}, exclude_none=True)
-    aliases = {"start_beat": "startBeat", "end_beat": "endBeat"}
+    aliases = {"start_beat": "startBeat", "end_beat": "endBeat", "pre_roll_bars": "preRollBars",
+               "post_roll_bars": "postRollBars", "count_in": "countIn"}
     params = {aliases.get(key, key): value for key, value in fields.items()}
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
@@ -447,7 +452,7 @@ def arm_track(track_id: TrackId, enabled: Annotated[bool, Field(description="Ena
 
 @_tool()
 def record() -> dict[str, Any]:
-    """Toggle recording on armed tracks. With an enabled loop of at least two seconds, each audio pass becomes a take. Stopping creates clips in one Record undo transaction."""
+    """Toggle recording on armed tracks. Looping keeps each audio pass. With punch enabled, record only its range on armed audio tracks and stop automatically after post-roll. One undo restores the previous arrangement."""
     return _result(_mutate("transport.record", {}), "Toggled recording.")
 
 

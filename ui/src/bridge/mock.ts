@@ -66,6 +66,7 @@ function initialSession(): Session {
   return {
     revision: 1, projectName: "First Session", projectPath: "D:/Workplace/AI for Music/Examples/First Session/project.aimusic",
     bpm: 122, timeSig: { numerator: 4, denominator: 4 }, loop: { enabled: true, startBeat: 0, endBeat: 32 },
+    punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, phase: "idle" },
     metronome: false, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
     positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "Speakers (Realtek) · WASAPI",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
@@ -125,6 +126,7 @@ export function createMockBackend(): Backend {
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
   };
   const secondsPerBeat = () => 60 / s.bpm;
+  const measureBeats = () => 4 * s.timeSig.numerator / s.timeSig.denominator;
   const feedsInto = (from: string, to: string) => {
     const pending = [from], seen = new Set<string>();
     while (pending.length) {
@@ -193,7 +195,17 @@ export function createMockBackend(): Backend {
     "transport.stop": () => { s.playing = false; s.recording = false; },
     "transport.toggle": () => { s.playing = !s.playing; lastTick = performance.now(); },
     "transport.seek": (p) => { position = p.beat ?? p.seconds / secondsPerBeat(); },
-    "transport.loop": (p) => { Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined))); },
+    "transport.loop": (p) => {
+      Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)));
+      if (s.loop.enabled) s.punch.enabled = false;
+    },
+    "transport.punch": (p) => {
+      const update = { ...s.punch, ...p };
+      if ((update.endBeat - update.startBeat) * secondsPerBeat() < 0.02) throw new Error("Punch range must be at least 20 milliseconds");
+      s.punch = update;
+      if (s.punch.enabled) s.loop.enabled = false;
+      return s.punch;
+    },
     "transport.metronome": (p) => { s.metronome = !!p.enabled; },
     "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
     "timesig.set": (p) => { s.timeSig = { numerator: p.numerator, denominator: p.denominator }; },
@@ -423,7 +435,8 @@ export function createMockBackend(): Backend {
     "track.input": (p) => { findTrack(p.trackId).input = p.inputId; },
     "transport.record": () => {
       if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
-      s.recording = !s.recording; s.playing = s.recording || s.playing; lastTick = performance.now();
+      s.recording = !s.recording; s.playing = s.recording; lastTick = performance.now();
+      if (s.recording && s.punch.enabled) position = Math.max(0, s.punch.startBeat - s.punch.preRollBars * measureBeats());
     },
     "plugin.editor": () => true,
     "plugins.scan": () => ({ jobId: uid() }),
@@ -495,9 +508,19 @@ export function createMockBackend(): Backend {
     if (s.playing) {
       position += ((now - lastTick) / 1000) / secondsPerBeat();
       if (s.loop.enabled && position >= s.loop.endBeat) position = s.loop.startBeat + (position - s.loop.endBeat);
+      const punchStop = s.punch.endBeat + s.punch.postRollBars * measureBeats();
+      if (s.punch.enabled && s.recording && position >= punchStop) {
+        position = punchStop;
+        s.playing = s.recording = false;
+        s.punch.phase = "idle";
+        emit("afm_state", clone(s));
+      }
     }
     lastTick = now;
-    const t: Transport = { playing: s.playing, recording: false, positionBeats: position, positionSeconds: position * secondsPerBeat(), bpm: s.bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
+    s.punch.phase = !s.recording || !s.punch.enabled ? "idle" : position < s.punch.startBeat ? "pre_roll"
+      : position < s.punch.endBeat ? "capturing" : "post_roll";
+    const t: Transport = { playing: s.playing, recording: !!s.recording, punchPhase: s.punch.phase, positionBeats: position,
+      positionSeconds: position * secondsPerBeat(), bpm: s.bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
     emit("afm_transport", t);
     const m: Meters = { master: [0, 0], tracks: {} };
     let ml = 0;

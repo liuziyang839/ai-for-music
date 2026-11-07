@@ -118,6 +118,18 @@ export interface Job {
   result: any;
 }
 
+export type PunchPhase = "idle" | "pre_roll" | "capturing" | "post_roll";
+
+export interface PunchSettings {
+  enabled: boolean;
+  startBeat: number;
+  endBeat: number;
+  preRollBars: number;
+  postRollBars: number;
+  countIn: boolean;
+  phase: PunchPhase;
+}
+
 export interface Session {
   revision: number;
   projectName: string;
@@ -125,6 +137,7 @@ export interface Session {
   bpm: number;
   timeSig: { numerator: number; denominator: number };
   loop: { enabled: boolean; startBeat: number; endBeat: number };
+  punch: PunchSettings;
   metronome: boolean;
   undo: string;
   redo: string;
@@ -150,6 +163,7 @@ export interface Session {
 export interface Transport {
   playing: boolean;
   recording: boolean;
+  punchPhase?: PunchPhase;
   positionBeats: number;
   positionSeconds: number;
   bpm: number;

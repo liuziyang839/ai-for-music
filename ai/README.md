@@ -9,7 +9,7 @@ The tools are:
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes` |
-| Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_tempo`, `set_time_signature`, `set_metronome` |
+| Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `set_time_signature`, `set_metronome` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -99,6 +99,18 @@ files, each take's available absolute beat range and the currently chosen
 sections. `choose_audio_take` applies a range in one reversible edit.
 `audition_audio_take` plays a source on the local audio device while transport
 is stopped, independently of the project mix and undo history.
+
+For automatic audio punch recording, set the markers with `transport` and
+`set_punch`, then call `record` on armed audio tracks. This command sets one
+bar of playback on either side of beats 16–18.
+
+```json
+{"command": {"action": "set_punch", "enabled": true, "start_beat": 16, "end_beat": 18, "pre_roll_bars": 1, "post_roll_bars": 1, "count_in": true}}
+```
+
+`get_project` reports the punch settings and phase. The edit is committed at
+punch-out, even when the transport continues playing for the post-roll. One
+undo restores the arrangement before the pass.
 
 `freeze_track` renders a stopped, disarmed track while preserving its clips and
 devices inside the project. Choose `mode="instrument"` to leave following effects

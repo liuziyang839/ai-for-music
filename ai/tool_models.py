@@ -127,6 +127,24 @@ class Loop(InputModel):
         return self
 
 
+class Punch(InputModel):
+    action: Literal["set_punch"] = Field(description="Configure automatic audio punch recording. Enabling it turns off looping.")
+    enabled: bool | None = None
+    start_beat: Beat | None = None
+    end_beat: Beat | None = None
+    pre_roll_bars: Annotated[int, Field(strict=True, ge=0, le=8, description="Bars of playback before punch-in.")] | None = None
+    post_roll_bars: Annotated[int, Field(strict=True, ge=0, le=8, description="Bars of playback after punch-out before transport stops.")] | None = None
+    count_in: Annotated[bool, Field(description="Add metronome ticks during the pre-roll.")] | None = None
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Punch:
+        if not self.model_dump(exclude={"action"}, exclude_none=True):
+            raise ValueError("Set a punch range, enable state or roll option")
+        if self.start_beat is not None and self.end_beat is not None and self.end_beat <= self.start_beat:
+            raise ValueError("end_beat must be greater than start_beat")
+        return self
+
+
 class Tempo(InputModel):
     action: Literal["set_tempo"] = Field(description="Set the project tempo.")
     bpm: Annotated[float, Field(ge=20, le=400, allow_inf_nan=False,
@@ -144,7 +162,7 @@ class Metronome(InputModel):
     enabled: Annotated[bool, Field(description="True enables the metronome.")]
 
 
-TransportCommand = Annotated[Playback | Seek | Loop | Tempo | TimeSignature | Metronome,
+TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | TimeSignature | Metronome,
                              Field(discriminator="action", description="One typed transport or musical-settings command.")]
 
 

@@ -96,6 +96,46 @@ function TimeSig() {
   return <div className="cell drag" style={{ cursor: "pointer" }} onClick={pick} title="拍号：点击选择"><span className="big">{ts.numerator}/{ts.denominator}</span><span className="small">Sig</span></div>;
 }
 
+function PunchControls() {
+  const s = useStore((st) => st.session);
+  const phase = useStore((st) => st.transport.punchPhase);
+  const punch = s?.punch;
+  if (!s || !punch) return null;
+  const status = phase === "pre_roll" ? "预放" : phase === "capturing" ? "录入" : phase === "post_roll" ? "回放" : "补录";
+  const markerHint = punch.enabled ? "已启用。在标尺顶部拖出要补录的区间，再按录音。" : "启用音频区间补录";
+  function options(e: React.MouseEvent<HTMLButtonElement>) {
+    const { session, selectedClipIds } = useStore.getState();
+    if (!session) return;
+    const selected = session.tracks.flatMap((t) => t.clips).filter((c) => c.type === "audio" && selectedClipIds.includes(c.id));
+    const current = session.punch;
+    const bars = (key: "preRollBars" | "postRollBars"): MenuItem[] =>
+      [...new Set([0, 1, 2, 4, 8, current[key]])].sort((a, b) => a - b).map((n) => ({
+        label: (n === current[key] ? "✓ " : "　 ") + (n ? `${n} 小节` : "关闭"),
+        action: () => cmd("transport.punch", { [key]: n }),
+      }));
+    const rect = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: rect.left, clientY: rect.bottom + 3 }, [
+      { header: `补录范围 ${formatBBT(current.startBeat, session)} – ${formatBBT(current.endBeat, session)}` },
+      { label: "用所选音频设置范围", disabled: !selected.length, action: () => cmd("transport.punch", {
+        enabled: true, startBeat: Math.min(...selected.map((c) => c.startBeat)),
+        endBeat: Math.max(...selected.map((c) => c.startBeat + c.lengthBeats)),
+      }) },
+      { sep: true },
+      { header: "录前播放" }, ...bars("preRollBars"),
+      { label: (current.countIn ? "✓ " : "　 ") + "录前加节拍提示", action: () => cmd("transport.punch", { countIn: !current.countIn }) },
+      { sep: true },
+      { header: "录后播放" }, ...bars("postRollBars"),
+    ]);
+  }
+  return <>
+    <button className={"punch" + (punch.enabled ? " on" : "") + (phase === "capturing" ? " live" : "")}
+      title={markerHint} aria-label="区间补录" aria-pressed={punch.enabled} disabled={s.recording}
+      onClick={() => cmd("transport.punch", { enabled: !punch.enabled })}>{status}</button>
+    <button className="punch-menu" title="补录设置" aria-label="补录设置" aria-haspopup="menu" disabled={s.recording}
+      onClick={options}><I.Chevron size={12} /></button>
+  </>;
+}
+
 function OutMeter() {
   const ref = useCanvas((ctx, w, h) => {
     const [l, r] = getMeters().master;
@@ -195,12 +235,13 @@ export function TopBar() {
           <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
           <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
           <button className={"rec" + (s?.recording ? " active" : "")}
-            title={s?.loop.enabled ? "循环录音 (R) · 每圈保留一遍音频录次" : "录音 (R) · 录到已按下录音准备的轨道"}
+            title={s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled ? "循环录音 (R) · 每圈保留一遍音频录次" : "录音 (R) · 录到已按下录音准备的轨道"}
             onClick={() => cmd("transport.record")}><I.Record /></button>
         </div>
         <div className="tp">
           <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
           <button className={s?.metronome ? "on" : ""} title="节拍器 (C)" onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}><I.Metronome /></button>
+          <PunchControls />
         </div>
         <div className="lcd">
           <Position />

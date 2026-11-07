@@ -5,7 +5,7 @@
 ## Cubase Pro
 
 - **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，以及在检查器中设置输出和发送。轨道版本、和弦轨和乐器奏法映射还需要完整模型和编辑入口。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
-- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、淡入淡出、循环录音和按范围选录次。时间线淡变手柄、任意相邻音频交叉淡变、区间补录、瞬态标记和节奏修正仍待补齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
+- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、淡入淡出、循环录音、区间补录和按范围选录次。时间线淡变手柄、任意相邻音频交叉淡变、瞬态标记和节奏修正仍待补齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
 ## FL Studio
@@ -63,13 +63,20 @@
 - **Ableton Live** 将录次和主轨区分开，支持单独试听和把导入素材放到备选录次。我们同样提供独立的试听按钮和添加录次。试听适用于停止编曲播放时，对比原录音的细节。 [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 - **Logic Pro** 的 Take Folder 把原始录音和合成集中在一起，Quick Swipe 适合快速拼出一遍主唱。本项目用一个可编辑音频片段容纳多遍原录音，逐段改选，接缝自动交叉淡化。未录完的末遍按实际覆盖范围显示。 [Quick Swipe Comping](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0)
 
+## 区间补录与录前录后播放
+
+- **Cubase Pro** 可以从入点之前播放，到出点结束录制，再继续播到设定的录后位置。录唱者有时间接上前句，结束后也能听到接下来的衔接。我们引入可按小节配置的录前和录后播放。区间结束时提交补录，设了录后播放就继续听工程。 [Using Pre-Roll and Post-Roll](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/playback/playback_using_preroll_and_postroll_t.html)
+- **FL Studio** 用 Playlist 上的开始、停止录音标记，让定位发生在编曲里。我们把两个边界放到同一条标尺，在顶栏切换模式后可拖动区间和单个边界。录音范围和循环范围分别保留，切换任务时方便回到上一次的位置。 [Toolbar and recording markers](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm)
+- **Ableton Live** 将录音入点和出点放在编曲的循环标记上，并提供录前数拍。我们采用标尺上的可见边界，允许在录前播放中加入节拍提示。多条已准备的音频轨共享同一组时间点，便于同一次补录收集不同输入。独立控制入点和出点、全局录前倒数以及 MIDI 补录还待扩展。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
+- **Logic Pro** 的自动补录适合修一段原录音的中间，保留前后内容。我们将普通音频片段内的补录保存成另一遍，在同一个选段面板里比较原句与新句。跨片段时按实际录到的范围裁切，整次操作可撤销。现有伴奏和旧片段在演唱时可作参考，录入阶段的独立监听切换待接入。 [Punch in and out of audio recordings](https://support.apple.com/en-sg/guide/logicpro/lgcpb19bfd0d/10.7/mac/11.0)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数与自动化 | 做可搜索的收藏与设备链预设。保存后在另一个工程载入，比较音频和插件状态。补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
-| 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化 | 接入区间补录、任意片段交叉淡变、录前倒数、同组多麦选段、MIDI 录次和 Warp。用多输入与长时录音验收 |
+| 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 接入任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段、MIDI 补录和录次以及 Warp。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP | 增加恢复、缺失素材定位、音色快照、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |

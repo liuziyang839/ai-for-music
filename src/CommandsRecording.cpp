@@ -2,6 +2,20 @@
 
 namespace afm {
 using namespace juce;
+namespace {
+const Identifier punchType("AFM_PUNCH");
+constexpr double minPunchSeconds = 0.02;
+
+double measureBeats(const te::Edit& edit) {
+    const auto* sig = edit.tempoSequence.getTimeSig(0);
+    return 4.0 * sig->numerator.get() / sig->denominator.get();
+}
+
+te::TimePosition recordingPosition(te::TransportControl& transport) {
+    if (auto* context = transport.getCurrentPlaybackContext()) return context->getUnloopedPosition();
+    return transport.getPosition();
+}
+}
 
 bool isInstrumentTrack(te::AudioTrack& track) {
     if (track.state["AFM_KIND"].toString() == "instrument") return true;
@@ -106,28 +120,97 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
     track.state.setProperty("AFM_INPUT", inputId.isEmpty() ? var() : var(inputId), undo);
 }
 
+Session::PunchSettings Session::punchSettings() const {
+    const auto state = edit->state.getChildWithName(punchType);
+    return {(bool)state["enabled"], (bool)state["countIn"], (double)state["startBeat"],
+        (double)state.getProperty("endBeat", measureBeats(*edit)),
+        (int)state.getProperty("preRollBars", 1), (int)state["postRollBars"]};
+}
+
+String Session::punchPhase() const {
+    if (!punchCapture) return punchPostRollEnd && edit->getTransport().isPlaying() ? "post_roll" : "idle";
+    const auto position = recordingPosition(edit->getTransport());
+    if (position < punchCapture->range.getStart()) return "pre_roll";
+    if (position < punchCapture->range.getEnd()) return "capturing";
+    return "post_roll";
+}
+
+var Session::punchSnapshot() const {
+    const auto p = punchSettings();
+    return object({{"enabled", p.enabled}, {"startBeat", p.startBeat}, {"endBeat", p.endBeat},
+        {"preRollBars", p.preRollBars}, {"postRollBars", p.postRollBars}, {"countIn", p.countIn}, {"phase", punchPhase()}});
+}
+
+var Session::setPunch(const var& p) {
+    auto& transport = edit->getTransport();
+    require(!transport.isRecording(), "Stop recording before changing the punch range");
+    auto config = punchSettings();
+    if (p.hasProperty("enabled")) config.enabled = boolField(p, "enabled");
+    if (p.hasProperty("startBeat")) config.startBeat = numberField(p, "startBeat", 0, 1000000);
+    if (p.hasProperty("endBeat")) config.endBeat = numberField(p, "endBeat", 0, 1000000);
+    if (p.hasProperty("preRollBars")) config.preRollBars = integerField(p, "preRollBars", 0, 8);
+    if (p.hasProperty("postRollBars")) config.postRollBars = integerField(p, "postRollBars", 0, 8);
+    if (p.hasProperty("countIn")) config.countIn = boolField(p, "countIn");
+    const auto start = beatTime(*edit, config.startBeat), end = beatTime(*edit, config.endBeat);
+    if (config.enabled || p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
+        require(end > start && (end - start).inSeconds() >= minPunchSeconds, "Punch range must be at least 20 milliseconds");
+        require(end < te::Edit::getMaximumEditEnd(), "Punch range exceeds the project time limit");
+    }
+    auto* undo = &edit->getUndoManager();
+    auto state = edit->state.getOrCreateChildWithName(punchType, undo);
+    state.setProperty("enabled", config.enabled, undo);
+    state.setProperty("startBeat", config.startBeat, undo);
+    state.setProperty("endBeat", config.endBeat, undo);
+    state.setProperty("preRollBars", config.preRollBars, undo);
+    state.setProperty("postRollBars", config.postRollBars, undo);
+    state.setProperty("countIn", config.countIn, undo);
+    if (config.enabled) transport.looping.setValue(false, undo);
+    return punchSnapshot();
+}
+
 var Session::executeRecording(const String& method, const var& p) {
     auto& transport = edit->getTransport();
+    if (method == "transport.punch") return setPunch(p);
     if (method == "transport.record") {
-        if (transport.isRecording()) { transport.stop(false, false); return true; }
+        if (transport.isRecording()) { stopRecordingPass(); return true; }
+        const auto punch = punchSettings();
         bool armed = false;
+        const auto inputs = availableInputs();
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"]) {
             armed = true;
             auto id = t->state["AFM_INPUT"].toString();
             te::InputDevice* input = nullptr;
-            for (auto* device : availableInputs()) if (device->getDeviceID() == id) input = device;
+            for (auto* device : inputs) if (device->getDeviceID() == id) input = device;
             require(input != nullptr, "Armed track '" + t->getName() + "' has no available "
                 + (isInstrumentTrack(*t) ? String("MIDI") : String("audio")) + " input device. Connect and assign an input before recording.");
             require(input->isMidi() == isInstrumentTrack(*t), "Assigned input type no longer matches track '" + t->getName() + "'");
+            if (punch.enabled) {
+                auto* wave = dynamic_cast<te::WaveInputDevice*>(input);
+                require(wave != nullptr, "Punch recording uses audio inputs. Disarm MIDI tracks first.");
+                require(wave->getMergeMode() == te::WaveInputDevice::getMergeModes()[0],
+                    "Punch recording requires the audio input's keep existing clips mode");
+            }
         }
         require(armed, "No armed tracks. Arm a track with an input device before recording.");
-        require(engine.getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr,
-            "Cannot record: no audio device is available");
+        auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+        require(device != nullptr, "Cannot record: no audio device is available");
         const auto loop = transport.getLoopRange();
         const bool cycle = transport.looping.get();
         require(!cycle || loop.getLength().inSeconds() >= 2.0, "Cycle recording requires a loop of at least 2 seconds");
+        auto preRollStart = transport.getPosition();
+        te::TimeRange punchRange;
+        if (punch.enabled) {
+            require(!cycle, "Turn off looping to start punch recording");
+            const auto start = beatTime(*edit, punch.startBeat), end = beatTime(*edit, punch.endBeat);
+            require(end < te::Edit::getMaximumEditEnd() && (end - start).inSeconds() >= minPunchSeconds,
+                "Punch range must be at least 20 milliseconds and within the project");
+            punchRange = {start, end};
+            const auto bar = measureBeats(*edit);
+            preRollStart = beatTime(*edit, jmax(0.0, punch.startBeat - punch.preRollBars * bar));
+        }
         stopTakePreview();
-        if (cycle && transport.isPlaying()) transport.stop(false, false);
+        clearPunchPostRoll();
+        if ((cycle || punch.enabled) && transport.isPlaying()) transport.stop(false, false);
         // Restore persisted assignments after device/context changes as needed.
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"])
             assignInput(*t, t->state["AFM_INPUT"].toString());
@@ -136,7 +219,29 @@ var Session::executeRecording(const String& method, const var& p) {
         recordingCycle = cycle ? std::optional(loop) : std::nullopt;
         if (cycle) for (auto* t : te::getAudioTracks(*edit))
             for (auto* clip : t->getClips()) clipsBeforeCycle.insert(clip->itemID);
+        if (punch.enabled) {
+            const auto stop = jmin(te::Edit::getMaximumEditEnd(), beatTime(*edit, punch.endBeat + punch.postRollBars * measureBeats(*edit)));
+            // Let the native input and graph latency drain before closing the
+            // file. The visible clip is cropped to the exact markers below.
+            const auto* context = transport.getCurrentPlaybackContext();
+            const double latency = (2.0 * device->getCurrentBufferSizeSamples() + (context ? context->getLatencySamples() : 0))
+                / jmax(1.0, device->getCurrentSampleRate());
+            const auto flush = jmin(te::Edit::getMaximumEditEnd(), punchRange.getEnd() + te::TimeDuration::fromSeconds(jmax(0.04, latency)));
+            punchCapture.emplace(PunchCapture{punchRange, stop, flush, {}});
+            transport.setPosition(preRollStart);
+        }
         transport.record(false);
+        if (punch.enabled) {
+            auto* context = transport.getCurrentPlaybackContext();
+            if (!transport.isRecording() || !context || context->getNumActivelyRecordingDevices() == 0) {
+                if (transport.isPlaying() || transport.isRecording()) transport.stop(true, false);
+                punchCapture.reset();
+                throw std::runtime_error("Could not start punch recording on the assigned audio inputs");
+            }
+            if (punch.countIn && preRollStart < punchCapture->range.getStart())
+                edit->setClickTrackRange({preRollStart, punchCapture->range.getStart()});
+            startTimer(25);
+        }
         if (!transport.isRecording()) { recordingCycle.reset(); clipsBeforeCycle.clear(); }
         require(transport.isRecording(), "Could not start recording; check the assigned input devices and recording range");
         return true;
@@ -151,6 +256,7 @@ var Session::executeRecording(const String& method, const var& p) {
         return true;
     }
     require(method == "track.arm", "Unknown recording method");
+    require(!punchCapture, "Stop recording before changing armed tracks during a punch");
     auto enabled = boolField(p, "enabled");
     auto inputId = t->state["AFM_INPUT"].toString();
     if (enabled && inputId.isEmpty())
@@ -169,7 +275,59 @@ var Session::executeRecording(const String& method, const var& p) {
     return true;
 }
 
+void Session::stopRecordingPass() {
+    auto& transport = edit->getTransport();
+    const bool tooEarly = punchCapture && recordingPosition(transport) <= punchCapture->range.getStart();
+    transport.stop(tooEarly, false);
+}
+
+void Session::updatePunch() {
+    if (!punchCapture && !punchPostRollEnd) return;
+    auto& transport = edit->getTransport();
+    if (punchPostRollEnd) {
+        const auto end = *punchPostRollEnd;
+        if (!transport.isPlaying()) clearPunchPostRoll();
+        else if (recordingPosition(transport) >= end) {
+            clearPunchPostRoll();
+            transport.stop(false, false);
+            transport.setPosition(end);
+        }
+        return;
+    }
+    if (!punchCapture || !transport.isRecording()) return;
+    const auto position = recordingPosition(transport);
+    if (position < punchCapture->flushAt) return;
+    const auto stop = punchCapture->stopAt;
+    const bool keepPlaying = position < stop;
+    if (keepPlaying) punchPostRollEnd = stop;
+    finishRecording(keepPlaying);
+    if (!keepPlaying) transport.setPosition(stop);
+    ++revision;
+}
+
+void Session::clearPunchPostRoll() {
+    if (punchPostRollEnd) {
+        punchPostRollEnd.reset();
+        startTimer(100);
+    }
+}
+
+void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array& clips) {
+    if (punchCapture) punchCapture->clips.addArray(clips);
+}
+
 void Session::recordingStopped(te::SyncPoint, bool discard) {
+    if (auto punch = std::exchange(punchCapture, std::nullopt)) {
+        edit->setClickTrackRange({});
+        if (!punchPostRollEnd) startTimer(100);
+        if (!discard) for (auto* clip : punch->clips) if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) {
+            try { applyAudioPunch(*wave, punch->range); }
+            catch (const std::exception& e) {
+                wave->setMuted(true);
+                recordingNotice = "Punch recording kept muted: " + String(e.what());
+            }
+        }
+    }
     const auto cycle = std::exchange(recordingCycle, std::nullopt);
     if (cycle && !discard) {
         for (auto* track : te::getAudioTracks(*edit)) {

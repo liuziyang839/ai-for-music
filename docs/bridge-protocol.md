@@ -176,7 +176,7 @@ Track IDs may be the literal `"master"` where noted.
 
 ### Audio takes
 
-- `takes.get` {clipId} returns the take stack with absolute beat ranges. Each take has a local numeric ID. A partial take can end before the visible clip ends. `audio.peaks` accepts an optional `takeId` for one aligned lane. Omitting it previews the active comp.
+- `takes.get` {clipId} returns the take stack with absolute beat ranges. Each take has a local numeric ID. A partial take can start after the visible clip starts or end before it ends. `audio.peaks` accepts an optional `takeId` for one aligned lane and returns zero outside that take's coverage. Omitting it previews the active comp.
 - `takes.import` {clipId, path, name?, offsetSeconds?} copies audio into project assets and adds it as an alternative. When the existing clip is a plain waveform, this returns a new composite `clipId` and `takeId`. Existing trim, gain and fades are retained. The source offset refers to the imported file.
 - `takes.choose` {clipId, takeId, startBeat?, endBeat?} changes the selection and returns the new stack. Provide both absolute bounds to choose a range. Omitting both bounds selects the available part of that take and preserves the rest of the comp.
 - `takes.rename` {clipId, takeId, name} changes the lane label. `takes.crossfade_set` {clipId, milliseconds} chooses 0–100 ms for take transitions. The actual overlap fits the source material at each seam.
@@ -243,6 +243,8 @@ Commands (each mutating one is a single undo transaction):
 - `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
 - `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). Arming an instrument track also enables MIDI monitoring through its instrument.
 - `transport.record {}` toggles recording. With an enabled loop of at least two seconds, recording starts at the left marker and captures separate audio passes. A subsequent recording can add takes to an existing untrimmed stack at the same loop range. Stopping, including before the end of a pass, commits available recordings in the "Record" undo transaction.
+- `transport.punch {enabled?, startBeat?, endBeat?, preRollBars?, postRollBars?, countIn?}` sets the project’s audio punch settings. Bounds are absolute quarter-note beats and at least 20 ms apart. Roll lengths are whole bars from 0 to 8, defaulting to 1 before and 0 after. Pre-roll clamps to the start of the project. `countIn` adds pre-roll clicks without changing the metronome setting. Punch and loop modes exclude each other and retain their own markers.
+- When punch is enabled, `transport.record` starts with pre-roll and commits only the recorded part inside the markers, across all armed audio tracks in a single Record transaction. It can add a partial take to an existing stack or trim intersecting events and place a new one. The automatic commit advances the project revision. Post-roll playback can continue after `recording` becomes false. `session.get.punch` includes the settings and `phase` (`idle`, `pre_roll`, `capturing` or `post_roll`). The fast transport event also includes `punchPhase`.
 - MIDI input from all connected MIDI devices should be usable without extra setup.
 
 ### Tracks

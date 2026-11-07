@@ -186,6 +186,7 @@ void Session::openProject(File manifest) {
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
 void Session::prepareEdit() {
+    clearPunchPostRoll();
     prepareTrackOutputs(*edit);
     auto& transport = edit->getTransport();
     auto* undo = &edit->getUndoManager();
@@ -201,10 +202,11 @@ void Session::prepareEdit() {
     restoreInputAssignments();
     undo->clearUndoHistory();
 }
-void Session::finishRecording() {
+void Session::finishRecording(bool keepPlaying) {
     if (edit && edit->getTransport().isRecording()) {
         edit->getUndoManager().beginNewTransaction("Record");
-        edit->getTransport().stop(false, false);
+        if (keepPlaying) edit->getTransport().stopRecording(false);
+        else stopRecordingPass();
         settleClipOrder(*edit);
         edit->getUndoManager().beginNewTransaction();
     }
@@ -350,6 +352,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
+        || method == "transport.punch"
         || method == "automation.set";
 }
 

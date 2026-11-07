@@ -46,7 +46,8 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("takes.")) return executeTakes(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
-    if (method == "track.input" || method == "track.arm" || method == "transport.record") return executeRecording(method, p);
+    if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch")
+        return executeRecording(method, p);
     if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
     if (method == "project.save") { save(); return object({{"path", projectFolder.getFullPathName()}}); }
     if (method == "project.new") { newProject(); return snapshot(); }
@@ -57,7 +58,8 @@ var Session::execute(const String& method, const var& p) {
         stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
-        if (!play && transport.isRecording()) { transport.stop(false, false); return true; }
+        if (!play && transport.isRecording()) { stopRecordingPass(); return true; }
+        clearPunchPostRoll();
         auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
         edit->getUndoManager().perform(new CallbackAction([setPlaying, play] { setPlaying(play); }, [setPlaying, wasPlaying] { setPlaying(wasPlaying); }));
         return true;
@@ -68,6 +70,7 @@ var Session::execute(const String& method, const var& p) {
         const auto before = transport.getPosition();
         const auto after = p.hasProperty("beat") ? beatTime(*edit, numberField(p, "beat", 0, 1000000))
             : te::TimePosition::fromSeconds(numberField(p, "seconds", 0, 86400));
+        clearPunchPostRoll();
         edit->getUndoManager().perform(new CallbackAction([&transport, after] { transport.setPosition(after); }, [&transport, before] { transport.setPosition(before); }));
         return true;
     }
@@ -78,10 +81,12 @@ var Session::execute(const String& method, const var& p) {
         auto end = p.hasProperty("endBeat") ? numberField(p, "endBeat", 0, 1000000) : timeBeat(*edit, range.getEnd());
         auto enabled = p.hasProperty("enabled") ? boolField(p, "enabled") : transport.looping.get();
         require(end >= start && (!enabled || end > start), "Loop end must be after loop start");
+        if (enabled) clearPunchPostRoll();
         // Transport's cached values intentionally have no UndoManager in TE.
         transport.loopPoint1.setValue(beatTime(*edit, start), &edit->getUndoManager());
         transport.loopPoint2.setValue(beatTime(*edit, end), &edit->getUndoManager());
         transport.looping.setValue(enabled, &edit->getUndoManager());
+        if (enabled && punchSettings().enabled) setPunch(object({{"enabled", false}}));
         return true;
     }
     if (method == "transport.metronome") {
@@ -101,6 +106,7 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "timesig.set") {
+        require(!punchCapture, "Stop recording before changing the time signature");
         auto numerator = integerField(p, "numerator", 1, 32);
         auto denominator = integerField(p, "denominator", 1, 16);
         require(denominator == 1 || denominator == 2 || denominator == 4 || denominator == 8 || denominator == 16,

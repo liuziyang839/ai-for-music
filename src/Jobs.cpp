@@ -74,6 +74,7 @@ void Session::updateJob(Job& job) {
     job.collected = true;
 }
 void Session::timerCallback() {
+    updatePunch();
     if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();
     enableMidiInputs();
     restoreInputAssignments();

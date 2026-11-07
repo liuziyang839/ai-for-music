@@ -143,7 +143,10 @@ export function translateError(e: string): string {
     [/ready instrument with additional|Instrument output is unavailable/i, "此音源没有可用的额外输出，请检查插件的输出设置"],
     [/clip not found/i, "找不到这个片段"],
     [/Cycle recording requires/i, "循环录音的区间至少要有 2 秒"],
-    [/Stop recording before (changing the loop|moving the playhead|editing takes|changing the tempo|deleting an armed track)/i, "请先停止录音"],
+    [/Punch range must be at least 20 milliseconds/i, "补录区间至少需要 20 毫秒"],
+    [/Punch range exceeds the project/i, "补录区间超出了工程时长上限"],
+    [/Punch recording uses audio inputs/i, "补录适用于音频轨。请先关闭乐器轨的录音准备 R。"],
+    [/Stop recording before (changing the loop|changing the punch|changing armed tracks|changing the time signature|moving the playhead|editing takes|changing the tempo|deleting an armed track)/i, "请先停止录音"],
     [/Selection extends beyond this take/i, "这遍录音没有覆盖所选范围"],
     [/Choose a range inside the visible clip/i, "请选择片段内有录音的范围"],
     [/The selected take's audio file is missing|Take audio is unavailable/i, "找不到这遍录音的音频文件"],
@@ -178,7 +181,7 @@ backend.on("afm_transport", (t) => {
   const cur = useStore.getState().transport;
   // Only trigger React renders for coarse changes; canvases read transport via getState() each frame.
   transportRef.current = t;
-  if (cur.playing !== t.playing || cur.bpm !== t.bpm || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
+  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || cur.bpm !== t.bpm || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 });
 backend.on("afm_meters", (m) => { meters = m; });

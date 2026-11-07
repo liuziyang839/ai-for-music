@@ -14,7 +14,10 @@ var Session::audioPeaks(const var& p) {
         auto forTake = [&](int id) -> var {
             for (const auto& take : stack) if (take.hasType("AFM_TAKE") && (int)take["takeId"] == id) {
                 const auto file = takeFile(*edit, take);
-                if (file.existsAsFile()) return filePeaks(file, (double)take["offset"] + offset, length, points);
+                const double sourceOffset = take["offset"];
+                const auto valid = te::TimeRange(te::TimePosition::fromSeconds(sourceOffset + (double)take["start"]),
+                    te::TimePosition::fromSeconds(sourceOffset + (double)take["length"]));
+                if (file.existsAsFile()) return filePeaks(file, sourceOffset + offset, length, points, valid);
             }
             return {};
         };
@@ -44,7 +47,7 @@ var Session::audioPeaks(const var& p) {
     return filePeaks(c->getCurrentSourceFile(), offset * speed, length * speed, points);
 }
 
-var Session::filePeaks(const File& file, double fromSeconds, double lengthSeconds, int points) {
+var Session::filePeaks(const File& file, double fromSeconds, double lengthSeconds, int points, std::optional<te::TimeRange> sourceRange) {
     require(file.existsAsFile(), "Audio source file not found");
     AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(file));
@@ -75,7 +78,9 @@ var Session::filePeaks(const File& file, double fromSeconds, double lengthSecond
     }
     const double from = fromSeconds * cache.sampleRate;
     const double frames = lengthSeconds * cache.sampleRate;
-    auto rangeKey = String(from, 9) + ":" + String(frames, 9) + ":" + String(points);
+    const auto minFrame = sourceRange ? jlimit((int64)0, cache.frames, (int64)std::llround(sourceRange->getStart().inSeconds() * cache.sampleRate)) : 0;
+    const auto maxFrame = sourceRange ? jlimit(minFrame, cache.frames, (int64)std::llround(sourceRange->getEnd().inSeconds() * cache.sampleRate)) : cache.frames;
+    auto rangeKey = String(from, 9) + ":" + String(frames, 9) + ":" + String(points) + ":" + String(minFrame) + ":" + String(maxFrame);
     if (auto found = cache.ranges.find(rangeKey); found != cache.ranges.end()) return found->second;
     Array<var> peaks;
     peaks.ensureStorageAllocated(points * 2);
@@ -85,8 +90,8 @@ var Session::filePeaks(const File& file, double fromSeconds, double lengthSecond
         auto last = (int64)std::floor(from + frames * (point + 1) / points);
         if (last <= first) last = first + 1;
         float low = std::numeric_limits<float>::infinity(), high = -low;
-        if (first < 0 || last > cache.frames) { low = high = 0; }
-        first = jlimit((int64)0, cache.frames, first); last = jlimit((int64)0, cache.frames, last);
+        if (first < minFrame || last > maxFrame) { low = high = 0; }
+        first = jlimit(minFrame, maxFrame, first); last = jlimit(minFrame, maxFrame, last);
         for (auto frame = first; frame < last;) {
             if (frame % binSize == 0 && frame + binSize <= last) {
                 auto [mn, mx] = cache.bins[(size_t)(frame / binSize)];

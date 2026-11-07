@@ -20,6 +20,7 @@ var Session::transportSnapshot() const {
     auto& transport = edit->getTransport();
     auto position = transport.getPosition();
     return object({{"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
+        {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"bpm", edit->tempoSequence.getTempo(0)->getBpm()}});
 }
@@ -90,6 +91,7 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
+        {"punch", punchSnapshot()},
         {"metronome", edit->clickTrackEnabled.get()}, {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},

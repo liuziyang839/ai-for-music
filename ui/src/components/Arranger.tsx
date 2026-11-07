@@ -21,7 +21,7 @@ const PPB_MIN = 2, PPB_MAX = 400, TH_MIN = 36, TH_MAX = 220;
 type Drag =
   | { kind: "move"; ids: string[]; dBeat: number; dTrack: number; copy: boolean }
   | { kind: "resize"; id: string; start: number; length: number }
-  | { kind: "loop"; start: number; end: number }
+  | { kind: "range"; start: number; end: number }
   | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "draw"; trackIndex: number; start: number; length: number }
   | { kind: "auto"; trackId: string; points: { beat: number; value: number }[] }
@@ -174,6 +174,12 @@ export function Arranger() {
     const sel = new Set(st.selectedClipIds);
     const d = drag.current;
     const bpbNow = beatsPerBar(s);
+    const punch = !!s?.punch?.enabled;
+    const markers = punch ? s?.punch : s?.loop;
+    const markerStart = d?.kind === "range" ? Math.min(d.start, d.end) : markers?.startBeat ?? 0;
+    const markerEnd = d?.kind === "range" ? Math.max(d.start, d.end) : markers?.endBeat ?? 0;
+    const markerActive = markers?.enabled || d?.kind === "range";
+    const markerColor = punch ? T.record : T.cycle;
     const lastBeat = sx + w / p;
     const endY = RULER + (R.length ? R[R.length - 1].y + R[R.length - 1].h : 0) - sy;
 
@@ -205,12 +211,9 @@ export function Arranger() {
       ctx.fillRect(x - 0.5, RULER, 1, Math.max(0, Math.min(h, endY) - RULER));
     }
 
-    // cycle shading
-    if (s?.loop && (s.loop.enabled || d?.kind === "loop")) {
-      const ls = d?.kind === "loop" ? Math.min(d.start, d.end) : s.loop.startBeat;
-      const le = d?.kind === "loop" ? Math.max(d.start, d.end) : s.loop.endBeat;
-      ctx.fillStyle = rgba(T.cycle, 0.06);
-      ctx.fillRect(b2x(ls), RULER, (le - ls) * p, h - RULER);
+    if (markerActive) {
+      ctx.fillStyle = rgba(markerColor, 0.08);
+      ctx.fillRect(b2x(markerStart), RULER, (markerEnd - markerStart) * p, h - RULER);
     }
 
     ctx.save();
@@ -345,19 +348,24 @@ export function Arranger() {
       ctx.strokeStyle = rgba(T.text, 0.7); ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(xx, RULER); ctx.lineTo(xx, h); ctx.stroke(); ctx.setLineDash([]);
     }
+    if (punch && markerEnd > markerStart) {
+      ctx.strokeStyle = rgba(markerColor, 0.55);
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      for (const beat of [markerStart, markerEnd]) {
+        const x = Math.round(b2x(beat)) + 0.5;
+        ctx.moveTo(x, RULER); ctx.lineTo(x, h);
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
 
     // ruler
     ctx.fillStyle = T.ruler; ctx.fillRect(0, 0, w, RULER);
     ctx.fillStyle = T.seam; ctx.fillRect(0, RULER - 1, w, 1);
     ctx.fillStyle = T.inset; ctx.fillRect(0, 0, w, LOOP_BAND);
-    if (s?.loop) {
-      const ls = d?.kind === "loop" ? Math.min(d.start, d.end) : s.loop.startBeat;
-      const le = d?.kind === "loop" ? Math.max(d.start, d.end) : s.loop.endBeat;
-      if (le > ls) {
-        const on = s.loop.enabled || d?.kind === "loop";
-        roundRect(ctx, b2x(ls), 1.5, (le - ls) * p, LOOP_BAND - 3, 2);
-        ctx.fillStyle = on ? T.cycle : rgba(T.text3, 0.5); ctx.fill();
-      }
+    if (markerEnd > markerStart) {
+      roundRect(ctx, b2x(markerStart), 1.5, (markerEnd - markerStart) * p, LOOP_BAND - 3, 2);
+      ctx.fillStyle = markerActive ? markerColor : rgba(T.text3, 0.5); ctx.fill();
     }
     const barPx = bpbNow * p;
     const labelEvery = barPx < 34 ? Math.pow(2, Math.ceil(Math.log2(34 / barPx))) : 1;
@@ -457,14 +465,29 @@ export function Arranger() {
     if (y < RULER) {
       if (e.button !== 0) return;
       if (y < LOOP_BAND) {
-        const b0 = snapTo(x2b(x), grid || 1);
-        drag.current = { kind: "loop", start: b0, end: b0 };
-        dragPointer(e, (dx) => { drag.current = { kind: "loop", start: b0, end: Math.max(0, snapTo(x2b(x + dx), grid || 1)) }; }, () => {
-          const d = drag.current as Extract<Drag, { kind: "loop" }>;
+        if (session.recording) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const punch = session.punch?.enabled;
+        const range = punch ? session.punch : session.loop;
+        const locate = (pixel: number, free: boolean) => Math.max(0, snapTo(x2b(pixel), free ? 0 : grid));
+        const begin = locate(x, e.shiftKey);
+        let anchor = begin;
+        if (range.enabled && !e.altKey && Math.abs(x - b2x(range.startBeat)) <= 5) anchor = range.endBeat;
+        else if (range.enabled && !e.altKey && Math.abs(x - b2x(range.endBeat)) <= 5) anchor = range.startBeat;
+        let moved = false;
+        dragPointer(e, (dx, _, event) => {
+          if (!moved && Math.abs(dx) < 3) return;
+          moved = true;
+          drag.current = { kind: "range", start: anchor, end: locate(x + dx, event.shiftKey) };
+        }, (dx, _, event) => {
+          const end = Math.abs(dx) >= 3 ? locate(x + dx, event.shiftKey)
+            : drag.current?.kind === "range" ? drag.current.end : begin;
           drag.current = null;
-          const a = Math.min(d.start, d.end), b = Math.max(d.start, d.end);
-          if (b - a >= (grid || 1)) cmd("transport.loop", { enabled: true, startBeat: a, endBeat: b });
-          else cmd("transport.loop", { enabled: !session.loop.enabled });
+          if ((moved || Math.abs(dx) >= 3) && end !== anchor) cmd(punch ? "transport.punch" : "transport.loop", {
+            enabled: true, startBeat: Math.min(anchor, end), endBeat: Math.max(anchor, end),
+          });
+          else if (!moved && Math.abs(dx) < 3 && !punch) cmd("transport.loop", { enabled: !session.loop.enabled });
         });
         return;
       }
@@ -748,6 +771,7 @@ export function Arranger() {
         <div className="headers">
           <div className="ruler-pad">
             <span className="label" style={{ flex: 1 }}>{tracks.length} 条轨道</span>
+            {session?.punch?.enabled && <span className="label" title="在时间标尺顶边拖动补录区间，Shift 可精确定位">补录区间</span>}
           </div>
           <div className="list" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}>
             {rows.map((r) => (
