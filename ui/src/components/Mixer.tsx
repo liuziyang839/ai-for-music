@@ -6,7 +6,7 @@ import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
 import { addTrack } from "./Arranger";
-import { OutputPicker } from "./Routing";
+import { OutputPicker, SidechainPicker } from "./Routing";
 import * as I from "./Icons";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
@@ -24,6 +24,7 @@ function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
             onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })} />
           <button className="slot-editor" title={editorLabel(p)} aria-label={editorLabel(p)} disabled={!p.hasEditor || !p.ready || !!p.error}
             onClick={() => openPluginEditor(p)}><span>{p.name}</span><I.Window size={11} /></button>
+          <SidechainPicker plugin={p} trackId={trackId} compact />
         </div>
       ))}
       <div className="slot add" title="添加插件" onClick={(e) => openMenu(e, pluginMenuItems(trackId))}>+</div>

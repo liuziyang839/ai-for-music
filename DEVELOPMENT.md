@@ -6,7 +6,7 @@
 
 当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。
 
-原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组和发送返回、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
+原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组、发送返回、外部侧链、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
 
 ## 构建
 
@@ -48,6 +48,8 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 混音输出保存目标轨道 ID。Tracktion 的位置索引从该 ID 派生，在移动、撤销、保存重开时同步。发送和返回使用引擎的 Aux 节点。返回输入在插入链之前，推子前发送在插入链和推子之间，推子后发送在音量和声像之后。工程最多使用 32 条返回总线，发送与效果共享原生通道插槽容量。
 
+侧链保存在目标插件的原生状态中，分别记录来源轨 ID 和输入通道映射。效果器的主输入和检测输入在音频图中分开。输出、发送与侧链的依赖在修改时一同检查。直接来源的侧链取样位于来源轨的推子和声像之后、轨道静音之前。
+
 这是一版基于 Tracktion 数据的工程容器，还不是单文件打包格式。主工程文件与清单分别以临时文件替换保存；这不等于整个目录具备跨文件的事务原子性。工程恢复、迁移和跨版本兼容需要后续完善。
 
 ## 连接 AI
@@ -74,6 +76,7 @@ python tests/test_v3.py
 python tests/test_webhost.py
 python tests/test_routing.py
 python tests/test_stems.py
+python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 ```
@@ -90,13 +93,15 @@ python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilt
 
 `test_stems.py` 比较各份分轨的实际格式、帧数及采样值，并检查循环范围、全曲尾音、组与返回的信号、工程快照、取消和重复请求。报告在 `.runtime/stems-verification.json`。
 
+`test_sidechain.py` 测量内置压缩器对检测信号的响应，覆盖静音来源、独奏、分组和返回、主输出、回授校验、轨道移动与删除、重做和重开工程。传入 Pro‑Q 3 可额外测量 VST3 外部检测输入在主混音和两种分轨中的处理效果。报告在 `.runtime/sidechain-verification.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
 - 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
-- 后续验收包括实体录音设备、补录与多次录制管理、侧链、多输出音源、冻结轨道及更完整的监听流程。
+- 后续验收包括实体录音设备、补录与多次录制管理、侧链推子前与多来源、多输出音源、冻结轨道及更完整的监听流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。

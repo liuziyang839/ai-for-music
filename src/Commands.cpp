@@ -175,7 +175,12 @@ var Session::execute(const String& method, const var& p) {
             auto tracks = te::getAudioTracks(*edit);
             auto index = integerField(p, "index", 0, tracks.size() - 1);
             tracks.removeFirstMatchingValue(t);
-            edit->moveTrack(t, te::TrackInsertPoint(nullptr, index == 0 ? nullptr : tracks[index - 1]));
+            if (tracks.isEmpty()) return true;
+            // Anchor the first slot to a real sibling so the audio track stays
+            // after the global edit tracks and the engine won't reorder it later.
+            auto destination = index == 0 ? te::TrackInsertPoint(*tracks.getFirst(), true)
+                : te::TrackInsertPoint(nullptr, tracks[index - 1]);
+            edit->moveTrack(t, destination);
             syncTrackOutputs(*edit);
             return true;
         }

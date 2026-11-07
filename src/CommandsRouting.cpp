@@ -64,6 +64,25 @@ void addReturnInput(te::AudioTrack& track, int bus) {
     track.setSoloIsolate(true);
 }
 
+int sidechainChannels(te::Plugin& plugin) {
+    if (dynamic_cast<te::CompressorPlugin*>(&plugin)) return 1;
+    auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin);
+    if (!external || plugin.isSynth() || !isPluginReady(plugin)) return 0;
+    auto* instance = external->getAudioPluginInstance();
+    if (instance->getMainBusNumInputChannels() != 2 || instance->getMainBusNumOutputChannels() != 2) return 0;
+    for (int bus = 1; bus < instance->getBusCount(true); ++bus) {
+        const auto channels = instance->getChannelCountOfBus(true, bus);
+        if (channels != 0) return channels <= 2 ? channels : 0;
+    }
+    return 0;
+}
+
+static void setSidechainSource(te::Plugin& plugin, te::EditItemID source) {
+    plugin.setSidechainSourceID(source);
+    if (auto* compressor = dynamic_cast<te::CompressorPlugin*>(&plugin))
+        compressor->useSidechainTrigger = source.isValid();
+}
+
 void removeTrackRoutes(te::AudioTrack& removed) {
     auto* undo = &removed.edit.getUndoManager();
     const auto id = removed.itemID.toString();
@@ -79,6 +98,8 @@ void removeTrackRoutes(te::AudioTrack& removed) {
                 send->deleteFromParent();
         }
     }
+    for (auto* plugin : te::getAllPlugins(removed.edit, true))
+        if (plugin->getSidechainSourceID() == removed.itemID) setSidechainSource(*plugin, {});
 }
 
 te::AudioTrack* sendDestination(te::AuxSendPlugin& send) {
@@ -106,6 +127,10 @@ Array<var> sendSnapshot(te::AudioTrack& track) {
 }
 
 static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
+    std::multimap<te::EditItemID, te::AudioTrack*> sidechains;
+    for (auto* track : te::getAudioTracks(start.edit))
+        for (auto* plugin : track->pluginList)
+            if (auto source = plugin->getSidechainSourceID(); source.isValid()) sidechains.emplace(source, track);
     std::vector<te::AudioTrack*> pending{&start};
     std::set<te::AudioTrack*> visited;
     while (!pending.empty()) {
@@ -117,6 +142,8 @@ static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
         for (auto* plugin : current->pluginList)
             if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin))
                 if (auto* destination = sendDestination(*send)) pending.push_back(destination);
+        const auto [first, last] = sidechains.equal_range(current->itemID);
+        for (auto edge = first; edge != last; ++edge) pending.push_back(edge->second);
     }
     return false;
 }
@@ -124,6 +151,33 @@ static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
 var Session::executeRouting(const String& method, const var& p) {
     require(!edit->getTransport().isRecording(), "Stop recording before changing routing");
     auto* undo = &edit->getUndoManager();
+    if (method == "routing.sidechain_set") {
+        auto* effect = plugin(stringField(p, "instanceId"));
+        const bool master = edit->getMasterPluginList().indexOf(effect) >= 0;
+        auto* owner = master ? nullptr : dynamic_cast<te::AudioTrack*>(effect->getOwnerTrack());
+        require(isUserPlugin(effect) && !effect->isSynth() && (master || (owner && owner->pluginList.indexOf(effect) >= 0)),
+            "Choose an insert effect on an audio, instrument, group, return or master channel");
+        require(p.hasProperty("sourceTrackId"), "sourceTrackId is required (use null to disconnect)");
+        const auto& field = p["sourceTrackId"];
+        te::AudioTrack* source = field.isVoid() ? nullptr : track(stringField(p, "sourceTrackId"));
+        if (source) {
+            const auto channels = sidechainChannels(*effect);
+            require(channels > 0, "This plugin does not have a supported sidechain input");
+            require(!owner || !feedsInto(*owner, *source), "This route would create a feedback loop");
+            if (!effect->getSidechainSourceID().isValid() || effect->getNumWires() == 0) {
+                // The first pair carries the programme signal. Only the next
+                // input bus receives the detector signal from the source track.
+                if (auto wires = effect->state.getChildWithName(te::IDs::SIDECHAINCONNECTIONS); wires.isValid())
+                    effect->state.removeChild(wires, undo);
+                effect->makeConnection(0, 0, undo);
+                effect->makeConnection(1, 1, undo);
+                effect->makeConnection(2, 2, undo);
+                effect->makeConnection(3, channels == 1 ? 2 : 3, undo);
+            }
+        }
+        setSidechainSource(*effect, source ? source->itemID : te::EditItemID{});
+        return object({{"instanceId", effect->itemID.toString()}, {"sourceTrackId", source ? var(source->itemID.toString()) : var()}});
+    }
     if (method == "routing.output_set") {
         const auto id = stringField(p, "outputId");
         auto* target = id == "master" ? nullptr : track(id);

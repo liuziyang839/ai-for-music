@@ -117,6 +117,8 @@ class ToolTests(unittest.TestCase):
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
                       "render.stems": {"jobId": "s1", "total": 3},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
+            if method == "routing.sidechain_set":
+                result = params.copy()
             self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
         self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
@@ -142,9 +144,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_42_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_43_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 42)
+        self.assertEqual(len(tools), 43)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -323,7 +325,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 42)
+                self.assertEqual(len(tools), 43)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -430,6 +432,19 @@ class ToolTests(unittest.TestCase):
         self.assert_request("routing.send_set", {"trackId": "t1", "returnId": "r1", "db": 0, "preFader": False, "enabled": False})
         self.tool("remove_send", track_id="t1", return_id="r1")
         self.assert_request("routing.send_remove", {"trackId": "t1", "returnId": "r1"})
+
+    def test_plugin_sidechain_discovery_and_configuration(self):
+        effect = {"id": "compressor", "name": "Compressor", "sidechainChannels": 1, "sidechainSourceId": "key"}
+        self.state["tracks"][0]["plugins"].append(effect)
+        info = next(p for p in self.tool("get_project")["tracks"][0]["plugins"] if p["id"] == "compressor")
+        self.assertEqual((info["sidechain_channels"], info["sidechain_source_track_id"]), (1, "key"))
+        for source in ("new-key", None):
+            with self.subTest(source=source):
+                result = self.tool("set_plugin_sidechain", instance_id="compressor", source_track_id=source)
+                self.assert_request("routing.sidechain_set", {"instanceId": "compressor", "sourceTrackId": source})
+                self.assertEqual((result["instance_id"], result["source_track_id"]), ("compressor", source))
+        with self.assertRaises(ToolError):
+            self.tool("set_plugin_sidechain", instance_id="compressor")
 
     def test_routing_discovery_and_validation(self):
         self.state["tracks"][0].update(outputId="g1", sends=[{
@@ -768,7 +783,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 42)
+                self.assertEqual(len(tools.tools), 43)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

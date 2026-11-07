@@ -10,7 +10,9 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
         const bool ready = isPluginReady(*p);
         plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
             {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
-            {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true}}));
+            {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true},
+            {"sidechainChannels", sidechainChannels(*p)}, {"sidechainSourceId", p->getSidechainSourceID().isValid()
+                ? var(p->getSidechainSourceID().toString()) : var()}}));
     }
     return plugins;
 }

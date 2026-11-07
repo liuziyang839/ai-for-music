@@ -1,4 +1,4 @@
-import type { Send, Track } from "../bridge/types";
+import type { Plugin, Send, Track } from "../bridge/types";
 import { cmd, useStore } from "../store";
 import { addTrack, toggleLane } from "./Arranger";
 import * as I from "./Icons";
@@ -15,6 +15,27 @@ export function OutputPicker({ track }: { track: Track }) {
       {destination && destination.kind !== "group" && <option value={destination.id}>{destination.name}</option>}
       {groups.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
     </select>
+  );
+}
+
+export function SidechainPicker({ plugin, trackId, compact = false }: { plugin: Plugin; trackId: string; compact?: boolean }) {
+  const tracks = useStore((s) => s.session?.tracks);
+  const recording = useStore((s) => s.session?.recording);
+  const sourceId = plugin.sidechainSourceId ?? "";
+  if (!plugin.sidechainChannels && !sourceId) return null;
+  const candidates = tracks?.filter((track) => track.id !== trackId && (plugin.sidechainChannels || track.id === sourceId)) ?? [];
+  const source = candidates.find((track) => track.id === sourceId);
+  return (
+    <label className={compact ? "slot-sidechain" + (sourceId ? " on" : "") : "device-sidechain"}
+      title={`侧链来源：${source?.name ?? "无"}。使用来源轨推子后的信号触发此效果器。`}>
+      <span aria-hidden="true">{compact ? "SC" : "侧链来源"}</span>
+      <select className="input" aria-label={`${plugin.name} 的侧链来源`} value={sourceId} disabled={recording}
+        onChange={(e) => cmd("routing.sidechain_set", { instanceId: plugin.id, sourceTrackId: e.target.value || null })}>
+        <option value="">无外部侧链</option>
+        {sourceId && !source && <option value={sourceId}>来源不可用</option>}
+        {candidates.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+      </select>
+    </label>
   );
 }
 

@@ -230,7 +230,7 @@ select.input { padding: 0 4px; }
 .mixer-view { height: 100%; display: flex; flex-direction: column; }
 .mixer-toolbar { display: flex; gap: 6px; flex: none; padding: 5px 6px; background: var(--panel-2); }
 .mixer { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; gap: 1px; background: var(--seam); }
-.strip { width: 86px; flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 5px 0; background: var(--panel); position: relative; }
+.strip { width: 100px; flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 5px 0; background: var(--panel); position: relative; }
 .strip.selected { background: var(--panel-3); }
 .strip.master { width: 104px; background: var(--panel-2); }
 .strip .slots { display: flex; flex-direction: column; gap: 2px; height: 96px; flex: none; overflow-y: auto; }
@@ -242,6 +242,9 @@ select.input { padding: 0 4px; }
 .slot-editor { min-width: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 3px; height: 100%; border: 0; padding: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .slot-editor:hover:not(:disabled) { color: var(--accent); }
 .slot-editor:disabled { opacity: .6; cursor: default; }
+.slot-sidechain { position: relative; flex: none; padding: 0 3px; border-radius: 3px; font: 9px var(--mono); color: var(--text-3); }
+.slot-sidechain.on, .slot-sidechain:hover, .slot-sidechain:focus-within { color: var(--accent); background: var(--panel-3); }
+.slot-sidechain .input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; cursor: pointer; }
 .slot.off .pw { background: var(--text-3); }
 .slot.off span { color: var(--text-3); text-decoration: line-through; }
 .slot.inst { color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
@@ -288,6 +291,8 @@ select.input { padding: 0 4px; }
 .device .dhead .t { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .device .dhead .pw { width: 18px; height: 18px; border-radius: 50%; border: 0; cursor: pointer; background: var(--inset); color: var(--text-3); display: grid; place-items: center; padding: 0; }
 .device .dhead .pw.on { background: var(--accent); color: var(--accent-text); }
+.device-sidechain { display: flex; align-items: center; gap: 8px; padding: 4px 7px; font-size: 10px; color: var(--text-2); white-space: nowrap; }
+.device-sidechain .input { flex: 1; min-width: 0; height: 22px; font-size: 11px; }
 .device .dbody { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 74px); gap: 4px 2px; padding: 8px; overflow: hidden; }
 .param { width: 64px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px; border-radius: 4px; }
 .param:hover { background: var(--hover); }

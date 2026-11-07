@@ -158,6 +158,9 @@ def _plugin_summary(plugin: dict[str, Any]) -> dict[str, Any]:
     result = {key: plugin[key] for key in ("id", "name", "manufacturer", "type", "builtin", "enabled", "ready") if key in plugin}
     if "hasEditor" in plugin:
         result["has_editor"] = plugin["hasEditor"]
+    if plugin.get("sidechainChannels") or plugin.get("sidechainSourceId"):
+        result["sidechain_channels"] = plugin.get("sidechainChannels", 0)
+        result["sidechain_source_track_id"] = plugin.get("sidechainSourceId")
     if plugin.get("error"):
         result["error"] = plugin["error"]
     return result
@@ -276,6 +279,14 @@ def set_track_output(track_ids: Annotated[list[TrackId], Field(min_length=1, max
     unique = list(dict.fromkeys(track_ids))
     return _result(_mutate("routing.output_set", {"trackIds": unique, "outputId": output_id}),
                    f"Routed {len(unique)} track(s).", output_id=output_id, track_ids=unique)
+
+
+@_tool()
+def set_plugin_sidechain(instance_id: Id, source_track_id: TrackId | None) -> dict[str, Any]:
+    """Connect a post-fader detector signal to an insert effect with sidechain_channels in get_project. Pass null to disconnect. Third-party effects may also need their own external detector mode enabled."""
+    payload = {"instanceId": instance_id, "sourceTrackId": source_track_id}
+    response = _mutate("routing.sidechain_set", payload)
+    return _result(response, "Updated effect sidechain.", source_track_id=response["result"]["sourceTrackId"])
 
 
 @_tool()

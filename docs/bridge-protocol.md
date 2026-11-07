@@ -101,6 +101,8 @@ interface Plugin {
   enabled: boolean;
   ready: boolean; error: string;
   hasEditor: boolean;
+  sidechainChannels: number;     // 0 when unsupported or still loading
+  sidechainSourceId: string | null;
 }
 
 interface Job { jobId: string; kind: "scan" | "render" | "stems"; running: boolean; result: any }
@@ -140,6 +142,8 @@ Track IDs may be the literal `"master"` where noted.
 - `routing.send_remove` {trackId, returnId} removes the send with its automation. Both can be restored by undo. Feedback cycles are rejected. Routing topology changes require recording to be stopped.
 - Tracks include `outputId` and `sends: {id, returnId, db, preFader, enabled}[]`. `automation.params` returns `send:<sendId>` for each send gain. Send gains use the same normalized scale as the volume fader.
 - Deleting a group reconnects its sources to the group's downstream output. Deleting a return removes the associated sends. Source/group solo preserves their returns, and mute on a source suppresses both dry and sent audio.
+- `routing.sidechain_set` {instanceId, sourceTrackId: string | null} → {instanceId, sourceTrackId}. Connects a track's post-fader output to the detector of a track, group, return, or master insert. Pass `null` to disconnect. Each insert accepts one source. A built-in compressor switches detector mode with the connection. A VST3 with stereo main input/output uses its first enabled mono or stereo auxiliary input. Select external detection within the VST3 when required by its controls.
+- Sidechain dependencies take part in the same cycle checks as outputs and sends. Deleting the source disconnects its receivers. Undo restores the source and its connections in one transaction. The route follows stable IDs on reorder, duplication and reopen. Ordinary material tracks still feed their sidechain connections when muted or excluded by solo. The main mix and both stem modes process the detector independently of its contribution to the output.
 
 ### Clips
 - `midi.add` {trackId, name, startBeat, lengthBeats, notes} → {clipId} (existing)

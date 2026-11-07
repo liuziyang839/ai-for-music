@@ -36,6 +36,8 @@ export interface Plugin {
   ready: boolean;
   error: string;
   hasEditor: boolean;
+  sidechainChannels?: number;
+  sidechainSourceId?: string | null;
 }
 
 export type TrackKind = "instrument" | "audio" | "group" | "return";

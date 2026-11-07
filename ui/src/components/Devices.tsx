@@ -9,6 +9,7 @@ import { Knob } from "./Controls";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
+import { SidechainPicker } from "./Routing";
 
 interface Param { id: string; name: string; label?: string; normalized: number; text: string }
 const PAGE = 16;
@@ -54,6 +55,7 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
+      <SidechainPicker plugin={p} trackId={trackId} />
       <div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
         {!p.ready && !p.error && <div className="empty">加载中…</div>}
         {p.error && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}

@@ -26,7 +26,9 @@ const BUILTIN_NAMES: Record<string, [string, "instrument" | "effect"]> = {
 };
 
 function plugin(name: string, type: "instrument" | "effect", builtin: boolean, manufacturer = "AI for Music"): Plugin {
-  return { id: uid(), name, manufacturer, type, builtin, enabled: true, ready: true, error: "", hasEditor: true };
+  const sidechainChannels = name === "压缩器" ? 1 : ["Pro-C 2", "Pro-Q 3"].includes(name) ? 2 : 0;
+  return { id: uid(), name, manufacturer, type, builtin, enabled: true, ready: true, error: "", hasEditor: true,
+    sidechainChannels, sidechainSourceId: null };
 }
 
 function demoNotes(): Note[] {
@@ -129,6 +131,7 @@ export function createMockBackend(): Backend {
       seen.add(id);
       const track = findTrack(id);
       pending.push(track.outputId ?? "master", ...(track.sends ?? []).map((send) => send.returnId));
+      pending.push(...s.tracks.filter((t) => t.plugins.some((p) => p.sidechainSourceId === id)).map((t) => t.id));
     }
     return false;
   };
@@ -202,6 +205,8 @@ export function createMockBackend(): Backend {
           t.automation = t.automation?.filter((lane) => lane.param !== `send:${send.id}`);
         }
       }
+      for (const plugin of [...s.master.plugins, ...s.tracks.flatMap((t) => t.plugins)])
+        if (plugin.sidechainSourceId === removed.id) plugin.sidechainSourceId = null;
     },
     "track.rename": (p) => { findTrack(p.trackId).name = p.name; },
     "track.color": (p) => { findTrack(p.trackId).color = p.color; },
@@ -224,6 +229,17 @@ export function createMockBackend(): Backend {
       }
       for (const track of sources) track.outputId = p.outputId;
       return true;
+    },
+    "routing.sidechain_set": (p) => {
+      const [list, effect] = findPlugin(p.instanceId);
+      const owner = s.tracks.find((track) => track.plugins === list);
+      if (p.sourceTrackId !== null) {
+        if (!effect.sidechainChannels) throw new Error("This plugin does not have a supported sidechain input");
+        const source = findTrack(p.sourceTrackId);
+        if (owner && feedsInto(owner.id, source.id)) throw new Error("This route would create a feedback loop");
+      }
+      effect.sidechainSourceId = p.sourceTrackId;
+      return { instanceId: effect.id, sourceTrackId: effect.sidechainSourceId };
     },
     "routing.send_set": (p) => {
       const source = findTrack(p.trackId);

@@ -45,6 +45,7 @@ void addReturnInput(te::AudioTrack&, int);
 void removeTrackRoutes(te::AudioTrack&);
 juce::Array<var> sendSnapshot(te::AudioTrack&);
 te::AudioTrack* sendDestination(te::AuxSendPlugin&);
+int sidechainChannels(te::Plugin&);
 inline bool isPluginReady(te::Plugin& plugin) {
     if (plugin.isInitialising()) return false;
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin))
