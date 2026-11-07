@@ -147,13 +147,20 @@ Track IDs may be the literal `"master"` where noted.
 - The opening meter stays at beat zero. Later changes start a new bar at their given beat. A change can shorten the previous bar. `timeSig` remains the opening meter for existing callers. `meter` describes the playhead's current bar, signature and notated beat, all 1-based except the absolute `barStartBeat`. The fast `afm_transport` event includes it.
 - `transport.metronome` {enabled?, accentBars?} sets the supplied fields. The click follows the current meter. Accent uses the stronger click on bar starts.
 
+### Rearrange sections
+
+- Read-only `section.preview` and undoable `section.apply` accept {markerId, operation: "move" | "copy", beforeBeat}. Choose a range marker. The insertion beat refers to the timeline before the edit. Moving after the original range closes its gap before placing it. Copying inserts the new range and shifts following content to the right.
+- The response includes `startBeat`, `endBeat`, `bar`, `affectedClips`, `splitClips`, `newClips`, `automationLanes` and `addedMarkers`. Apply also returns the resulting `marker`. Pass the preview response's `revision` as the apply envelope's `expectedRevision` to guard against intervening edits.
+- Clips that cross cuts are split with their source offsets, note data, fades and take choices. Copied clips share their source media. Track and master automation, locators, tempo and meter travel with the material. A cut inside a bar can make a short bar, then the next original downbeat re-anchors its meter.
+- A range marker that becomes disjoint splits into new editable ranges. The fragment containing its original start keeps the ID. Loop and punch ranges follow when they remain contiguous. Fragmented loop or punch ranges keep their original beat positions. Playback and recording must be stopped and tracks unfrozen. Cuts through legacy curved automation or non-linear tempo ramps require a different boundary.
+
 ### Tempo map
 
-- `tempo.set` {bpm, beat?, fromBeat?, transition?} inserts or updates a point. Omit `beat` for the opening tempo. Supply both beats to move a point. BPM is 20–300. A new point defaults to `step`; editing retains the transition when omitted.
-- `tempo.remove` {beat} removes a later point. `tempo.replace` {points: [{beat, bpm, transition?}]} replaces up to 512 points in one transaction. Keep an opening point at beat zero and at least one MIDI tick between points.
-- `step` holds a point's BPM until the next point. `linear` changes BPM linearly over the intervening quarter-note beats. The last point holds its BPM. Legacy curve shapes read as `custom` and remain editable by omitting the transition.
+- `tempo.set` {bpm, beat?, fromBeat?, transition?, endBpm?} inserts or updates a point. Omit `beat` for the opening tempo. Supply both beats to move a point. BPM is 20–300. A new point defaults to `step`. Editing retains the transition when omitted.
+- `tempo.remove` {beat} removes a later point. `tempo.replace` {points: [{beat, bpm, transition?, endBpm?}]} replaces up to 512 points in one transaction. Keep an opening point at beat zero and at least one MIDI tick between points.
+- `step` holds a point's BPM until the next point. `linear` changes BPM linearly over the intervening quarter-note beats. Optional `endBpm` sets the speed reached just before switching to the next point's BPM. Pass `null` to follow the next point again. The last point holds its BPM. Legacy curve shapes read as `custom` and remain editable by omitting the transition.
 - Read-only `tempo.convert` accepts {beats: number[]} or {seconds: number[]} and returns [{beat, seconds, bpm}] in the input order. Use 1–64 positions.
-- `session.get` adds `tempoMap: [{beat, seconds, bpm, transition}]` and `currentBpm`. The existing `bpm` remains the opening tempo. The fast `afm_transport` event's `bpm` follows the playhead. Musical edits follow the beat grid, with source-speed audio and absolute take comp timing. Tempo edits require stopped recording and unfrozen tracks.
+- `session.get` adds `tempoMap: [{beat, seconds, bpm, transition, endBpm?}]` and `currentBpm`. The existing `bpm` remains the opening tempo. The fast `afm_transport` event's `bpm` follows the playhead. Musical edits follow the beat grid, with source-speed audio and absolute take comp timing. Tempo edits require stopped recording and unfrozen tracks.
 
 ### Tracks
 - `track.add` {name, ★kind?: "instrument"|"audio", ★index?, ★color?} → {trackId}. `kind:"instrument"` also inserts the built-in 4OSC synth unless `instrument:false`.

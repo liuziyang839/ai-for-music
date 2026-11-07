@@ -114,6 +114,9 @@ class ToolTests(unittest.TestCase):
             result = self.take_stack
         elif method == "tempo.convert":
             result = [{"beat": 4.0, "seconds": 2.0, "bpm": 120.0}]
+        elif method == "section.preview":
+            result = {"startBeat": 0, "endBeat": 3.5, "bar": 1, "affectedClips": 4, "newClips": 2,
+                      "splitClips": 2, "automationLanes": 1, "addedMarkers": 0}
         elif method == "preset.list":
             result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
@@ -134,6 +137,9 @@ class ToolTests(unittest.TestCase):
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
+                      "section.apply": {"startBeat": 0, "endBeat": 3.5, "bar": 1, "affectedClips": 4, "newClips": 2,
+                                        "splitClips": 2, "automationLanes": 1, "addedMarkers": 0,
+                                        "marker": {**self.marker, "startBeat": 0, "endBeat": 3.5}},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -165,9 +171,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_64_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_65_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 64)
+        self.assertEqual(len(tools), 65)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
@@ -349,7 +355,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 64)
+                self.assertEqual(len(tools), 65)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -370,9 +376,14 @@ class ToolTests(unittest.TestCase):
                  ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
                  ({"action": "set_tempo", "bpm": 96, "beat": 6.5, "from_beat": 4, "transition": "linear"},
                   "tempo.set", {"bpm": 96, "beat": 6.5, "fromBeat": 4, "transition": "linear"}),
+                 ({"action": "set_tempo", "bpm": 100, "end_bpm": None}, "tempo.set", {"bpm": 100, "endBpm": None}),
                  ({"action": "remove_tempo_point", "beat": 6.5}, "tempo.remove", {"beat": 6.5}),
                  ({"action": "set_tempo_map", "points": [{"beat": 0, "bpm": 100, "transition": "linear"}, {"beat": 6, "bpm": 140}]},
                   "tempo.replace", {"points": [{"beat": 0, "bpm": 100, "transition": "linear"}, {"beat": 6, "bpm": 140, "transition": "step"}]}),
+                 ({"action": "set_tempo_map", "points": [{"beat": 0, "bpm": 100, "transition": "linear", "end_bpm": 135},
+                                                         {"beat": 6, "bpm": 140}]},
+                  "tempo.replace", {"points": [{"beat": 0, "bpm": 100, "transition": "linear", "endBpm": 135},
+                                              {"beat": 6, "bpm": 140, "transition": "step"}]}),
                  ({"action": "set_time_signature", "numerator": 7, "denominator": 8},
                   "timesig.set", {"numerator": 7, "denominator": 8}),
                  ({"action": "set_time_signature", "numerator": 7, "denominator": 8, "beat": 7.5, "from_beat": 4},
@@ -404,6 +415,19 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(result["positions"], [{"beat": 4, "seconds": 2, "bpm": 120}])
             self.assertEqual(self.calls("tempo.convert")[-1].args, ("tempo.convert", value))
         self.assertEqual(self.mutations(), [])
+
+    def test_arrange_section_previews_without_editing_and_rejects_a_stale_preview(self):
+        args = {"marker_id": self.marker["id"], "operation": "move", "before_beat": 0}
+        preview = self.tool("arrange_section", **args, preview=True)
+        self.assertEqual((preview["bar"], preview["split_clips"], preview["revision"]), (1, 2, 7))
+        self.assertEqual(self.mutations(), [])
+        with self.assertRaisesRegex(ToolError, "preview the section edit again"):
+            self.tool("arrange_section", **args, preview_revision=6)
+        self.assertEqual(self.mutations(), [])
+        applied = self.tool("arrange_section", **args, preview_revision=preview["revision"])
+        self.assertEqual(applied["marker"]["end_beat"], 3.5)
+        self.assert_request("section.apply", {"markerId": self.marker["id"], "operation": "move", "beforeBeat": 0})
+        self.assertEqual(self.mutations()[-1].kwargs["expected_revision"], 7)
 
     def test_song_map_discovery_and_marker_requests(self):
         self.state.update(markers=[self.marker],
@@ -988,7 +1012,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 64)
+                self.assertEqual(len(tools.tools), 65)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

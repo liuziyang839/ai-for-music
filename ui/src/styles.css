@@ -438,6 +438,9 @@ select.input { padding: 0 4px; }
 .tempo-curve { fill: none; stroke: var(--accent); stroke-width: 1.6; }
 .tempo-list { max-height: 36vh; }
 .map-form { padding: 12px 14px 0; overflow: auto; }
+.section-heading { margin: 0 0 14px; font-size: 14px; }
+.map-fields.section-fields { grid-template-columns: 1fr 1fr; }
+.section-preview { padding: 9px 10px; background: var(--panel-2); color: var(--text); font-size: 12px; border-radius: 4px; }
 .map-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
 .map-fields > .stem-field { flex: 1; min-width: 122px; }
 .map-fields > .stem-field:has(.map-color) { flex: 0 0 46px; min-width: 46px; }

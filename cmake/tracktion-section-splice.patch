@@ -1,0 +1,182 @@
+diff --git a/modules/tracktion_core/utilities/tracktion_Tempo.h b/modules/tracktion_core/utilities/tracktion_Tempo.h
+index 7b13032..f5b6bc5 100644
+--- a/modules/tracktion_core/utilities/tracktion_Tempo.h
++++ b/modules/tracktion_core/utilities/tracktion_Tempo.h
+@@ -74,6 +74,7 @@ namespace tempo
+         BeatPosition startBeat; /**< The position of the change. */
+         double bpm;             /**< The tempo of the change in beats per minute. */
+         float curve;            /**< The curve of the change. 0 is a straight line +- < 0.5 are bezier curves. */
++        std::optional<double> endBpm; /**< Incoming BPM at the next change, if it differs from that point's BPM. */
+     };
+ 
+     //==============================================================================
+@@ -483,7 +484,7 @@ inline double Sequence::calcCurveBpm (double beat, const TempoChange t1, const T
+     const auto b1 = t1.startBeat.inBeats();
+     const auto b2 = t2.startBeat.inBeats();
+     const auto bpm1 = t1.bpm;
+-    const auto bpm2 = t2.bpm;
++    const auto bpm2 = t1.endBpm.value_or (t2.bpm);
+     const auto c = t1.curve;
+ 
+     const auto [x, y] = getBezierPoint (b1, bpm1, b2, bpm2, c);
+@@ -539,6 +540,8 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+         hash_combine (hashCode, tempo.startBeat.inBeats());
+         hash_combine (hashCode, tempo.bpm);
+         hash_combine (hashCode, tempo.curve);
++        if (tempo.endBpm)
++            hash_combine (hashCode, *tempo.endBpm);
+     }
+ 
+     for (const auto& timeSig : timeSigs)
+@@ -598,7 +601,7 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+         // In quarter-note time, integrate a straight BPM ramp in beat space.
+         // Meter and key events can split the interval without changing its timing.
+         const bool linear = ! useDenominator && nextTempoValid && currTempo.curve == 0.0;
+-        const auto bpmPerBeat = linear ? (tempos[tempoIdx].bpm - currTempo.bpm)
++        const auto bpmPerBeat = linear ? (currTempo.endBpm.value_or (tempos[tempoIdx].bpm) - currTempo.bpm)
+                                        / (tempos[tempoIdx].startBeat - currTempo.startBeat).inBeats()
+                                      : 0.0;
+         auto bpm = linear ? currTempo.bpm + (currentBeat - currTempo.startBeat).inBeats() * bpmPerBeat
+@@ -744,11 +747,14 @@ inline BarsAndBeats Sequence::toBarsAndBeats (TimePosition t) const
+ //==============================================================================
+ inline double Sequence::getBpmAt (TimePosition t) const
+ {
++    // Persisted positions can round to either side of a tempo boundary.
++    // One nanosecond is well below one sample at any supported rate.
++    const auto boundary = t + TimeDuration::fromSeconds (1.0e-9);
+     for (int i = (int) sections.size(); --i >= 0;)
+     {
+         auto& it = sections[(size_t) i];
+ 
+-        if (it.startTime <= t || i == 0)
++        if (it.startTime <= boundary || i == 0)
+             return it.tempoAt (t);
+     }
+ 
+@@ -786,11 +792,12 @@ inline TimeSignature Sequence::getTimeSignatureAt (TimePosition t) const
+ 
+ inline BeatsPerSecond Sequence::getBeatsPerSecondAt (TimePosition t) const
+ {
++    const auto boundary = t + TimeDuration::fromSeconds (1.0e-9);
+     for (int i = (int) sections.size(); --i >= 0;)
+     {
+         auto& it = sections[(size_t) i];
+ 
+-        if (it.startTime <= t || i == 0)
++        if (it.startTime <= boundary || i == 0)
+             return it.bpmPerBeat == 0.0 ? it.beatsPerSecond : BeatsPerSecond { it.tempoAt (t) / 60.0 };
+     }
+ 
+diff --git a/modules/tracktion_engine/model/clips/tracktion_Clip.cpp b/modules/tracktion_engine/model/clips/tracktion_Clip.cpp
+index 680ff0e..6c3b0dd 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_Clip.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_Clip.cpp
+@@ -14,7 +14,8 @@ class ThreadSafeClipPosition
+ {
+ public:
+     ThreadSafeClipPosition (Clip& c)
+-        : tempoSequence (c.edit.tempoSequence.getInternalSequence())
++        : tempoSequence (c.edit.tempoSequence.getInternalSequence()),
++          timeBasedMidi (dynamic_cast<MidiClip*> (&c) != nullptr && static_cast<MidiClip&> (c).canUseProxy())
+     {
+         assert (! c.isLooping() || c.beatBasedLooping());
+ 
+@@ -34,6 +35,9 @@ public:
+ 
+     BeatDuration getOffsetInBeats() const
+     {
++        if (timeBasedMidi)
++            return toBeats (start.get(), tempoSequence) - getContentStartBeat();
++
+         return BeatDuration::fromBeats (TimeDuration (offset.get()).inSeconds()
+                                         * tempoSequence.getBeatsPerSecondAt (start.get()).v);
+     }
+@@ -55,6 +59,7 @@ public:
+ 
+ private:
+     const tempo::Sequence& tempoSequence;
++    const bool timeBasedMidi;
+ 
+     juce::CachedValue<AtomicWrapperRelaxed<TimePosition>> start;
+     juce::CachedValue<AtomicWrapperRelaxed<TimeDuration>> length, offset;
+diff --git a/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp b/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
+index 5efde38..baa98b3 100644
+--- a/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_TempoSequence.cpp
+@@ -562,7 +562,12 @@ void TempoSequence::updateTempoData()
+     // Copy change events
+     {
+         for (auto ts : getTempos())
+-            tempoChanges.push_back ({ ts->startBeatNumber.get(), ts->bpm.get(), ts->curve.get() });
++        {
++            const auto end = static_cast<double> (ts->state["AFM_RAMP_END_BPM"]);
++            const auto endBpm = end >= TempoSetting::minBPM && end <= TempoSetting::maxBPM
++                ? std::optional<double> (end) : std::nullopt;
++            tempoChanges.push_back ({ ts->startBeatNumber.get(), ts->bpm.get(), ts->curve.get(), endBpm });
++        }
+ 
+         for (auto ts : getTimeSigs())
+             timeSigChanges.push_back ({ ts->startBeatNumber.get(), ts->numerator.get(), ts->denominator.get(), ts->triplets.get() });
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_TrackItem.cpp b/modules/tracktion_engine/model/tracks/tracktion_TrackItem.cpp
+index 73ac386..4eb434b 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_TrackItem.cpp
++++ b/modules/tracktion_engine/model/tracks/tracktion_TrackItem.cpp
+@@ -135,7 +135,18 @@ BeatRange TrackItem::getEditBeatRange() const        { return edit.tempoSequence
+ BeatPosition TrackItem::getStartBeat() const         { return edit.tempoSequence.toBeats (getPosition().getStart()); }
+ BeatPosition TrackItem::getContentStartBeat() const  { return edit.tempoSequence.toBeats (getPosition().getStartOfSource()); }
+ BeatDuration TrackItem::getLengthInBeats() const     { return getEndBeat() - getStartBeat(); }
+-BeatDuration TrackItem::getOffsetInBeats() const     { return BeatDuration::fromBeats (getPosition().getOffset().inSeconds() * edit.tempoSequence.getBeatsPerSecondAt (getPosition().getStart())); }
++BeatDuration TrackItem::getOffsetInBeats() const
++{
++    const auto position = getPosition();
++    const auto& sequence = edit.tempoSequence;
++
++    // The time-based MIDI node schedules notes from the source start beat.
++    // Show that same musical offset even if the trim spans tempo changes.
++    if (auto* midi = dynamic_cast<const MidiClip*> (this); midi != nullptr && midi->canUseProxy())
++        return sequence.toBeats (position.getStart()) - sequence.toBeats (position.getStartOfSource());
++
++    return BeatDuration::fromBeats (position.offset.inSeconds() * sequence.getBeatsPerSecondAt (position.getStart()));
++}
+ 
+ BeatPosition TrackItem::getEndBeat() const                              { return edit.tempoSequence.toBeats (getPosition().getEnd()); }
+ TimePosition TrackItem::getTimeOfRelativeBeat (BeatDuration b) const    { return edit.tempoSequence.toTime (getStartBeat() + b); }
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 2c01a67..9cd248e 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -386,11 +386,30 @@ std::unique_ptr<tracktion::graph::Node> createFadeNodeForClip (AudioClipBase& cl
+         const bool speedOut = clip.getFadeOutBehaviour() == AudioClipBase::speedRamp && fOut > 0_td;
+ 
+         auto pos = toTime (clipTimeRangeToUse, clip.edit.tempoSequence);
++        auto in = speedIn ? TimeRange (pos.getStart(), juce::jmin (TimeDuration::fromSeconds (0.003), fIn))
++                          : TimeRange (pos.getStart(), fIn);
++        auto out = speedOut ? TimeRange (pos.getEnd() - juce::jmin (TimeDuration::fromSeconds (0.003), fOut), pos.getEnd())
++                            : TimeRange (pos.getEnd() - fOut, pos.getEnd());
++
++        // A section splice can expose the middle of a gain fade. Keep its
++        // original envelope in source seconds while limiting the clip itself.
++        const auto sourceOrigin = pos.getStart() - clip.getPosition().offset;
++        const auto anchored = [&clip, sourceOrigin] (const char* start, const char* end, TimeRange fallback)
++        {
++            if (! clip.state.hasProperty (start) || ! clip.state.hasProperty (end))
++                return fallback;
++
++            return TimeRange (sourceOrigin + TimeDuration::fromSeconds (static_cast<double> (clip.state[start])),
++                              sourceOrigin + TimeDuration::fromSeconds (static_cast<double> (clip.state[end])));
++        };
++
++        if (! speedIn && fIn > 0_td)
++            in = anchored ("AFM_FADE_IN_START", "AFM_FADE_IN_END", in);
++        if (! speedOut && fOut > 0_td)
++            out = anchored ("AFM_FADE_OUT_START", "AFM_FADE_OUT_END", out);
++
+         node = makeNode<FadeInOutNode> (std::move (node), params.processState,
+-                                        speedIn ? TimeRange (pos.getStart(), pos.getStart() + juce::jmin (TimeDuration::fromSeconds (0.003), fIn))
+-                                                : TimeRange (pos.getStart(), pos.getStart() + fIn),
+-                                        speedOut ? TimeRange (pos.getEnd() - juce::jmin (TimeDuration::fromSeconds (0.003), fOut), pos.getEnd())
+-                                                 : TimeRange (pos.getEnd() - fOut, pos.getEnd()),
++                                        in, out,
+                                         clip.getFadeInType(), clip.getFadeOutType(),
+                                         true);
+     }

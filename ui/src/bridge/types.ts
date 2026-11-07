@@ -163,6 +163,7 @@ export interface TempoPoint {
   bpm: number;
   seconds: number;
   transition: "step" | "linear" | "custom";
+  endBpm?: number;
 }
 
 export interface Session {
@@ -252,7 +253,7 @@ export type DialogKind =
 
 export interface Backend {
   readonly native: boolean;
-  request<T = any>(method: string, params?: Record<string, unknown>): Promise<Response<T>>;
+  request<T = any>(method: string, params?: Record<string, unknown>, expectedRevision?: number): Promise<Response<T>>;
   dialog(kind: DialogKind, title?: string): Promise<string | null>;
   revealExport(jobId: string): Promise<boolean>;
   on(event: "afm_state", fn: (s: Session) => void): () => void;

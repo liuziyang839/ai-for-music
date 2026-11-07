@@ -137,9 +137,11 @@ var Session::executeClips(const String& method, const var& p) {
         if (audio && !audio->getAutoTempo() && !audio->getAutoPitch()) {
             moved->setPosition({{newTime, position.getLength()}, position.offset});
         } else {
-            const auto offsetBeats = start - timeBeat(*edit, position.getStartOfSource());
-            moved->setPosition({{newTime, beatTime(*edit, newStart + length)},
-                newTime - beatTime(*edit, newStart - offsetBeats)});
+            const auto offsetBeats = moved->getOffsetInBeats().inBeats();
+            const auto offset = usesBeatSourceOffset(*moved)
+                ? te::TimeDuration::fromSeconds(offsetBeats / edit->tempoSequence.getBeatsPerSecondAt(newTime))
+                : newTime - beatTime(*edit, newStart - offsetBeats);
+            moved->setPosition({{newTime, beatTime(*edit, newStart + length)}, offset});
         }
         if (method == "clip.duplicate") return object({{"clipId", moved->itemID.toString()}});
         return true;
@@ -182,6 +184,15 @@ var Session::executeClips(const String& method, const var& p) {
             const auto out = p.hasProperty("fadeOutMs")
                 ? te::TimeDuration::fromSeconds(numberField(p, "fadeOutMs", 0, duration.inSeconds() * 1000.0 + 1e-6) / 1000.0) : currentOut;
             require((in + out - duration).inSeconds() <= 1e-9, "Fades cannot overlap inside the clip");
+            auto* undo = &edit->getUndoManager();
+            if (p.hasProperty("fadeInMs")) {
+                audio->state.removeProperty("AFM_FADE_IN_START", undo);
+                audio->state.removeProperty("AFM_FADE_IN_END", undo);
+            }
+            if (p.hasProperty("fadeOutMs")) {
+                audio->state.removeProperty("AFM_FADE_OUT_START", undo);
+                audio->state.removeProperty("AFM_FADE_OUT_END", undo);
+            }
             if (in != currentIn || out != currentOut) {
                 // Update both ends without Tracktion scaling an intermediate pair.
                 audio->setFadeIn({});

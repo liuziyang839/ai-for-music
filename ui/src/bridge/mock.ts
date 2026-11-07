@@ -121,7 +121,7 @@ export function createMockBackend(): Backend {
     throw new Error("Plugin instance not found");
   };
   const slope = (point: TempoPoint, next?: TempoPoint) =>
-    next && point.transition === "linear" ? (next.bpm - point.bpm) / (next.beat - point.beat) : 0;
+    next && point.transition === "linear" ? ((point.endBpm ?? next.bpm) - point.bpm) / (next.beat - point.beat) : 0;
   const elapsed = (bpm: number, rate: number, beats: number) =>
     rate === 0 ? beats * 60 / bpm : 60 * Math.log1p(rate * beats / bpm) / rate;
   const locate = (value: number, units: "beat" | "seconds") => {
@@ -184,6 +184,115 @@ export function createMockBackend(): Backend {
     s.timeSig = { numerator: points[0].numerator, denominator: points[0].denominator };
     return true;
   };
+  const arrangeSection = (p: Record<string, any>, apply: boolean) => {
+    if (s.playing || s.recording) throw new Error("Stop playback and recording before rearranging sections");
+    if (s.tracks.some((track) => track.frozen)) throw new Error("Unfreeze tracks before rearranging sections");
+    const source = findMarker(p.markerId);
+    const start = source.startBeat, end = source.endBeat, before: number = p.beforeBeat;
+    if (end === null) throw new Error("Choose a range marker to rearrange");
+    const copying = p.operation === "copy";
+    if (!copying && before >= start && before <= end) throw new Error("Choose an insertion position outside the current section");
+    const pieces: { from: number; to: number; at: number; copy: boolean }[] = [];
+    let at = 0;
+    const add = (from: number, to: number, copy = false) => {
+      if (to > from) { pieces.push({ from, to, at, copy }); at += to - from; }
+    };
+    if (copying) { add(0, before); add(start, end, true); add(before, Infinity); }
+    else if (before < start) { add(0, before); add(start, end); add(before, start); add(end, Infinity); }
+    else { add(0, start); add(end, before); add(start, end); add(before, Infinity); }
+    const fragments = (from: number, to: number) => pieces.flatMap((piece) => {
+      const first = Math.max(from, piece.from), last = Math.min(to, piece.to);
+      return last <= first ? [] : [{ first, last, start: piece.at + first - piece.from, copy: piece.copy }];
+    });
+    const resultStart = copying || before < start ? before : before - (end - start);
+    const plan = { operation: p.operation, beforeBeat: before, startBeat: resultStart, endBeat: resultStart + end - start,
+      bar: barAt(resultStart, s).number, affectedClips: 0, splitClips: 0, newClips: 0, addedMarkers: 0, automationLanes: 0 };
+    const nextClips = s.tracks.map((track) => track.clips.flatMap((clip) => {
+      const parts = fragments(clip.startBeat, clip.startBeat + clip.lengthBeats);
+      if (parts.length === 1 && parts[0].start === clip.startBeat) return [clip];
+      ++plan.affectedClips;
+      plan.newClips += parts.length - 1;
+      if (parts.filter((part) => !part.copy).length > 1) ++plan.splitClips;
+      const original = parts.find((part) => !part.copy && part.first === clip.startBeat);
+      return parts.map((part) => {
+        const offset = part.first - clip.startBeat;
+        const lengthBeats = part.last - part.first;
+        const notes = clip.notes?.flatMap((note) => {
+          const first = Math.max(offset, note.startBeat), last = Math.min(offset + lengthBeats, note.startBeat + note.lengthBeats);
+          return last <= first ? [] : [{ ...note, startBeat: first - offset, lengthBeats: last - first }];
+        });
+        return { ...clip, id: part === original ? clip.id : uid(), startBeat: part.start,
+          lengthBeats, offsetBeats: clip.offsetBeats + offset, notes };
+      });
+    }));
+    const nextMarkers: SongMarker[] = [];
+    let resultMarker = source;
+    for (const marker of s.markers ?? []) {
+      if (marker.endBeat === null) {
+        for (const piece of pieces) if (marker.startBeat >= piece.from && marker.startBeat < piece.to) {
+          nextMarkers.push({ ...marker, id: piece.copy ? uid() : marker.id, startBeat: piece.at + marker.startBeat - piece.from });
+        }
+        continue;
+      }
+      const parts = fragments(marker.startBeat, marker.endBeat);
+      const kept = parts.find((part) => !part.copy && part.first === marker.startBeat);
+      for (const part of parts) {
+        if (part.copy && (marker.startBeat < start || marker.endBeat > end)) continue;
+        if (part !== kept) ++plan.addedMarkers;
+        const item = { ...marker, id: part === kept ? marker.id : uid(), name: marker.name + (part.copy ? "（副本）" : ""),
+          startBeat: part.start, endBeat: part.start + part.last - part.first };
+        if (marker.id === source.id && (copying ? part.copy : part === kept)) resultMarker = item;
+        nextMarkers.push(item);
+      }
+    }
+    plan.automationLanes = s.tracks.reduce((total, track) => total + (track.automation?.length ?? 0), 0);
+    if (!apply) return plan;
+    const nextMeters = pieces.flatMap((piece) => {
+      const bar = barAt(piece.from, s);
+      const within = s.timeSignatureMap!.filter((point) => point.beat > piece.from && point.beat < piece.to);
+      const mapped = within.map((point) => ({ ...point, beat: piece.at + point.beat - piece.from }));
+      if (piece.from > bar.start && bar.end < (within[0]?.beat ?? piece.to)) {
+        mapped.unshift({ beat: piece.at + bar.end - piece.from, bar: 1, numerator: bar.numerator, denominator: bar.denominator });
+      }
+      return [{ beat: piece.at, bar: 1, numerator: bar.numerator, denominator: bar.denominator }, ...mapped];
+    });
+    const nextAutomation = s.tracks.map((track) => track.automation?.map((lane) => {
+      if (!lane.points.length) return lane;
+      const valueAt = (beat: number) => {
+        const index = lane.points.findIndex((point) => point.beat >= beat);
+        if (index <= 0) return (index === 0 ? lane.points[0] : lane.points.at(-1)!).value;
+        const left = lane.points[index - 1], right = lane.points[index];
+        return left.value + (right.value - left.value) * (timeAt(beat) - timeAt(left.beat)) / (timeAt(right.beat) - timeAt(left.beat));
+      };
+      return { ...lane, points: pieces.flatMap((piece) => {
+        const middle = lane.points.filter((point) => point.beat >= piece.from && point.beat < piece.to)
+          .map((point) => ({ ...point, beat: piece.at + point.beat - piece.from }));
+        if (middle[0]?.beat !== piece.at) middle.unshift({ beat: piece.at, value: valueAt(piece.from) });
+        if (Number.isFinite(piece.to)) middle.push({ beat: piece.at + piece.to - piece.from, value: valueAt(piece.to) });
+        return middle;
+      }) };
+    }));
+    if (s.tempoMap!.length > 1) {
+      const tempos: TempoPoint[] = [];
+      for (const piece of pieces) s.tempoMap!.forEach((point, index) => {
+        const next = s.tempoMap![index + 1];
+        const first = Math.max(point.beat, piece.from), last = Math.min(next?.beat ?? Infinity, piece.to);
+        if (first >= last) return;
+        const rate = slope(point, next);
+        tempos.push({ beat: piece.at + first - piece.from, bpm: point.bpm + rate * (first - point.beat),
+          transition: rate === 0 ? "step" : "linear", endBpm: rate === 0 ? undefined : point.bpm + rate * (last - point.beat), seconds: 0 });
+      });
+      setTempos(tempos);
+    }
+    setSignatures(nextMeters);
+    s.tracks.forEach((track, i) => {
+      track.clips = nextClips[i].sort((a, b) => a.startBeat - b.startBeat);
+      track.automation = nextAutomation[i];
+    });
+    s.markers = nextMarkers.sort((a, b) => a.startBeat - b.startBeat);
+    position = plan.startBeat;
+    return { ...plan, marker: resultMarker };
+  };
   const feedsInto = (from: string, to: string) => {
     const pending = [from], seen = new Set<string>();
     while (pending.length) {
@@ -218,6 +327,7 @@ export function createMockBackend(): Backend {
   };
 
   const read: Record<string, Handler> = {
+    "section.preview": (p) => arrangeSection(p, false),
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": () => clone(s),
@@ -273,10 +383,12 @@ export function createMockBackend(): Backend {
       const beat = p.beat ?? 0, from = p.fromBeat ?? beat;
       const existing = s.tempoMap!.find((point) => point.beat === from);
       setTempos([...s.tempoMap!.filter((point) => point.beat !== from),
-        { beat, bpm: p.bpm, transition: p.transition ?? existing?.transition ?? "step", seconds: 0 }]);
+        { beat, bpm: p.bpm, transition: p.transition ?? existing?.transition ?? "step",
+          endBpm: p.transition === "step" ? undefined : "endBpm" in p ? p.endBpm ?? undefined : existing?.endBpm, seconds: 0 }]);
     },
     "tempo.remove": (p) => setTempos(s.tempoMap!.filter((point) => point.beat !== p.beat)),
     "tempo.replace": (p) => setTempos(p.points.map((point: TempoPoint) => ({ ...point, transition: point.transition ?? "step" }))),
+    "section.apply": (p) => arrangeSection(p, true),
     "timesig.set": (p) => {
       const beat = p.beat ?? 0, from = p.fromBeat ?? beat;
       const remaining = s.timeSignatureMap!.filter((point) => point.beat !== from);
@@ -583,10 +695,11 @@ export function createMockBackend(): Backend {
   };
   const noUndo = new Set(["project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
-  function exec(method: string, params: any): Response {
+  function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();
     try {
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
+      if (expectedRevision !== undefined && expectedRevision !== s.revision) throw new Error("Project changed; read state again");
       if (method === "edit.undo" || method === "edit.redo") {
         const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];
         const entry = from.pop();
@@ -651,9 +764,9 @@ export function createMockBackend(): Backend {
   // Simulate an AI client editing the project now and then (so the activity feed has life).
   return {
     native: false,
-    async request(method, params = {}) {
+    async request(method, params = {}, expectedRevision) {
       await new Promise((r) => setTimeout(r, 4));
-      return exec(method, params);
+      return exec(method, params, expectedRevision);
     },
     async dialog(kind) {
       if (kind === "import_audio") return "C:/Users/Admin/Music/Samples/guitar_loop.wav";

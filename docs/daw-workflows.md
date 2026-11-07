@@ -82,7 +82,7 @@
 - **Cubase Pro** 把单点定位和带起止的 Cycle Marker 分开。后者既能设左右定位器，也能给混音导出指定范围。我们的范围段落直接驱动循环、主混音和分轨导出。导出用提交时的段落名称和边界，方便交付多个版本时核对文件。多标记批量导出和标记交换格式仍待接入。 [Cycle Markers](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/markers/markers_cycle_markers_c.html?contentId=0Fz4M5Zm~8Pp2zS73y8VPw) · [Setting the Locators Using Cycle Markers](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/markers/markers_setting_the_locators_using_cycle_markers_t.html?contentId=rOoQrl9Rdi0IWw6zEZ1fPg)
 - **FL Studio** 让 Playlist 标尺承担命名、拖动定位和段落换拍。我们的标记也放在标尺上，支持颜色、拖动吸附和从现有循环保存范围。拍号图提供独立编辑入口，便于分辨临时跳转位置和音乐节拍。Playlist 的演出标记动作及 Pattern 独立拍号有待扩展。 [Playlist Time Markers 与 Time Signatures](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
 - **Ableton Live** 的 Locator 提供上一处、下一处和指定范围的试听。Live 的拍号标记还能在当前小节中间生效，形成短小节。我们支持快捷键跳转和准确的短小节边界，小节吸附、节拍器和补录共同使用该边界。量化触发和编排演奏仍待接入。 [Arrangement View](https://www.ableton.com/en/live-manual/12/arrangement-view/)
-- **Logic Pro** 把标记、拍号和速度当成全局轨道，安排标记还可以连同片段与自动化一起移动。我们的标记与拍号在编曲区共用一个入口，方便从全曲结构返回素材编辑。段落重排需要成批移动音频、MIDI 和自动化，还要明确跨边界片段如何裁分和撤销。 [Global Changes](https://support.apple.com/guide/logicpro/global-changes-overview-lgcp4eac0ab9/10.7/mac/11.0) · [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
+- **Logic Pro** 把标记、拍号和速度当成全局轨道，安排标记还可以连同片段与自动化一起移动。我们的标记与拍号在编曲区共用一个入口，方便从全曲结构返回素材编辑。 [Global Changes](https://support.apple.com/guide/logicpro/global-changes-overview-lgcp4eac0ab9/10.7/mac/11.0) · [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
 
 ## 速度图和音频的时间基准
 
@@ -90,6 +90,13 @@
 - **FL Studio** 把项目速度放进可复用的 Automation Clip。配合实时 Stretch，音频片段能随速度改变而保持音高。我们先把速度变化集中在一张工程级图里，让录音、播放和导出共享拍点换算。要支持可复用的速度素材，需要定义片段重叠时的优先级以及拉伸行为。 [Tempo Display](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm) · [Realtime Stretch](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings_sampler.htm)
 - **Ableton Live** 在主轨编辑 Song Tempo 自动化。开启 Warp 的音频可以跟随工程速度，Arrangement 中的音频也可以用 Warp 标记反过来带动工程速度。我们的速度图接入了拍点到秒数的查询，并让波形跟着实际时间显示。音频驱动速度图和可编辑的 Warp 锚点仍待接入。 [Song Tempo Automation](https://www.ableton.com/en/live-manual/12/automation/#2691-automating-the-tempo) · [Warp 与 Tempo Leaders](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/)
 - **Logic Pro** 在全局速度轨编辑曲线，并用 Flex & Follow 逐片段选择是否跟随项目速度、是否按小节或拍对齐。我们的速度图与拍号图并列。改拍号时会重新划分小节，渐变里同一拍的实际时间保持一致。后续需要给录音和采样补上显式的跟随选项。 [Tempo 曲线](https://support.apple.com/guide/logicpro/create-tempo-curves-lgcpf7cb8542/mac) · [Flex & Follow](https://support.apple.com/en-my/guide/logicpro/lgcpb7abb9cc/mac)
+
+## 从段落构建另一种编排
+
+- **Logic Pro** 的 Arrangement Marker 让移动和复制发生在歌曲结构层。整段的素材、定位标记和自动化会一起移动，也可临时解除内容关联。我们保留普通标记编辑，并在同一标记的菜单加入明确的整段命令。移动合上旧位置的空缺，插入副本把后续内容顺延。 [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
+- **Ableton Live** 把跨所有轨道的 Cut、Paste 和 Duplicate Time 与普通片段编辑分开，拍号也随时间选区一起移动。它还允许把自动化锁在原时间。我们把范围标记作为跨轨选择，给渐变、自动化和拍号分别保留切口状态。后续可加逐轨的自动化锁定，让只想移动素材的场景更易控制。 [Time Commands](https://www.ableton.com/en/live-manual/12/arrangement-view/) · [Locking Envelopes](https://www.ableton.com/en/live-manual/12/automation/#2692-locking-envelopes-in-automation-lanes)
+- **FL Studio** 的 Playlist 区分单纯插入空白与先切开穿过边界的片段再插入。后者适合在持续的人声、鼓循环和自动化中间插一段音乐。我们把切分纳入整段操作，预览会告诉用户涉及多少片段，副本中的录次可以独立选择并复用原音频。 [Playlist Editing](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Cubase Pro** 的 Arranger Chain 可以先用段落顺序和重复次数试听，确认后再展开成当前或新工程。我们的预览先显示实际落点和切分数量，应用可一次撤销。还需要加入独立的播放顺序列表和试听，以便保留多套编排，并能把选定的顺序另存为工程。 [Arranger Editor](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_track_arranger_editor_controls_r.html?contentId=bLqDx8mt6hwMuBoF~3oimQ) · [Flatten Options](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_editor_flattening_options_r.html)
 
 ## 融合与验收顺序
 
@@ -99,7 +106,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 接入任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段、MIDI 补录和录次以及 Warp。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、范围段落、按段落循环和导出、混合拍号和小节吸附、速度点与线性渐变 | 补和弦轨和带内容的段落重排。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
+| 创作视图 | 线性时间线、定位点、段落循环和导出、整段移动和复制、混合拍号和小节吸附、速度点与线性渐变 | 补编排序列试听、和弦轨和场景网格。将按拍触发的演奏录回时间线，并验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

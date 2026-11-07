@@ -155,12 +155,15 @@ class Tempo(InputModel):
     bpm: TempoBpm
     beat: Beat | None = None
     transition: TempoTransition | None = None
+    end_bpm: Annotated[TempoBpm | None, Field(description="Independent end of a linear ramp. Pass null to follow the next point.")] = None
     from_beat: Annotated[Beat | None, Field(description="Existing point position when moving it to beat.")] = None
 
     @model_validator(mode="after")
     def validate_move(self) -> Tempo:
         if self.from_beat is not None and self.beat is None:
             raise ValueError("Supply a destination beat when moving a tempo point")
+        if self.transition == "step" and self.end_bpm is not None:
+            raise ValueError("end_bpm needs a linear transition")
         return self
 
 
@@ -173,6 +176,13 @@ class TempoPoint(InputModel):
     beat: Beat
     bpm: TempoBpm
     transition: TempoTransition = "step"
+    end_bpm: Annotated[TempoBpm | None, Field(description="BPM reached just before the following point.")] = None
+
+    @model_validator(mode="after")
+    def validate_transition(self) -> TempoPoint:
+        if self.transition == "step" and self.end_bpm is not None:
+            raise ValueError("end_bpm needs a linear transition")
+        return self
 
 
 class TempoMap(InputModel):

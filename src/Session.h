@@ -75,6 +75,7 @@ private:
     var executePresets(const String&, const var&);
     var executeSongMap(const String&, const var&);
     var executeTempo(const String&, const var&);
+    var executeArrangement(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
     void restoreInputAssignments();

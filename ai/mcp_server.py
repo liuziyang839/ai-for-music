@@ -247,7 +247,8 @@ def get_project() -> dict[str, Any]:
     meter = state.get("meter")
     return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
             "bpm": state["bpm"], "current_bpm": state.get("currentBpm", state["bpm"]),
-            "tempo_map": state.get("tempoMap", []), "time_signature": state["timeSig"],
+            "tempo_map": [{("end_bpm" if key == "endBpm" else key): value for key, value in point.items()}
+                          for point in state.get("tempoMap", [])], "time_signature": state["timeSig"],
             "time_signatures": state.get("timeSignatureMap", []),
             "current_meter": {"bar": meter["bar"], "beat_in_bar": meter["beatInBar"], "bar_start_beat": meter["barStartBeat"],
                               "numerator": meter["numerator"], "denominator": meter["denominator"]} if meter else None,
@@ -285,9 +286,14 @@ def transport(command: TransportCommand) -> dict[str, Any]:
                "set_tempo_map": "tempo.replace", "set_time_signature": "timesig.set",
                "remove_time_signature": "timesig.remove", "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
     fields = command.model_dump(exclude={"action"}, exclude_none=True)
+    if action == "set_tempo" and "end_bpm" in command.model_fields_set:
+        fields["end_bpm"] = command.end_bpm
     aliases = {"start_beat": "startBeat", "end_beat": "endBeat", "pre_roll_bars": "preRollBars",
-               "post_roll_bars": "postRollBars", "count_in": "countIn", "from_beat": "fromBeat", "accent_bars": "accentBars"}
+               "post_roll_bars": "postRollBars", "count_in": "countIn", "from_beat": "fromBeat", "accent_bars": "accentBars",
+               "end_bpm": "endBpm"}
     params = {aliases.get(key, key): value for key, value in fields.items()}
+    if action == "set_tempo_map":
+        params["points"] = [{aliases.get(key, key): value for key, value in point.items()} for point in fields["points"]]
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
         if action == "set_loop":
@@ -310,6 +316,38 @@ def convert_timeline(positions: TimelinePositions) -> dict[str, Any]:
 def _marker_summary(marker: dict[str, Any]) -> dict[str, Any]:
     return {"id": marker["id"], "name": marker["name"], "start_beat": marker["startBeat"],
             "end_beat": marker["endBeat"], "color": marker["color"]}
+
+
+@_tool()
+def arrange_section(
+    marker_id: MarkerId,
+    operation: Annotated[Literal["move", "copy"], Field(description="Move and close the original gap, or insert an independent copy.")],
+    before_beat: Annotated[Beat, Field(description="Insert before this quarter-note beat in the original arrangement.")],
+    preview: Annotated[bool, Field(description="True reports the exact target and affected content without editing.")] = False,
+    preview_revision: Annotated[int | None, Field(ge=0, strict=True, description="When applying a reviewed preview, pass its revision.")] = None,
+) -> dict[str, Any]:
+    """Rearrange a range marker with the audio, MIDI, automation, tempo and meter on all tracks. The apply operation is one undoable edit."""
+    params = {"markerId": marker_id, "operation": operation, "beforeBeat": before_beat}
+    if preview:
+        if preview_revision is not None:
+            raise ValueError("Use preview_revision when applying the section edit")
+        response = _check(_send("section.preview", params), "section.preview")
+    else:
+        with _mutation_lock:
+            _, revision = _snapshot()
+            if preview_revision is not None and preview_revision != revision:
+                raise ValueError("Project changed; preview the section edit again")
+            response = _check(_send("section.apply", params, revision=revision), "section.apply")
+    plan = response["result"]
+    details = {key: plan[field] for key, field in (
+        ("start_beat", "startBeat"), ("end_beat", "endBeat"), ("bar", "bar"),
+        ("affected_clips", "affectedClips"), ("new_clips", "newClips"), ("split_clips", "splitClips"),
+        ("automation_lanes", "automationLanes"), ("added_markers", "addedMarkers"),
+    )}
+    if not preview:
+        details["marker"] = _marker_summary(plan["marker"])
+    return _result(response, "Previewed the section edit." if preview else f"Section {operation} applied.",
+                   preview=preview, operation=operation, **details)
 
 
 @_tool()

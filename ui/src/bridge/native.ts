@@ -43,9 +43,9 @@ export function createNativeBackend(): Backend {
 
   return {
     native: true,
-    async request(method, params = {}) {
+    async request(method, params = {}, expectedRevision) {
       const id = crypto.randomUUID();
-      return (await call("afm_request", { id, method, params })) as Response;
+      return (await call("afm_request", { id, method, params, ...(expectedRevision === undefined ? {} : { expectedRevision }) })) as Response;
     },
     async dialog(kind: DialogKind, title?: string) {
       const r = await call("afm_dialog", { kind, title });

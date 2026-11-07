@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -15,7 +15,9 @@ export type PresetAction = { kind: "device"; instanceId: string; name: string }
   | { kind: "track" | "effects"; trackId: string; name: string }
   | { kind: "rename"; presetId: string; name: string };
 export type MarkerDraft = { markerId: string } | { startBeat: number; endBeat: number | null };
-export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter" | "tempo"; beat?: number };
+export type SectionOperation = "move" | "copy";
+export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter" | "tempo"; beat?: number }
+  | { page: "section"; markerId: string; operation: SectionOperation };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -125,9 +127,9 @@ export const useStore = create<State>((set, get) => ({
 }));
 
 /** Send a command through the shared engine command layer. Throws nothing; reports errors as toasts. */
-export async function cmd<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T | undefined> {
+export async function cmd<T = any>(method: string, params: Record<string, unknown> = {}, expectedRevision?: number): Promise<T | undefined> {
   try {
-    const r = await backend.request<T>(method, params);
+    const r = await backend.request<T>(method, params, expectedRevision);
     if (!r.ok) {
       useStore.getState().toast(translateError(r.error ?? "未知错误"), "error");
       return undefined;
@@ -198,6 +200,18 @@ export function translateError(e: string): string {
     [/A tempo point already exists/i, "这个位置已有速度点"],
     [/Keep the opening tempo|Choose a tempo point after/i, "第一个速度点须保留在工程开头"],
     [/Tempo map exceeds/i, "这次变速会超出工程的时长上限"],
+    [/Stop playback and recording before rearranging/i, "先停止播放和录音，再重排段落"],
+    [/Unfreeze tracks before rearranging/i, "先解冻轨道，再重排段落"],
+    [/Choose an insertion position outside/i, "选择段落范围之外的位置"],
+    [/A section cut is too close to a tempo point/i, "切口距速度点不足一个 MIDI 刻度，请调整插入位置或段落边界"],
+    [/A section cut is too close to a time signature/i, "切口距换拍点不足一个 MIDI 刻度，请调整插入位置或段落边界"],
+    [/A section cut is too close to a clip edge/i, "切口离片段边缘太近，请调整插入位置或段落边界"],
+    [/A section cut crosses a curved automation/i, "切口落在旧式曲线自动化中，请在自动化点处切分"],
+    [/A section cut crosses a legacy tempo curve|would change the duration of a tempo curve/i, "这个切口会改变旧式速度曲线，请换一个切点"],
+    [/A section cut crosses a clip speed fade/i, "切口落在音频变速淡变中，请调整切点"],
+    [/Section edit would exceed/i, "重排后的标记或时间点超过工程上限"],
+    [/Section edit exceeds/i, "重排后会超出工程时长上限"],
+    [/Project changed; read state again/i, "工程已改动，请核对刷新后的预览"],
     [/No later marker/i, "后面没有标记了"],
     [/No earlier marker/i, "前面没有标记了"],
     [/Marker end must be after/i, "段落的终点须晚于起点"],

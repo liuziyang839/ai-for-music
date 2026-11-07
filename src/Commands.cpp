@@ -44,6 +44,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
     if (method.startsWith("tempo.")) return executeTempo(method, p);
+    if (method.startsWith("section.")) return executeArrangement(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);

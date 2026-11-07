@@ -1,4 +1,4 @@
-AI for Music exposes 64 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 65 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -10,7 +10,7 @@ The tools are:
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
 | Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
-| Song structure | `edit_marker`, `navigate_marker` |
+| Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -42,6 +42,16 @@ Use `get_project` to read the project's `markers`, `time_signatures` and
 range. `navigate_marker(action="loop", marker_id=...)` loops the named range.
 For `action="jump"`, pass a marker ID or `direction="previous"` / `"next"`.
 Use `marker_id` as the range argument to `render_and_analyze` or `export_stems`.
+Use `arrange_section` to move a range and close its original gap, or insert
+an independent copy. `before_beat` refers to the arrangement before the edit.
+Request `preview: true` to see the new position, splits and affected lanes.
+To apply that preview, send its revision as `preview_revision`. The edit is
+one undo step and returns the resulting marker.
+
+```json
+{"marker_id": "<range marker ID>", "operation": "copy", "before_beat": 64, "preview": true}
+```
+
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.
 
@@ -50,6 +60,9 @@ field is the opening tempo. Each point sets BPM and the transition to the
 following point. With `set_tempo`, omit `beat` to edit the opening tempo,
 or supply `from_beat` and `beat` to move a point. `set_tempo_map` validates
 and applies the entire map as one undoable edit.
+`end_bpm` gives a linear ramp an independent endpoint before a jump. Omit
+it when creating a point to ramp to the following point's BPM. When editing,
+pass `null` to return to that behavior.
 
 ```json
 {"command": {"action": "set_tempo_map", "points": [

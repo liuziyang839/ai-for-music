@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, MouseEvent, PointerEvent } from "react";
 import type { Session, SongMarker, TempoPoint, TimeSignatureChange } from "../bridge/types";
 import { dragPointer } from "../lib/canvas";
 import { barAt, formatBBT, formatTime, snapBeat } from "../lib/music";
-import { arrangerApi, cmd, transportRef, useStore, type MarkerDraft, type SongMapView } from "../store";
+import { arrangerApi, backend, cmd, translateError, transportRef, useStore, type MarkerDraft, type SectionOperation, type SongMapView } from "../store";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
@@ -57,6 +57,11 @@ function markerMenu(event: MouseEvent, marker: SongMarker) {
       }
     } },
     { label: "分轨导出此段…", disabled: locked, action: () => { close(); openStemExport(marker.id); } },
+    { sep: true },
+    { label: "移动段落和内容…", disabled: locked,
+      action: () => openSongMap({ page: "section", markerId: marker.id, operation: "move" }) },
+    { label: "插入段落副本…", disabled: locked,
+      action: () => openSongMap({ page: "section", markerId: marker.id, operation: "copy" }) },
   );
   items.push({ sep: true }, { label: "编辑标记…", disabled: locked,
     action: () => openSongMap({ page: "markers", draft: { markerId: marker.id } }) },
@@ -142,13 +147,15 @@ export function SongMapBands({ session, scroll, ppb, top }: { session: Session; 
     </div>}
     {tempos.length > 1 && <div className="map-band tempo-band" style={{ top: tempoTop, height: TEMPO_BAND }}>
       {tempos.map((point, index) => {
-        const ramp = index < tempos.length - 1 && point.transition === "linear";
-        const width = ((tempos[index + 1]?.beat ?? Infinity) - point.beat) * ppb;
+        const next = tempos[index + 1];
+        const ramp = next && point.transition === "linear";
+        const rising = (point.endBpm ?? next?.bpm ?? point.bpm) >= point.bpm;
+        const width = ((next?.beat ?? Infinity) - point.beat) * ppb;
         return <button key={point.beat} className="map-meter" style={{ left: (point.beat - scroll) * ppb, maxWidth: Math.max(10, width - 2) }}
           title={`${formatBBT(point.beat, session)} · ${point.bpm} BPM · ${ramp ? "渐变至下一点" : "编辑速度点"}`}
           aria-label={`${formatBBT(point.beat, session)} 速度 ${point.bpm} BPM`}
           onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
-          onClick={() => openSongMap({ page: "tempo", beat: point.beat })}>{point.bpm}{ramp && " ↗"}</button>;
+          onClick={() => openSongMap({ page: "tempo", beat: point.beat })}>{Number(point.bpm.toFixed(3))}{ramp && (rising ? " ↗" : " ↘")}</button>;
       })}
     </div>}
   </>;
@@ -249,6 +256,93 @@ function MarkersPage({ session, initial }: { session: Session; initial?: MarkerD
   </>;
 }
 
+interface SectionPreview {
+  startBeat: number;
+  endBeat: number;
+  bar: number;
+  affectedClips: number;
+  newClips: number;
+  splitClips: number;
+  automationLanes: number;
+  addedMarkers: number;
+}
+
+function SectionForm({ session, marker, operation }: { session: Session; marker: SongMarker; operation: SectionOperation }) {
+  const copying = operation === "copy";
+  const end = marker.endBeat!;
+  const markers = session.markers ?? [];
+  const songEnd = Math.max(session.lengthBeats, ...markers.map((m) => m.endBeat ?? m.startBeat),
+    session.tempoMap?.at(-1)?.beat ?? 0, session.timeSignatureMap?.at(-1)?.beat ?? 0);
+  const canInsert = (beat: number) => beat >= 0 && beat <= 1000000 && (copying || beat < marker.startBeat - 1e-8 || beat > end + 1e-8);
+  const [position, setPosition] = useState(() => String(canInsert(songEnd) ? songEnd : canInsert(0) ? 0 : end));
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{ key: string; revision: number; result?: SectionPreview; error?: string }>();
+  const beat = position === "" ? NaN : Number(position);
+  const blocked = session.playing || session.recording ? "先停止播放和录音，再重排段落"
+    : session.tracks.some((track) => track.frozen) ? "先解冻轨道，再重排段落"
+    : !canInsert(beat) ? "选择段落范围之外的有效位置" : null;
+  const key = `${session.revision}:${marker.id}:${operation}:${position}`;
+  const current = preview?.key === key ? preview : undefined;
+  useEffect(() => {
+    if (blocked) return;
+    let live = true;
+    const timeout = setTimeout(async () => {
+      try {
+        const response = await backend.request<SectionPreview>("section.preview", { markerId: marker.id, operation, beforeBeat: beat });
+        if (live) setPreview({ key, revision: response.revision, result: response.ok ? response.result : undefined, error: response.error });
+      } catch {
+        if (live) setPreview({ key, revision: -1, error: "无法读取重排预览" });
+      }
+    }, 140);
+    return () => { live = false; clearTimeout(timeout); };
+  }, [blocked, key, marker.id, operation, beat]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (blocked || busy || !current?.result || current.revision !== session.revision) return;
+    setBusy(true);
+    const result = await cmd<SectionPreview & { marker: SongMarker }>("section.apply",
+      { markerId: marker.id, operation, beforeBeat: beat }, current.revision);
+    setBusy(false);
+    if (result) {
+      arrangerApi.revealBeat?.(result.startBeat);
+      useStore.getState().toast(copying ? `已插入「${result.marker.name}」` : `已移动「${result.marker.name}」`);
+      close();
+    }
+  }
+  const plan = current?.result;
+  return <form className="map-form" onSubmit={submit}>
+    <h3 className="section-heading">{copying ? "插入段落副本" : "移动段落和内容"} · {marker.name}</h3>
+    <div className="map-fields section-fields">
+      <BeatField label="插在原时间轴的这一拍之前" value={position} setValue={setPosition} session={session} locked={busy} />
+      <label className="stem-field">选用已有位置
+        <select className="input" value="" disabled={busy} onChange={(e) => setPosition(e.target.value)}>
+          <option value="" disabled>歌曲位置或标记…</option>
+          <option value="0" disabled={!canInsert(0)}>歌曲开头</option>
+          <option value={songEnd} disabled={!canInsert(songEnd)}>歌曲末尾</option>
+          {markers.filter((m) => m.id !== marker.id).map((m) => <option key={m.id} value={m.startBeat} disabled={!canInsert(m.startBeat)}>
+            在「{m.name}」之前
+          </option>)}
+        </select>
+      </label>
+    </div>
+    <p className="stem-explainer">{copying
+      ? "在目标位置插入一份完整副本，后面的内容整体后移。"
+      : "移动后合上原位置的空缺，在目标位置腾出同等长度。"}音频、MIDI、自动化、速度和拍号一起重排。</p>
+    <div className="section-preview" role="status">
+      {blocked ?? (current?.error ? translateError(current.error) : plan
+        ? `落在第 ${plan.bar} 小节 · 涉及 ${plan.affectedClips} 个片段 · 切分 ${plan.splitClips} 个 · 新增 ${plan.newClips} 个片段 · ${plan.automationLanes} 条自动化${plan.addedMarkers ? ` · 新增 ${plan.addedMarkers} 个标记` : ""}`
+        : "正在计算切口和落点…")}
+    </div>
+    <div className="map-actions">
+      <button className="btn small" type="button" onClick={() => openSongMap({ page: "markers" })}>返回标记</button>
+      <button className="btn primary" type="submit" disabled={!!blocked || busy || !plan || current?.revision !== session.revision}>
+        {copying ? "插入副本" : "移动整段"}
+      </button>
+    </div>
+  </form>;
+}
+
 function MeterForm({ session, beat, existing, done }: { session: Session; beat: number; existing?: TimeSignatureChange; done: () => void }) {
   const meter = existing ?? barAt(beat, session);
   const [start, setStart] = useState(String(beat));
@@ -325,6 +419,7 @@ function TempoForm({ session, beat, point, done }: { session: Session; beat: num
   const [start, setStart] = useState(String(beat));
   const [bpm, setBpm] = useState(String(point?.bpm ?? Number(transportRef.current.bpm.toFixed(2))));
   const [transition, setTransition] = useState<TempoPoint["transition"]>(point?.transition ?? "step");
+  const [endBpm, setEndBpm] = useState(point?.endBpm === undefined ? "" : String(point.endBpm));
   const [busy, setBusy] = useState(false);
   const locked = busy || !!session.recording;
   async function submit(event: FormEvent) {
@@ -334,6 +429,7 @@ function TempoForm({ session, beat, point, done }: { session: Session; beat: num
     const result = await cmd("tempo.set", {
       beat: Number(start), bpm: Number(bpm), ...(point ? { fromBeat: point.beat } : {}),
       ...(transition !== "custom" ? { transition } : {}),
+      ...(transition === "linear" ? { endBpm: endBpm === "" ? null : Number(endBpm) } : {}),
     });
     setBusy(false);
     if (result) done();
@@ -352,6 +448,10 @@ function TempoForm({ session, beat, point, done }: { session: Session; beat: num
           <option value="linear">线性渐变</option>
         </select>
       </label>
+      {transition === "linear" && <label className="stem-field">渐变终速（可留空）
+        <input className="input" type="number" min={20} max={300} step="any" value={endBpm} placeholder="采用下一点 BPM"
+          onChange={(e) => setEndBpm(e.target.value)} disabled={locked} />
+      </label>}
     </div>
     <p className="stem-explainer">线性渐变会从当前点的速度逐步变到下一点。最后一个点的速度会保持到曲终。</p>
     <div className="map-actions">
@@ -363,14 +463,16 @@ function TempoForm({ session, beat, point, done }: { session: Session; beat: num
 
 function TempoPreview({ points, session }: { points: TempoPoint[]; session: Session }) {
   const extent = Math.max(4, session.lengthBeats, points[points.length - 1].beat);
-  const low = Math.min(...points.map((point) => point.bpm));
-  const high = Math.max(...points.map((point) => point.bpm));
+  const speeds = points.flatMap((point) => [point.bpm, point.endBpm ?? point.bpm]);
+  const low = Math.min(...speeds);
+  const high = Math.max(...speeds);
   const x = (beat: number) => 44 + 486 * beat / extent;
   const y = (bpm: number) => 54 - 38 * (bpm - low + 2) / (high - low + 4);
   const path = points.map((point, i) => {
     const prev = points[i - 1];
     return !prev || prev.transition === "custom" ? `M${x(point.beat)} ${y(point.bpm)}`
-      : prev.transition === "linear" ? `L${x(point.beat)} ${y(point.bpm)}` : `H${x(point.beat)}V${y(point.bpm)}`;
+      : prev.transition === "linear" ? `L${x(point.beat)} ${y(prev.endBpm ?? point.bpm)}V${y(point.bpm)}`
+      : `H${x(point.beat)}V${y(point.bpm)}`;
   }).join(" ") + ` H${x(extent)}`;
   return <svg className="tempo-preview" viewBox="0 0 546 68" role="img" aria-label="速度随拍点变化的预览">
     <path className="tempo-axis" d="M44 9V58H530" />
@@ -400,9 +502,11 @@ function TempoPage({ session, initial }: { session: Session; initial?: number })
     <div className="map-list tempo-list">
       {points.map((entry, index) => <div className="map-row" key={entry.beat}>
         <button className="map-row-title" title="编辑速度点" disabled={locked} onClick={() => setDraft(entry.beat)}>
-          <strong>{entry.bpm} BPM</strong>
+          <strong>{Number(entry.bpm.toFixed(3))} BPM</strong>
           <small>{formatBBT(entry.beat, session)} · {formatTime(entry.seconds)} · {
-            index === points.length - 1 ? "保持至曲终" : entry.transition === "linear" ? "渐变至下一点" : entry.transition === "step" ? "保持至下一点" : "原有曲线"
+            index === points.length - 1 ? "保持至曲终" : entry.transition === "linear"
+              ? entry.endBpm === undefined ? "渐变至下一点" : `渐变至 ${Number(entry.endBpm.toFixed(3))} BPM 后换速`
+              : entry.transition === "step" ? "保持至下一点" : "原有曲线"
           }</small>
         </button>
         <button className="btn flat small" disabled={locked} onClick={async () => {
@@ -422,19 +526,23 @@ export function SongMapDialog() {
   const view = useStore((s) => s.songMapView);
   const session = useStore((s) => s.session);
   if (!view || !session) return null;
+  const section = view.page === "section" ? session.markers?.find((marker) => marker.id === view.markerId) : undefined;
   return <div className="modal-back" onPointerDown={close}>
     <div className="modal map-dialog" role="dialog" aria-modal="true" aria-labelledby="song-map-title" onPointerDown={(e) => e.stopPropagation()}>
       <div className="phead"><I.Flag size={15} /><span className="title" id="song-map-title">歌曲结构</span>
         <button className="btn flat icon small" title="关闭歌曲结构" onClick={close}><I.X size={13} /></button>
       </div>
       <div className="map-tabs">
-        <button className={`btn small ${view.page === "markers" ? "on" : ""}`} onClick={() => openSongMap({ page: "markers" })}>段落标记</button>
+        <button className={`btn small ${view.page === "markers" || view.page === "section" ? "on" : ""}`} onClick={() => openSongMap({ page: "markers" })}>段落标记</button>
         <button className={`btn small ${view.page === "meter" ? "on" : ""}`} onClick={() => openSongMap({ page: "meter" })}>拍号图</button>
         <button className={`btn small ${view.page === "tempo" ? "on" : ""}`} onClick={() => openSongMap({ page: "tempo" })}>速度图</button>
       </div>
       {view.page === "markers" ? <MarkersPage key={JSON.stringify(view)} session={session} initial={view.draft} />
         : view.page === "meter" ? <MeterPage key={JSON.stringify(view)} session={session} initial={view.beat} />
-        : <TempoPage key={JSON.stringify(view)} session={session} initial={view.beat} />}
+        : view.page === "tempo" ? <TempoPage key={JSON.stringify(view)} session={session} initial={view.beat} />
+        : view.page === "section" && section && section.endBeat !== null
+          ? <SectionForm key={JSON.stringify(view)} session={session} marker={section} operation={view.operation} />
+          : <p className="empty">该范围段落已被移除。</p>}
     </div>
   </div>;
 }

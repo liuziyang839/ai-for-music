@@ -129,6 +129,11 @@ inline te::TimePosition beatTime(const te::Edit& edit, double beat) {
 inline double timeBeat(const te::Edit& edit, te::TimePosition time) {
     return edit.tempoSequence.toBeats(time).inBeats();
 }
+inline bool usesBeatSourceOffset(const te::Clip& clip) {
+    if (auto* midi = dynamic_cast<const te::MidiClip*>(&clip)) return !midi->canUseProxy();
+    if (auto* audio = dynamic_cast<const te::AudioClipBase*>(&clip)) return audio->getAutoTempo() || audio->getAutoPitch();
+    return false;
+}
 juce::Array<var> songMarkers(const te::Edit&);
 var songMarker(const te::Edit&, const String& id);
 var exportMarkerRange(const te::Edit&, const var& params);
