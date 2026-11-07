@@ -18,6 +18,7 @@ public:
     bool autoInitialiseDeviceManager() override { return audio; }
     // The bridge and MIDI API consistently use quarter notes, including in 6/8.
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
+    bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin&) override { return false; }
 private:
     bool audio;
 };
@@ -170,6 +171,7 @@ void Session::openProject(File manifest) {
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
 void Session::prepareEdit() {
+    prepareTrackOutputs(*edit);
     auto& transport = edit->getTransport();
     auto* undo = &edit->getUndoManager();
     transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
@@ -313,14 +315,21 @@ private:
                 if (!volume->panParam->hasAutomationPoints() && p->state.hasProperty("AFM_STATIC_PAN"))
                     volume->pan.setValue((float)p->state["AFM_STATIC_PAN"], nullptr);
             }
+            if (auto* send = dynamic_cast<te::AuxSendPlugin*>(p); send && !send->gain->hasAutomationPoints()
+                && p->state.hasProperty(staticSendProperty))
+                send->gainLevel.setValue((float)p->state[staticSendProperty], nullptr);
             for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
         }
     }
     te::Edit& edit;
     bool undoPhase;
 };
+void beginParameterEdit(te::Edit& edit) {
+    edit.getUndoManager().perform(new ParameterRefreshAction(edit, true));
+}
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
+        || method.startsWith("routing.")
         || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
         || method == "automation.set";
@@ -359,13 +368,13 @@ var Session::request(const var& envelope, Source source) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
                 edit->getUndoManager().beginNewTransaction(record ? "Record" : method);
-                if (editsMusicalState(method)) edit->getUndoManager().perform(new ParameterRefreshAction(*edit, true));
             }
         }
         auto result = execute(method, envelope["params"]);
         if (!readOnly) {
             if (!method.startsWith("edit.")) settleClipOrder(*edit);
-            if (transaction && editsMusicalState(method)) edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
+            if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
+                edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
             ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.

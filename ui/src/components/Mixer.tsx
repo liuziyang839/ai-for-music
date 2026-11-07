@@ -1,10 +1,12 @@
 import type { Plugin, Track } from "../bridge/types";
-import { formatDb, formatPan } from "../lib/music";
+import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
 import { editorLabel, openPluginEditor } from "../plugins";
 import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
+import { addTrack } from "./Arranger";
+import { OutputPicker } from "./Routing";
 import * as I from "./Icons";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
@@ -34,7 +36,7 @@ function Peak({ id }: { id: string }) {
   return <div className={"db peak" + (db > 0 ? " clip" : "")} title="峰值，点击复位" onClick={() => resetPeak(id)}>{db <= -99 ? "-∞" : db.toFixed(1)}</div>;
 }
 
-export function Strip({ t, index, selected }: { t: Track; index: number; selected: boolean }) {
+export function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   return (
     <div className={"strip" + (selected ? " selected" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
       <Slots plugins={t.plugins} trackId={t.id} />
@@ -45,9 +47,17 @@ export function Strip({ t, index, selected }: { t: Track; index: number; selecte
       <div className="panv">{formatPan(t.pan)}</div>
       <div className="btns">
         <button className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
-        <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>
-        <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>
+        {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
+        {!isMixTrack(t.kind) && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
       </div>
+      {showRouting && <div className="strip-routing">
+        <OutputPicker track={t} />
+        <button className="btn flat small" title="在检查器中编辑发送" onClick={() => {
+          const state = useStore.getState();
+          state.selectTrack(t.id);
+          state.set({ inspectorOpen: true });
+        }}>发送 {t.sends?.length ?? 0}</button>
+      </div>}
       <div className="dbrow"><div className="db">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
       <div className="faderzone">
         <Fader db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
@@ -56,7 +66,7 @@ export function Strip({ t, index, selected }: { t: Track; index: number; selecte
       <div className="name" title={t.name}>
         <div className="cb" style={{ background: t.color }} />
         <span className="n">{t.name}</span>
-        <span className="i">{index + 1}</span>
+        <span className="i">{index + 1}{isMixTrack(t.kind) ? ` · ${trackKindNames[t.kind]}` : ""}</span>
       </div>
     </div>
   );
@@ -92,11 +102,17 @@ export function Mixer() {
   const sel = useStore((st) => st.selectedTrackId);
   if (!s) return null;
   return (
-    <div className="mixer">
-      {s.tracks.map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} />)}
-      {s.tracks.length === 0 && <div className="empty" style={{ alignSelf: "center", flex: 1, background: "var(--inset)" }}>还没有轨道</div>}
-      <div style={{ flex: 1, background: "var(--inset)" }} />
-      <MasterStrip />
+    <div className="mixer-view">
+      <div className="mixer-toolbar">
+        <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
+        <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
+      </div>
+      <div className="mixer">
+        {s.tracks.map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
+        {s.tracks.length === 0 && <div className="empty" style={{ alignSelf: "center", flex: 1, background: "var(--inset)" }}>还没有轨道</div>}
+        <div style={{ flex: 1, background: "var(--inset)" }} />
+        <MasterStrip />
+      </div>
     </div>
   );
 }

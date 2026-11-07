@@ -4,6 +4,7 @@
 import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, Track, Transport,
 } from "./types";
+import { isMixTrack } from "../lib/music";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -52,7 +53,7 @@ function bassNotes(): Note[] {
 
 function initialSession(): Session {
   const mk = (name: string, i: number, clips: Clip[], plugins: Plugin[], kind: Track["kind"] = "instrument"): Track => ({
-    id: uid(), name, color: palette[i], kind, muted: false, solo: false, armed: false, gainDb: -8 - i, pan: 0, clips, plugins,
+    id: uid(), name, color: palette[i], kind, muted: false, solo: false, armed: false, gainDb: -8 - i, pan: 0, clips, plugins, outputId: "master", sends: [],
   });
   const midi = (name: string, start: number, len: number, notes: Note[]): Clip => ({
     id: uid(), type: "midi", name, startBeat: start, lengthBeats: len, offsetBeats: 0, muted: false, notes,
@@ -119,11 +120,23 @@ export function createMockBackend(): Backend {
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
   };
   const secondsPerBeat = () => 60 / s.bpm;
+  const feedsInto = (from: string, to: string) => {
+    const pending = [from], seen = new Set<string>();
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (id === to) return true;
+      if (id === "master" || seen.has(id)) continue;
+      seen.add(id);
+      const track = findTrack(id);
+      pending.push(track.outputId ?? "master", ...(track.sends ?? []).map((send) => send.returnId));
+    }
+    return false;
+  };
   const addTrack = (p: { name: string; kind?: Track["kind"]; color?: string; instrument?: boolean; index?: number }) => {
     const kind = p.kind ?? "instrument";
     const t: Track = {
       id: uid(), name: p.name, color: p.color ?? palette[s.tracks.length % palette.length], kind, muted: false, solo: false,
-      armed: false, gainDb: -12, pan: 0, clips: [],
+      armed: false, gainDb: isMixTrack(kind) ? 0 : -12, pan: 0, clips: [], outputId: "master", sends: [],
       plugins: kind === "instrument" && p.instrument !== false ? [plugin("4OSC 合成器", "instrument", true)] : [],
     };
     s.tracks.splice(p.index ?? s.tracks.length, 0, t);
@@ -148,6 +161,7 @@ export function createMockBackend(): Backend {
     "automation.params": (p) => {
       const t = findTrack(p.trackId);
       const list = [{ param: "volume", name: "音量", value: Math.pow(10, t.gainDb / 40) * 0.77 }, { param: "pan", name: "声像", value: (t.pan + 1) / 2 }];
+      for (const send of t.sends ?? []) list.push({ param: `send:${send.id}`, name: `发送到 ${findTrack(send.returnId).name}`, value: Math.exp((send.db - 6) / 20) });
       for (const pl of t.plugins) for (const [id, v] of Object.entries(pluginParams(pl.id))) list.push({ param: `${pl.id}:${id}`, name: `${pl.name} · ${PARAM_NAMES.find((n) => n.toLowerCase() === id)}`, value: v });
       return list;
     },
@@ -177,7 +191,18 @@ export function createMockBackend(): Backend {
     "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
     "timesig.set": (p) => { s.timeSig = { numerator: p.numerator, denominator: p.denominator }; },
     "track.add": addTrack,
-    "track.delete": (p) => { findTrack(p.trackId); s.tracks = s.tracks.filter((t) => t.id !== p.trackId); },
+    "track.delete": (p) => {
+      const removed = findTrack(p.trackId);
+      s.tracks = s.tracks.filter((t) => t !== removed);
+      for (const t of s.tracks) {
+        if (t.outputId === removed.id) t.outputId = removed.outputId;
+        const send = t.sends?.find((x) => x.returnId === removed.id);
+        if (send) {
+          t.sends = t.sends?.filter((x) => x !== send);
+          t.automation = t.automation?.filter((lane) => lane.param !== `send:${send.id}`);
+        }
+      }
+    },
     "track.rename": (p) => { findTrack(p.trackId).name = p.name; },
     "track.color": (p) => { findTrack(p.trackId).color = p.color; },
     "track.move": (p) => {
@@ -190,6 +215,39 @@ export function createMockBackend(): Backend {
     "track.mute": (p) => { findTrack(p.trackId).muted = p.enabled; },
     "track.solo": (p) => { findTrack(p.trackId).solo = p.enabled; },
     "track.arm": (p) => { findTrack(p.trackId).armed = p.enabled; },
+    "routing.output_set": (p) => {
+      const sources = (p.trackIds as string[]).map(findTrack);
+      if (p.outputId !== "master") {
+        if (findTrack(p.outputId).kind !== "group" || sources.some((t) => t.kind === "return"))
+          throw new Error("Output must be the master or a group track");
+        if (sources.some((t) => feedsInto(p.outputId, t.id))) throw new Error("This route would create a feedback loop");
+      }
+      for (const track of sources) track.outputId = p.outputId;
+      return true;
+    },
+    "routing.send_set": (p) => {
+      const source = findTrack(p.trackId);
+      if (findTrack(p.returnId).kind !== "return") throw new Error("Choose an existing return track");
+      if (feedsInto(p.returnId, source.id)) throw new Error("This route would create a feedback loop");
+      const sends = (source.sends ??= []);
+      let send = sends.find((x) => x.returnId === p.returnId);
+      if (!send) {
+        send = { id: uid(), returnId: p.returnId, db: -18, enabled: true, preFader: false };
+        sends.push(send);
+      }
+      if (p.db !== undefined) send.db = p.db;
+      if (p.enabled !== undefined) send.enabled = p.enabled;
+      if (p.preFader !== undefined) send.preFader = p.preFader;
+      return { sendId: send.id };
+    },
+    "routing.send_remove": (p) => {
+      const track = findTrack(p.trackId);
+      const send = track.sends?.find((x) => x.returnId === p.returnId);
+      if (!send) throw new Error("Send not found");
+      track.sends = track.sends?.filter((x) => x !== send);
+      track.automation = track.automation?.filter((lane) => lane.param !== `send:${send.id}`);
+      return true;
+    },
     "midi.add": (p) => {
       const t = findTrack(p.trackId);
       const c: Clip = { id: uid(), type: "midi", name: p.name || "MIDI", startBeat: p.startBeat, lengthBeats: p.lengthBeats, offsetBeats: 0, muted: false, notes: p.notes ?? [] };
@@ -302,6 +360,11 @@ export function createMockBackend(): Backend {
       const copy: Track = { ...clone(t), id: uid(), name: t.name + " 2" };
       copy.clips = copy.clips.map((c) => ({ ...c, id: uid() }));
       copy.plugins = copy.plugins.map((pl) => ({ ...pl, id: uid() }));
+      for (const send of copy.sends ?? []) {
+        const old = send.id;
+        send.id = uid();
+        for (const lane of copy.automation ?? []) if (lane.param === `send:${old}`) lane.param = `send:${send.id}`;
+      }
       s.tracks.splice(s.tracks.indexOf(t) + 1, 0, copy);
       return { trackId: copy.id };
     },

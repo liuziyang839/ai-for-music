@@ -72,6 +72,7 @@ static void writeNotes(te::MidiClip& c, const Array<var>& notes) {
 var Session::executeClips(const String& method, const var& p) {
     if (method == "midi.add") {
         auto* t = track(stringField(p, "trackId"));
+        require(!isMixerTrack(*t), "Group and return tracks do not contain clips");
         auto start = numberField(p, "startBeat", 0, 1000000);
         auto length = numberField(p, "lengthBeats", 0.0625, 4096);
         const auto& notes = validatedNotes(p, length);
@@ -83,6 +84,7 @@ var Session::executeClips(const String& method, const var& p) {
     }
     if (method == "audio.import") {
         auto* t = track(stringField(p, "trackId"));
+        require(!isMixerTrack(*t), "Group and return tracks do not contain clips");
         auto source = File(stringField(p, "path"));
         auto start = p.hasProperty("startBeat") ? beatTime(*edit, numberField(p, "startBeat", 0, 1000000))
             : te::TimePosition::fromSeconds(numberField(p, "startSeconds", 0, 86400));
@@ -115,6 +117,7 @@ var Session::executeClips(const String& method, const var& p) {
         if (method == "clip.move") require(p.hasProperty("startBeat"), "startBeat is required");
         auto* target = p.hasProperty("trackId") ? track(stringField(p, "trackId")) : dynamic_cast<te::AudioTrack*>(c->getTrack());
         require(target != nullptr, "Target track unavailable");
+        require(!isMixerTrack(*target), "Group and return tracks do not contain clips");
         auto* moved = c;
         if (method == "clip.duplicate") {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));

@@ -11,6 +11,12 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
         targets.push_back({"volume", "Volume", volume->volParam.get()});
         targets.push_back({"pan", "Pan", volume->panParam.get()});
     }
+    for (auto* plugin : track.pluginList) {
+        if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin)) {
+            if (auto* destination = sendDestination(*send))
+                targets.push_back({"send:" + send->itemID.toString(), "Send to " + destination->getName(), send->gain.get()});
+        }
+    }
     for (auto* plugin : userPlugins(track.pluginList))
         for (auto* parameter : plugin->getAutomatableParameters())
             targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,
@@ -65,6 +71,7 @@ var Session::executeAutomation(const String& method, const var& p) {
     auto& curve = parameter.getCurve();
     const auto current = parameter.getCurrentValue();
     auto* undo = &edit->getUndoManager();
+    beginParameterEdit(*edit);
     curve.clear(undo);
     curve.bypass.setValue(false, undo);
     for (const auto& [beat, value] : values)
@@ -83,6 +90,8 @@ var Session::executeAutomation(const String& method, const var& p) {
             [set, current] { set(current); }, [set, before] { set(before); }));
         if (id == "volume" || id == "pan")
             parameter.getPlugin()->state.setProperty(id == "volume" ? "AFM_STATIC_VOLUME" : "AFM_STATIC_PAN", current, undo);
+        else if (dynamic_cast<te::AuxSendPlugin*>(owner.get()))
+            owner->state.setProperty(staticSendProperty, current, undo);
     }
     edit->getAutomationRecordManager().setReadingAutomation(true);
     parameter.updateStream();

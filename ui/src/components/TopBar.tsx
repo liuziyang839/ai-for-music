@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import { formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
-import { addTrack, duplicateClips, importAudio } from "./Arranger";
+import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 
@@ -138,8 +138,7 @@ function Menus() {
       { label: "删除所选片段", kbd: "Del", disabled: !st.selectedClipIds.length, action: () => cmd("clip.delete", { clipIds: st.selectedClipIds }) },
       { label: "全选片段", kbd: "Ctrl+A", action: () => st.selectClips(st.session?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []) },
       { sep: true },
-      { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
-      { label: "新建音频轨", icon: <I.Wave />, kbd: "Ctrl+Shift+T", action: () => addTrack("audio") },
+      ...trackCreationItems,
     ];
   };
   const view = (): MenuItem[] => {

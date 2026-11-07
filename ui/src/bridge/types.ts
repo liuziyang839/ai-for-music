@@ -38,11 +38,21 @@ export interface Plugin {
   hasEditor: boolean;
 }
 
+export type TrackKind = "instrument" | "audio" | "group" | "return";
+
+export interface Send {
+  id: string;
+  returnId: string;
+  db: number;
+  preFader: boolean;
+  enabled: boolean;
+}
+
 export interface Track {
   id: string;
   name: string;
   color: string;
-  kind: "instrument" | "audio";
+  kind: TrackKind;
   muted: boolean;
   solo: boolean;
   armed: boolean;
@@ -50,6 +60,8 @@ export interface Track {
   pan: number;
   clips: Clip[];
   plugins: Plugin[];
+  outputId?: string;
+  sends?: Send[];
   automation?: AutomationLane[];
   input?: string | null;
 }

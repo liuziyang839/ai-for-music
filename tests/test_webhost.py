@@ -71,6 +71,11 @@ try {
   check(events.afm_activity.some(e => e.payload.source === 'ai' && e.payload.method === 'track.rename' && e.payload.ok
         && typeof e.payload.at === 'number' && typeof e.payload.revision === 'number'), 'TCP activity missing');
   checks.push('AI activity from the TCP request path');
+  const group = (await req('track.add', {name:'Audio Group', kind:'group'})).trackId;
+  const returnTrack = (await req('track.add', {name:'FX Return', kind:'return'})).trackId;
+  await req('routing.output_set', {trackIds:[track], outputId:group});
+  const send = (await req('routing.send_set', {trackId:track, returnId:returnTrack, db:-3})).sendId;
+  check(send && (await req('session.get')).tracks.find(t => t.id === track).outputId === group, 'UI routing change not in session');
   await req('automation.set', {trackId:track, param:'volume', points:[{beat:0,value:0.35},{beat:32,value:0.8}]});
   await req('automation.set', {trackId:track, param:'pan', points:[{beat:0,value:0.1},{beat:32,value:0.9}]});
   await req('transport.play');
@@ -85,6 +90,9 @@ try {
   const activeMeters = events.afm_meters.filter(e => e.payload.master.some(v => v > 0));
   check(activeMeters.length > 20, 'Meter event frequency too low');
   checks.push('live track and master peak meters during playback');
+  check(events.afm_meters.some(e => e.payload.tracks[group]?.some(v => v > 0.001)
+        && e.payload.tracks[returnTrack]?.some(v => v > 0.001)), 'Group and return must meter audio in real-time playback');
+  checks.push('live group and return peak meters during playback');
   await req('edit.undo');
   await sleep(100);
   check(!(await req('session.get')).playing, 'Undo play did not stop transport');

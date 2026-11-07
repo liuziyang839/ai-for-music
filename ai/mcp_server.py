@@ -130,7 +130,7 @@ def _result(response: dict[str, Any], summary: str, **details: Any) -> dict[str,
     native = response.get("result")
     if isinstance(native, dict):
         for source, target in (("trackId", "track_id"), ("clipId", "clip_id"), ("clipIds", "clip_ids"),
-                               ("instanceId", "instance_id"), ("jobId", "job_id"), ("path", "path")):
+                               ("instanceId", "instance_id"), ("sendId", "send_id"), ("jobId", "job_id"), ("path", "path")):
             if source in native:
                 result[target] = native[source]
     result.update(details)
@@ -195,6 +195,10 @@ def get_project() -> dict[str, Any]:
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
                        "armed": track.get("armed", False), "input": track.get("input"),
+                       "output_id": track.get("outputId", "master"),
+                       "sends": [{"id": send["id"], "return_id": send["returnId"], "gain_db": send["db"],
+                                  "pre_fader": send["preFader"], "enabled": send["enabled"]}
+                                 for send in track.get("sends", [])],
                        "automation": track.get("automation", []),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
@@ -244,9 +248,9 @@ def transport(command: TransportCommand) -> dict[str, Any]:
 
 
 @_tool()
-def add_track(name: Name, kind: Annotated[TrackKind, Field(description="instrument inserts the built-in 4OSC synth; audio creates an audio track.")],
+def add_track(name: Name, kind: Annotated[TrackKind, Field(description="instrument inserts 4OSC; audio holds clips; group sums track outputs; return receives sends.")],
               color: Color | None = None) -> dict[str, Any]:
-    """Create an instrument or audio track and return its track ID."""
+    """Create an instrument, audio, group or return track and return its ID."""
     params = {"name": name, "kind": kind}
     if color is not None:
         params["color"] = color
@@ -265,16 +269,43 @@ def duplicate_track(track_id: TrackId) -> dict[str, Any]:
     return _result(_mutate("track.duplicate", {"trackId": track_id}), "Duplicated track.")
 
 
+@_tool()
+def set_track_output(track_ids: Annotated[list[TrackId], Field(min_length=1, max_length=128, description="Source tracks. All are rerouted in one edit.")],
+                     output_id: Annotated[Id, Field(description="Group track ID from get_project, or 'master'.")]) -> dict[str, Any]:
+    """Set the main output of one or more tracks. Return tracks feed master. Feedback loops are rejected."""
+    unique = list(dict.fromkeys(track_ids))
+    return _result(_mutate("routing.output_set", {"trackIds": unique, "outputId": output_id}),
+                   f"Routed {len(unique)} track(s).", output_id=output_id, track_ids=unique)
+
+
+@_tool()
+def set_send(track_id: TrackId, return_id: TrackId,
+             gain_db: Annotated[float | None, Field(strict=True, ge=-100, le=6, allow_inf_nan=False, description="Send amount, -100..+6 dB. New sends default to -18 dB.")] = None,
+             pre_fader: Annotated[bool | None, Field(strict=True, description="True taps before track gain and pan; false taps after both. New sends default to post-fader.")] = None,
+             enabled: Annotated[bool | None, Field(strict=True)] = None) -> dict[str, Any]:
+    """Create or update a send to a return track. Omitted settings preserve existing values. Returns a stable send ID."""
+    fields = {key: value for key, value in (("db", gain_db), ("preFader", pre_fader), ("enabled", enabled)) if value is not None}
+    return _result(_mutate("routing.send_set", {"trackId": track_id, "returnId": return_id, **fields}),
+                   "Set send.", track_id=track_id, return_id=return_id)
+
+
+@_tool()
+def remove_send(track_id: TrackId, return_id: TrackId) -> dict[str, Any]:
+    """Remove a send and its automation in one edit. Undo restores both."""
+    return _result(_mutate("routing.send_remove", {"trackId": track_id, "returnId": return_id}),
+                   "Removed send.", track_id=track_id, return_id=return_id)
+
+
 @_tool(annotations=READ_ONLY)
 def get_automation_params(track_id: TrackId) -> dict[str, Any]:
-    """Discover up to 400 automatable parameters: volume, pan, then user plugins. Values are normalized 0..1; volume uses Tracktion's native fader (0.740818 = 0 dB, 1 = +6 dB), pan 0.5 is center."""
+    """Discover up to 400 automatable parameters: volume, pan, sends and user plugins. Values are normalized 0..1; volume and sends use Tracktion's native fader (0.740818 = 0 dB), pan 0.5 is center."""
     parameters = _read("automation.params", {"trackId": track_id})
     return {"track_id": track_id, "parameters": parameters, "count": len(parameters)}
 
 
 @_tool()
 def write_automation(track_id: TrackId, param: Id, points: AutomationPoints) -> dict[str, Any]:
-    """Replace one curve in one undo transaction. param is volume, pan, or <pluginInstanceId>:<parameterId> from get_automation_params. Empty points removes the curve and holds its current value. Beats are absolute; volume is the Tracktion fader, pan 0.5 is center."""
+    """Replace one curve in one undo transaction. Discover param in get_automation_params, including send:<sendId>. Empty points removes the curve and holds its current value. Beats are absolute."""
     return _result(_mutate("automation.set", {"trackId": track_id, "param": param,
                                              "points": [point.model_dump() for point in points]}),
                    f"Wrote {len(points)} automation points.", track_id=track_id, param=param, point_count=len(points))

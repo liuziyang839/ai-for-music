@@ -48,8 +48,12 @@ var Session::executePlugins(const String& method, const var& p) {
             id = execute("track.add", args)["trackId"].toString();
             list = &track(id)->pluginList;
         }
-        if (!p.hasProperty("index") && instance->isSynth()) index = 0;
-        list->insertPlugin(instance, pluginInsertIndex(*list, index), nullptr);
+        if (instance->isSynth()) {
+            require(id == "master" || !isMixerTrack(*track(id)), "Group and return tracks accept effects only");
+            if (!p.hasProperty("index")) index = 0;
+        }
+        require(list->canInsertPlugin(), "The channel's plugin and send slots are full");
+        require(list->insertPlugin(instance->state, pluginInsertIndex(*list, index)) != nullptr, "Could not insert the plugin");
         seedParameterState(*instance);
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
@@ -62,9 +66,11 @@ var Session::executePlugins(const String& method, const var& p) {
         return list;
     }
     if (method == "plugin.parameter_set") {
+        require(!dynamic_cast<te::AuxSendPlugin*>(plug.get()), "Use routing.send_set to change a send");
         auto ap = plug->getAutomatableParameterByID(stringField(p, "parameterId"));
         require(ap != nullptr, "Parameter unavailable");
         auto value = (float)numberField(p, "normalized", 0, 1);
+        beginParameterEdit(*edit);
         if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug.get()); ext && ap != ext->dryGain && ap != ext->wetGain) {
             // External parameters aren't attached to a CachedValue, unlike the
             // built-ins. Give their explicit values an undo action as well.
@@ -80,7 +86,7 @@ var Session::executePlugins(const String& method, const var& p) {
         }
         return object({{"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}});
     }
-    require(isUserPlugin(plug.get()), "Cannot modify a fixed volume or level meter plugin");
+    require(isUserPlugin(plug.get()), "Cannot modify a channel's fixed routing or mixer plugin");
     if (method == "plugin.remove") { plug->deleteFromParent(); return true; }
     if (method == "plugin.enable") { plug->setEnabled(boolField(p, "enabled")); return true; }
     if (method == "plugin.move") {
@@ -94,8 +100,8 @@ var Session::executePlugins(const String& method, const var& p) {
         int target;
         if (index < users.size()) target = parent.indexOf(users[index]->state);
         else {
-            target = parent.getNumChildren();
-            for (auto* item : *list) if (!isUserPlugin(item)) { target = parent.indexOf(item->state); break; }
+            const int tail = pluginTailIndex(*list);
+            target = tail < list->size() ? parent.indexOf((*list)[tail]->state) : parent.getNumChildren();
         }
         const int old = parent.indexOf(plug->state);
         if (target > old) --target;

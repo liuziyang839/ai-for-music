@@ -22,7 +22,7 @@ Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
                              description="Stereo pan, -1 fully left, 0 center, +1 fully right.")]
 Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
 BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus"]
-TrackKind = Literal["instrument", "audio"]
+TrackKind = Literal["instrument", "audio", "group", "return"]
 
 
 def _absolute_path(value: str) -> str:

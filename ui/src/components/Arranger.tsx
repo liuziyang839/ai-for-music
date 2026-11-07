@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AutomationParam, Clip, Session, Track } from "../bridge/types";
+import type { AutomationParam, Clip, Session, Track, TrackKind } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
-import { beatsPerBar, snapFloor, snapTo, trackColors } from "../lib/music";
+import { beatsPerBar, isMixTrack, snapFloor, snapTo, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap } from "../store";
 import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
@@ -575,14 +575,21 @@ export function Arranger() {
     }, async () => {
       const d = drag.current;
       if (!moved || d?.kind !== "move" || (d.dBeat === 0 && d.dTrack === 0 && !d.copy)) { drag.current = null; return; }
+      const destinations = clipsSel.map((c) => {
+        const owner = tracks.findIndex((t) => t.clips.some((x) => x.id === c.id));
+        return { clip: c, target: tracks[Math.max(0, Math.min(tracks.length - 1, owner + d.dTrack))] };
+      });
+      if (destinations.some(({ target }) => isMixTrack(target.kind))) {
+        useStore.getState().toast("分组轨和返回轨用于混音，片段可以放在音频轨或乐器轨。", "error");
+        drag.current = null;
+        return;
+      }
       const newIds: string[] = [];
-      for (const c of clipsSel) {
-        const owner = tracks.findIndex((t) => t.clips.some((x2) => x2.id === c.id));
-        const target = tracks[Math.max(0, Math.min(tracks.length - 1, owner + d.dTrack))];
+      for (const { clip: c, target } of destinations) {
         if (d.copy) {
           const r = await cmd<{ clipId: string }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
           if (r) newIds.push(r.clipId);
-        } else await cmd("clip.move", { clipId: c.id, startBeat: c.startBeat + d.dBeat, ...(target.id !== tracks[owner].id ? { trackId: target.id } : {}) });
+        } else await cmd("clip.move", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
       }
       if (d.copy && newIds.length) useStore.getState().selectClips(newIds);
       drag.current = null;
@@ -645,13 +652,12 @@ export function Arranger() {
     }
     const t = tracks[rowIndexAt(y)];
     openMenu(e, [
-      ...(t ? [
+      ...(t && !isMixTrack(t.kind) ? [
         ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, snapFloor(beat, bpb)) }] : []),
         { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapFloor(beat, grid || 1)) },
         { sep: true } as MenuItem,
       ] : []),
-      { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
-      { label: "新建音频轨", icon: <I.Wave />, action: () => addTrack("audio") },
+      ...trackCreationItems,
       { sep: true },
       { label: "缩放到全部", kbd: "Z", action: zoomToFit },
     ]);
@@ -717,7 +723,7 @@ export function Arranger() {
               <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={th} lane={r.lane} selected={r.t.id === selectedTrackId} count={tracks.length} />
             ))}
             <div className="add-track-row" style={{ top: totalH - scrollY }}>
-              <button className="btn small" style={{ flex: 1 }} onClick={() => addTrack("instrument")}><I.Plus size={13} />添加轨道</button>
+              <button className="btn small" style={{ flex: 1 }} onClick={(e) => openMenu(e, trackCreationItems)}><I.Plus size={13} />添加轨道</button>
             </div>
           </div>
         </div>
@@ -774,7 +780,7 @@ export function toggleLane(t: Track, param?: string) {
 function LaneHeader({ track }: { track: Track }) {
   const lane = useStore((s) => s.autoLanes[track.id]);
   const [params, setParams] = useState<AutomationParam[]>(paramCache.get(track.id) ?? []);
-  useEffect(() => { loadParams(track.id, true).then(setParams); }, [track.id, track.plugins.length]);
+  useEffect(() => { loadParams(track.id, true).then(setParams); }, [track.id, track.plugins.length, track.sends?.length, lane]);
   const has = new Set(track.automation?.map((a) => a.param));
   const cur = track.automation?.find((a) => a.param === lane);
   return (
@@ -828,14 +834,15 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
         <div className="color" style={{ background: t.color }} />
         <div className="body">
           <div className="row">
-            <span className="kind">{t.kind === "instrument" ? <I.Note size={13} /> : <I.Wave size={13} />}</span>
+            <span className="kind" title={`${trackKindNames[t.kind]}轨`}>{t.kind === "instrument" ? <I.Note size={13} />
+              : t.kind === "group" ? <I.Folder size={13} /> : t.kind === "return" ? <I.Chain size={13} /> : <I.Wave size={13} />}</span>
             <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
             {height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
               disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
-            <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>
-            <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>
+            {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>}
+            {!isMixTrack(t.kind) && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>
           </div>
@@ -846,7 +853,7 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
                 <I.Window size={12} /><span>{instrument.name}</span>
               </button> : t.plugins.length > 0
                 ? <button className="track-plugin" title="显示设备链" onClick={showDevices}><I.Chain size={12} /><span>设备</span></button>
-                : <span className="sub">{t.kind === "audio" ? "音频" : "无音源 · 从浏览器拖入"}</span>}
+                : <span className="sub">{t.kind === "instrument" ? "无音源 · 从浏览器拖入" : trackKindNames[t.kind]}</span>}
               <span className="gain">{t.gainDb <= -99 ? "-∞" : t.gainDb.toFixed(1)} dB</span>
             </div>
           )}
@@ -859,11 +866,18 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
 }
 
 // ---------- shared actions ----------
-export async function addTrack(kind: "instrument" | "audio") {
+export const trackCreationItems: MenuItem[] = [
+  { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
+  { label: "新建音频轨", icon: <I.Wave />, kbd: "Ctrl+Shift+T", action: () => addTrack("audio") },
+  { label: "新建分组轨", icon: <I.Folder />, action: () => addTrack("group") },
+  { label: "新建返回轨", icon: <I.Chain />, action: () => addTrack("return") },
+];
+
+export async function addTrack(kind: TrackKind) {
   const s = useStore.getState().session;
   const n = (s?.tracks.filter((t) => t.kind === kind).length ?? 0) + 1;
   const pal = trackColors();
-  const r = await cmd<{ trackId: string }>("track.add", { name: kind === "instrument" ? `乐器 ${n}` : `音频 ${n}`, kind, color: pal[(s?.tracks.length ?? 0) % pal.length] });
+  const r = await cmd<{ trackId: string }>("track.add", { name: `${trackKindNames[kind]} ${n}`, kind, color: pal[(s?.tracks.length ?? 0) % pal.length] });
   if (r) useStore.getState().selectTrack(r.trackId);
 }
 
@@ -893,7 +907,7 @@ export async function importAudio(trackId?: string, beat = 0) {
   if (!path) return;
   let id = trackId;
   const t = useStore.getState().session?.tracks.find((x) => x.id === id);
-  if (!id || t?.kind === "instrument") {
+  if (!id || t?.kind !== "audio") {
     const r = await cmd<{ trackId: string }>("track.add", { name: path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ""), kind: "audio" });
     id = r?.trackId;
   }

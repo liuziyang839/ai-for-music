@@ -113,6 +113,7 @@ class ToolTests(unittest.TestCase):
                       "clip.duplicate": {"clipId": "c2"}, "clip.split": {"clipIds": ["left", "right"]},
                       "audio.import": {"clipId": "a2"}, "plugin.load": {"instanceId": "p2"},
                       "plugin.builtin": {"instanceId": "p2"}, "plugins.scan": {"jobId": "j1"},
+                      "routing.send_set": {"sendId": "s1"},
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             self.state["revision"] += 1
@@ -140,9 +141,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_36_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_39_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 39)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -321,7 +322,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 36)
+                self.assertEqual(len(tools), 39)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -414,6 +415,36 @@ class ToolTests(unittest.TestCase):
     def test_audio_import_uses_beats(self):
         self.tool("import_audio", track_id="t1", path="C:/Samples/kick.wav", start_beat=4)
         self.assert_request("audio.import", {"trackId": "t1", "path": "C:/Samples/kick.wav", "startBeat": 4})
+
+    def test_route_multiple_tracks_and_update_a_send(self):
+        self.tool("add_track", name="Drums", kind="group")
+        self.assert_request("track.add", {"name": "Drums", "kind": "group"})
+        self.tool("add_track", name="Reverb", kind="return")
+        self.assert_request("track.add", {"name": "Reverb", "kind": "return"})
+        result = self.tool("set_track_output", track_ids=["t1", "t2", "t1"], output_id="g1")
+        self.assert_request("routing.output_set", {"trackIds": ["t1", "t2"], "outputId": "g1"})
+        self.assertEqual(result["track_ids"], ["t1", "t2"])
+        send = self.tool("set_send", track_id="t1", return_id="r1", gain_db=0, pre_fader=False, enabled=False)
+        self.assertEqual(send["send_id"], "s1")
+        self.assert_request("routing.send_set", {"trackId": "t1", "returnId": "r1", "db": 0, "preFader": False, "enabled": False})
+        self.tool("remove_send", track_id="t1", return_id="r1")
+        self.assert_request("routing.send_remove", {"trackId": "t1", "returnId": "r1"})
+
+    def test_routing_discovery_and_validation(self):
+        self.state["tracks"][0].update(outputId="g1", sends=[{
+            "id": "s1", "returnId": "r1", "db": -18, "preFader": True, "enabled": True,
+        }])
+        track = self.tool("get_project")["tracks"][0]
+        self.assertEqual(track["output_id"], "g1")
+        self.assertEqual(track["sends"], [{"id": "s1", "return_id": "r1", "gain_db": -18, "pre_fader": True, "enabled": True}])
+        for name, args in [
+            ("set_track_output", {"track_ids": [], "output_id": "master"}),
+            ("set_send", {"track_id": "t1", "return_id": "r1", "gain_db": 7}),
+            ("set_send", {"track_id": "t1", "return_id": "r1", "pre_fader": "true"}),
+        ]:
+            with self.subTest(name=name), self.assertRaises(ToolError):
+                self.tool(name, **args)
+        self.assertEqual(self.mutations(), [])
 
     def test_clip_gain_fades_and_midi_steps_use_one_native_edit_each(self):
         self.tool("set_audio_clip", clip_id="a1", gain_db=-3, fade_in_ms=0, fade_out_ms=120)
@@ -713,7 +744,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 36)
+                self.assertEqual(len(tools.tools), 39)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

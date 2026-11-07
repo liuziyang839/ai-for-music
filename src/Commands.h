@@ -29,8 +29,22 @@ inline juce::Colour colourField(const var& p) {
     return juce::Colour::fromString("ff" + s.substring(1));
 }
 inline bool isUserPlugin(te::Plugin* p) {
-    return !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p);
+    return !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p)
+        && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p);
 }
+inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
+inline bool isReturnTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "return"; }
+inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track); }
+inline constexpr auto outputRouteProperty = "AFM_OUTPUT";
+inline constexpr auto staticSendProperty = "AFM_STATIC_SEND";
+void beginParameterEdit(te::Edit&);
+void prepareTrackOutputs(te::Edit&);
+void syncTrackOutputs(te::Edit&);
+int nextReturnBus(te::Edit&);
+void addReturnInput(te::AudioTrack&, int);
+void removeTrackRoutes(te::AudioTrack&);
+juce::Array<var> sendSnapshot(te::AudioTrack&);
+te::AudioTrack* sendDestination(te::AuxSendPlugin&);
 inline bool isPluginReady(te::Plugin& plugin) {
     if (plugin.isInitialising()) return false;
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin))
@@ -51,6 +65,8 @@ inline void seedParameterState(te::Plugin& plugin) {
         if (!plugin.state.hasProperty("AFM_STATIC_PAN"))
             plugin.state.setProperty("AFM_STATIC_PAN", volume->panParam->getCurrentExplicitValue(), plugin.getUndoManager());
     }
+    if (auto* send = dynamic_cast<te::AuxSendPlugin*>(&plugin); send && !plugin.state.hasProperty(staticSendProperty))
+        plugin.state.setProperty(staticSendProperty, send->gain->getCurrentExplicitValue(), plugin.getUndoManager());
 }
 class CallbackAction final : public juce::UndoableAction {
 public:
@@ -65,12 +81,16 @@ inline juce::Array<te::Plugin*> userPlugins(const te::PluginList& list) {
     for (auto* p : list) if (isUserPlugin(p)) result.add(p);
     return result;
 }
-// Index in the visible user chain, translated before the fixed volume/meter tail.
+// The return input precedes insert effects; sends and the fader follow them.
+inline int pluginTailIndex(const te::PluginList& list) {
+    for (auto* p : list)
+        if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p)) return list.indexOf(p);
+    return list.size();
+}
 inline int pluginInsertIndex(const te::PluginList& list, int index) {
     auto users = userPlugins(list);
     if (index < users.size()) return list.indexOf(users[index]);
-    for (auto* p : list) if (!isUserPlugin(p)) return list.indexOf(p);
-    return list.size();
+    return pluginTailIndex(list);
 }
 inline te::TimePosition beatTime(const te::Edit& edit, double beat) {
     return edit.tempoSequence.toTime(te::BeatPosition::fromBeats(beat));

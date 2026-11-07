@@ -1,4 +1,4 @@
-AI for Music exposes 36 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 39 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -11,6 +11,7 @@ The tools are:
 | Read | `get_project`, `get_clip_notes` |
 | Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_tempo`, `set_time_signature`, `set_metronome` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
+| Routing | `set_track_output`, `set_send`, `remove_send` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
 | Audio | `import_audio`, `set_audio_clip`, `render_and_analyze` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
@@ -43,6 +44,11 @@ Example arguments for `create_midi_clip`:
   "notes": [{"pitch": "C4", "start_beat": 0, "length_beats": 1, "velocity": 96}]
 }
 ```
+
+Use `add_track` with `kind: "group"` or `kind: "return"` to create mixer channels.
+`get_project` shows each track's `output_id` and sends. `set_track_output` accepts several
+source track IDs in one undoable edit. Use the return's track ID with `set_send`.
+To automate its level, look for the `send:<sendId>` parameter in `get_automation_params`.
 
 For `add_plugin`, supply exactly one of `plugin_id` (from the scanned catalog) or
 `builtin_type` (`4osc`, `eq`, `reverb`, `delay`, `compressor`, `chorus`). Use
@@ -127,7 +133,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 36
+test launches the actual server, completes the MCP handshake, discovers the 39
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

@@ -65,12 +65,14 @@ interface Track {
   id: string;
   name: string;
   color: string;                  // "#rrggbb"; persisted on the track (te::Track colour)
-  kind: "instrument" | "audio";   // instrument if the first plugin is a synth or any MIDI clip exists
+  kind: "instrument" | "audio" | "group" | "return";
   muted: boolean; solo: boolean; armed: boolean;
   gainDb: number;                 // track VolumeAndPan plugin
   pan: number;                    // -1..1
   clips: Clip[];
-  plugins: Plugin[];              // user plugins only — exclude the built-in volume/pan and level meter
+  plugins: Plugin[];              // insert effects and instruments
+  outputId: string;               // group ID or "master"
+  sends: { id: string; returnId: string; db: number; preFader: boolean; enabled: boolean }[];
 }
 
 interface Clip {
@@ -129,6 +131,15 @@ Track IDs may be the literal `"master"` where noted.
 - ★`track.pan` {trackId | "master", pan -1..1}
 - `track.mute` / `track.solo` {trackId, enabled}
 - ★`track.arm` {trackId, enabled} (state only for now; recording is a later milestone)
+
+### Mixer routing
+
+- `track.add` accepts `kind: "group"` for a summing channel or `kind: "return"` for a send receiver. Both start at unity and accept insert effects. Source and group tracks can route to a group or to the master. Return tracks feed the master.
+- `routing.output_set` {trackIds: string[], outputId: "master" | groupId} sets one or more main outputs in a single edit. IDs survive track reordering and project reopen.
+- `routing.send_set` {trackId, returnId, db?, preFader?, enabled?} → {sendId}. Creates or updates one send per destination. New sends start enabled at −18 dB, after track gain and pan. `preFader: true` taps after inserts and before gain and pan. `db` accepts −100..+6.
+- `routing.send_remove` {trackId, returnId} removes the send with its automation. Both can be restored by undo. Feedback cycles are rejected. Routing topology changes require recording to be stopped.
+- Tracks include `outputId` and `sends: {id, returnId, db, preFader, enabled}[]`. `automation.params` returns `send:<sendId>` for each send gain. Send gains use the same normalized scale as the volume fader.
+- Deleting a group reconnects its sources to the group's downstream output. Deleting a return removes the associated sends. Source/group solo preserves their returns, and mute on a source suppresses both dry and sent audio.
 
 ### Clips
 - `midi.add` {trackId, name, startBeat, lengthBeats, notes} → {clipId} (existing)

@@ -58,8 +58,11 @@ var Session::snapshot() {
             clips.add(item);
         }
         auto* volume = t->getVolumePlugin();
+        const auto* destination = t->getOutput().getDestinationTrack();
+        const String kind = isGroupTrack(*t) ? "group" : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
         tracks.add(object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
-            {"kind", instrument ? "instrument" : "audio"}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
+            {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
+            {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
             {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
             {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
             {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}}));

@@ -1,0 +1,84 @@
+import type { Send, Track } from "../bridge/types";
+import { cmd, useStore } from "../store";
+import { addTrack, toggleLane } from "./Arranger";
+import * as I from "./Icons";
+
+export function OutputPicker({ track }: { track: Track }) {
+  const tracks = useStore((s) => s.session?.tracks);
+  const groups = tracks?.filter((t) => t.kind === "group" && t.id !== track.id) ?? [];
+  const destination = tracks?.find((t) => t.id === track.outputId);
+  return (
+    <select className="input route-output" aria-label={`${track.name} 输出`}
+      title={`输出到 ${destination?.name ?? "主输出"}`} value={track.outputId ?? "master"} disabled={track.kind === "return"}
+      onChange={(e) => cmd("routing.output_set", { trackIds: [track.id], outputId: e.target.value })}>
+      <option value="master">主输出</option>
+      {destination && destination.kind !== "group" && <option value={destination.id}>{destination.name}</option>}
+      {groups.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </select>
+  );
+}
+
+function SendRow({ track, send, name }: { track: Track; send: Send; name: string }) {
+  const ids = { trackId: track.id, returnId: send.returnId };
+  const displayed = send.db <= -99.9 ? -100 : Number(send.db.toFixed(1));
+  return (
+    <div className="send-row">
+      <div className="send-title">
+        <button className={"btn flat icon small" + (send.enabled ? " on" : "")} aria-pressed={send.enabled}
+          title={send.enabled ? "旁通发送" : "启用发送"}
+          onClick={() => cmd("routing.send_set", { ...ids, enabled: !send.enabled })}><I.Power size={12} /></button>
+        <span title={name}>{name}</span>
+        <button className="btn flat icon small" title="显示发送量自动化" aria-label={`自动化 ${name} 的发送量`}
+          onClick={() => toggleLane(track, `send:${send.id}`)}>A</button>
+        <button className="btn flat icon small" title="移除发送" aria-label={`移除发送到 ${name}`}
+          onClick={() => cmd("routing.send_remove", ids)}><I.X size={12} /></button>
+      </div>
+      <div className="send-settings">
+        <label className="send-level">
+          <input key={displayed} type="number" className="input" aria-label={`发送到 ${name} 的音量`}
+            defaultValue={displayed} min={-100} max={6} step={0.1}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.value = String(displayed);
+              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+            }}
+            onBlur={async (e) => {
+              const input = e.currentTarget;
+              const value = input.valueAsNumber;
+              if (value === displayed) return;
+              if (!Number.isFinite(value) || value < -100 || value > 6 ||
+                !await cmd("routing.send_set", { ...ids, db: value })) input.value = String(displayed);
+            }} />
+          <span className="label">dB</span>
+        </label>
+        <select className="input" aria-label={`发送到 ${name} 的取样位置`}
+          title="推子前独立于轨道音量和声像。推子后随轨道音量和声像变化。"
+          value={send.preFader ? "pre" : "post"}
+          onChange={(e) => cmd("routing.send_set", { ...ids, preFader: e.target.value === "pre" })}>
+          <option value="post">推子后</option>
+          <option value="pre">推子前</option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
+export function RoutingPanel({ track }: { track: Track }) {
+  const tracks = useStore((s) => s.session?.tracks);
+  const sends = track.sends ?? [];
+  const available = tracks?.filter((t) => t.kind === "return" && t.id !== track.id &&
+    !sends.some((send) => send.returnId === t.id)) ?? [];
+  return (
+    <div className="sec-body">
+      <div className="kv route-pick"><span className="label">输出</span><OutputPicker track={track} /></div>
+      {sends.map((send) => <SendRow key={send.id} track={track} send={send}
+        name={tracks?.find((t) => t.id === send.returnId)?.name ?? "返回轨"} />)}
+      {available.length > 0 ? (
+        <select className="input" aria-label="添加发送" value=""
+          onChange={(e) => cmd("routing.send_set", { trackId: track.id, returnId: e.target.value })}>
+          <option value="" disabled>＋ 添加发送</option>
+          {available.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      ) : !sends.length && <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>}
+    </div>
+  );
+}

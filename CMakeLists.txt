@@ -15,7 +15,7 @@ juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Mus
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
 target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/Commands.cpp
-    src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp
+    src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/Jobs.cpp src/AudioPeaks.cpp tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0

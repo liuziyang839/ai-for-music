@@ -1,4 +1,4 @@
-#include "Session.h"
+#include "Commands.h"
 #include "ControlServer.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
@@ -22,6 +22,7 @@ public:
                     worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
                 worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
                 require(worker->edit != nullptr, "Could not load render snapshot");
+                prepareTrackOutputs(*worker->edit);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
             } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }

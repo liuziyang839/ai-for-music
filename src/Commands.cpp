@@ -27,6 +27,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record") return executeRecording(method, p);
     if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
@@ -87,7 +88,10 @@ var Session::execute(const String& method, const var& p) {
         auto tracks = te::getAudioTracks(*edit);
         require(tracks.size() < 128, "Prototype track limit reached");
         auto kind = p.hasProperty("kind") ? stringField(p, "kind") : "audio";
-        require(kind == "audio" || kind == "instrument", "Unknown track kind");
+        const bool mixerTrack = kind == "group" || kind == "return";
+        require(kind == "audio" || kind == "instrument" || mixerTrack, "Unknown track kind");
+        require(!mixerTrack || !transport.isRecording(), "Stop recording before changing routing");
+        const int bus = kind == "return" ? nextReturnBus(*edit) : -1;
         int index = p.hasProperty("index") ? integerField(p, "index", 0, tracks.size()) : tracks.size();
         auto colour = p.hasProperty("color") ? colourField(p) : Colour(0xff7c9cbf);
         bool instrument = !p.hasProperty("instrument") || boolField(p, "instrument");
@@ -95,9 +99,14 @@ var Session::execute(const String& method, const var& p) {
         auto* t = te::getAudioTracks(*edit).getLast();
         t->setName(name); t->setColour(colour);
         t->state.setProperty("AFM_KIND", kind, &edit->getUndoManager());
-        t->getVolumePlugin()->setVolumeDb(-12.0f);
+        t->state.setProperty(outputRouteProperty, "master", &edit->getUndoManager());
+        t->getVolumePlugin()->setVolumeDb(mixerTrack ? 0.0f : -12.0f);
+        if (bus >= 0) addReturnInput(*t, bus);
         for (auto* plugin : t->pluginList) seedParameterState(*plugin);
-        if (index < tracks.size()) edit->moveTrack(t, te::TrackInsertPoint(*tracks[index], true));
+        if (index < tracks.size()) {
+            edit->moveTrack(t, te::TrackInsertPoint(*tracks[index], true));
+            syncTrackOutputs(*edit);
+        }
         if (kind == "instrument" && instrument) {
             auto synth = edit->getPluginCache().createNewPlugin(te::FourOscPlugin::xmlTypeName, {});
             require(synth != nullptr, "Cannot create 4OSC");
@@ -111,10 +120,14 @@ var Session::execute(const String& method, const var& p) {
         auto* volume = id == "master" ? edit->getMasterVolumePlugin().get() : track(id)->getVolumePlugin();
         require(volume != nullptr, "Volume plugin unavailable");
         if (method == "track.gain") {
-            volume->setVolumeDb((float)numberField(p, "db", -100, 12));
+            const auto db = (float)numberField(p, "db", -100, 12);
+            beginParameterEdit(*edit);
+            volume->setVolumeDb(db);
             volume->state.setProperty("AFM_STATIC_VOLUME", volume->volParam->getCurrentExplicitValue(), &edit->getUndoManager());
         } else {
-            volume->setPan((float)numberField(p, "pan", -1, 1));
+            const auto pan = (float)numberField(p, "pan", -1, 1);
+            beginParameterEdit(*edit);
+            volume->setPan(pan);
             volume->state.setProperty("AFM_STATIC_PAN", volume->panParam->getCurrentExplicitValue(), &edit->getUndoManager());
         }
         return true;
@@ -123,11 +136,19 @@ var Session::execute(const String& method, const var& p) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.duplicate") {
             require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
+            require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
+            const int bus = isReturnTrack(*t) ? nextReturnBus(*edit) : -1;
             captureNativeParameterState();
             auto copy = edit->copyTrack(t, te::TrackInsertPoint(*t, false));
             auto* duplicate = dynamic_cast<te::AudioTrack*>(copy.get());
             require(duplicate != nullptr, "Could not duplicate track");
             duplicate->setName(t->getName() + " 2");
+            if (bus >= 0) {
+                auto* receiver = duplicate->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
+                require(receiver != nullptr, "Return track has no return input");
+                receiver->busNumber = bus;
+            }
+            syncTrackOutputs(*edit);
             for (auto* plugin : userPlugins(duplicate->pluginList)) queueNativeParameterRestore(*plugin);
             // Persist a disconnected assignment too; duplicating saved music
             // must not depend on the original input hardware being connected.
@@ -135,7 +156,13 @@ var Session::execute(const String& method, const var& p) {
             for (auto* device : availableInputs()) if (device->getDeviceID() == input) { assignInput(*duplicate, input); break; }
             return object({{"trackId", duplicate->itemID.toString()}});
         }
-        if (method == "track.delete") { edit->deleteTrack(t); return true; }
+        if (method == "track.delete") {
+            require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
+            removeTrackRoutes(*t);
+            edit->deleteTrack(t);
+            syncTrackOutputs(*edit);
+            return true;
+        }
         if (method == "track.rename") { t->setName(stringField(p, "name").substring(0, 128)); return true; }
         if (method == "track.color") { t->setColour(colourField(p)); return true; }
         if (method == "track.move") {
@@ -143,10 +170,16 @@ var Session::execute(const String& method, const var& p) {
             auto index = integerField(p, "index", 0, tracks.size() - 1);
             tracks.removeFirstMatchingValue(t);
             edit->moveTrack(t, te::TrackInsertPoint(nullptr, index == 0 ? nullptr : tracks[index - 1]));
+            syncTrackOutputs(*edit);
             return true;
         }
         if (method == "track.mute") { t->setMute(boolField(p, "enabled")); return true; }
-        if (method == "track.solo") { t->setSolo(boolField(p, "enabled")); return true; }
+        if (method == "track.solo") {
+            const bool enabled = boolField(p, "enabled");
+            require(!enabled || !isReturnTrack(*t), "Solo the source tracks to hear their returns");
+            t->setSolo(enabled);
+            return true;
+        }
     }
     if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
     if (method.startsWith("plugin.") || method == "plugins.list") return executePlugins(method, p);
@@ -154,6 +187,7 @@ var Session::execute(const String& method, const var& p) {
         finishRecording();
         const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
         if (method == "edit.undo") edit->undo(); else edit->redo();
+        syncTrackOutputs(*edit);
         edit->tempoSequence.updateTempoData();
         return possible;
     }

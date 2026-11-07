@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Activity, Clip } from "../bridge/types";
-import { trackColors } from "../lib/music";
+import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { useTheme } from "../lib/theme";
 import { cmd, useStore } from "../store";
 import { addPlugin } from "../plugins";
@@ -10,6 +10,7 @@ import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { type MenuItem } from "./Menu";
 import { MasterStrip, Strip } from "./Mixer";
+import { RoutingPanel } from "./Routing";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -34,6 +35,7 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
 export const METHOD_NAMES: Record<string, string> = {
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
   "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
+  "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "midi.add": "新建 MIDI 片段", "midi.set_notes": "编辑音符", "midi.toggle_note": "编辑音符", "midi.quantize": "量化",
   "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
   "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
@@ -162,13 +164,13 @@ export function Inspector() {
         {t ? (
           <Section title={<span style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <i style={{ width: 9, height: 9, borderRadius: 2, background: t.color, display: "block" }} />{t.name}</span>}
-            right={<span className="label">{t.kind === "instrument" ? "乐器轨" : "音频轨"}</span>}>
+            right={<span className="label">{trackKindNames[t.kind]}轨</span>}>
             <div className="sec-body">
               <div className="kv" style={{ gridTemplateColumns: "34px 1fr" }}>
                 <span className="label">名称</span>
                 <EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} />
               </div>
-              <InputPicker trackId={t.id} kind={t.kind} input={t.input} />
+              {!isMixTrack(t.kind) && <InputPicker trackId={t.id} kind={t.kind} input={t.input} />}
               <div className="swatches">
                 {trackColors().map((c: string) => (
                   <span key={c} className={"swatch" + (c.toLowerCase() === t.color.toLowerCase() ? " on" : "")} style={{ background: c }} title="轨道颜色" onClick={() => cmd("track.color", { trackId: t.id, color: c })} />
@@ -177,6 +179,7 @@ export function Inspector() {
             </div>
           </Section>
         ) : <div className="empty">选择一条轨道</div>}
+        {t && <Section title="混音路由"><RoutingPanel key={t.id} track={t} /></Section>}
         <Section title="通道条">
           <div className="strips-pair">
             {t ? <Strip t={t} index={index} selected={false} /> : <div style={{ flex: 1, background: "var(--panel)" }} />}

@@ -6,7 +6,7 @@
 
 当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。
 
-原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
+原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组和发送返回、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
 
 ## 构建
 
@@ -46,6 +46,8 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 外部插件同时保存自身状态块及可自动化、非元参数的原生 ID / 数值快照，以保留停止播放时尚未进入处理块的参数修改。数值快照只在插件版本匹配时恢复，其他版本的兼容性仍需单独测试。
 
+混音输出保存目标轨道 ID。Tracktion 的位置索引从该 ID 派生，在移动、撤销、保存重开时同步。发送和返回使用引擎的 Aux 节点。返回输入在插入链之前，推子前发送在插入链和推子之间，推子后发送在音量和声像之后。工程最多使用 32 条返回总线，发送与效果共享原生通道插槽容量。
+
 这是一版基于 Tracktion 数据的工程容器，还不是单文件打包格式。主工程文件与清单分别以临时文件替换保存；这不等于整个目录具备跨文件的事务原子性。工程恢复、迁移和跨版本兼容需要后续完善。
 
 ## 连接 AI
@@ -61,7 +63,7 @@ python ai/mcp_server.py
 
 MCP 客户端需要单独配置此服务；程序不会自行改写客户端的全局设置，也没有内置模型账号或 API 密钥。
 
-MCP 提供面向工程、轨道、音符、插件、自动化、录音和渲染的结构化工具。修改命令在本地桥接层携带工程版本和请求 ID。连接中断时应以相同 ID 和内容重试。请求缓存覆盖当前进程最近 256 次成功请求。工具列表和配置见 [MCP 使用说明](ai/README.md)。
+MCP 提供面向工程、轨道、音符、插件、混音路由、自动化、录音和渲染的结构化工具。修改命令在本地桥接层携带工程版本和请求 ID。连接中断时应以相同 ID 和内容重试。请求缓存覆盖当前进程最近 256 次成功请求。工具列表和配置见 [MCP 使用说明](ai/README.md)。
 
 ## 集成测试
 
@@ -70,6 +72,7 @@ python tests/integration.py
 python tests/test_commands_v2.py
 python tests/test_v3.py
 python tests/test_webhost.py
+python tests/test_routing.py
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 ```
@@ -82,13 +85,15 @@ python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilt
 
 `test_v3.py` 验证自动化对导出音频的影响、内置音源参数、轨道复制以及使用测试设备录制音频和 MIDI。传入 `--plugin` 可检查外部插件参数在轨道复制和重做时的恢复。报告在 `.runtime/v3-verification.json`。
 
+`test_routing.py` 使用不同频率的音轨测量导出结果，覆盖嵌套分组、发送位置、静音独奏、返回插件与发送自动化。也检查路由回授、重做分支、删除和重开工程。报告在 `.runtime/routing-verification.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
 - 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
-- 后续验收包括实体录音设备、补录与多次录制管理、总线和侧链、多输出音源及更完整的混音流程。
+- 后续验收包括实体录音设备、补录与多次录制管理、侧链、多输出音源、分轨导出及更完整的监听流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。

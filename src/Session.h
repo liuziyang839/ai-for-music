@@ -50,6 +50,7 @@ private:
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);
     var executeRecording(const String&, const var&);
+    var executeRouting(const String&, const var&);
     var executePluginState(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();

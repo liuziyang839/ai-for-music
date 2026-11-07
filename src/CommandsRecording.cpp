@@ -130,6 +130,7 @@ var Session::executeRecording(const String& method, const var& p) {
         return true;
     }
     auto* t = track(stringField(p, "trackId"));
+    require(!isMixerTrack(*t), "Assign recording inputs to an audio or instrument track");
     if (method == "track.input") {
         require(p.hasProperty("inputId") && (p["inputId"].isVoid() || p["inputId"].isUndefined()
             || (p["inputId"].isString() && p["inputId"].toString().isNotEmpty())), "inputId must be a device ID or null");
