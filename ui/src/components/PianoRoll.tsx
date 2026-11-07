@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Clip, Note, Track } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
-import { beatsPerBar, hexToRgba, isBlackKey, mix, noteName, snapFloor, snapTo } from "../lib/music";
+import { barAt, barsBetween, beatsPerBar, hexToRgba, isBlackKey, mix, noteName, snapBeat, snapFloor, snapTo } from "../lib/music";
 import { rgba } from "../lib/color";
 import { T } from "../lib/theme";
 
@@ -19,7 +19,6 @@ export const SCALES: Record<string, [string, number[]]> = {
 };
 const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 import { cmd, transportRef, useStore } from "../store";
-import { snapGrid } from "./Arranger";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 
@@ -56,7 +55,7 @@ export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
 function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: HTMLElement | null }) {
   const session = useStore((s) => s.session);
   const snap = useStore((s) => s.snap);
-  const grid = snapGrid(snap, session) || 0.0625;
+  const grid = snap || 0.0625;
   const globalTool = useStore((s) => s.tool);
   const tool: "draw" | "select" | "erase" = globalTool === "draw" ? "draw" : globalTool === "erase" ? "erase" : "select";
   const [ppb, setPpb] = useState(() => Math.max(40, Math.min(160, 900 / Math.max(4, clip.lengthBeats))));
@@ -81,6 +80,10 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
   const b2x = (b: number) => (b - v.current.scrollX) * v.current.ppb;
   const y2p = (y: number) => 127 - Math.floor((y + v.current.scrollY) / v.current.rowH);
   const p2y = (p: number) => (127 - p) * v.current.rowH - v.current.scrollY;
+  const localSnap = (beat: number, step: number, floor = false) => step === 4
+    ? Math.max(0, snapBeat(clip.startBeat + beat, step, session, floor) - clip.startBeat)
+    : (floor ? snapFloor(beat, step) : snapTo(beat, step));
+  const noteLength = (beat: number) => grid === 4 ? barAt(clip.startBeat + beat, session).end - clip.startBeat - beat : grid;
 
   const commit = async (next: Note[], select?: Note[]) => {
     const clean = next
@@ -101,7 +104,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     const list = ns.map((n, i) => {
       if (!sel.has(i)) return n;
       if (g.kind === "move") return { ...n, startBeat: n.startBeat + g.dBeat, pitch: n.pitch + g.dPitch };
-      if (g.side === "r") return { ...n, lengthBeats: Math.max(v.current.grid / 4, n.lengthBeats + g.dBeat) };
+      if (g.side === "r") return { ...n, lengthBeats: Math.max(v.current.grid === 4 ? 0.0625 : v.current.grid / 4, n.lengthBeats + g.dBeat) };
       const start = Math.min(n.startBeat + n.lengthBeats - 0.01, n.startBeat + g.dBeat);
       return { ...n, startBeat: start, lengthBeats: n.startBeat + n.lengthBeats - start };
     });
@@ -126,7 +129,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
   const gridCanvas = useCanvas((ctx, w, h) => {
     const { ppb: p, rowH: rh, scrollX: sx } = v.current;
     const s = useStore.getState().session;
-    const bpb = beatsPerBar(s);
+    const bars = barsBetween(clip.startBeat + sx, clip.startBeat + sx + w / p, s);
     // rows: white-key rows lighter than black-key rows, octave seams at B|C
     const sc = useStore.getState().scale;
     const steps = SCALES[sc.mode]?.[1] ?? [];
@@ -142,8 +145,9 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
       ctx.fillRect(0, y + rh - 1, w, 1);
     }
     // alternate bar tint
-    for (let bar = Math.floor((clip.startBeat + sx) / bpb); (bar * bpb - clip.startBeat - sx) * p < w; bar++) {
-      if (bar % 2) { ctx.fillStyle = rgba("#000000", T.dark ? 0.1 : 0.04); ctx.fillRect(b2x(bar * bpb - clip.startBeat), 0, bpb * p, h); }
+    for (const bar of bars) if (bar.number % 2 === 0) {
+      ctx.fillStyle = rgba("#000000", T.dark ? 0.1 : 0.04);
+      ctx.fillRect(b2x(bar.start - clip.startBeat), 0, (bar.end - bar.start) * p, h);
     }
     // beyond clip end
     const endX = b2x(clip.lengthBeats);
@@ -151,13 +155,17 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     // vertical grid
     const g = v.current.grid;
     const step = g * p < 6 ? Math.ceil(6 / (g * p)) * g : g;
-    for (let b = Math.floor(sx / step) * step; b <= sx + w / p; b += step) {
-      const x = Math.round(b2x(b)) + 0.5;
-      const abs = b + clip.startBeat;
-      const isBar = Math.abs(abs / bpb - Math.round(abs / bpb)) < 1e-6;
-      const isBeat = Math.abs(b - Math.round(b)) < 1e-6;
-      ctx.fillStyle = isBar ? T.gridBar : isBeat ? T.gridBeat : T.gridSub;
-      ctx.fillRect(x - 0.5, 0, 1, h);
+    if (g !== 4) for (let b = Math.floor(sx / step) * step; b <= sx + w / p; b += step) {
+      ctx.fillStyle = T.gridSub;
+      ctx.fillRect(Math.round(b2x(b)), 0, 1, h);
+    }
+    for (const bar of bars) {
+      if (bar.meterBeat * p >= 8) for (let b = bar.start + bar.meterBeat; b < bar.end - 1e-8; b += bar.meterBeat) {
+        ctx.fillStyle = T.gridBeat;
+        ctx.fillRect(Math.round(b2x(b - clip.startBeat)), 0, 1, h);
+      }
+      ctx.fillStyle = T.gridBar;
+      ctx.fillRect(Math.round(b2x(bar.start - clip.startBeat)), 0, 1, h);
     }
     // notes — FL-style beveled bars with names
     const { list, sel, ghosts } = preview();
@@ -250,19 +258,21 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
 
   const rulerCanvas = useCanvas((ctx, w, h) => {
     const { ppb: p, scrollX: sx } = v.current;
-    const bpb = beatsPerBar(useStore.getState().session);
     const rg = ctx.createLinearGradient(0, 0, 0, h);
     rg.addColorStop(0, T.ruler); rg.addColorStop(1, T.ruler);
     ctx.fillStyle = rg; ctx.fillRect(0, 0, w, h);
     ctx.font = "600 10px 'JetBrains Mono', Consolas, monospace";
     ctx.textBaseline = "middle";
-    const startBar = Math.floor((clip.startBeat + sx) / bpb);
-    for (let bar = startBar; (bar * bpb - clip.startBeat - sx) * p < w; bar++) {
-      const rel = bar * bpb - clip.startBeat;
+    let lastLabel = -Infinity;
+    for (const bar of barsBetween(clip.startBeat + sx, clip.startBeat + sx + w / p, useStore.getState().session)) {
+      const rel = bar.start - clip.startBeat;
       const x = Math.round(b2x(rel)) + 0.5;
       ctx.fillStyle = T.rulerTick; ctx.fillRect(x - 0.5, 4, 1, h - 4);
-      ctx.fillStyle = T.rulerText; ctx.fillText(String(bar + 1), x + 4, h / 2 + 1);
-      if (bpb * p > 80) for (let k = 1; k < bpb; k++) { ctx.fillStyle = rgba(T.rulerTick, 0.6); ctx.fillRect(Math.round(b2x(rel + k)), h - 5, 1, 5); }
+      if (x >= -2 && x - lastLabel >= 34) { ctx.fillStyle = T.rulerText; ctx.fillText(String(bar.number), x + 4, h / 2 + 1); lastLabel = x; }
+      if (p * bar.meterBeat >= 10) for (let b = bar.start + bar.meterBeat; b < bar.end - 1e-8; b += bar.meterBeat) {
+        ctx.fillStyle = rgba(T.rulerTick, 0.6);
+        ctx.fillRect(Math.round(b2x(b - clip.startBeat)), h - 5, 1, 5);
+      }
     }
     const endX = b2x(clip.lengthBeats);
     if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
@@ -275,7 +285,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
   });
   const onRulerDown = (e: React.PointerEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const seek = (cx: number) => cmd("transport.seek", { beat: clip.startBeat + Math.max(0, snapTo(x2b(cx - r.left), v.current.grid)) });
+    const seek = (cx: number) => cmd("transport.seek", { beat: clip.startBeat + Math.max(0, localSnap(x2b(cx - r.left), v.current.grid)) });
     seek(e.clientX);
     dragPointer(e, (_dx, _dy, ev) => seek(ev.clientX));
   };
@@ -308,7 +318,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
       const g = ev.shiftKey ? 0 : v.current.grid;
       const sNotes = v.current.notes.filter((n) => sel.has(key(n)));
       const minStart = Math.min(...sNotes.map((n) => n.startBeat));
-      let dBeat = snapTo(anchor.startBeat + dx / v.current.ppb, g) - anchor.startBeat;
+      let dBeat = localSnap(anchor.startBeat + dx / v.current.ppb, g) - anchor.startBeat;
       dBeat = Math.max(-minStart, dBeat);
       const hiP = Math.max(...sNotes.map((n) => n.pitch)), loP = Math.min(...sNotes.map((n) => n.pitch));
       const dPitch = Math.max(-loP, Math.min(127 - hiP, -Math.round(dy / v.current.rowH)));
@@ -365,7 +375,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
         dragPointer(e, (dx, _dy, ev) => {
           const g = ev.shiftKey ? 0 : v.current.grid;
           const edgeBeat = h.edge === "r" ? h.n.startBeat + h.n.lengthBeats : h.n.startBeat;
-          const dBeat = snapTo(edgeBeat + dx / v.current.ppb, g) - edgeBeat;
+          const dBeat = localSnap(edgeBeat + dx / v.current.ppb, g) - edgeBeat;
           gesture.current = { kind: "resize", side: h.edge!, dBeat };
         }, () => {
           const g = gesture.current;
@@ -384,15 +394,15 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     // empty space
     if (tool === "draw" && !e.ctrlKey) {
       const pitch = y2p(y);
-      const start = snapFloor(x2b(x), grid);
+      const start = localSnap(x2b(x), grid, true);
       if (start >= clip.lengthBeats || pitch < 0 || pitch > 127) return;
-      const len = lastLen ?? grid;
+      const len = lastLen ?? noteLength(start);
       const note: Note = { pitch, startBeat: start, lengthBeats: Math.min(len, clip.lengthBeats - start), velocity: 100 };
       gesture.current = { kind: "draw", note };
       dragPointer(e, (dx, dy, ev) => {
         // drag right to set length, drag vertically before horizontal to change pitch
         const g = ev.shiftKey ? 0.0625 : grid;
-        const end = Math.max(start + g, snapTo(start + (x + dx - b2x(start)) / v.current.ppb, g));
+        const end = Math.max(start + (g === 4 ? 0.0625 : g), localSnap(start + (x + dx - b2x(start)) / v.current.ppb, g));
         const lenNow = Math.abs(dx) > 4 ? end - start : note.lengthBeats;
         gesture.current = { kind: "draw", note: { ...note, pitch: Math.max(0, Math.min(127, y2p(y + dy))), lengthBeats: Math.min(lenNow, clip.lengthBeats - start) } };
       }, (dx) => {
@@ -422,9 +432,9 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     if (tool !== "select") return;
     const [x, y] = local(e);
     if (hitNote(x, y)) return;
-    const start = snapFloor(x2b(x), grid);
+    const start = localSnap(x2b(x), grid, true);
     if (start >= clip.lengthBeats) return;
-    const n: Note = { pitch: y2p(y), startBeat: start, lengthBeats: Math.min(lastLen ?? grid, clip.lengthBeats - start), velocity: 100 };
+    const n: Note = { pitch: y2p(y), startBeat: start, lengthBeats: Math.min(lastLen ?? noteLength(start), clip.lengthBeats - start), velocity: 100 };
     commit([...notes, n], [n]);
   };
 
@@ -474,7 +484,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
   // keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).tagName === "INPUT") return;
+      if (useStore.getState().songMapView || (e.target as HTMLElement).tagName === "INPUT") return;
       const sel = v.current.selected;
       const ns = v.current.notes;
       const selNotes = ns.filter((n) => sel.has(key(n)));
@@ -487,13 +497,17 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
       } else if (e.ctrlKey && e.key.toLowerCase() === "d" && selNotes.length) {
         e.preventDefault(); e.stopImmediatePropagation();
         const s0 = Math.min(...selNotes.map((n) => n.startBeat)), s1 = Math.max(...selNotes.map((n) => n.startBeat + n.lengthBeats));
-        const span = snapTo(s1 - s0, v.current.grid) || v.current.grid;
+        const unit = v.current.grid === 4 ? beatsPerBar(session, clip.startBeat + s0) : v.current.grid;
+        const span = snapTo(s1 - s0, unit) || unit;
         const copies = selNotes.map((n) => ({ ...n, startBeat: n.startBeat + span }));
         commit([...ns, ...copies], copies);
       } else if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && selNotes.length) {
         e.preventDefault(); e.stopImmediatePropagation();
         const dp = e.key === "ArrowUp" ? (e.shiftKey ? 12 : 1) : e.key === "ArrowDown" ? (e.shiftKey ? -12 : -1) : 0;
-        const db = e.key === "ArrowRight" ? v.current.grid : e.key === "ArrowLeft" ? -v.current.grid : 0;
+        const anchor = clip.startBeat + Math.min(...selNotes.map((n) => n.startBeat));
+        const bar = barAt(anchor, session);
+        const db = e.key === "ArrowRight" ? (v.current.grid === 4 ? bar.end - bar.start : v.current.grid)
+          : e.key === "ArrowLeft" ? (v.current.grid === 4 ? barAt(bar.start - 1e-6, session).start - bar.start : -v.current.grid) : 0;
         const moved = selNotes.map((n) => ({ ...n, pitch: n.pitch + dp, startBeat: Math.max(0, n.startBeat + db) }));
         commit([...ns.filter((n) => !sel.has(key(n))), ...moved], moved);
       } else if (e.key.toLowerCase() === "q" && !e.ctrlKey) {
@@ -510,7 +524,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     const ns = v.current.notes;
     const g = v.current.grid;
     const target = sel.size ? (n: Note) => sel.has(key(n)) : () => true;
-    const out = ns.map((n) => (target(n) ? { ...n, startBeat: snapTo(n.startBeat, g) } : n));
+    const out = ns.map((n) => (target(n) ? { ...n, startBeat: localSnap(n.startBeat, g) } : n));
     commit(out, out.filter(target));
   };
 

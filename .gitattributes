@@ -2,3 +2,4 @@
 *.png binary
 *.wav binary
 *.exe binary
+cmake/*.patch whitespace=-blank-at-eol

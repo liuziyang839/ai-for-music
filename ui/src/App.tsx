@@ -14,6 +14,7 @@ import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
 import { PresetDialog } from "./components/Presets";
+import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/SongMap";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
@@ -155,8 +156,8 @@ function useShortcuts() {
         if (e.key === "Escape") st.set({ presetAction: null });
         return;
       }
-      if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction) {
-        if (e.key === "Escape") st.set({ showStemExport: false, instrumentOutputsId: null, trackRenderAction: null });
+      if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction || st.songMapView) {
+        if (e.key === "Escape") st.set({ showStemExport: false, stemMarkerId: null, instrumentOutputsId: null, trackRenderAction: null, songMapView: null });
         return;
       }
       const target = e.target as HTMLElement;
@@ -188,11 +189,14 @@ function useShortcuts() {
       if (ctrl && k === "o") return go(openProject);
       if (ctrl && k === "n") return go(() => cmd("project.new"));
       if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
+      if (ctrl && k === "m") return go(addMarkerAtPlayhead);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
       if (ctrl && k === "t") return go(() => addTrack(e.shiftKey ? "audio" : "instrument"));
       if (ctrl && k === "d" && st.selectedClipIds.length) return go(() => duplicateClips(st.selectedClipIds));
       if (ctrl && k === "a" && s) return go(() => st.selectClips(s.tracks.flatMap((t) => t.clips.map((c) => c.id))));
       if (ctrl || e.altKey) return;
+      if ((k === "[" || k === "]") && s?.markers?.length && !s.recording)
+        return go(() => void jumpMarker({ direction: k === "[" ? "previous" : "next" }));
       if (k === "g") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1 / 1.25) : arrangerApi.zoomH?.(1 / 1.3)));
       if (k === "h") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1.25) : arrangerApi.zoomH?.(1.3)));
       if (k === "z") return go(() => arrangerApi.zoomToFit?.());
@@ -258,6 +262,7 @@ export function App() {
       <InstrumentOutputs />
       <TrackRenderDialog />
       <PresetDialog />
+      <SongMapDialog />
     </div>
   );
 }

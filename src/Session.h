@@ -73,6 +73,7 @@ private:
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);
     var executePresets(const String&, const var&);
+    var executeSongMap(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
     void restoreInputAssignments();
@@ -105,6 +106,7 @@ private:
     struct StemBatch {
         juce::File stage, destination;
         String mode;
+        var rangeMarker;
         double startBeat = 0, endBeat = 0, tailSeconds = 0, startSeconds = 0, seconds = 0;
         int sampleRate = 48000, bitDepth = 32;
         juce::int64 frames = 0;

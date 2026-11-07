@@ -35,6 +35,15 @@ void RecordingTestDevice::hiResTimerCallback() {
     auto measured = std::max(buffer.getMagnitude(0, 0, buffer.getNumSamples()), buffer.getMagnitude(1, 0, buffer.getNumSamples()));
     auto old = peak.load();
     while (measured > old && !peak.compare_exchange_weak(old, measured)) {}
+    // Track the onset and level of each short output pulse for click tests.
+    if (measured > 0.005f) {
+        if (pulseStart < 0) pulseStart = start;
+        pulsePeak = std::max(pulsePeak, measured);
+    } else if (pulseStart >= 0) {
+        pulseQueue.write(1).forEach([&](int index) { pulses[(size_t)index] = {pulseStart, pulsePeak}; });
+        pulseStart = -1;
+        pulsePeak = 0;
+    }
     frames += buffer.getNumSamples();
 }
 void RecordingTestDevice::timerCallback() {
@@ -44,7 +53,12 @@ void RecordingTestDevice::timerCallback() {
         routes.add(object({{"inputId", input->getInputDevice().getDeviceID()}, {"trackId", id.toString()},
             {"recordEnabled", input->isRecordingEnabled(id)}, {"live", track && input->isLivePlayEnabled(*track)}}));
     }
-    auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}});
+    pulseQueue.read(pulseQueue.getNumReady()).forEach([&](int index) {
+        const auto pulse = pulses[(size_t)index];
+        if (recentPulses.size() >= (int)pulses.size()) recentPulses.remove(0);
+        recentPulses.add(object({{"frame", pulse.frame}, {"peak", pulse.peak}}));
+    });
+    auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses}});
     juce::TemporaryFile file(session.root.getChildFile(".runtime/test-inputs.json"));
     if (file.getFile().replaceWithText(juce::JSON::toString(data))) file.overwriteTargetFileWithTemporary();
 }

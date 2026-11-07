@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
-import { formatBBT, formatTime } from "../lib/music";
+import { barAt, formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
+import { openSongMap } from "./SongMap";
 
 export async function openProject() {
   const path = await backend.dialog("open_project", "打开工程");
@@ -88,12 +89,26 @@ function Tempo() {
 }
 
 function TimeSig() {
-  const ts = useStore((s) => s.session?.timeSig ?? { numerator: 4, denominator: 4 });
-  const pick = (e: React.MouseEvent) => openMenu(e, [
-    { header: "拍号" },
-    ...[[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [12, 8]].map(([n, d]) => ({ label: `${n}/${d}`, action: () => cmd("timesig.set", { numerator: n, denominator: d }) })),
-  ]);
-  return <div className="cell drag" style={{ cursor: "pointer" }} onClick={pick} title="拍号：点击选择"><span className="big">{ts.numerator}/{ts.denominator}</span><span className="small">Sig</span></div>;
+  const label = useStore((s) => {
+    const bar = barAt(s.transport.positionBeats, s.session);
+    return `${bar.numerator}/${bar.denominator}`;
+  });
+  const pick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const session = useStore.getState().session;
+    const bar = barAt(transportRef.current.positionBeats, session);
+    const locked = !!session?.recording;
+    const rect = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: rect.left, clientY: rect.bottom }, [
+      { header: `第 ${bar.number} 小节起的拍号` },
+      ...[[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [12, 8]].map(([n, d]) => ({
+        label: `${n}/${d}`, disabled: locked, action: () => cmd("timesig.set", { beat: bar.start, numerator: n, denominator: d }),
+      })),
+      { sep: true }, { label: "查看拍号图…", action: () => openSongMap({ page: "meter" }) },
+    ]);
+  };
+  return <button type="button" className="cell map-sig-button" onClick={pick} title="从当前小节起更改拍号">
+    <span className="big">{label}</span><span className="small">Sig</span>
+  </button>;
 }
 
 function PunchControls() {
@@ -240,7 +255,10 @@ export function TopBar() {
         </div>
         <div className="tp">
           <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
-          <button className={s?.metronome ? "on" : ""} title="节拍器 (C)" onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}><I.Metronome /></button>
+          <button className={s?.metronome ? "on" : ""} title="节拍器 (C) · 右键设置首拍重音"
+            onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}
+            onContextMenu={(e) => openMenu(e, [{ label: (s?.metronomeAccent ? "✓ " : "") + "小节首拍加重音",
+              action: () => cmd("transport.metronome", { accentBars: !s?.metronomeAccent }) }])}><I.Metronome /></button>
           <PunchControls />
         </div>
         <div className="lcd">

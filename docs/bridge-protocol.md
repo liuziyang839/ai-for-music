@@ -48,8 +48,12 @@ interface Session {
   projectPath: string;            // absolute path to project.aimusic
   bpm: number;
   timeSig: { numerator: number; denominator: number };
+  timeSignatureMap: { beat: number; bar: number; numerator: number; denominator: number }[];
+  markers: { id: string; name: string; color: string; startBeat: number; endBeat: number | null }[];
+  meter: { bar: number; beatInBar: number; barStartBeat: number; numerator: number; denominator: number };
   loop: { enabled: boolean; startBeat: number; endBeat: number };
   metronome: boolean;
+  metronomeAccent: boolean;
   undo: string; redo: string;     // descriptions, "" if none
   canUndo: boolean; canRedo: boolean;
   playing: boolean;
@@ -135,6 +139,14 @@ Track IDs may be the literal `"master"` where noted.
 - ★`transport.metronome` {enabled}
 - `tempo.set` {bpm} · ★`timesig.set` {numerator 1..32, denominator ∈ 1,2,4,8,16}
 
+### Song structure
+
+- `marker.set` {markerId?, name?, startBeat?, endBeat?, color?} creates a point or range marker. A new marker requires a name and start. An omitted end retains the previous value. Use `null` to convert a range to a point. An edit returns the saved marker with its stable ID.
+- `marker.remove` {markerId} removes one marker. `marker.jump` {markerId? | direction: "previous" | "next", edge?: "start" | "end"} positions the playhead and returns the chosen marker. Previous and next refer to marker starts. `marker.loop` {markerId} sets both loop bounds and jumps to the start of the range in one transaction.
+- `timesig.set` {numerator, denominator, beat?, fromBeat?} inserts or updates a change at a quarter-note beat. Omit `beat` for the opening meter. Pass `fromBeat` to move an existing change. `timesig.remove` {beat} removes a later change. Denominators are 1, 2, 4, 8 and 16, with numerators 1 to 32.
+- The opening meter stays at beat zero. Later changes start a new bar at their given beat. A change can shorten the previous bar. `timeSig` remains the opening meter for existing callers. `meter` describes the playhead's current bar, signature and notated beat, all 1-based except the absolute `barStartBeat`. The fast `afm_transport` event includes it.
+- `transport.metronome` {enabled?, accentBars?} sets the supplied fields. The click follows the current meter. Accent uses the stronger click on bar starts.
+
 ### Tracks
 - `track.add` {name, ★kind?: "instrument"|"audio", ★index?, ★color?} → {trackId}. `kind:"instrument"` also inserts the built-in 4OSC synth unless `instrument:false`.
 - ★`track.delete` {trackId}
@@ -205,13 +217,14 @@ Track IDs may be the literal `"master"` where noted.
 
 ### Edit / render / jobs
 - `edit.undo` · `edit.redo`
-- `render.start` {seconds | ★startBeat+endBeat} · `jobs.get` {jobId}
+- `render.start` {seconds | ★startBeat+endBeat | markerId} · `jobs.get` {jobId}. A range marker supplies both bounds and labels the output file.
 - `track.freeze` {trackId, mode?: "pre_fader" | "instrument", tailSeconds?} → {jobId}. Queues the entire track while transport is stopped and the track disarmed. The default `pre_fader` commits clips, the instrument and inserts. `instrument` commits clips through the instrument and keeps following inserts live. Either preserves the live fader, pan, sends, routing and their automation. Channels associated with a multi-output instrument rack can be bounced individually. Frozen clips and archived devices stay locked. Tempo changes require thawing.
 - `track.unfreeze` {trackId} restores the archived source clips, IDs, device states and insert automation in one edit. It remains available if the managed cache WAV is missing.
 - `track.bounce` {trackId, startBeat?, endBeat?, tailSeconds?, muteSource?} → {jobId}. Creates an editable audio track after the source's inserts and before its mixer, with a copy of its mixer settings and automation. Supply both beats for an explicit range. Omission renders from the first source clip through its end and defaults to muting the source track. Partial bounces keep the source. A positive tail requires the range to reach the last clip. Includes active individual instrument outputs.
 - Freeze and bounce produce stereo 32-bit float WAVs in project `Assets` at the current device rate (48 kHz when headless). Tails accept 0–30 seconds. The render must end within 30 minutes of project start. The worker plays preroll before an in-song range so the audio retains note, automation and detector history. The `track_render` job reports `operation`, `trackName`, and on success the target track and clip IDs, WAV path, sample rate, frame count and start seconds.
 - Queueing a track render leaves the revision and undo history unchanged. The finished file and track update publish as one edit if the project path and revision still match. If the project changed, the job fails without applying the edit. Undo retains the managed file for redo.
 - `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be 0.1 to 1800 seconds including a tail of 0 to 30 seconds. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, 48000 Hz, 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
+- `render.stems` also accepts a range `markerId` in place of both explicit bounds. The destination folder carries the marker name. The job result and `stems.json` carry the original marker as it was when the job was queued.
 - `mix_stems` renders each selected top-level channel before master processing. Groups include their sources, returns include their sends, and track mute and solo are respected. `tracks` renders individual material tracks with inserts, gain, pan and automation, independent of downstream groups and returns. This mode bypasses track mute and solo and preserves clip mute. `includeMix` adds the entire original master mix with master processing in either mode.
 - While a stem job runs, `jobs.get` reports `{completed, total, trackName}` in its result. On success, the result contains the export folder `path`, start/end beats, absolute start seconds, format, common frame count, and file entries with absolute paths, relative names, track IDs, peak and RMS. The on-disk `stems.json` has relative file names and no machine-specific paths.
 - `jobs.cancel` {jobId} cancels a running stem or track render job. Each job renders one immutable snapshot and publishes only after the files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting either kind requires no active scan/render or recording. `project.save_as` reports an error while either job is running in the project being copied. Stem export and job cancellation are outside the edit undo history.

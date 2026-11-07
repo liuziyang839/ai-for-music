@@ -152,18 +152,73 @@ class Tempo(InputModel):
 
 
 class TimeSignature(InputModel):
-    action: Literal["set_time_signature"] = Field(description="Set the project time signature.")
+    action: Literal["set_time_signature"] = Field(description="Insert or update a time signature. Omit beat to set the opening meter.")
     numerator: Annotated[int, Field(strict=True, ge=1, le=32, description="Time signature numerator, integer 1..32.")]
     denominator: Denominator
+    beat: Beat | None = None
+    from_beat: Annotated[Beat | None, Field(description="Existing change position when moving it to beat.")] = None
+
+    @model_validator(mode="after")
+    def validate_move(self) -> TimeSignature:
+        if self.from_beat is not None and self.beat is None:
+            raise ValueError("Supply a destination beat when moving a time signature")
+        return self
+
+
+class RemoveTimeSignature(InputModel):
+    action: Literal["remove_time_signature"] = Field(description="Remove a time signature change after beat zero.")
+    beat: Annotated[Beat, Field(gt=0)]
 
 
 class Metronome(InputModel):
-    action: Literal["set_metronome"] = Field(description="Enable or disable the metronome.")
-    enabled: Annotated[bool, Field(description="True enables the metronome.")]
+    action: Literal["set_metronome"] = Field(description="Control the metronome and its first-beat accent.")
+    enabled: Annotated[bool | None, Field(description="True enables the metronome.")] = None
+    accent_bars: Annotated[bool | None, Field(description="Emphasize the first beat of each bar.")] = None
+
+    @model_validator(mode="after")
+    def validate_settings(self) -> Metronome:
+        if self.enabled is None and self.accent_bars is None:
+            raise ValueError("Supply enabled or accent_bars")
+        return self
 
 
-TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | TimeSignature | Metronome,
+TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | TimeSignature | RemoveTimeSignature | Metronome,
                              Field(discriminator="action", description="One typed transport or musical-settings command.")]
+
+
+MarkerId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Marker ID from get_project.")]
+MarkerName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$", description="One-line marker label.")]
+
+
+class CreateMarker(InputModel):
+    action: Literal["create"]
+    name: MarkerName
+    start_beat: Beat
+    end_beat: Annotated[Beat | None, Field(description="Omit for a point marker. Supply an end to mark a range.")] = None
+    color: Color | None = None
+
+
+class UpdateMarker(InputModel):
+    action: Literal["update"]
+    marker_id: MarkerId
+    name: MarkerName | None = None
+    start_beat: Beat | None = None
+    end_beat: Annotated[Beat | None, Field(description="Omit to keep the end. Pass null to turn a range into a point.")] = None
+    color: Color | None = None
+
+    @model_validator(mode="after")
+    def validate_change(self) -> UpdateMarker:
+        if self.name is None and self.start_beat is None and self.color is None and "end_beat" not in self.model_fields_set:
+            raise ValueError("Supply a new name, start_beat, end_beat or color")
+        return self
+
+
+class RemoveMarker(InputModel):
+    action: Literal["remove"]
+    marker_id: MarkerId
+
+
+MarkerCommand = Annotated[CreateMarker | UpdateMarker | RemoveMarker, Field(discriminator="action")]
 
 
 class RemovePlugin(InputModel):

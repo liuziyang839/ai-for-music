@@ -43,6 +43,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
@@ -91,8 +92,11 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "transport.metronome") {
-        auto enabled = boolField(p, "enabled");
-        edit->state.getChildWithName(te::IDs::CLICKTRACK).setProperty(te::IDs::active, enabled, &edit->getUndoManager());
+        require(p.hasProperty("enabled") || p.hasProperty("accentBars"), "Choose metronome or downbeat accent state");
+        auto click = edit->state.getChildWithName(te::IDs::CLICKTRACK);
+        auto* undo = &edit->getUndoManager();
+        if (p.hasProperty("enabled")) click.setProperty(te::IDs::active, boolField(p, "enabled"), undo);
+        if (p.hasProperty("accentBars")) click.setProperty(te::IDs::emphasiseBars, boolField(p, "accentBars"), undo);
         return true;
     }
     if (method == "tempo.set") {
@@ -104,17 +108,6 @@ var Session::execute(const String& method, const var& p) {
         edit->tempoSequence.getTempo(0)->setBpm(bpm);
         edit->tempoSequence.updateTempoData();
         updateTakeCompTempo(*edit);
-        return true;
-    }
-    if (method == "timesig.set") {
-        require(!punchCapture, "Stop recording before changing the time signature");
-        auto numerator = integerField(p, "numerator", 1, 32);
-        auto denominator = integerField(p, "denominator", 1, 16);
-        require(denominator == 1 || denominator == 2 || denominator == 4 || denominator == 8 || denominator == 16,
-            "denominator must be 1, 2, 4, 8 or 16");
-        auto* ts = edit->tempoSequence.getTimeSig(0);
-        ts->numerator = numerator; ts->denominator = denominator;
-        edit->tempoSequence.updateTempoData();
         return true;
     }
     if (method == "track.add") {

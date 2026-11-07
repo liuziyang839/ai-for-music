@@ -3,6 +3,14 @@
 namespace afm {
 using namespace juce;
 static String colourString(Colour colour) { return "#" + colour.toDisplayString(false).toLowerCase(); }
+static var meterSnapshot(const te::Edit& edit, te::TimePosition position) {
+    auto cursor = te::createPosition(edit.tempoSequence);
+    cursor.set(position);
+    const auto meter = cursor.getTimeSignature();
+    const auto bar = cursor.getBarsBeats();
+    return object({{"bar", bar.bars + 1}, {"beatInBar", bar.beats.inBeats() + 1},
+        {"barStartBeat", cursor.getPPQTimeOfBarStart()}, {"numerator", meter.numerator}, {"denominator", meter.denominator}});
+}
 static Array<var> pluginSnapshot(const te::PluginList& list) {
     Array<var> plugins;
     for (auto* slot : userPlugins(list)) if (auto* p = displayedPlugin(*slot)) {
@@ -23,6 +31,7 @@ var Session::transportSnapshot() const {
     return object({{"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
         {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
+        {"meter", meterSnapshot(*edit, position)},
         {"bpm", edit->tempoSequence.getTempo(0)->getBpm()}});
 }
 var Session::snapshot() {
@@ -92,9 +101,12 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"presetLibraryRevision", presetLibraryRevision},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
+        {"timeSignatureMap", timeSignatureMap(*edit)}, {"markers", songMarkers(*edit)},
+        {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()},
-        {"metronome", edit->clickTrackEnabled.get()}, {"recordingNotice", recordingNotice},
+        {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
+        {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
         {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},

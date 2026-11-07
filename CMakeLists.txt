@@ -9,6 +9,17 @@ if(WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR)
     set(CMAKE_SYSTEM_PROCESSOR AMD64)
 endif()
 set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/.deps/webview2" CACHE PATH "Pinned WebView2 SDK" FORCE)
+# Keep the pinned engine's meter grid, click and VST3 PPQ in quarter-note time.
+find_package(Git REQUIRED)
+set(AFM_METER_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-quarter-note-meter.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_METER_PATCH}")
+execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_METER_PATCH}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.deps/tracktion_engine"
+    RESULT_VARIABLE AFM_METER_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
+if(NOT AFM_METER_PATCH_PRESENT STREQUAL "0")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_METER_PATCH}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.deps/tracktion_engine" COMMAND_ERROR_IS_FATAL ANY)
+endif()
 add_subdirectory(.deps/tracktion_engine)
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
@@ -17,7 +28,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/Commands.cpp
     src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp
-    src/Presets.cpp tests/RecordingTestDevice.cpp)
+    src/Presets.cpp src/SongMap.cpp tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1

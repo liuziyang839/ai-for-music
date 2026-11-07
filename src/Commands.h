@@ -130,6 +130,11 @@ inline te::TimePosition beatTime(const te::Edit& edit, double beat) {
 inline double timeBeat(const te::Edit& edit, te::TimePosition time) {
     return edit.tempoSequence.toBeats(time).inBeats();
 }
+juce::Array<var> songMarkers(const te::Edit&);
+var songMarker(const te::Edit&, const String& id);
+var exportMarkerRange(const te::Edit&, const var& params);
+juce::Array<var> timeSignatureMap(const te::Edit&);
+double offsetBars(const te::Edit&, double beat, int bars);
 inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());
 }

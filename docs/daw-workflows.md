@@ -77,6 +77,15 @@
 - **Ableton Live** 可以在设备处直接保存预设，并通过浏览器的 Hot-Swap 换音色。我们在设备旁提供保存和筛选入口。点同款插件预设会在原实例应用，保留原来的编曲和参数曲线。 [Saving Presets 与 Hot-Swapping](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/#2324-hot-swapping-presets)
 - **Logic Pro** 将乐器和处理组合成 Library 中可复用的 Patch。我们在轨道检查器保存设备、推子和声像，跨工程用同一套搜索、收藏和缺失提示。目标工程负责发送、侧链和副输出。 [保存自定义 Patch](https://support.apple.com/en-au/guide/logicpro/lgcpe0e71c76/10.7/mac/11.0)
 
+## 歌曲结构、定位和拍号
+
+- **Cubase Pro** 把单点定位和带起止的 Cycle Marker 分开。后者既能设左右定位器，也能给混音导出指定范围。我们的范围段落直接驱动循环、主混音和分轨导出。导出用提交时的段落名称和边界，方便交付多个版本时核对文件。多标记批量导出和标记交换格式仍待接入。 [Cycle Markers](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/markers/markers_cycle_markers_c.html?contentId=0Fz4M5Zm~8Pp2zS73y8VPw) · [Setting the Locators Using Cycle Markers](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/markers/markers_setting_the_locators_using_cycle_markers_t.html?contentId=rOoQrl9Rdi0IWw6zEZ1fPg)
+- **FL Studio** 让 Playlist 标尺承担命名、拖动定位和段落换拍。我们的标记也放在标尺上，支持颜色、拖动吸附和从现有循环保存范围。拍号图提供独立编辑入口，便于分辨临时跳转位置和音乐节拍。Playlist 的演出标记动作及 Pattern 独立拍号有待扩展。 [Playlist Time Markers 与 Time Signatures](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Ableton Live** 的 Locator 提供上一处、下一处和指定范围的试听。Live 的拍号标记还能在当前小节中间生效，形成短小节。我们支持快捷键跳转和准确的短小节边界，小节吸附、节拍器和补录共同使用该边界。量化触发和编排演奏仍待接入。 [Arrangement View](https://www.ableton.com/en/live-manual/12/arrangement-view/)
+- **Logic Pro** 把标记、拍号和速度当成全局轨道，安排标记还可以连同片段与自动化一起移动。我们的标记与拍号在编曲区共用一个入口，方便从全曲结构返回素材编辑。段落重排需要成批移动音频、MIDI 和自动化，还要明确跨边界片段如何裁分和撤销。 [Global Changes](https://support.apple.com/guide/logicpro/global-changes-overview-lgcp4eac0ab9/10.7/mac/11.0) · [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
+
+速度图是这一步之后的独立工作。Cubase 的速度轨可以放置速度点，Live 把速度视为可编辑的自动化。接入速度点和渐变时，需要验证 MIDI 和自动化随拍点移动、普通录音按源速播放，以及录次合成跨变速位置的接缝。 [Cubase Tempo Track](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/editing_tempo_and_signature/editing_tempo_tempo_changes_by_adding_setting_t.html?contentId=j_BkfaecC7PGjebWtbOcAg) · [Live Tempo Automation](https://www.ableton.com/en/live-manual/12/automation/#2691-automating-the-tempo)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -85,7 +94,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 接入任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段、MIDI 补录和录次以及 Warp。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
+| 创作视图 | 线性时间线、定位点、范围段落、按段落循环和导出、混合拍号和小节吸附、全曲速度 | 补速度点与渐变、和弦轨及段落重排。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

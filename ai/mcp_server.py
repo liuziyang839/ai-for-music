@@ -25,12 +25,12 @@ from pydantic import Field
 if __package__:
     from .client import HostClient
     from .tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                              Id, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                              Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               TrackId, TrackKind, TransportCommand)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                            Id, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                            Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             TrackId, TrackKind, TransportCommand)
 
 mcp = FastMCP(
@@ -244,13 +244,19 @@ def get_project() -> dict[str, Any]:
     master = state.get("master", {})
     loop = state["loop"]
     punch = state.get("punch")
+    meter = state.get("meter")
     return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
             "bpm": state["bpm"], "time_signature": state["timeSig"],
+            "time_signatures": state.get("timeSignatureMap", []),
+            "current_meter": {"bar": meter["bar"], "beat_in_bar": meter["beatInBar"], "bar_start_beat": meter["barStartBeat"],
+                              "numerator": meter["numerator"], "denominator": meter["denominator"]} if meter else None,
+            "markers": [_marker_summary(marker) for marker in state.get("markers", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
                       "count_in": punch["countIn"], "phase": punch["phase"]} if punch else None,
-            "metronome": state["metronome"], "playing": state["playing"], "recording": state.get("recording", False),
+            "metronome": state["metronome"], "metronome_accent": state.get("metronomeAccent", False),
+            "playing": state["playing"], "recording": state.get("recording", False),
             "inputs": state.get("inputs", []), "position_beat": state["positionBeats"],
             "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
             "master": {"gain_db": master.get("gainDb"), "pan": master.get("pan"),
@@ -271,14 +277,14 @@ def get_clip_notes(clip_id: Id) -> dict[str, Any]:
 
 @_tool()
 def transport(command: TransportCommand) -> dict[str, Any]:
-    """Play, stop, seek, set_loop, set_punch, set_tempo, set_time_signature or set_metronome. Positions/ranges use quarter-note beats."""
+    """Play, stop, seek, set_loop, set_punch, set_tempo, set_time_signature, remove_time_signature or set_metronome. Positions use quarter-note beats."""
     action = command.action
     methods = {"play": "transport.play", "stop": "transport.stop", "seek": "transport.seek",
                "set_loop": "transport.loop", "set_tempo": "tempo.set", "set_time_signature": "timesig.set",
-               "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
+               "remove_time_signature": "timesig.remove", "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
     fields = command.model_dump(exclude={"action"}, exclude_none=True)
     aliases = {"start_beat": "startBeat", "end_beat": "endBeat", "pre_roll_bars": "preRollBars",
-               "post_roll_bars": "postRollBars", "count_in": "countIn"}
+               "post_roll_bars": "postRollBars", "count_in": "countIn", "from_beat": "fromBeat", "accent_bars": "accentBars"}
     params = {aliases.get(key, key): value for key, value in fields.items()}
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
@@ -291,6 +297,38 @@ def transport(command: TransportCommand) -> dict[str, Any]:
         return params
 
     return _result(_mutate(methods[action], prepare), f"Transport: {action}.", **fields)
+
+
+def _marker_summary(marker: dict[str, Any]) -> dict[str, Any]:
+    return {"id": marker["id"], "name": marker["name"], "start_beat": marker["startBeat"],
+            "end_beat": marker["endBeat"], "color": marker["color"]}
+
+
+@_tool()
+def edit_marker(command: MarkerCommand) -> dict[str, Any]:
+    """Create, update or remove a project locator. A range marker has both start and end. Read all markers from get_project."""
+    aliases = {"marker_id": "markerId", "start_beat": "startBeat", "end_beat": "endBeat"}
+    args = command.model_dump(exclude={"action"}, exclude_unset=True)
+    params = {aliases.get(key, key): value for key, value in args.items() if value is not None or key == "end_beat"}
+    if command.action == "remove":
+        return _result(_mutate("marker.remove", params), "Removed the marker.", marker_id=command.marker_id)
+    response = _mutate("marker.set", params)
+    return _result(response, "Saved the marker.", marker=_marker_summary(response["result"]))
+
+
+@_tool()
+def navigate_marker(action: Literal["jump", "loop"], marker_id: MarkerId | None = None,
+                    direction: Literal["previous", "next"] | None = None, edge: Literal["start", "end"] = "start") -> dict[str, Any]:
+    """Jump to a marker or the previous/next locator. Loop requires a range marker and jumps to its start."""
+    if (marker_id is None) == (direction is None):
+        raise ValueError("Choose one of marker_id or direction")
+    if action == "loop" and (marker_id is None or edge != "start"):
+        raise ValueError("Loop requires a range marker_id and starts at its first beat")
+    target = {"markerId": marker_id} if marker_id is not None else {"direction": direction}
+    if action == "jump":
+        target["edge"] = edge
+    response = _mutate(f"marker.{action}", target)
+    return _result(response, f"Marker: {action}.", marker=_marker_summary(response["result"]))
 
 
 @_tool()
@@ -864,21 +902,30 @@ def _dbfs(amplitude: float) -> float | str:
 @_tool()
 def export_stems(
     mode: Annotated[Literal["mix_stems", "tracks"], Field(description="mix_stems exports top-level channels before master processing, including groups and returns; tracks exports individual source channels with inserts and automation.")],
-    start_beat: Beat = 0,
+    start_beat: Beat | None = None,
     end_beat: Beat | None = None,
     track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=128, description="Optional track IDs. Omit for all channels eligible in this mode.")] = None,
     sample_rate: Literal[44100, 48000, 96000] = 48000,
     bit_depth: Literal[24, 32] = 32,
     tail_seconds: TailSeconds = 0,
     include_mix: Annotated[bool, Field(strict=True)] = True,
+    marker_id: Annotated[MarkerId | None, Field(description="Export the bounds of this range marker. Omit start_beat and end_beat.")] = None,
 ) -> dict[str, Any]:
     """Start an aligned WAV batch from a frozen project snapshot. Returns a job ID. Poll get_stem_export for progress and output paths."""
+    if marker_id is not None and (start_beat is not None or end_beat is not None):
+        raise ValueError("Choose a range marker_id or explicit beat bounds")
+
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
-        end = end_beat if end_beat is not None else max(1, state["lengthBeats"])
-        if end <= start_beat:
-            raise ValueError("end_beat must be greater than start_beat")
-        fields = {"mode": mode, "startBeat": start_beat, "endBeat": end, "sampleRate": sample_rate,
+        fields = {"mode": mode, "sampleRate": sample_rate,
                   "bitDepth": bit_depth, "tailSeconds": tail_seconds, "includeMix": include_mix}
+        if marker_id is None:
+            start = start_beat if start_beat is not None else 0
+            end = end_beat if end_beat is not None else max(1, state["lengthBeats"])
+            if end <= start:
+                raise ValueError("end_beat must be greater than start_beat")
+            fields.update(startBeat=start, endBeat=end)
+        else:
+            fields["markerId"] = marker_id
         if track_ids is not None:
             fields["trackIds"] = list(dict.fromkeys(track_ids))
         return fields
@@ -903,11 +950,20 @@ def cancel_stem_export(job_id: Id) -> dict[str, Any]:
 
 
 @_tool()
-async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None) -> dict[str, Any]:
-    """Render a quarter-note beat range (default 0 to project end), poll for up to 5 minutes, and return WAV path, peak/RMS dBFS. Silence is '-inf'."""
+async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None,
+                             marker_id: MarkerId | None = None) -> dict[str, Any]:
+    """Render a beat range or named range marker. Poll for up to 5 minutes and return WAV path, peak/RMS dBFS. Silence is '-inf'."""
+    if marker_id is not None and (start_beat is not None or end_beat is not None):
+        raise ValueError("Choose a range marker_id or explicit beat bounds")
     rendered_range: dict[str, float] = {}
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        if marker_id is not None:
+            marker = next((m for m in state.get("markers", []) if m["id"] == marker_id), None)
+            if marker is None or marker["endBeat"] is None:
+                raise ValueError("Choose a marker_id with a start and end")
+            rendered_range.update(start_beat=marker["startBeat"], end_beat=marker["endBeat"])
+            return {"markerId": marker_id}
         start = 0.0 if start_beat is None else start_beat
         end = state["lengthBeats"] if end_beat is None else end_beat
         if end <= start:

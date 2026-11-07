@@ -129,7 +129,9 @@ void WebHost::pushState() {
     auto state = session.snapshot();
     // The playhead streams separately via afm_transport; leaving it out keeps the
     // diff quiet during playback so the UI only re-renders on real changes.
-    if (auto* o = state.getDynamicObject()) { o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); }
+    if (auto* o = state.getDynamicObject()) {
+        o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); o->removeProperty("meter");
+    }
     auto json = JSON::toString(state, true);
     if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }
 }

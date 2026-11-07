@@ -86,6 +86,7 @@ class ToolTests(unittest.TestCase):
             "sections": [{"takeId": 1, "startBeat": 8, "endBeat": 16}]}
         self.sound = {"id": "ab" * 16, "name": "Warm Pad", "kind": "device", "favorite": True,
                       "devices": [{"name": "4OSC", "manufacturer": "Tracktion"}], "missingDevices": []}
+        self.marker = {"id": "cd" * 16, "name": "副歌", "startBeat": 4.0, "endBeat": 7.5, "color": "#e8913a"}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -130,6 +131,7 @@ class ToolTests(unittest.TestCase):
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
+                      "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -161,9 +163,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_61_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_63_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 61)
+        self.assertEqual(len(tools), 63)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
@@ -343,7 +345,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 61)
+                self.assertEqual(len(tools), 63)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -364,6 +366,10 @@ class ToolTests(unittest.TestCase):
                  ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
                  ({"action": "set_time_signature", "numerator": 7, "denominator": 8},
                   "timesig.set", {"numerator": 7, "denominator": 8}),
+                 ({"action": "set_time_signature", "numerator": 7, "denominator": 8, "beat": 7.5, "from_beat": 4},
+                  "timesig.set", {"numerator": 7, "denominator": 8, "beat": 7.5, "fromBeat": 4}),
+                 ({"action": "remove_time_signature", "beat": 7.5}, "timesig.remove", {"beat": 7.5}),
+                 ({"action": "set_metronome", "accent_bars": False}, "transport.metronome", {"accentBars": False}),
                  ({"action": "set_metronome", "enabled": False}, "transport.metronome", {"enabled": False})]
         for command, method, params in cases:
             with self.subTest(command=command):
@@ -376,6 +382,40 @@ class ToolTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "greater"):
             self.tool("transport", command={"action": "set_loop", "start_beat": 20})
         self.assertEqual(len(self.mutations()), 1)
+
+    def test_song_map_discovery_and_marker_requests(self):
+        self.state.update(markers=[self.marker],
+                          timeSignatureMap=[{"beat": 4, "bar": 2, "numerator": 7, "denominator": 8}],
+                          meter={"bar": 2, "beatInBar": 1, "barStartBeat": 4, "numerator": 7, "denominator": 8})
+        project = self.tool("get_project")
+        self.assertEqual(project["markers"][0]["end_beat"], 7.5)
+        self.assertEqual(project["time_signatures"][0]["bar"], 2)
+        self.assertEqual(project["current_meter"]["bar_start_beat"], 4)
+        result = self.tool("edit_marker", command={"action": "create", "name": "副歌", "start_beat": 4, "end_beat": 7.5})
+        self.assertEqual(result["marker"]["id"], self.marker["id"])
+        self.assert_request("marker.set", {"name": "副歌", "startBeat": 4, "endBeat": 7.5})
+        self.tool("edit_marker", command={"action": "update", "marker_id": self.marker["id"], "end_beat": None})
+        self.assert_request("marker.set", {"markerId": self.marker["id"], "endBeat": None})
+        self.tool("navigate_marker", action="jump", direction="next")
+        self.assert_request("marker.jump", {"direction": "next", "edge": "start"})
+        self.tool("navigate_marker", action="loop", marker_id=self.marker["id"])
+        self.assert_request("marker.loop", {"markerId": self.marker["id"]})
+        self.tool("edit_marker", command={"action": "remove", "marker_id": self.marker["id"]})
+        self.assert_request("marker.remove", {"markerId": self.marker["id"]})
+
+    def test_export_range_marker_and_reject_ambiguous_bounds(self):
+        self.state["markers"] = [self.marker]
+        self.tool("export_stems", mode="mix_stems", marker_id=self.marker["id"])
+        self.assert_request("render.stems", {"mode": "mix_stems", "markerId": self.marker["id"],
+                                             "sampleRate": 48000, "bitDepth": 32, "tailSeconds": 0, "includeMix": True})
+        result = self.tool("render_and_analyze", marker_id=self.marker["id"])
+        self.assertEqual((result["start_beat"], result["end_beat"]), (4, 7.5))
+        self.assert_request("render.start", {"markerId": self.marker["id"]})
+        with self.assertRaisesRegex(ToolError, "or explicit"):
+            self.tool("export_stems", mode="tracks", marker_id=self.marker["id"], start_beat=0)
+        with self.assertRaisesRegex(ToolError, "requires a range"):
+            self.tool("navigate_marker", action="loop", direction="next")
+        self.assertEqual(len(self.mutations()), 2)
 
     def test_track_add_delete_and_update(self):
         result = self.tool("add_track", name="Bass", kind="instrument", color="#12ABef")
@@ -920,7 +960,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 61)
+                self.assertEqual(len(tools.tools), 63)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

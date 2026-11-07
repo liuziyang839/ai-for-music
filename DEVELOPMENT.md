@@ -6,6 +6,8 @@
 
 当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。
 
+CMake 配置时给锁定的 Tracktion 源码应用 `cmake/tracktion-quarter-note-meter.patch`。补丁校正固定四分音符坐标下的节拍器、拍位和插件 PPQ，并保留相距不足一拍的拍号事件。重复配置会识别已应用的补丁。
+
 原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组、发送返回、外部侧链、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
 
 ## 构建
@@ -48,6 +50,8 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 工作目录的 `Presets/` 是跨工程音色库。每个 `.afmpreset` 按 UUID 命名，由 8 字节 `AFMPRST1`、4 字节小端 JSON 长度、UTF-8 元数据和 JUCE ValueTree 数据组成。列表只读取元数据，重命名和收藏保留声音数据。载入检查 VST3 类、厂商、插件名和版本；同类的其他版本可尝试载入厂商状态块，并报告版本差异。自动化、素材和工程路由由目标工程管理。
 
+歌曲结构保存在 `session.tracktionedit`。`AFM_MARKERS` 子树保存段落名称、颜色、稳定 ID、起点和可选终点，坐标为四分音符拍。拍号由引擎的 `TEMPOSEQUENCE` 按位置保存。换拍处开始新小节，之前的小节可以缩短。每个拍号的最小间隔为 1/960 四分音符。范围标记导出时把当时的范围和名称写入作业，分轨清单带上同一份标记。
+
 混音输出保存目标轨道 ID。Tracktion 的位置索引从该 ID 派生，在移动、撤销、保存重开时同步。发送和返回使用引擎的 Aux 节点。返回输入在插入链之前，推子前发送在插入链和推子之间，推子后发送在音量和声像之后。工程最多使用 32 条返回总线，发送与效果共享原生通道插槽容量。
 
 侧链保存在目标插件的原生状态中，分别记录来源轨 ID 和输入通道映射。效果器的主输入和检测输入在音频图中分开。输出、发送与侧链的依赖在修改时一同检查。直接来源的侧链取样位于来源轨的推子和声像之后、轨道静音之前。
@@ -83,6 +87,7 @@ python tests/test_stems.py
 python tests/test_track_render.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 python tests/test_takes.py
 python tests/test_punch.py
+python tests/test_song_map.py
 python tests/test_presets.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
@@ -121,6 +126,8 @@ python tests/test_multiout.py
 `test_punch.py` 用两条托管音频输入测试 0.25 秒的区间补录。它测量导出 WAV 中区间内的频率和区间外的采样差，并覆盖录前停止、录后继续播放、部分录次、6/8 节拍提示、跨片段补录、撤销重做和工程另存为。报告在 `.runtime/punch-verification.json`。补录设置保存在工程，当前录制状态和录后停止点只存在于运行中。
 
 `test_presets.py` 验证重试、收藏、缺失插件、损坏状态校验和设备链的撤销、重做及跨工程载入。同时传入 Serum 和 Pro-Q 3 可逐采样比较原轨、当前实例恢复、新轨和工程重开后的 WAV。自动化报告在 `.runtime/presets-verification.json`，桌面验收在 `.runtime/presets-desktop.json`。
+
+`test_song_map.py` 检查标记、拍号、四分音符位置与插件用的 PPQ。它在测试声卡测量 4/4、7/8、3/4 和截短小节后的节拍器脉冲，实际录制一次跨拍号的补录，并比较段落与指定范围导出的 WAV。报告在 `.runtime/song-map-verification.json`，桌面验收在 `.runtime/song-map-desktop.json`。
 
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 

@@ -1,4 +1,4 @@
-AI for Music exposes 61 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 63 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -9,7 +9,8 @@ The tools are:
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes` |
-| Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `set_time_signature`, `set_metronome` |
+| Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
+| Song structure | `edit_marker`, `navigate_marker` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -34,6 +35,18 @@ Example arguments for `transport`:
 
 ```json
 {"command": {"action": "set_loop", "enabled": true, "start_beat": 0, "end_beat": 16}}
+```
+
+Use `get_project` to read the project's `markers`, `time_signatures` and
+`current_meter`. Use `edit_marker` to create, update or remove a point or
+range. `navigate_marker(action="loop", marker_id=...)` loops the named range.
+For `action="jump"`, pass a marker ID or `direction="previous"` / `"next"`.
+Use `marker_id` as the range argument to `render_and_analyze` or `export_stems`.
+Pass `beat` with `set_time_signature` to start a new meter at a position, or
+omit it to edit the opening signature. `from_beat` moves an existing change.
+
+```json
+{"command": {"action": "create", "name": "Chorus", "start_beat": 32, "end_beat": 48}}
 ```
 
 Example arguments for `create_midi_clip`:
@@ -197,7 +210,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 61
+test launches the actual server, completes the MCP handshake, discovers the 63
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

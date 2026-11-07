@@ -143,6 +143,21 @@ export interface PunchSettings {
   phase: PunchPhase;
 }
 
+export interface SongMarker {
+  id: string;
+  name: string;
+  color: string;
+  startBeat: number;
+  endBeat: number | null;
+}
+
+export interface TimeSignatureChange {
+  beat: number;
+  bar: number;
+  numerator: number;
+  denominator: number;
+}
+
 export interface Session {
   revision: number;
   presetLibraryRevision?: number;
@@ -150,9 +165,12 @@ export interface Session {
   projectPath: string;
   bpm: number;
   timeSig: { numerator: number; denominator: number };
+  timeSignatureMap?: TimeSignatureChange[];
+  markers?: SongMarker[];
   loop: { enabled: boolean; startBeat: number; endBeat: number };
   punch: PunchSettings;
   metronome: boolean;
+  metronomeAccent?: boolean;
   undo: string;
   redo: string;
   canUndo: boolean;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AudioTake, Clip, Session, TakeSection } from "../bridge/types";
 import { dragPointer } from "../lib/canvas";
-import { beatsPerBar, formatBBT, snapTo } from "../lib/music";
+import { formatBBT, snapBeat } from "../lib/music";
 import { backend, cmd, useStore } from "../store";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
@@ -33,7 +33,6 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
   const stack = clip.takeStack!;
   const [selection, setSelection] = useState<TakeSection | null>(null);
   const snap = useStore((s) => s.snap);
-  const grid = snap === 4 ? beatsPerBar(session) : snap;
   const endBeat = clip.startBeat + clip.lengthBeats;
   const asPercent = (beat: number) => 100 * (beat - clip.startBeat) / clip.lengthBeats;
   const disabled = !!session.recording || !backend.native;
@@ -48,7 +47,7 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
     if (rect.width < 1) return;
     const locate = (x: number, free: boolean) => {
       const beat = clip.startBeat + (x - rect.left) * clip.lengthBeats / rect.width;
-      return Math.max(take.startBeat, Math.min(take.endBeat, snapTo(beat, free ? 0 : grid)));
+      return Math.max(take.startBeat, Math.min(take.endBeat, snapBeat(beat, free ? 0 : snap, session)));
     };
     const initial = e.clientX;
     const anchor = locate(initial, e.shiftKey);

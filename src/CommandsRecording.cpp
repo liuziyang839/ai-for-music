@@ -205,8 +205,7 @@ var Session::executeRecording(const String& method, const var& p) {
             require(end < te::Edit::getMaximumEditEnd() && (end - start).inSeconds() >= minPunchSeconds,
                 "Punch range must be at least 20 milliseconds and within the project");
             punchRange = {start, end};
-            const auto bar = measureBeats(*edit);
-            preRollStart = beatTime(*edit, jmax(0.0, punch.startBeat - punch.preRollBars * bar));
+            preRollStart = beatTime(*edit, offsetBars(*edit, punch.startBeat, -punch.preRollBars));
         }
         stopTakePreview();
         clearPunchPostRoll();
@@ -220,7 +219,7 @@ var Session::executeRecording(const String& method, const var& p) {
         if (cycle) for (auto* t : te::getAudioTracks(*edit))
             for (auto* clip : t->getClips()) clipsBeforeCycle.insert(clip->itemID);
         if (punch.enabled) {
-            const auto stop = jmin(te::Edit::getMaximumEditEnd(), beatTime(*edit, punch.endBeat + punch.postRollBars * measureBeats(*edit)));
+            const auto stop = jmin(te::Edit::getMaximumEditEnd(), beatTime(*edit, offsetBars(*edit, punch.endBeat, punch.postRollBars)));
             // Let the native input and graph latency drain before closing the
             // file. The visible clip is cropped to the exact markers below.
             const auto* context = transport.getCurrentPlaybackContext();

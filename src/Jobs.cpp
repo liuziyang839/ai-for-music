@@ -118,16 +118,19 @@ var Session::startJob(const String& method, const var& p) {
         else { job->result = object({{"ok", true}, {"added", 0}, {"failed", Array<var>{}}}); job->collected = true; }
     } else {
         double start = 0, seconds;
-        if (p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
-            auto startBeat = numberField(p, "startBeat", 0, 1000000);
-            auto endBeat = numberField(p, "endBeat", 0, 1000000);
+        const auto marker = exportMarkerRange(*edit, p);
+        if (marker.isObject() || p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
+            const auto& range = marker.isObject() ? marker : p;
+            auto startBeat = numberField(range, "startBeat", 0, 1000000);
+            auto endBeat = numberField(range, "endBeat", 0, 1000000);
             require(endBeat > startBeat, "Render end must be after start");
             start = beatTime(*edit, startBeat).inSeconds();
             seconds = beatTime(*edit, endBeat).inSeconds() - start;
             require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
         } else seconds = numberField(p, "seconds", 0.1, 600);
         auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
-        auto output = exports.getChildFile("Mix-" + job->id.substring(0, 8) + ".wav");
+        const auto label = marker.isObject() ? File::createLegalFileName(marker["name"].toString()).trim().substring(0, 60) : String();
+        auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + ".wav");
         job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
         captureNativeParameterState();
         require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");

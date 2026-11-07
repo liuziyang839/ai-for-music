@@ -17,8 +17,10 @@ var Session::startStemExport(const var& p) {
     auto& batch = *job->stems;
     batch.mode = p.hasProperty("mode") ? stringField(p, "mode") : "mix_stems";
     require(batch.mode == "mix_stems" || batch.mode == "tracks", "Unknown stem export mode");
-    batch.startBeat = numberField(p, "startBeat", 0, 1000000);
-    batch.endBeat = numberField(p, "endBeat", 0, 1000000);
+    batch.rangeMarker = exportMarkerRange(*edit, p);
+    const auto& range = batch.rangeMarker.isObject() ? batch.rangeMarker : p;
+    batch.startBeat = numberField(range, "startBeat", 0, 1000000);
+    batch.endBeat = numberField(range, "endBeat", 0, 1000000);
     require(batch.endBeat > batch.startBeat, "Render end must be after start");
     if (p.hasProperty("tailSeconds")) batch.tailSeconds = numberField(p, "tailSeconds", 0, 30);
     batch.startSeconds = beatTime(*edit, batch.startBeat).inSeconds();
@@ -68,7 +70,8 @@ var Session::startStemExport(const var& p) {
         * (int64)batch.targets.size() + 1024 * 1024;
     const auto free = exports.getBytesFreeOnVolume();
     require(free < 0 || free >= requiredBytes, "Not enough free space for this stem export");
-    batch.destination = exports.getNonexistentChildFile("Stems-" + job->id.substring(0, 8), "", false);
+    const auto label = batch.rangeMarker.isObject() ? File::createLegalFileName(batch.rangeMarker["name"].toString()).trim().substring(0, 60) : String();
+    batch.destination = exports.getNonexistentChildFile("Stems-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8), "", false);
     batch.stage = exports.getChildFile(".afm-partial-" + job->id);
     job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
@@ -139,6 +142,7 @@ void Session::collectStem(Job& job, const var& result) {
         {"startBeat", batch.startBeat}, {"endBeat", batch.endBeat}, {"tailSeconds", batch.tailSeconds},
         {"startSeconds", batch.startSeconds}, {"sampleRate", batch.sampleRate}, {"bitDepth", batch.bitDepth},
         {"floatingPoint", batch.bitDepth == 32}, {"channels", 2}, {"frames", batch.frames}, {"files", batch.files}});
+    if (batch.rangeMarker.isObject()) manifest.getDynamicObject()->setProperty("marker", batch.rangeMarker);
     if (!batch.stage.getChildFile("stems.json").replaceWithText(JSON::toString(manifest, false))) {
         fail("Could not write the stem manifest");
         return;

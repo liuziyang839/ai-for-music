@@ -2,9 +2,9 @@
 // desktop app (vite dev server in a normal browser). Implements the commands of
 // docs/bridge-protocol.md closely enough to design and test the UI.
 import type {
-  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, Track, Transport,
+  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TimeSignatureChange, Track, Transport,
 } from "./types";
-import { isMixTrack } from "../lib/music";
+import { barAt, isMixTrack } from "../lib/music";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -66,8 +66,9 @@ function initialSession(): Session {
   return {
     revision: 1, projectName: "First Session", projectPath: "D:/Workplace/AI for Music/Examples/First Session/project.aimusic",
     bpm: 122, timeSig: { numerator: 4, denominator: 4 }, loop: { enabled: true, startBeat: 0, endBeat: 32 },
+    timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
     punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, phase: "idle" },
-    metronome: false, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
+    metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
     positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "Speakers (Realtek) · WASAPI",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
     master: { gainDb: 0, pan: 0, plugins: [plugin("Pro-L 2", "effect", false, "FabFilter")] },
@@ -126,7 +127,31 @@ export function createMockBackend(): Backend {
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
   };
   const secondsPerBeat = () => 60 / s.bpm;
-  const measureBeats = () => 4 * s.timeSig.numerator / s.timeSig.denominator;
+  const rollBeat = (beat: number, bars: number) => {
+    let bar = barAt(beat, s);
+    const offset = beat - bar.start;
+    for (let i = 0; i < Math.abs(bars); i++) {
+      if (bars < 0 && bar.start === 0) return 0;
+      bar = barAt(bars > 0 ? bar.end : bar.start - 1e-6, s);
+    }
+    return Math.min(bar.end, bar.start + offset);
+  };
+  const findMarker = (id: string) => {
+    const marker = s.markers?.find((m) => m.id === id);
+    if (!marker) throw new Error("Marker not found");
+    return marker;
+  };
+  const setSignatures = (points: TimeSignatureChange[]) => {
+    points.sort((a, b) => a.beat - b.beat);
+    let bar = 1;
+    s.timeSignatureMap = points.map((point, index) => {
+      const prev = points[index - 1];
+      if (prev) bar += Math.max(1, Math.ceil((point.beat - prev.beat) * prev.denominator / (4 * prev.numerator) - 1e-8));
+      return { ...point, bar };
+    });
+    s.timeSig = { numerator: points[0].numerator, denominator: points[0].denominator };
+    return true;
+  };
   const feedsInto = (from: string, to: string) => {
     const pending = [from], seen = new Set<string>();
     while (pending.length) {
@@ -206,9 +231,53 @@ export function createMockBackend(): Backend {
       if (s.punch.enabled) s.loop.enabled = false;
       return s.punch;
     },
-    "transport.metronome": (p) => { s.metronome = !!p.enabled; },
+    "transport.metronome": (p) => {
+      if (p.enabled !== undefined) s.metronome = p.enabled;
+      if (p.accentBars !== undefined) s.metronomeAccent = p.accentBars;
+    },
     "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
-    "timesig.set": (p) => { s.timeSig = { numerator: p.numerator, denominator: p.denominator }; },
+    "timesig.set": (p) => {
+      const beat = p.beat ?? 0, from = p.fromBeat ?? beat;
+      const remaining = s.timeSignatureMap!.filter((point) => point.beat !== from);
+      if ((from === 0 && beat !== 0) || remaining.some((point) => Math.abs(point.beat - beat) < 1 / 960))
+        throw new Error("Choose an unused position and keep the first time signature at beat 0");
+      return setSignatures([...remaining, { beat, bar: 1, numerator: p.numerator, denominator: p.denominator }]);
+    },
+    "timesig.remove": (p) => {
+      if (!p.beat) throw new Error("Choose a time signature change after the beginning of the song");
+      return setSignatures(s.timeSignatureMap!.filter((point) => point.beat !== p.beat));
+    },
+    "marker.set": (p) => {
+      const list = s.markers ?? [];
+      const old = p.markerId ? findMarker(p.markerId) : undefined;
+      const marker: SongMarker = {
+        id: old?.id ?? uid(), name: p.name ?? old?.name ?? "定位点",
+        color: p.color ?? old?.color ?? "#5a7fe0",
+        startBeat: p.startBeat ?? old?.startBeat ?? 0,
+        endBeat: "endBeat" in p ? p.endBeat : old?.endBeat ?? null,
+      };
+      if (marker.endBeat !== null && marker.endBeat <= marker.startBeat) throw new Error("Marker end must be after its start");
+      s.markers = [...list.filter((m) => m.id !== marker.id), marker].sort((a, b) => a.startBeat - b.startBeat);
+      return marker;
+    },
+    "marker.remove": (p) => { s.markers = (s.markers ?? []).filter((m) => m.id !== p.markerId); return true; },
+    "marker.jump": (p) => {
+      const list = s.markers ?? [];
+      const marker = p.markerId ? findMarker(p.markerId) : p.direction === "next"
+        ? list.find((m) => m.startBeat > position + 1e-8) : list.filter((m) => m.startBeat < position - 1e-8).at(-1);
+      if (!marker) throw new Error(p.direction === "next" ? "No later marker" : "No earlier marker");
+      if (p.edge === "end" && marker.endBeat === null) throw new Error("Choose an available marker edge");
+      position = p.edge === "end" ? marker.endBeat! : marker.startBeat;
+      return marker;
+    },
+    "marker.loop": (p) => {
+      const marker = findMarker(p.markerId);
+      if (marker.endBeat === null) throw new Error("Choose a range marker with a start and end");
+      s.loop = { enabled: true, startBeat: marker.startBeat, endBeat: marker.endBeat };
+      s.punch.enabled = false;
+      position = marker.startBeat;
+      return marker;
+    },
     "track.add": addTrack,
     "track.delete": (p) => {
       const removed = findTrack(p.trackId);
@@ -436,7 +505,7 @@ export function createMockBackend(): Backend {
     "transport.record": () => {
       if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
       s.recording = !s.recording; s.playing = s.recording; lastTick = performance.now();
-      if (s.recording && s.punch.enabled) position = Math.max(0, s.punch.startBeat - s.punch.preRollBars * measureBeats());
+      if (s.recording && s.punch.enabled) position = rollBeat(s.punch.startBeat, -s.punch.preRollBars);
     },
     "plugin.editor": () => true,
     "plugins.scan": () => ({ jobId: uid() }),
@@ -508,7 +577,7 @@ export function createMockBackend(): Backend {
     if (s.playing) {
       position += ((now - lastTick) / 1000) / secondsPerBeat();
       if (s.loop.enabled && position >= s.loop.endBeat) position = s.loop.startBeat + (position - s.loop.endBeat);
-      const punchStop = s.punch.endBeat + s.punch.postRollBars * measureBeats();
+      const punchStop = rollBeat(s.punch.endBeat, s.punch.postRollBars);
       if (s.punch.enabled && s.recording && position >= punchStop) {
         position = punchStop;
         s.playing = s.recording = false;

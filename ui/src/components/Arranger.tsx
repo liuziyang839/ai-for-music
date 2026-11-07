@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AutomationParam, Clip, Session, Track, TrackKind } from "../bridge/types";
+import type { AutomationParam, Clip, Track, TrackKind } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
-import { beatsPerBar, isMixTrack, snapFloor, snapTo, trackColors, trackKindNames } from "../lib/music";
+import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap } from "../store";
 import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
@@ -11,8 +11,9 @@ import * as I from "./Icons";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openMenu, type MenuItem } from "./Menu";
+import { MARKER_BAND, SIGNATURE_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 
-const RULER = 28;
+const BASE_RULER = 28;
 const LOOP_BAND = 10;
 const EDGE = 7;
 export const LANE_H = 64;
@@ -59,10 +60,6 @@ export async function loadParams(trackId: string, force = false) {
   return list;
 }
 
-export function snapGrid(snap: Snap, s: Session | null) {
-  return snap === 4 ? beatsPerBar(s) : snap;
-}
-
 function layout(tracks: Track[], th: number, lanes: Record<string, string>): Row[] {
   let y = 0;
   return tracks.map((t, i) => {
@@ -97,21 +94,25 @@ export function Arranger() {
   const view = useRef({ scrollX, scrollY, ppb, th, rows });
   view.current = { scrollX, scrollY, ppb, th, rows };
 
-  const bpb = beatsPerBar(session);
-  const grid = snapGrid(snap, session);
-  const contentBeats = Math.max((session?.lengthBeats ?? 0) + bpb * 16, bpb * 64);
+  const markerHeight = session?.markers?.length ? MARKER_BAND : 0;
+  const signatureHeight = (session?.timeSignatureMap?.length ?? 0) > 1 ? SIGNATURE_BAND : 0;
+  const rulerHeight = BASE_RULER + markerHeight + signatureHeight;
+  const barTop = LOOP_BAND + markerHeight + signatureHeight;
+  const endBeat = Math.max(session?.lengthBeats ?? 0, ...(session?.markers ?? []).map((m) => m.endBeat ?? m.startBeat),
+    session?.timeSignatureMap?.at(-1)?.beat ?? 0);
+  const contentBeats = Math.max(endBeat + 64, 256);
   const laneW = () => lanesRef.current?.clientWidth ?? 800;
-  const laneH = () => (lanesRef.current?.clientHeight ?? 400) - RULER;
+  const laneH = () => (lanesRef.current?.clientHeight ?? 400) - rulerHeight;
 
   const x2b = (x: number) => x / view.current.ppb + view.current.scrollX;
   const b2x = (b: number) => (b - view.current.scrollX) * view.current.ppb;
   const rowAt = (y: number): { row: Row; inLane: boolean } | null => {
-    const cy = y - RULER + view.current.scrollY;
+    const cy = y - rulerHeight + view.current.scrollY;
     for (const r of view.current.rows) if (cy >= r.y && cy < r.y + r.h) return { row: r, inLane: cy - r.y >= view.current.th };
     return null;
   };
   const rowIndexAt = (y: number) => {
-    const cy = y - RULER + view.current.scrollY;
+    const cy = y - rulerHeight + view.current.scrollY;
     const rs = view.current.rows;
     if (!rs.length) return -1;
     if (cy < 0) return 0;
@@ -143,6 +144,12 @@ export function Arranger() {
   arrangerApi.zoomToFit = zoomToFit;
   arrangerApi.zoomH = (f) => zoomTo(view.current.ppb * f);
   arrangerApi.zoomV = (f) => zoomV(view.current.th * f);
+  arrangerApi.revealBeat = (beat) => {
+    const { ppb: pixels, scrollX: scroll } = view.current;
+    const w = laneW();
+    const x = (beat - scroll) * pixels;
+    if (x < 0 || x > w - 32) setScrollX(Math.max(0, beat - w * 0.12 / pixels));
+  };
 
   useEffect(() => {
     if (!follow) return;
@@ -173,7 +180,6 @@ export function Arranger() {
     const { scrollX: sx, scrollY: sy, ppb: p, th: TH, rows: R } = view.current;
     const sel = new Set(st.selectedClipIds);
     const d = drag.current;
-    const bpbNow = beatsPerBar(s);
     const punch = !!s?.punch?.enabled;
     const markers = punch ? s?.punch : s?.loop;
     const markerStart = d?.kind === "range" ? Math.min(d.start, d.end) : markers?.startBeat ?? 0;
@@ -181,18 +187,20 @@ export function Arranger() {
     const markerActive = markers?.enabled || d?.kind === "range";
     const markerColor = punch ? T.record : T.cycle;
     const lastBeat = sx + w / p;
-    const endY = RULER + (R.length ? R[R.length - 1].y + R[R.length - 1].h : 0) - sy;
+    const bars = barsBetween(sx, lastBeat, s);
+    const endY = rulerHeight + (R.length ? R[R.length - 1].y + R[R.length - 1].h : 0) - sy;
 
     // lanes + alternating bars
     ctx.fillStyle = T.lane;
-    ctx.fillRect(0, RULER, w, h - RULER);
-    for (let bar = Math.floor(sx / bpbNow); bar * bpbNow < lastBeat; bar++) {
-      if (bar % 2 === 1) { ctx.fillStyle = T.laneAlt; ctx.fillRect(b2x(bar * bpbNow), RULER, bpbNow * p, Math.max(0, endY - RULER)); }
+    ctx.fillRect(0, rulerHeight, w, h - rulerHeight);
+    for (const bar of bars) if (bar.number % 2 === 0 && (bar.end - bar.start) * p >= 3) {
+      ctx.fillStyle = T.laneAlt;
+      ctx.fillRect(b2x(bar.start), rulerHeight, (bar.end - bar.start) * p, Math.max(0, endY - rulerHeight));
     }
-    if (endY < h) { ctx.fillStyle = T.laneEnd; ctx.fillRect(0, Math.max(RULER, endY), w, h); }
+    if (endY < h) { ctx.fillStyle = T.laneEnd; ctx.fillRect(0, Math.max(rulerHeight, endY), w, h); }
     for (const r of R) {
-      const y = RULER + r.y - sy;
-      if (y > h || y + r.h < RULER) continue;
+      const y = rulerHeight + r.y - sy;
+      if (y > h || y + r.h < rulerHeight) continue;
       if (r.t.id === st.selectedTrackId) { ctx.fillStyle = rgba(T.text, 0.03); ctx.fillRect(0, y, w, TH); }
       if (r.t.id === dropTrack) { ctx.fillStyle = rgba(T.accent, 0.12); ctx.fillRect(0, y, w, TH); }
       if (r.lane) { ctx.fillStyle = rgba(T.panel, 0.55); ctx.fillRect(0, y + TH, w, LANE_H); ctx.fillStyle = T.seam; ctx.fillRect(0, y + TH, w, 1); }
@@ -202,22 +210,25 @@ export function Arranger() {
 
     // grid
     const sub = p >= 64 ? 0.25 : p >= 28 ? 0.5 : 1;
-    for (let b = Math.floor(sx / sub) * sub; b <= lastBeat; b += sub) {
-      const x = Math.round(b2x(b)) + 0.5;
-      const isBar = Math.abs(b / bpbNow - Math.round(b / bpbNow)) < 1e-6;
-      const isBeat = Math.abs(b - Math.round(b)) < 1e-6;
-      if (!isBar && p < 8) continue;
-      ctx.fillStyle = isBar ? T.gridBar : isBeat ? T.gridBeat : T.gridSub;
-      ctx.fillRect(x - 0.5, RULER, 1, Math.max(0, Math.min(h, endY) - RULER));
+    const gridHeight = Math.max(0, Math.min(h, endY) - rulerHeight);
+    for (const bar of bars) {
+      ctx.fillStyle = T.gridBar;
+      ctx.fillRect(Math.round(b2x(bar.start)), rulerHeight, 1, gridHeight);
+      const step = bar.meterBeat * p >= 6 ? Math.min(sub, bar.meterBeat) : sub;
+      if (p >= 8) for (let offset = step; bar.start + offset < bar.end - 1e-8; offset += step) {
+        const beat = offset / bar.meterBeat;
+        ctx.fillStyle = Math.abs(beat - Math.round(beat)) < 1e-8 ? T.gridBeat : T.gridSub;
+        ctx.fillRect(Math.round(b2x(bar.start + offset)), rulerHeight, 1, gridHeight);
+      }
     }
 
     if (markerActive) {
       ctx.fillStyle = rgba(markerColor, 0.08);
-      ctx.fillRect(b2x(markerStart), RULER, (markerEnd - markerStart) * p, h - RULER);
+      ctx.fillRect(b2x(markerStart), rulerHeight, (markerEnd - markerStart) * p, h - rulerHeight);
     }
 
     ctx.save();
-    ctx.beginPath(); ctx.rect(0, RULER, w, h - RULER); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, rulerHeight, w, h - rulerHeight); ctx.clip();
     // regions
     for (const r of R) {
       for (const c of r.t.clips) {
@@ -243,8 +254,8 @@ export function Arranger() {
       const row = R[rowIndex];
       if (!row) return;
       const x = Math.round(b2x(start)) + 0.5, cw = Math.max(3, Math.round(len * p) - 1);
-      const y = RULER + row.y - sy + 1.5, ch = TH - 3;
-      if (x > w || x + cw < 0 || y > h || y + ch < RULER) return;
+      const y = rulerHeight + row.y - sy + 1.5, ch = TH - 3;
+      if (x > w || x + cw < 0 || y > h || y + ch < rulerHeight) return;
       const base = c.muted ? T.text3 : t.color;
       ctx.globalAlpha = alpha;
       roundRect(ctx, x, y, cw, ch, 4);
@@ -304,8 +315,8 @@ export function Arranger() {
     }
 
     function drawLane(r: Row) {
-      const top = RULER + r.y - sy + TH + 4, hh = LANE_H - 9;
-      if (top > h || top + hh < RULER) return;
+      const top = rulerHeight + r.y - sy + TH + 4, hh = LANE_H - 9;
+      if (top > h || top + hh < rulerHeight) return;
       const pts = d?.kind === "auto" && d.trackId === r.t.id ? d.points : r.t.automation?.find((a) => a.param === r.lane)?.points ?? [];
       const vy = (v: number) => top + (1 - v) * hh;
       ctx.strokeStyle = rgba(T.text, 0.08); ctx.lineWidth = 1;
@@ -344,9 +355,9 @@ export function Arranger() {
       ctx.strokeRect(rx + 0.5, ry + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
     }
     if (st.tool === "split" && hoverX.current !== null && !d) {
-      const xx = Math.round(b2x(snapTo(x2b(hoverX.current), snapGrid(st.snap, s)))) + 0.5;
+      const xx = Math.round(b2x(snapBeat(x2b(hoverX.current), st.snap, s))) + 0.5;
       ctx.strokeStyle = rgba(T.text, 0.7); ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(xx, RULER); ctx.lineTo(xx, h); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(xx, rulerHeight); ctx.lineTo(xx, h); ctx.stroke(); ctx.setLineDash([]);
     }
     if (punch && markerEnd > markerStart) {
       ctx.strokeStyle = rgba(markerColor, 0.55);
@@ -354,38 +365,40 @@ export function Arranger() {
       ctx.beginPath();
       for (const beat of [markerStart, markerEnd]) {
         const x = Math.round(b2x(beat)) + 0.5;
-        ctx.moveTo(x, RULER); ctx.lineTo(x, h);
+        ctx.moveTo(x, rulerHeight); ctx.lineTo(x, h);
       }
       ctx.stroke(); ctx.setLineDash([]);
     }
 
     // ruler
-    ctx.fillStyle = T.ruler; ctx.fillRect(0, 0, w, RULER);
-    ctx.fillStyle = T.seam; ctx.fillRect(0, RULER - 1, w, 1);
+    ctx.fillStyle = T.ruler; ctx.fillRect(0, 0, w, rulerHeight);
+    ctx.fillStyle = T.seam; ctx.fillRect(0, rulerHeight - 1, w, 1);
     ctx.fillStyle = T.inset; ctx.fillRect(0, 0, w, LOOP_BAND);
     if (markerEnd > markerStart) {
       roundRect(ctx, b2x(markerStart), 1.5, (markerEnd - markerStart) * p, LOOP_BAND - 3, 2);
       ctx.fillStyle = markerActive ? markerColor : rgba(T.text3, 0.5); ctx.fill();
     }
-    const barPx = bpbNow * p;
-    const labelEvery = barPx < 34 ? Math.pow(2, Math.ceil(Math.log2(34 / barPx))) : 1;
     ctx.font = "600 10px 'JetBrains Mono', Consolas, monospace";
     ctx.textBaseline = "middle";
-    for (let bar = Math.floor(sx / bpbNow); bar * bpbNow <= lastBeat; bar++) {
-      const x = Math.round(b2x(bar * bpbNow)) + 0.5;
-      const labeled = bar % labelEvery === 0;
+    let lastLabel = -Infinity;
+    for (const bar of bars) {
+      const x = Math.round(b2x(bar.start)) + 0.5;
+      const labeled = x >= -2 && x - lastLabel >= 34;
       ctx.fillStyle = T.rulerTick;
-      ctx.fillRect(x - 0.5, labeled ? LOOP_BAND + 2 : RULER - 6, 1, labeled ? RULER - LOOP_BAND - 2 : 6);
-      if (labeled) { ctx.fillStyle = T.rulerText; ctx.fillText(String(bar + 1), x + 4, LOOP_BAND + 9); }
-      if (barPx > 70) for (let k = 1; k < bpbNow; k++) { ctx.fillStyle = rgba(T.rulerTick, 0.6); ctx.fillRect(Math.round(b2x(bar * bpbNow + k)), RULER - 4, 1, 4); }
+      ctx.fillRect(x - 0.5, labeled ? barTop + 2 : rulerHeight - 6, 1, labeled ? rulerHeight - barTop - 2 : 6);
+      if (labeled) { ctx.fillStyle = T.rulerText; ctx.fillText(String(bar.number), x + 4, barTop + 9); lastLabel = x; }
+      if (p * bar.meterBeat >= 10) for (let b = bar.start + bar.meterBeat; b < bar.end - 1e-8; b += bar.meterBeat) {
+        ctx.fillStyle = rgba(T.rulerTick, 0.6);
+        ctx.fillRect(Math.round(b2x(b)), rulerHeight - 4, 1, 4);
+      }
     }
 
     // playhead
     const px = Math.round(b2x(transportRef.current.positionBeats)) + 0.5;
     if (px >= -6 && px <= w + 6) {
       ctx.fillStyle = T.playhead;
-      ctx.fillRect(px - 0.5, LOOP_BAND, 1, h - LOOP_BAND);
-      ctx.beginPath(); ctx.moveTo(px - 5, LOOP_BAND); ctx.lineTo(px + 5, LOOP_BAND); ctx.lineTo(px, LOOP_BAND + 7); ctx.closePath(); ctx.fill();
+      ctx.fillRect(px - 0.5, barTop, 1, h - barTop);
+      ctx.beginPath(); ctx.moveTo(px - 5, barTop); ctx.lineTo(px + 5, barTop); ctx.lineTo(px, barTop + 7); ctx.closePath(); ctx.fill();
     }
   });
 
@@ -397,7 +410,7 @@ export function Arranger() {
 
   const hit = (x: number, y: number): { clip: Clip; track: Track; ti: number; edge: "l" | "r" | null } | null => {
     const at = rowAt(y);
-    if (!at || at.inLane || y < RULER) return null;
+    if (!at || at.inLane || y < rulerHeight) return null;
     const t = at.row.t;
     for (let i = t.clips.length - 1; i >= 0; i--) {
       const c = t.clips[i];
@@ -420,10 +433,10 @@ export function Arranger() {
 
   const laneEdit = (e: React.PointerEvent, row: Row, x: number, y: number) => {
     const param = row.lane!;
-    const top = RULER + row.y - view.current.scrollY + th + 4, hh = LANE_H - 9;
+    const top = rulerHeight + row.y - view.current.scrollY + th + 4, hh = LANE_H - 9;
     const val = (yy: number) => Math.max(0, Math.min(1, 1 - (yy - top) / hh));
     const existing = [...(row.t.automation?.find((a) => a.param === param)?.points ?? [])].sort((a, b) => a.beat - b.beat);
-    const g = grid || 0.25;
+    const g = snap || 0.25;
     const nearest = existing.findIndex((pt) => Math.abs(b2x(pt.beat) - x) < 7 && Math.abs(top + (1 - pt.value) * hh - y) < 7);
     const commit = (pts: { beat: number; value: number }[]) => {
       const sorted = [...pts].sort((a, b) => a.beat - b.beat);
@@ -438,7 +451,7 @@ export function Arranger() {
       // freehand: write one point per grid step along the drag
       const pts = new Map<number, number>();
       existing.forEach((pt) => pts.set(pt.beat, pt.value));
-      const put = (xx: number, yy: number) => { const b = Math.max(0, snapFloor(x2b(xx), g)); pts.set(b, val(yy)); };
+      const put = (xx: number, yy: number) => { const b = Math.max(0, snapBeat(x2b(xx), g, session, true)); pts.set(b, val(yy)); };
       put(x, y);
       const show = () => { drag.current = { kind: "auto", trackId: row.t.id, points: [...pts].map(([beat, value]) => ({ beat, value })).sort((a, b) => a.beat - b.beat) }; };
       show();
@@ -447,11 +460,16 @@ export function Arranger() {
     }
     let pts = existing.map((p) => ({ ...p }));
     let idx = nearest;
-    if (idx < 0) { pts.push({ beat: Math.max(0, snapTo(x2b(x), g)), value: val(y) }); pts.sort((a, b) => a.beat - b.beat); idx = pts.findIndex((p) => p.value === val(y)); }
+    if (idx < 0) {
+      const point = { beat: Math.max(0, snapBeat(x2b(x), g, session)), value: val(y) };
+      pts.push(point);
+      pts.sort((a, b) => a.beat - b.beat);
+      idx = pts.indexOf(point);
+    }
     drag.current = { kind: "auto", trackId: row.t.id, points: pts };
     const b0 = pts[idx].beat;
     dragPointer(e, (dx, dy, ev) => {
-      pts = pts.map((p, i) => (i === idx ? { beat: Math.max(0, snapTo(b0 + dx / view.current.ppb, ev.shiftKey ? 0 : g)), value: val(y + dy) } : p));
+      pts = pts.map((p, i) => (i === idx ? { beat: Math.max(0, snapBeat(b0 + dx / view.current.ppb, ev.shiftKey ? 0 : g, session)), value: val(y + dy) } : p));
       drag.current = { kind: "auto", trackId: row.t.id, points: [...pts].sort((a, b) => a.beat - b.beat) };
     }, () => commit(pts));
   };
@@ -462,7 +480,7 @@ export function Arranger() {
     const [x, y] = local(e);
     const st = useStore.getState();
 
-    if (y < RULER) {
+    if (y < rulerHeight) {
       if (e.button !== 0) return;
       if (y < LOOP_BAND) {
         if (session.recording) return;
@@ -470,7 +488,7 @@ export function Arranger() {
         e.currentTarget.setPointerCapture(e.pointerId);
         const punch = session.punch?.enabled;
         const range = punch ? session.punch : session.loop;
-        const locate = (pixel: number, free: boolean) => Math.max(0, snapTo(x2b(pixel), free ? 0 : grid));
+        const locate = (pixel: number, free: boolean) => Math.max(0, snapBeat(x2b(pixel), free ? 0 : snap, session));
         const begin = locate(x, e.shiftKey);
         let anchor = begin;
         if (range.enabled && !e.altKey && Math.abs(x - b2x(range.startBeat)) <= 5) anchor = range.endBeat;
@@ -501,8 +519,8 @@ export function Arranger() {
           const np = Math.max(PPB_MIN, Math.min(PPB_MAX, ppb0 * Math.pow(1.012, dy)));
           set({ pxPerBeat: np });
           setScrollX(Math.max(0, anchorBeat - x / np));
-        } else if (mode === "seek") cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x + dx), grid)) });
-      }, () => { if (!mode) cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x), e.altKey ? 0 : grid)) }); });
+        } else if (mode === "seek") cmd("transport.seek", { beat: Math.max(0, snapBeat(x2b(x + dx), snap, session)) });
+      }, () => { if (!mode) cmd("transport.seek", { beat: Math.max(0, snapBeat(x2b(x), e.altKey ? 0 : snap, session)) }); });
       return;
     }
 
@@ -520,7 +538,7 @@ export function Arranger() {
     }
 
     if (tool === "split" && h) {
-      const b = snapTo(x2b(x), grid);
+      const b = snapBeat(x2b(x), snap, session);
       if (b > h.clip.startBeat && b < h.clip.startBeat + h.clip.lengthBeats) cmd("clip.split", { clipId: h.clip.id, beat: b });
       return;
     }
@@ -534,12 +552,13 @@ export function Arranger() {
     if (tool === "draw" && !h && tracks[ti]) {
       const t = tracks[ti];
       if (t.kind !== "instrument") { st.toast("音频轨不能画 MIDI 片段，请在乐器轨上画"); return; }
-      const g = grid || 1;
-      const start = snapFloor(x2b(x), g);
-      drag.current = { kind: "draw", trackIndex: ti, start, length: bpb };
+      const g = snap || 1;
+      const start = snapBeat(x2b(x), g, session, true);
+      const length = Math.max(0.0625, barAt(start, session).end - start);
+      drag.current = { kind: "draw", trackIndex: ti, start, length };
       dragPointer(e, (dx) => {
-        const end = Math.max(start + g, snapTo(x2b(x + dx), g));
-        drag.current = { kind: "draw", trackIndex: ti, start, length: Math.abs(dx) > 4 ? end - start : bpb };
+        const end = Math.max(start + 0.0625, snapBeat(x2b(x + dx), g, session));
+        drag.current = { kind: "draw", trackIndex: ti, start, length: Math.abs(dx) > 4 ? end - start : length };
       }, async () => {
         const d = drag.current as Extract<Drag, { kind: "draw" }>;
         const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: d.start, lengthBeats: d.length, notes: [] });
@@ -563,7 +582,7 @@ export function Arranger() {
         st.selectClips([...new Set([...base, ...ids])]);
       }, (dx, dy) => {
         drag.current = null;
-        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x), grid)) });
+        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) cmd("transport.seek", { beat: Math.max(0, snapBeat(x2b(x), snap, session)) });
       });
       return;
     }
@@ -580,13 +599,13 @@ export function Arranger() {
       drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: clip.lengthBeats };
       dragPointer(e, (dx, _dy, ev) => {
         const b = x2b(x + dx);
-        const g = ev.shiftKey ? 0 : grid;
-        const minLen = g || 0.0625;
+        const g = ev.shiftKey ? 0 : snap;
+        const minLen = g && g !== 4 ? g : 0.0625;
         if (edge === "r") {
-          const end = Math.max(clip.startBeat + minLen, snapTo(b, g));
+          const end = Math.max(clip.startBeat + minLen, snapBeat(b, g, session));
           drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: end - clip.startBeat };
         } else {
-          const start = Math.max(0, Math.min(end0 - minLen, snapTo(b, g)));
+          const start = Math.max(0, Math.min(end0 - minLen, snapBeat(b, g, session)));
           drag.current = { kind: "resize", id: clip.id, start, length: end0 - start };
         }
       }, () => {
@@ -606,8 +625,8 @@ export function Arranger() {
     dragPointer(e, (dx, dy, ev) => {
       if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
       moved = true;
-      const g = ev.shiftKey ? 0 : grid;
-      const dBeat = Math.max(-minStart, snapTo(clip.startBeat + dx / view.current.ppb, g) - clip.startBeat);
+      const g = ev.shiftKey ? 0 : snap;
+      const dBeat = Math.max(-minStart, snapBeat(clip.startBeat + dx / view.current.ppb, g, session) - clip.startBeat);
       const targetRow = Math.max(0, Math.min(tracks.length - 1, rowIndexAt(y + dy)));
       drag.current = { kind: "move", ids: sel, dBeat, dTrack: targetRow - clipTrack, copy: ev.altKey || ev.ctrlKey };
     }, async () => {
@@ -636,7 +655,7 @@ export function Arranger() {
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const [x, y] = local(e);
-    if (y < RULER || tool !== "pointer") return;
+    if (y < rulerHeight || tool !== "pointer") return;
     if (rowAt(y)?.inLane) return;
     const h = hit(x, y);
     if (h) {
@@ -646,7 +665,7 @@ export function Arranger() {
       return;
     }
     const t = tracks[rowIndexAt(y)];
-    if (t && t.kind === "instrument" && !t.frozen) createClipAt(t, snapFloor(x2b(x), bpb));
+    if (t && t.kind === "instrument" && !t.frozen) createClipAt(t, barAt(x2b(x), session).start);
   };
 
   const onMouseMove = (e: React.MouseEvent) => {
@@ -654,7 +673,7 @@ export function Arranger() {
     hoverX.current = x;
     if (drag.current || cursor === "grabbing") return;
     if (y < LOOP_BAND) return setCursor("col-resize");
-    if (y < RULER) return setCursor("zoom-in");
+    if (y < rulerHeight) return setCursor("zoom-in");
     if (rowAt(y)?.inLane) return setCursor(tool === "erase" ? "pointer" : "crosshair");
     const h = hit(x, y);
     if (tracks[rowIndexAt(y)]?.frozen) return setCursor("default");
@@ -668,7 +687,11 @@ export function Arranger() {
     e.preventDefault();
     if (e.altKey) return;
     const [x, y] = local(e);
-    if (y < RULER || rowAt(y)?.inLane) return;
+    if (y < rulerHeight) {
+      if (session) openMenu(e, rulerSongMapItems(Math.max(0, snapBeat(x2b(x), snap, session)), session));
+      return;
+    }
+    if (rowAt(y)?.inLane) return;
     const h = hit(x, y);
     const st = useStore.getState();
     const beat = x2b(x);
@@ -695,7 +718,7 @@ export function Arranger() {
         ]),
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
-        { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapTo(beat, grid) }) },
+        { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
         ...(h.clip.type === "midi" ? [{ label: "量化到 1/16", action: () => ids.forEach((id) => cmd("midi.quantize", { clipId: id, grid: 0.25 })) }] : []),
         { label: "缩放到所选", kbd: "Z", action: zoomToFit },
@@ -707,8 +730,8 @@ export function Arranger() {
     const t = tracks[rowIndexAt(y)];
     openMenu(e, [
       ...(t && !isMixTrack(t.kind) && !t.frozen ? [
-        ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, snapFloor(beat, bpb)) }] : []),
-        { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapFloor(beat, grid || 1)) },
+        ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, barAt(beat, session).start) }] : []),
+        { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapBeat(beat, snap || 1, session, true)) },
         { sep: true } as MenuItem,
       ] : []),
       ...trackCreationItems,
@@ -751,6 +774,7 @@ export function Arranger() {
       <div className="arr-toolbar">
         <button className="btn small" onClick={() => addTrack("instrument")} title="新建乐器轨 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
         <button className="btn small" onClick={() => addTrack("audio")} title="新建音频轨 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
+        <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
         <span className="vsep" />
         <span className="label">网格</span>
         <SnapPicker />
@@ -769,7 +793,7 @@ export function Arranger() {
       </div>
       <div className="arr-body">
         <div className="headers">
-          <div className="ruler-pad">
+          <div className="ruler-pad" style={{ height: rulerHeight }}>
             <span className="label" style={{ flex: 1 }}>{tracks.length} 条轨道</span>
             {session?.punch?.enabled && <span className="label" title="在时间标尺顶边拖动补录区间，Shift 可精确定位">补录区间</span>}
           </div>
@@ -789,8 +813,9 @@ export function Arranger() {
           onDragOver={onDragOver} onDragLeave={() => setDropTrack(null)} onDrop={onDrop}
           title={tool === "pointer" ? "中键拖动平移视图 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放 · 双击空白处新建片段" : undefined}>
           <canvas ref={canvas} />
+          {session && <SongMapBands session={session} scroll={scrollX} ppb={ppb} top={LOOP_BAND} />}
           {tracks.length === 0 && (
-            <div className="roll-empty" style={{ top: RULER }}>
+            <div className="roll-empty" style={{ top: rulerHeight }}>
               <div>
                 <div style={{ fontSize: 14, color: "var(--text-2)", marginBottom: 6 }}>空工程</div>
                 <div>点「乐器轨」添加第一条轨道，或把左边的音源拖到这里</div>
@@ -947,7 +972,10 @@ export async function addTrack(kind: TrackKind) {
 
 export async function createClipAt(t: Track, beat: number, dock: "editor" | "steps" = "editor") {
   const s = useStore.getState().session;
-  const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: beat, lengthBeats: beatsPerBar(s) * (dock === "steps" ? 1 : 2), notes: [] });
+  const firstEnd = barAt(beat, s).end;
+  const end = dock === "steps" ? firstEnd : barAt(firstEnd, s).end;
+  const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: beat,
+    lengthBeats: Math.max(0.0625, end - beat), notes: [] });
   if (r) useStore.setState({ selectedClipIds: [r.clipId], editClipId: r.clipId, dock, dockOpen: true });
 }
 

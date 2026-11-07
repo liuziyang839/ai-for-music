@@ -7,17 +7,56 @@ const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export const noteName = (pitch: number) => NAMES[pitch % 12] + (Math.floor(pitch / 12) - 1);
 export const isBlackKey = (pitch: number) => [1, 3, 6, 8, 10].includes(pitch % 12);
 
-/** Beats per bar in quarter notes. */
-export const beatsPerBar = (s: Session | null) => (s ? (s.timeSig.numerator * 4) / s.timeSig.denominator : 4);
+const tolerance = 1e-8;
+
+export function barAt(position: number, s: Session | null) {
+  const beat = Math.max(0, position);
+  const map = s?.timeSignatureMap;
+  let low = 0;
+  let high = (map?.length ?? 1) - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (map![mid].beat <= beat) low = mid;
+    else high = mid - 1;
+  }
+  const change = map?.[low] ?? { beat: 0, bar: 1, ...(s?.timeSig ?? { numerator: 4, denominator: 4 }) };
+  const meterBeat = 4 / change.denominator;
+  const length = change.numerator * meterBeat;
+  const offset = Math.floor((beat - change.beat + tolerance) / length);
+  const start = change.beat + offset * length;
+  return {
+    number: change.bar + offset, start, end: Math.min(start + length, map?.[low + 1]?.beat ?? Infinity),
+    meterBeat, numerator: change.numerator, denominator: change.denominator,
+  };
+}
+
+export function barsBetween(start: number, end: number, s: Session | null) {
+  const bars = [];
+  for (let bar = barAt(start, s); bar.start <= end; bar = barAt(bar.end, s)) bars.push(bar);
+  return bars;
+}
+
+/** Beats per full bar in quarter notes. */
+export function beatsPerBar(s: Session | null, at = 0) {
+  const bar = barAt(at, s);
+  return bar.numerator * bar.meterBeat;
+}
+
+export function snapBeat(beat: number, grid: number, s: Session | null, floor = false) {
+  if (grid === 0 || beat < 0) return beat;
+  const bar = barAt(beat, s);
+  if (grid === 4) return floor || beat - bar.start < bar.end - beat ? bar.start : bar.end;
+  const local = beat - bar.start;
+  return Math.min(bar.end, bar.start + (floor ? snapFloor(local, grid) : snapTo(local, grid)));
+}
 
 /** "BAR.BEAT.SIXTEENTH" — 1-based like Cubase. */
 export function formatBBT(beats: number, s: Session | null) {
-  const bpb = beatsPerBar(s);
-  const bar = Math.floor(beats / bpb) + 1;
-  const inBar = beats - (bar - 1) * bpb;
-  const beat = Math.floor(inBar) + 1;
-  const six = Math.floor((inBar % 1) * 4) + 1;
-  return `${bar}.${beat}.${six}`;
+  const bar = barAt(beats, s);
+  const offset = Math.max(0, beats - bar.start);
+  const meterBeat = Math.floor(offset / bar.meterBeat + tolerance);
+  const six = Math.floor(Math.max(0, offset - meterBeat * bar.meterBeat) * 4 + tolerance) + 1;
+  return `${bar.number}.${meterBeat + 1}.${six}`;
 }
 
 export function formatTime(seconds: number) {

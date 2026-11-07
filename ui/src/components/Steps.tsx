@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Clip } from "../bridge/types";
-import { beatsPerBar, formatBBT, noteName, snapFloor } from "../lib/music";
+import { barAt, formatBBT, noteName } from "../lib/music";
 import { cmd, transportRef, useStore } from "../store";
 import { createClipAt, useSelectedTrack } from "./Arranger";
 
@@ -19,7 +19,7 @@ export function Steps() {
     <div className="roll-empty">
       <div>选择一个 MIDI 片段，用步进格输入节奏或旋律。
         {track?.kind === "instrument" && <p><button className="btn" onClick={() => {
-          const start = snapFloor(transportRef.current.positionBeats, beatsPerBar(session));
+          const start = barAt(transportRef.current.positionBeats, session).start;
           void createClipAt(track, start, "steps");
         }}>在播放头所在小节新建 MIDI</button></p>}
       </div>

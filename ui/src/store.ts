@@ -14,6 +14,8 @@ export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce
 export type PresetAction = { kind: "device"; instanceId: string; name: string }
   | { kind: "track" | "effects"; trackId: string; name: string }
   | { kind: "rename"; presetId: string; name: string };
+export type MarkerDraft = { markerId: string } | { startBeat: number; endBeat: number | null };
+export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter"; beat?: number };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -40,6 +42,8 @@ interface State {
   showHelp: boolean;
   showSettings: boolean;
   showStemExport: boolean;
+  stemMarkerId: string | null;
+  songMapView: SongMapView | null;
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
   presetsOpen: boolean;
@@ -78,6 +82,8 @@ export const useStore = create<State>((set, get) => ({
   showHelp: false,
   showSettings: false,
   showStemExport: false,
+  stemMarkerId: null,
+  songMapView: null,
   instrumentOutputsId: null,
   trackRenderAction: null,
   presetsOpen: false,
@@ -104,7 +110,8 @@ export const useStore = create<State>((set, get) => ({
       editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
-      ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null } : {}),
+      ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
+        songMapView: null, showStemExport: false, stemMarkerId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -184,6 +191,12 @@ export function translateError(e: string): string {
     [/Not enough free space/i, "磁盘剩余空间不足，无法导出这些文件"],
     [/Stem export duration/i, "分轨导出时长须在 0.1 秒至 30 分钟之间"],
     [/Export tails are available/i, "导出范围到达最后一个片段末尾时才可追加尾音"],
+    [/Stop recording before changing the song map/i, "请先停止录音，再编辑歌曲结构或跳转"],
+    [/No later marker/i, "后面没有标记了"],
+    [/No earlier marker/i, "前面没有标记了"],
+    [/Marker end must be after/i, "段落的终点须晚于起点"],
+    [/Time signature changes must be/i, "两次拍号变化之间至少要间隔一个 MIDI 刻度"],
+    [/Choose an unused position/i, "请选择没有拍号标记的位置，起始拍号须保留在开头"],
     [/Unknown method/i, "引擎还不支持这个操作：" + e.replace(/.*Unknown method:\s*/i, "")],
   ];
   for (const [re, zh] of map) if (re.test(e)) return zh;
@@ -196,10 +209,13 @@ export const getMeters = () => meters;
 
 backend.on("afm_state", (s) => useStore.getState().applySession(s));
 backend.on("afm_transport", (t) => {
-  const cur = useStore.getState().transport;
+  const { transport: cur, session } = useStore.getState();
   // Only trigger React renders for coarse changes; canvases read transport via getState() each frame.
   transportRef.current = t;
-  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || cur.bpm !== t.bpm || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
+  const crossedSignature = session?.timeSignatureMap?.some((signature) =>
+    (cur.positionBeats >= signature.beat) !== (t.positionBeats >= signature.beat));
+  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || cur.bpm !== t.bpm || crossedSignature
+      || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 });
 backend.on("afm_meters", (m) => { meters = m; });
@@ -210,5 +226,5 @@ export const transportRef: { current: Transport } = { current: useStore.getState
 backend.request<Session>("session.get").then((r) => r.ok && r.result && useStore.getState().applySession(r.result));
 
 /** Imperative hooks the arranger registers (used by global shortcuts / menus). */
-export const arrangerApi: { zoomToFit?: () => void; zoomH?: (f: number) => void; zoomV?: (f: number) => void } = {};
+export const arrangerApi: { zoomToFit?: () => void; zoomH?: (f: number) => void; zoomV?: (f: number) => void; revealBeat?: (beat: number) => void } = {};
 if (!backend.native) (window as any).__afm = { backend, useStore };

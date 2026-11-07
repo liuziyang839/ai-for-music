@@ -188,6 +188,8 @@ void Session::openProject(File manifest) {
 void Session::prepareEdit() {
     clearPunchPostRoll();
     prepareTrackOutputs(*edit);
+    auto click = edit->state.getChildWithName(te::IDs::CLICKTRACK);
+    if (!click.hasProperty(te::IDs::emphasiseBars)) click.setProperty(te::IDs::emphasiseBars, true, nullptr);
     auto& transport = edit->getTransport();
     auto* undo = &edit->getUndoManager();
     transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
@@ -363,7 +365,7 @@ static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
-        || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
+        || method == "tempo.set" || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply"
         || method == "automation.set";
 }
