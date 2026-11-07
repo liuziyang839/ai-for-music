@@ -43,6 +43,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("tempo.")) return executeTempo(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
@@ -97,17 +98,6 @@ var Session::execute(const String& method, const var& p) {
         auto* undo = &edit->getUndoManager();
         if (p.hasProperty("enabled")) click.setProperty(te::IDs::active, boolField(p, "enabled"), undo);
         if (p.hasProperty("accentBars")) click.setProperty(te::IDs::emphasiseBars, boolField(p, "accentBars"), undo);
-        return true;
-    }
-    if (method == "tempo.set") {
-        require(!transport.isRecording(), "Stop recording before changing the tempo");
-        auto bpm = numberField(p, "bpm", 20, 400);
-        if (bpm != edit->tempoSequence.getTempo(0)->getBpm())
-            for (auto* track : te::getAudioTracks(*edit))
-                require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
-        edit->tempoSequence.getTempo(0)->setBpm(bpm);
-        edit->tempoSequence.updateTempoData();
-        updateTakeCompTempo(*edit);
         return true;
     }
     if (method == "track.add") {

@@ -131,8 +131,16 @@ var Session::executeClips(const String& method, const var& p) {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));
             require(moved != nullptr, "Cannot duplicate clip");
         } else if (target != c->getTrack()) require(moved->moveTo(*target), "Cannot move clip to this track");
-        // Keep musical length even across a tempo change.
-        moved->setPosition({{beatTime(*edit, newStart), beatTime(*edit, newStart + length)}, moved->getPosition().offset});
+        const auto newTime = beatTime(*edit, newStart);
+        const auto position = moved->getPosition();
+        auto* audio = dynamic_cast<te::AudioClipBase*>(moved);
+        if (audio && !audio->getAutoTempo() && !audio->getAutoPitch()) {
+            moved->setPosition({{newTime, position.getLength()}, position.offset});
+        } else {
+            const auto offsetBeats = start - timeBeat(*edit, position.getStartOfSource());
+            moved->setPosition({{newTime, beatTime(*edit, newStart + length)},
+                newTime - beatTime(*edit, newStart - offsetBeats)});
+        }
         if (method == "clip.duplicate") return object({{"clipId", moved->itemID.toString()}});
         return true;
     }

@@ -2,7 +2,7 @@
 // desktop app (vite dev server in a normal browser). Implements the commands of
 // docs/bridge-protocol.md closely enough to design and test the UI.
 import type {
-  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TimeSignatureChange, Track, Transport,
+  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
 import { barAt, isMixTrack } from "../lib/music";
 
@@ -66,6 +66,7 @@ function initialSession(): Session {
   return {
     revision: 1, projectName: "First Session", projectPath: "D:/Workplace/AI for Music/Examples/First Session/project.aimusic",
     bpm: 122, timeSig: { numerator: 4, denominator: 4 }, loop: { enabled: true, startBeat: 0, endBeat: 32 },
+    tempoMap: [{ beat: 0, bpm: 122, seconds: 0, transition: "step" }],
     timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
     punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, phase: "idle" },
     metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
@@ -119,14 +120,45 @@ export function createMockBackend(): Backend {
     }
     throw new Error("Plugin instance not found");
   };
+  const slope = (point: TempoPoint, next?: TempoPoint) =>
+    next && point.transition === "linear" ? (next.bpm - point.bpm) / (next.beat - point.beat) : 0;
+  const elapsed = (bpm: number, rate: number, beats: number) =>
+    rate === 0 ? beats * 60 / bpm : 60 * Math.log1p(rate * beats / bpm) / rate;
+  const locate = (value: number, units: "beat" | "seconds") => {
+    const points = s.tempoMap!;
+    let i = points.length - 1;
+    while (i > 0 && points[i][units] > value) --i;
+    const point = points[i];
+    const rate = slope(point, points[i + 1]);
+    const time = value - point.seconds;
+    const beats = units === "beat" ? value - point.beat
+      : rate === 0 ? time * point.bpm / 60 : point.bpm * Math.expm1(rate * time / 60) / rate;
+    return { beat: point.beat + beats, bpm: point.bpm + rate * beats,
+      seconds: units === "seconds" ? value : point.seconds + elapsed(point.bpm, rate, beats) };
+  };
+  const timeAt = (beat: number) => locate(beat, "beat").seconds;
+  const setTempos = (points: TempoPoint[]) => {
+    points.sort((a, b) => a.beat - b.beat);
+    if (points[0]?.beat !== 0) throw new Error("Keep the opening tempo at beat 0");
+    let time = 0;
+    s.tempoMap = points.map((point, i) => {
+      const previous = points[i - 1];
+      if (previous) {
+        if (point.beat - previous.beat < 1 / 960 - 1e-8) throw new Error("Tempo points must be at least one MIDI tick apart");
+        time += elapsed(previous.bpm, slope(previous, point), point.beat - previous.beat);
+      }
+      if (point.bpm < 20 || point.bpm > 300) throw new Error("bpm out of range");
+      return { ...point, seconds: time };
+    });
+    s.bpm = points[0].bpm;
+  };
   const recompute = () => {
     for (const track of s.tracks) for (const clip of track.clips)
-      if (clip.type === "audio") clip.lengthSeconds = clip.lengthBeats * 60 / s.bpm;
+      if (clip.type === "audio") clip.lengthSeconds = timeAt(clip.startBeat + clip.lengthBeats) - timeAt(clip.startBeat);
     s.lengthBeats = Math.max(0, ...s.tracks.flatMap((t) => t.clips.map((c) => c.startBeat + c.lengthBeats)));
     s.canUndo = undoStack.length > 0; s.canRedo = redoStack.length > 0;
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
   };
-  const secondsPerBeat = () => 60 / s.bpm;
   const rollBeat = (beat: number, bars: number) => {
     let bar = barAt(beat, s);
     const offset = beat - bar.start;
@@ -186,6 +218,8 @@ export function createMockBackend(): Backend {
   };
 
   const read: Record<string, Handler> = {
+    "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
+      : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": () => clone(s),
     "plugins.list": () => clone(AVAILABLE),
     "plugin.parameters": (p) => {
@@ -219,14 +253,14 @@ export function createMockBackend(): Backend {
     "transport.play": () => { s.playing = true; lastTick = performance.now(); },
     "transport.stop": () => { s.playing = false; s.recording = false; },
     "transport.toggle": () => { s.playing = !s.playing; lastTick = performance.now(); },
-    "transport.seek": (p) => { position = p.beat ?? p.seconds / secondsPerBeat(); },
+    "transport.seek": (p) => { position = p.beat ?? locate(p.seconds, "seconds").beat; },
     "transport.loop": (p) => {
       Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)));
       if (s.loop.enabled) s.punch.enabled = false;
     },
     "transport.punch": (p) => {
       const update = { ...s.punch, ...p };
-      if ((update.endBeat - update.startBeat) * secondsPerBeat() < 0.02) throw new Error("Punch range must be at least 20 milliseconds");
+      if (timeAt(update.endBeat) - timeAt(update.startBeat) < 0.02) throw new Error("Punch range must be at least 20 milliseconds");
       s.punch = update;
       if (s.punch.enabled) s.loop.enabled = false;
       return s.punch;
@@ -235,7 +269,14 @@ export function createMockBackend(): Backend {
       if (p.enabled !== undefined) s.metronome = p.enabled;
       if (p.accentBars !== undefined) s.metronomeAccent = p.accentBars;
     },
-    "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
+    "tempo.set": (p) => {
+      const beat = p.beat ?? 0, from = p.fromBeat ?? beat;
+      const existing = s.tempoMap!.find((point) => point.beat === from);
+      setTempos([...s.tempoMap!.filter((point) => point.beat !== from),
+        { beat, bpm: p.bpm, transition: p.transition ?? existing?.transition ?? "step", seconds: 0 }]);
+    },
+    "tempo.remove": (p) => setTempos(s.tempoMap!.filter((point) => point.beat !== p.beat)),
+    "tempo.replace": (p) => setTempos(p.points.map((point: TempoPoint) => ({ ...point, transition: point.transition ?? "step" }))),
     "timesig.set": (p) => {
       const beat = p.beat ?? 0, from = p.fromBeat ?? beat;
       const remaining = s.timeSignatureMap!.filter((point) => point.beat !== from);
@@ -425,7 +466,7 @@ export function createMockBackend(): Backend {
       const [, c] = findClip(p.clipId);
       if (c.type !== "audio") throw new Error("Audio clip required");
       const fadeInMs = p.fadeInMs ?? c.fadeInMs ?? 0, fadeOutMs = p.fadeOutMs ?? c.fadeOutMs ?? 0;
-      if (fadeInMs + fadeOutMs > c.lengthBeats * secondsPerBeat() * 1000) throw new Error("Fades cannot overlap inside the clip");
+      if (fadeInMs + fadeOutMs > (timeAt(c.startBeat + c.lengthBeats) - timeAt(c.startBeat)) * 1000) throw new Error("Fades cannot overlap inside the clip");
       Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb });
       return true;
     },
@@ -575,7 +616,7 @@ export function createMockBackend(): Backend {
   setInterval(() => {
     const now = performance.now();
     if (s.playing) {
-      position += ((now - lastTick) / 1000) / secondsPerBeat();
+      position = locate(timeAt(position) + (now - lastTick) / 1000, "seconds").beat;
       if (s.loop.enabled && position >= s.loop.endBeat) position = s.loop.startBeat + (position - s.loop.endBeat);
       const punchStop = rollBeat(s.punch.endBeat, s.punch.postRollBars);
       if (s.punch.enabled && s.recording && position >= punchStop) {
@@ -589,7 +630,7 @@ export function createMockBackend(): Backend {
     s.punch.phase = !s.recording || !s.punch.enabled ? "idle" : position < s.punch.startBeat ? "pre_roll"
       : position < s.punch.endBeat ? "capturing" : "post_roll";
     const t: Transport = { playing: s.playing, recording: !!s.recording, punchPhase: s.punch.phase, positionBeats: position,
-      positionSeconds: position * secondsPerBeat(), bpm: s.bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
+      positionSeconds: timeAt(position), bpm: locate(position, "beat").bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
     emit("afm_transport", t);
     const m: Meters = { master: [0, 0], tracks: {} };
     let ml = 0;

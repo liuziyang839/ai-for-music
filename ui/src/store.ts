@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -15,7 +15,7 @@ export type PresetAction = { kind: "device"; instanceId: string; name: string }
   | { kind: "track" | "effects"; trackId: string; name: string }
   | { kind: "rename"; presetId: string; name: string };
 export type MarkerDraft = { markerId: string } | { startBeat: number; endBeat: number | null };
-export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter"; beat?: number };
+export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter" | "tempo"; beat?: number };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -192,6 +192,12 @@ export function translateError(e: string): string {
     [/Stem export duration/i, "分轨导出时长须在 0.1 秒至 30 分钟之间"],
     [/Export tails are available/i, "导出范围到达最后一个片段末尾时才可追加尾音"],
     [/Stop recording before changing the song map/i, "请先停止录音，再编辑歌曲结构或跳转"],
+    [/Stop recording before changing the tempo/i, "请先停止录音，再编辑速度图"],
+    [/Unfreeze tracks before changing the tempo/i, "请先解冻轨道，再编辑速度图"],
+    [/Tempo points must be at least/i, "相邻速度点之间至少要间隔一个 MIDI 刻度"],
+    [/A tempo point already exists/i, "这个位置已有速度点"],
+    [/Keep the opening tempo|Choose a tempo point after/i, "第一个速度点须保留在工程开头"],
+    [/Tempo map exceeds/i, "这次变速会超出工程的时长上限"],
     [/No later marker/i, "后面没有标记了"],
     [/No earlier marker/i, "前面没有标记了"],
     [/Marker end must be after/i, "段落的终点须晚于起点"],
@@ -214,7 +220,7 @@ backend.on("afm_transport", (t) => {
   transportRef.current = t;
   const crossedSignature = session?.timeSignatureMap?.some((signature) =>
     (cur.positionBeats >= signature.beat) !== (t.positionBeats >= signature.beat));
-  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || cur.bpm !== t.bpm || crossedSignature
+  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
       || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 });

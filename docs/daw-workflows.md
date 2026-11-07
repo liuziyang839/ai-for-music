@@ -84,7 +84,12 @@
 - **Ableton Live** 的 Locator 提供上一处、下一处和指定范围的试听。Live 的拍号标记还能在当前小节中间生效，形成短小节。我们支持快捷键跳转和准确的短小节边界，小节吸附、节拍器和补录共同使用该边界。量化触发和编排演奏仍待接入。 [Arrangement View](https://www.ableton.com/en/live-manual/12/arrangement-view/)
 - **Logic Pro** 把标记、拍号和速度当成全局轨道，安排标记还可以连同片段与自动化一起移动。我们的标记与拍号在编曲区共用一个入口，方便从全曲结构返回素材编辑。段落重排需要成批移动音频、MIDI 和自动化，还要明确跨边界片段如何裁分和撤销。 [Global Changes](https://support.apple.com/guide/logicpro/global-changes-overview-lgcp4eac0ab9/10.7/mac/11.0) · [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
 
-速度图是这一步之后的独立工作。Cubase 的速度轨可以放置速度点，Live 把速度视为可编辑的自动化。接入速度点和渐变时，需要验证 MIDI 和自动化随拍点移动、普通录音按源速播放，以及录次合成跨变速位置的接缝。 [Cubase Tempo Track](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/editing_tempo_and_signature/editing_tempo_tempo_changes_by_adding_setting_t.html?contentId=j_BkfaecC7PGjebWtbOcAg) · [Live Tempo Automation](https://www.ableton.com/en/live-manual/12/automation/#2691-automating-the-tempo)
+## 速度图和音频的时间基准
+
+- **Cubase Pro** 的速度轨让新点决定从上一点过来是突变还是渐变。轨道的音乐时间基准和线性时间基准决定片段跟随拍点还是秒位置。对使用音乐时间基准的普通音频，变速可只移动起点。我们沿用速度点和两种变化形式，每个点编辑的是到下一点的过渡。普通音频按源速播放，录次合成还保留原秒位置。 [Tempo Track Controls](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_tempo_track_controls_r.html?contentId=YPXkUmxtw3JEJo0KRwTpLw) · [Track Time Base](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/editing_tempo_and_signature/editing_tempo_track_time_base_c.html)
+- **FL Studio** 把项目速度放进可复用的 Automation Clip。配合实时 Stretch，音频片段能随速度改变而保持音高。我们先把速度变化集中在一张工程级图里，让录音、播放和导出共享拍点换算。要支持可复用的速度素材，需要定义片段重叠时的优先级以及拉伸行为。 [Tempo Display](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm) · [Realtime Stretch](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings_sampler.htm)
+- **Ableton Live** 在主轨编辑 Song Tempo 自动化。开启 Warp 的音频可以跟随工程速度，Arrangement 中的音频也可以用 Warp 标记反过来带动工程速度。我们的速度图接入了拍点到秒数的查询，并让波形跟着实际时间显示。音频驱动速度图和可编辑的 Warp 锚点仍待接入。 [Song Tempo Automation](https://www.ableton.com/en/live-manual/12/automation/#2691-automating-the-tempo) · [Warp 与 Tempo Leaders](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/)
+- **Logic Pro** 在全局速度轨编辑曲线，并用 Flex & Follow 逐片段选择是否跟随项目速度、是否按小节或拍对齐。我们的速度图与拍号图并列。改拍号时会重新划分小节，渐变里同一拍的实际时间保持一致。后续需要给录音和采样补上显式的跟随选项。 [Tempo 曲线](https://support.apple.com/guide/logicpro/create-tempo-curves-lgcpf7cb8542/mac) · [Flex & Follow](https://support.apple.com/en-my/guide/logicpro/lgcpb7abb9cc/mac)
 
 ## 融合与验收顺序
 
@@ -94,7 +99,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 接入任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段、MIDI 补录和录次以及 Warp。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、范围段落、按段落循环和导出、混合拍号和小节吸附、全曲速度 | 补速度点与渐变、和弦轨及段落重排。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
+| 创作视图 | 线性时间线、定位点、范围段落、按段落循环和导出、混合拍号和小节吸附、速度点与线性渐变 | 补和弦轨和带内容的段落重排。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

@@ -32,7 +32,7 @@ var Session::transportSnapshot() const {
         {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"meter", meterSnapshot(*edit, position)},
-        {"bpm", edit->tempoSequence.getTempo(0)->getBpm()}});
+        {"bpm", edit->tempoSequence.getBpmAt(position)}});
 }
 var Session::snapshot() {
     for (auto& job : jobs) updateJob(*job);
@@ -101,7 +101,8 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"presetLibraryRevision", presetLibraryRevision},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
-        {"timeSignatureMap", timeSignatureMap(*edit)}, {"markers", songMarkers(*edit)},
+        {"timeSignatureMap", timeSignatureMap(*edit)}, {"tempoMap", tempoMap(*edit)}, {"markers", songMarkers(*edit)},
+        {"currentBpm", edit->tempoSequence.getBpmAt(transport.getPosition())},
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()},

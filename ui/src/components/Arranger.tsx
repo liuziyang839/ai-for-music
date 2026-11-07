@@ -11,7 +11,7 @@ import * as I from "./Icons";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openMenu, type MenuItem } from "./Menu";
-import { MARKER_BAND, SIGNATURE_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
+import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -32,12 +32,13 @@ interface Row { t: Track; i: number; y: number; h: number; lane: string | null }
 
 const peakCache = new Map<string, number[] | "loading">();
 const peakSignatures = new WeakMap<Clip, string>();
-function getPeaks(c: Clip): number[] | null {
+function getPeaks(c: Clip, tempoKey: string): number[] | null {
   let key = peakSignatures.get(c);
   if (!key) {
-    key = `${c.id}:${c.file}:${c.offsetBeats.toFixed(3)}:${c.lengthBeats.toFixed(3)}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
+    key = `${c.id}:${c.file}:${c.startBeat}:${c.offsetBeats}:${c.lengthBeats}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
     peakSignatures.set(c, key);
   }
+  key += tempoKey;
   const hit = peakCache.get(key);
   if (hit === "loading") return null;
   if (hit) return hit;
@@ -73,6 +74,7 @@ function layout(tracks: Track[], th: number, lanes: Record<string, string>): Row
 
 export function Arranger() {
   const session = useStore((s) => s.session);
+  const tempoKey = useMemo(() => JSON.stringify(session?.tempoMap ?? []), [session?.tempoMap]);
   const ppb = useStore((s) => s.pxPerBeat);
   const th = useStore((s) => s.trackHeight);
   const snap = useStore((s) => s.snap);
@@ -96,10 +98,11 @@ export function Arranger() {
 
   const markerHeight = session?.markers?.length ? MARKER_BAND : 0;
   const signatureHeight = (session?.timeSignatureMap?.length ?? 0) > 1 ? SIGNATURE_BAND : 0;
-  const rulerHeight = BASE_RULER + markerHeight + signatureHeight;
-  const barTop = LOOP_BAND + markerHeight + signatureHeight;
+  const tempoHeight = (session?.tempoMap?.length ?? 0) > 1 ? TEMPO_BAND : 0;
+  const rulerHeight = BASE_RULER + markerHeight + signatureHeight + tempoHeight;
+  const barTop = LOOP_BAND + markerHeight + signatureHeight + tempoHeight;
   const endBeat = Math.max(session?.lengthBeats ?? 0, ...(session?.markers ?? []).map((m) => m.endBeat ?? m.startBeat),
-    session?.timeSignatureMap?.at(-1)?.beat ?? 0);
+    session?.timeSignatureMap?.at(-1)?.beat ?? 0, session?.tempoMap?.at(-1)?.beat ?? 0);
   const contentBeats = Math.max(endBeat + 64, 256);
   const laneW = () => lanesRef.current?.clientWidth ?? 800;
   const laneH = () => (lanesRef.current?.clientHeight ?? 400) - rulerHeight;
@@ -284,7 +287,7 @@ export function Arranger() {
           ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
         }
       } else if (c.type === "audio" && chh > 4) {
-        const peaks = getPeaks(c);
+        const peaks = getPeaks(c, tempoKey);
         const mid = cy + chh / 2;
         if (peaks) {
           const scale = peaks.length / 2 / Math.max(1, cw);

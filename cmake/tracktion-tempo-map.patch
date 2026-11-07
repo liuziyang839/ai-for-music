@@ -1,0 +1,369 @@
+diff --git a/modules/tracktion_core/utilities/tracktion_Tempo.h b/modules/tracktion_core/utilities/tracktion_Tempo.h
+index 5726dec..7b13032 100644
+--- a/modules/tracktion_core/utilities/tracktion_Tempo.h
++++ b/modules/tracktion_core/utilities/tracktion_Tempo.h
+@@ -362,7 +362,7 @@ inline BeatDuration BarsAndBeats::getFractionalBeats() const    { return BeatDur
+ //==============================================================================
+ struct Sequence::Section
+ {
+-    double bpm;
++    double bpm, bpmPerBeat;
+     TimePosition startTime;
+     BeatPosition startBeat;
+     SecondsPerBeat secondsPerBeat;
+@@ -370,12 +370,37 @@ struct Sequence::Section
+     double ppqAtStart;
+     double ppqPerBeat, meterBeatLength;
+     std::optional<BeatPosition> nextTimeSignatureBeat;
+-    TimePosition timeOfFirstBar;
+     BeatDuration beatsUntilFirstBar;
+     int barNumberOfFirstBar, numerator, prevNumerator, denominator;
+     bool triplets;
+     bool quarterNoteBeats;
+     Key key;
++
++    TimePosition timeAt (BeatPosition beat) const
++    {
++        const auto distance = beat - startBeat;
++        if (bpmPerBeat == 0.0 || distance <= BeatDuration())
++            return startTime + distance * secondsPerBeat;
++
++        return startTime + TimeDuration::fromSeconds (
++            60.0 * std::log1p (distance.inBeats() * bpmPerBeat / bpm) / bpmPerBeat);
++    }
++
++    BeatPosition beatAt (TimePosition time) const
++    {
++        const auto elapsed = time - startTime;
++        if (bpmPerBeat == 0.0 || elapsed <= TimeDuration())
++            return startBeat + elapsed * beatsPerSecond;
++
++        return startBeat + BeatDuration::fromBeats (
++            bpm * std::expm1 (elapsed.inSeconds() * bpmPerBeat / 60.0) / bpmPerBeat);
++    }
++
++    double tempoAt (TimePosition time) const
++    {
++        return bpmPerBeat == 0.0 || time <= startTime
++             ? bpm : bpm * std::exp ((time - startTime).inSeconds() * bpmPerBeat / 60.0);
++    }
+ };
+ 
+ namespace details
+@@ -387,11 +412,11 @@ namespace details
+             auto& it = sections[(size_t) i];
+ 
+             if (it.startTime <= time)
+-                return it.startBeat + (time - it.startTime) * it.beatsPerSecond;
++                return it.beatAt (time);
+         }
+ 
+         auto& it = sections[0];
+-        return it.startBeat + ((time - it.startTime) * it.beatsPerSecond);
++        return it.beatAt (time);
+     }
+ 
+     inline TimePosition toTime (const std::vector<Sequence::Section>& sections, BeatPosition beats)
+@@ -401,11 +426,11 @@ namespace details
+             auto& it = sections[(size_t) i];
+ 
+             if (toPosition (beats - it.startBeat) >= BeatPosition())
+-                return it.startTime + it.secondsPerBeat * (beats - it.startBeat);
++                return it.timeAt (beats);
+         }
+ 
+         auto& it = sections[0];
+-        return it.startTime + it.secondsPerBeat * (beats - it.startBeat);
++        return it.timeAt (beats);
+     }
+ 
+     inline TimePosition toTime (const std::vector<Sequence::Section>& sections, BarsAndBeats barsBeats)
+@@ -416,12 +441,12 @@ namespace details
+ 
+             if (it.barNumberOfFirstBar == barsBeats.bars + 1
+                   && barsBeats.beats.inBeats() >= it.prevNumerator - it.beatsUntilFirstBar.inBeats() / it.meterBeatLength)
+-                return it.timeOfFirstBar - it.secondsPerBeat * BeatDuration::fromBeats (
+-                    (it.prevNumerator - barsBeats.beats.inBeats()) * it.meterBeatLength);
++                return toTime (sections, it.startBeat + it.beatsUntilFirstBar - BeatDuration::fromBeats (
++                    (it.prevNumerator - barsBeats.beats.inBeats()) * it.meterBeatLength));
+ 
+             if (it.barNumberOfFirstBar <= barsBeats.bars || i == 0)
+-                return it.timeOfFirstBar + it.secondsPerBeat * BeatDuration::fromBeats (
+-                    ((barsBeats.bars - it.barNumberOfFirstBar) * it.numerator + barsBeats.beats.inBeats()) * it.meterBeatLength);
++                return toTime (sections, it.startBeat + it.beatsUntilFirstBar + BeatDuration::fromBeats (
++                    ((barsBeats.bars - it.barNumberOfFirstBar) * it.numerator + barsBeats.beats.inBeats()) * it.meterBeatLength));
+         }
+ 
+         return {};
+@@ -429,7 +454,8 @@ namespace details
+ 
+     inline BarsAndBeats toBarsAndBeats (const Sequence::Section& section, TimePosition time)
+     {
+-        const auto beats = ((time - section.timeOfFirstBar) * section.beatsPerSecond).inBeats() / section.meterBeatLength;
++        const auto beats = (section.beatAt (time) - section.startBeat - section.beatsUntilFirstBar).inBeats()
++                         / section.meterBeatLength;
+         const auto bars = (int) std::floor ((beats + 1.0e-9) / section.numerator);
+         return { section.barNumberOfFirstBar + bars,
+                  BeatDuration::fromBeats (std::max (0.0, beats - bars * section.numerator)),
+@@ -569,12 +595,19 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+             currKey = keys[keyIdx++];
+ 
+         const bool nextTempoValid = tempoIdx < tempos.size();
+-        double bpm = nextTempoValid ? calcCurveBpm (currTempo.startBeat.inBeats(), currTempo, tempos[tempoIdx])
+-                                    : currTempo.bpm;
++        // In quarter-note time, integrate a straight BPM ramp in beat space.
++        // Meter and key events can split the interval without changing its timing.
++        const bool linear = ! useDenominator && nextTempoValid && currTempo.curve == 0.0;
++        const auto bpmPerBeat = linear ? (tempos[tempoIdx].bpm - currTempo.bpm)
++                                       / (tempos[tempoIdx].startBeat - currTempo.startBeat).inBeats()
++                                     : 0.0;
++        auto bpm = linear ? currTempo.bpm + (currentBeat - currTempo.startBeat).inBeats() * bpmPerBeat
++                          : nextTempoValid ? calcCurveBpm (currentBeat.inBeats(), currTempo, tempos[tempoIdx])
++                                           : currTempo.bpm;
+ 
+         int numSubdivisions = 1;
+ 
+-        if (nextTempoValid && (currTempo.curve != -1.0f && currTempo.curve != 1.0f))
++        if (nextTempoValid && ! linear && (currTempo.curve != -1.0f && currTempo.curve != 1.0f))
+             numSubdivisions = static_cast<int> (std::clamp (4.0 * (tempos[tempoIdx].startBeat - currentBeat).inBeats(), 1.0, 100.0));
+ 
+         const auto numBeats = BeatDuration::fromBeats ((i < beatsWithChanges.size() - 1)
+@@ -586,6 +619,7 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+             Section it;
+ 
+             it.bpm              = bpm;
++            it.bpmPerBeat       = bpmPerBeat;
+             it.numerator        = currTimeSig.numerator;
+             it.prevNumerator    = it.numerator;
+             it.denominator      = currTimeSig.denominator;
+@@ -611,13 +645,12 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+             {
+                 it.barNumberOfFirstBar = 0;
+                 it.beatsUntilFirstBar = {};
+-                it.timeOfFirstBar = {};
+             }
+             else
+             {
+                 const auto& prevSection = sections[sections.size() - 1];
+ 
+-                const auto beatsSincePreviousBarUntilStart = (time - prevSection.timeOfFirstBar) * prevSection.beatsPerSecond;
++                const auto beatsSincePreviousBarUntilStart = it.startBeat - prevSection.startBeat - prevSection.beatsUntilFirstBar;
+                 const auto previousBarLength = prevSection.numerator * prevSection.meterBeatLength;
+                 const auto barsSincePrevBar = (int) std::ceil (beatsSincePreviousBarUntilStart.inBeats() / previousBarLength - 1.0e-8);
+ 
+@@ -630,7 +663,6 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+                     : prevSection.startBeat + prevSection.beatsUntilFirstBar + BeatDuration::fromBeats (barsSincePrevBar * previousBarLength);
+ 
+                 it.beatsUntilFirstBar = beatNumInEditOfNextBar - it.startBeat;
+-                it.timeOfFirstBar = time + it.beatsUntilFirstBar * it.secondsPerBeat;
+ 
+                 for (int j = (int) sections.size(); --j >= 0;)
+                 {
+@@ -646,8 +678,8 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
+ 
+             sections.push_back (it);
+ 
+-            time = time + numBeats * it.secondsPerBeat;
+             beatNum = beatNum + numBeats;
++            time = it.timeAt (beatNum);
+ 
+             bpm = nextTempoValid ? calcCurveBpm (beatNum.inBeats(), currTempo, tempos[tempoIdx])
+                                  : currTempo.bpm;
+@@ -717,7 +749,7 @@ inline double Sequence::getBpmAt (TimePosition t) const
+         auto& it = sections[(size_t) i];
+ 
+         if (it.startTime <= t || i == 0)
+-            return it.bpm;
++            return it.tempoAt (t);
+     }
+ 
+     assert(false);
+@@ -759,7 +791,7 @@ inline BeatsPerSecond Sequence::getBeatsPerSecondAt (TimePosition t) const
+         auto& it = sections[(size_t) i];
+ 
+         if (it.startTime <= t || i == 0)
+-            return it.beatsPerSecond;
++            return it.bpmPerBeat == 0.0 ? it.beatsPerSecond : BeatsPerSecond { it.tempoAt (t) / 60.0 };
+     }
+ 
+     assert(false);
+@@ -789,7 +821,7 @@ inline Sequence::Position::Position (const Position& o)
+ inline BeatPosition Sequence::Position::getBeats() const
+ {
+     const auto& it = sequence.sections[index];
+-    return it.startBeat + (time - it.startTime) * it.beatsPerSecond;
++    return it.beatAt (time);
+ }
+ 
+ inline BarsAndBeats Sequence::Position::getBarsBeats() const
+@@ -799,7 +831,7 @@ inline BarsAndBeats Sequence::Position::getBarsBeats() const
+ 
+ inline double Sequence::Position::getTempo() const
+ {
+-    return sequence.sections[index].bpm;
++    return sequence.sections[index].tempoAt (time);
+ }
+ 
+ inline TimeSignature Sequence::Position::getTimeSignature() const
+@@ -890,48 +922,12 @@ inline bool Sequence::Position::next()
+ 
+ inline TimePosition Sequence::Position::add (BeatDuration beats)
+ {
+-    if (beats > BeatDuration())
+-    {
+-        for (;;)
+-        {
+-            auto maxIndex = sequence.sections.size() - 1;
+-            const auto& it = sequence.sections[index];
+-            auto beatTime = it.secondsPerBeat * beats;
+-
+-            if (index >= maxIndex
+-                || sequence.sections[index + 1].startTime > (time + beatTime))
+-            {
+-                time = time + beatTime;
+-                break;
+-            }
+-
+-            ++index;
+-            auto nextStart = sequence.sections[index].startTime;
+-            beats = beats - (nextStart - time) * it.beatsPerSecond;
+-            time = nextStart;
+-        }
+-    }
+-    else
+-    {
+-        for (;;)
+-        {
+-            const auto& it = sequence.sections[index];
+-            const auto beatTime = it.secondsPerBeat * beats;
+-
+-            if (index <= 0
+-                || sequence.sections[index].startTime <= (time + beatTime))
+-            {
+-                time = time + beatTime;
+-                break;
+-            }
+-
+-            beats = beats + (time - it.startTime) * it.beatsPerSecond;
+-            time = sequence.sections[index].startTime;
+-            --index;
+-        }
+-    }
+-
+-    return time;
++    const auto target = getBeats() + beats;
++    while (index + 1 < sequence.sections.size() && sequence.sections[index + 1].startBeat <= target)
++        ++index;
++    while (index > 0 && sequence.sections[index].startBeat > target)
++        --index;
++    return time = sequence.sections[index].timeAt (target);
+ }
+ 
+ inline TimePosition Sequence::Position::add (TimeDuration d)
+@@ -977,14 +973,14 @@ inline void Sequence::Position::setPPQTime (double ppq)
+     }
+ 
+     const auto& it = sequence.sections[index];
+-    const auto beatsSinceStart = BeatPosition::fromBeats ((ppq - it.ppqAtStart) / it.ppqPerBeat);
+-    time = (beatsSinceStart * it.secondsPerBeat) + toDuration (it.startTime);
++    const auto beatsSinceStart = BeatDuration::fromBeats ((ppq - it.ppqAtStart) / it.ppqPerBeat);
++    time = it.timeAt (it.startBeat + beatsSinceStart);
+ }
+ 
+ inline double Sequence::Position::getPPQTime() const noexcept
+ {
+     const auto& it = sequence.sections[index];
+-    const auto beatsSinceStart = (time - it.startTime) * it.beatsPerSecond;
++    const auto beatsSinceStart = it.beatAt (time) - it.startBeat;
+ 
+     return it.ppqAtStart + beatsSinceStart.inBeats() * it.ppqPerBeat;
+ }
+@@ -997,7 +993,7 @@ inline double Sequence::Position::getPPQTimeOfBarStart() const noexcept
+     for (int i = int (index) + 1; --i >= 0;)
+     {
+         const auto& it = sequence.sections[(size_t) i];
+-        const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
++        const auto beatsSinceFirstBar = (it.beatAt (time) - it.startBeat - it.beatsUntilFirstBar).inBeats();
+ 
+         if (beatsSinceFirstBar >= -it.beatsUntilFirstBar.inBeats() || i == 0)
+         {
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index e46f6c7..2c01a67 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -808,18 +808,54 @@ std::unique_ptr<tracktion::graph::Node> createNodeForStepClip (StepClip& clip, c
+     return node;
+ }
+ 
++std::unique_ptr<Node> createNodeForTakeComp (ContainerClip& clip, const CreateNodeParams& params)
++{
++    auto mix = std::make_unique<CombiningNode> (clip.itemID, params.processState);
++    const auto parent = clip.getPosition();
++    const auto origin = toDuration (parent.getStartOfSource());
++
++    for (auto* child : clip.getClips())
++    {
++        auto* part = dynamic_cast<WaveAudioClip*> (child);
++        if (part == nullptr || part->disabled || part->isMuted())
++            continue;
++
++        const auto file = part->getAudioFile();
++        const auto position = part->getPosition();
++        const auto range = position.time.movedToStartAt (position.getStart() + origin);
++        const auto audible = range.getIntersectionWith (parent.time);
++        if (! file.isValid() || audible.isEmpty())
++            continue;
++
++        // Take edits and crossfades are stored in source seconds. Legacy
++        // comps carry source BPM metadata, which must not stretch the takes.
++        const auto offset = position.offset + (audible.getStart() - range.getStart());
++        const auto channels = part->getActiveChannelConfiguration();
++        auto node = makeNode<WaveNode> (file, audible, offset, TimeRange(), part->getLiveClipLevel(),
++                                      1.0, channels, ChannelConfiguration::discreteChannels (channels.getNumChannels()),
++                                      params.processState, part->itemID, params.forRendering, nullptr);
++        mix->addInput (createFadeNodeForClip (*part, range, std::move (node), params), audible);
++    }
++
++    return mix;
++}
++
+ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerClip& clip, [[ maybe_unused ]] const TrackMuteState& trackMuteState,
+                                                                     const CreateNodeParams& params, ClipRole role)
+ {
+     CRASH_TRACER
+     const auto& clips = clip.getClips();
+ 
+-    if (clips.isEmpty())
++    if (clips.isEmpty() || clip.isMuted())
+         return {};
+ 
++    const bool takeComp = role == ClipRole::arranger && clip.state.getChildWithName ("AFM_TAKE_STACK").isValid();
+    #if USE_DYNAMIC_OFFSET_CONTAINER_CLIP
+     std::unique_ptr<Node> node;
+ 
++    if (takeComp)
++        node = createNodeForTakeComp (clip, params);
++    else
+     {
+         std::vector<std::unique_ptr<Node>> nodes;
+ 
+@@ -852,12 +888,13 @@ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerCli
+     // Combiner clip and the contained clips need their own, local PlayHeadState.
+     // This also needs to persist across graph rebuilds to maintain continuity.
+     // Once the ContainerClipNode has been initialised it will update it's children with its own ProcessState
+-    auto node = makeNode<ContainerClipNode> (params.processState,
+-                                             clip.itemID,
+-                                             BeatRange (clip.getStartBeat(), clip.getEndBeat()),
+-                                             clip.getOffsetInBeats(),
+-                                             clip.getLoopRangeBeats(),
+-                                             createNodeForClips (clip.itemID, clips, trackMuteState, params));
++    auto node = takeComp ? createNodeForTakeComp (clip, params)
++                         : makeNode<ContainerClipNode> (params.processState,
++                                                        clip.itemID,
++                                                        BeatRange (clip.getStartBeat(), clip.getEndBeat()),
++                                                        clip.getOffsetInBeats(),
++                                                        clip.getLoopRangeBeats(),
++                                                        createNodeForClips (clip.itemID, clips, trackMuteState, params));
+    #endif
+ 
+     // Plugins

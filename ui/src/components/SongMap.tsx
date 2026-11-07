@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import type { CSSProperties, FormEvent, MouseEvent, PointerEvent } from "react";
-import type { Session, SongMarker, TimeSignatureChange } from "../bridge/types";
+import type { Session, SongMarker, TempoPoint, TimeSignatureChange } from "../bridge/types";
 import { dragPointer } from "../lib/canvas";
-import { barAt, formatBBT, snapBeat } from "../lib/music";
+import { barAt, formatBBT, formatTime, snapBeat } from "../lib/music";
 import { arrangerApi, cmd, transportRef, useStore, type MarkerDraft, type SongMapView } from "../store";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
@@ -10,6 +10,7 @@ import { openStemExport } from "./StemExport";
 
 export const MARKER_BAND = 20;
 export const SIGNATURE_BAND = 18;
+export const TEMPO_BAND = 18;
 
 export function openSongMap(view: SongMapView = { page: "markers" }) {
   useStore.getState().set({ songMapView: view });
@@ -74,6 +75,8 @@ export function rulerSongMapItems(beat: number, session: Session): MenuItem[] {
       action: () => openSongMap({ page: "markers", draft: { startBeat: loop.startBeat, endBeat: loop.endBeat } }) },
     { label: `从第 ${bar.number} 小节更改拍号…`, disabled: locked,
       action: () => openSongMap({ page: "meter", beat: bar.start }) },
+    { label: "在这里设置速度点…", disabled: locked,
+      action: () => openSongMap({ page: "tempo", beat }) },
     { label: "打开歌曲结构…", action: () => openSongMap() },
   ];
 }
@@ -123,16 +126,30 @@ function MarkerChip({ marker, scroll, ppb, nextBeat }: { marker: SongMarker; scr
 export function SongMapBands({ session, scroll, ppb, top }: { session: Session; scroll: number; ppb: number; top: number }) {
   const markers = session.markers ?? [];
   const signatures = session.timeSignatureMap ?? [];
+  const tempos = session.tempoMap ?? [];
+  const meterTop = top + (markers.length ? MARKER_BAND : 0);
+  const tempoTop = meterTop + (signatures.length > 1 ? SIGNATURE_BAND : 0);
   return <>
     {markers.length > 0 && <div className="map-band" style={{ top, height: MARKER_BAND }}>
       {markers.map((marker, i) => <MarkerChip key={marker.id} marker={marker} scroll={scroll} ppb={ppb}
         nextBeat={markers[i + 1]?.startBeat ?? Infinity} />)}
     </div>}
-    {signatures.length > 1 && <div className="map-band meter-band" style={{ top: top + (markers.length ? MARKER_BAND : 0), height: SIGNATURE_BAND }}>
+    {signatures.length > 1 && <div className="map-band meter-band" style={{ top: meterTop, height: SIGNATURE_BAND }}>
       {signatures.map((signature) => <button key={signature.beat} className="map-meter" style={{ left: (signature.beat - scroll) * ppb }}
         title={`第 ${signature.bar} 小节 · 编辑拍号`} aria-label={`第 ${signature.bar} 小节拍号 ${signature.numerator}/${signature.denominator}`}
         onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
         onClick={() => openSongMap({ page: "meter", beat: signature.beat })}>{signature.numerator}/{signature.denominator}</button>)}
+    </div>}
+    {tempos.length > 1 && <div className="map-band tempo-band" style={{ top: tempoTop, height: TEMPO_BAND }}>
+      {tempos.map((point, index) => {
+        const ramp = index < tempos.length - 1 && point.transition === "linear";
+        const width = ((tempos[index + 1]?.beat ?? Infinity) - point.beat) * ppb;
+        return <button key={point.beat} className="map-meter" style={{ left: (point.beat - scroll) * ppb, maxWidth: Math.max(10, width - 2) }}
+          title={`${formatBBT(point.beat, session)} · ${point.bpm} BPM · ${ramp ? "渐变至下一点" : "编辑速度点"}`}
+          aria-label={`${formatBBT(point.beat, session)} 速度 ${point.bpm} BPM`}
+          onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
+          onClick={() => openSongMap({ page: "tempo", beat: point.beat })}>{point.bpm}{ramp && " ↗"}</button>;
+      })}
     </div>}
   </>;
 }
@@ -294,6 +311,113 @@ function MeterPage({ session, initial }: { session: Session; initial?: number })
   </>;
 }
 
+const tempoPoints = (session: Session): TempoPoint[] =>
+  session.tempoMap ?? [{ beat: 0, seconds: 0, bpm: session.bpm, transition: "step" }];
+
+export function tempoAtPlayhead() {
+  const { session, snap } = useStore.getState();
+  if (!session || session.recording) return;
+  const beat = snapBeat(transportRef.current.positionBeats, snap, session);
+  openSongMap({ page: "tempo", beat: Math.max(0, beat) });
+}
+
+function TempoForm({ session, beat, point, done }: { session: Session; beat: number; point?: TempoPoint; done: () => void }) {
+  const [start, setStart] = useState(String(beat));
+  const [bpm, setBpm] = useState(String(point?.bpm ?? Number(transportRef.current.bpm.toFixed(2))));
+  const [transition, setTransition] = useState<TempoPoint["transition"]>(point?.transition ?? "step");
+  const [busy, setBusy] = useState(false);
+  const locked = busy || !!session.recording;
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (locked) return;
+    setBusy(true);
+    const result = await cmd("tempo.set", {
+      beat: Number(start), bpm: Number(bpm), ...(point ? { fromBeat: point.beat } : {}),
+      ...(transition !== "custom" ? { transition } : {}),
+    });
+    setBusy(false);
+    if (result) done();
+  }
+  return <form className="map-form" onSubmit={submit}>
+    <div className="map-fields">
+      <BeatField label="生效位置（四分音符拍）" value={start} setValue={setStart} session={session} locked={locked || point?.beat === 0} />
+      <label className="stem-field">速度（BPM）
+        <input className="input" autoFocus type="number" min={20} max={300} step="any" required value={bpm}
+          onFocus={(e) => e.currentTarget.select()} onChange={(e) => setBpm(e.target.value)} disabled={locked} />
+      </label>
+      <label className="stem-field">至下一点
+        <select className="input" value={transition} onChange={(e) => setTransition(e.target.value as TempoPoint["transition"])} disabled={locked}>
+          {point?.transition === "custom" && <option value="custom">保留原曲线</option>}
+          <option value="step">保持速度</option>
+          <option value="linear">线性渐变</option>
+        </select>
+      </label>
+    </div>
+    <p className="stem-explainer">线性渐变会从当前点的速度逐步变到下一点。最后一个点的速度会保持到曲终。</p>
+    <div className="map-actions">
+      <button className="btn small" type="button" onClick={done}>返回列表</button>
+      <button className="btn primary" type="submit" disabled={locked}>保存速度点</button>
+    </div>
+  </form>;
+}
+
+function TempoPreview({ points, session }: { points: TempoPoint[]; session: Session }) {
+  const extent = Math.max(4, session.lengthBeats, points[points.length - 1].beat);
+  const low = Math.min(...points.map((point) => point.bpm));
+  const high = Math.max(...points.map((point) => point.bpm));
+  const x = (beat: number) => 44 + 486 * beat / extent;
+  const y = (bpm: number) => 54 - 38 * (bpm - low + 2) / (high - low + 4);
+  const path = points.map((point, i) => {
+    const prev = points[i - 1];
+    return !prev || prev.transition === "custom" ? `M${x(point.beat)} ${y(point.bpm)}`
+      : prev.transition === "linear" ? `L${x(point.beat)} ${y(point.bpm)}` : `H${x(point.beat)}V${y(point.bpm)}`;
+  }).join(" ") + ` H${x(extent)}`;
+  return <svg className="tempo-preview" viewBox="0 0 546 68" role="img" aria-label="速度随拍点变化的预览">
+    <path className="tempo-axis" d="M44 9V58H530" />
+    <text x={5} y={18}>BPM</text>
+    <text x={44} y={67}>1.1.1</text>
+    <text x={530} y={67} textAnchor="end">{formatBBT(extent, session)}</text>
+    <path className="tempo-curve" d={path} />
+    {points.map((point) => <circle key={point.beat} cx={x(point.beat)} cy={y(point.bpm)} r={3} />)}
+  </svg>;
+}
+
+function TempoPage({ session, initial }: { session: Session; initial?: number }) {
+  const [draft, setDraft] = useState(initial);
+  const points = tempoPoints(session);
+  const point = points.find((entry) => Math.abs(entry.beat - (draft ?? -1)) < 1e-8);
+  const locked = !!session.recording;
+  if (draft !== undefined) return <TempoForm key={draft} session={session} beat={point?.beat ?? draft} point={point} done={() => setDraft(undefined)} />;
+  return <>
+    <div className="map-list-tools">
+      <span className="label">{points.length} 个速度点 · 20–300 BPM</span>
+      <button className="btn small" disabled={locked} onClick={() => {
+        const { snap } = useStore.getState();
+        setDraft(Math.max(0, snapBeat(transportRef.current.positionBeats, snap, session)));
+      }}><I.Plus size={12} />在播放头添加</button>
+    </div>
+    <TempoPreview points={points} session={session} />
+    <div className="map-list tempo-list">
+      {points.map((entry, index) => <div className="map-row" key={entry.beat}>
+        <button className="map-row-title" title="编辑速度点" disabled={locked} onClick={() => setDraft(entry.beat)}>
+          <strong>{entry.bpm} BPM</strong>
+          <small>{formatBBT(entry.beat, session)} · {formatTime(entry.seconds)} · {
+            index === points.length - 1 ? "保持至曲终" : entry.transition === "linear" ? "渐变至下一点" : entry.transition === "step" ? "保持至下一点" : "原有曲线"
+          }</small>
+        </button>
+        <button className="btn flat small" disabled={locked} onClick={async () => {
+          if (await cmd("transport.seek", { beat: entry.beat })) {
+            arrangerApi.revealBeat?.(entry.beat);
+            close();
+          }
+        }}>跳转</button>
+        {entry.beat > 0 && <button className="btn flat icon small" title="删除速度点" aria-label={`删除 ${entry.bpm} BPM 速度点`}
+          disabled={locked} onClick={() => void cmd("tempo.remove", { beat: entry.beat })}><I.Trash size={12} /></button>}
+      </div>)}
+    </div>
+  </>;
+}
+
 export function SongMapDialog() {
   const view = useStore((s) => s.songMapView);
   const session = useStore((s) => s.session);
@@ -306,9 +430,11 @@ export function SongMapDialog() {
       <div className="map-tabs">
         <button className={`btn small ${view.page === "markers" ? "on" : ""}`} onClick={() => openSongMap({ page: "markers" })}>段落标记</button>
         <button className={`btn small ${view.page === "meter" ? "on" : ""}`} onClick={() => openSongMap({ page: "meter" })}>拍号图</button>
+        <button className={`btn small ${view.page === "tempo" ? "on" : ""}`} onClick={() => openSongMap({ page: "tempo" })}>速度图</button>
       </div>
       {view.page === "markers" ? <MarkersPage key={JSON.stringify(view)} session={session} initial={view.draft} />
-        : <MeterPage key={JSON.stringify(view)} session={session} initial={view.beat} />}
+        : view.page === "meter" ? <MeterPage key={JSON.stringify(view)} session={session} initial={view.beat} />
+        : <TempoPage key={JSON.stringify(view)} session={session} initial={view.beat} />}
     </div>
   </div>;
 }

@@ -74,6 +74,7 @@ private:
     var executePluginState(const String&, const var&);
     var executePresets(const String&, const var&);
     var executeSongMap(const String&, const var&);
+    var executeTempo(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
     void restoreInputAssignments();
@@ -88,8 +89,8 @@ private:
     void restoreArchivedPlugins(const juce::Array<te::EditItemID>&);
     bool isFreezing(const te::AudioTrack&) const;
     var audioPeaks(const var&);
-    var filePeaks(const juce::File&, double fromSeconds, double lengthSeconds, int points,
-                  std::optional<te::TimeRange> sourceRange = {});
+    var filePeaks(const juce::File&, double fromSeconds, double speed, const std::vector<double>& edges,
+                  const String& gridKey, std::optional<te::TimeRange> sourceRange = {});
     void timerCallback() override;
     void updateJob(Job&);
     void startScanWorker(Job&);

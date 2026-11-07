@@ -10,6 +10,19 @@ var Session::audioPeaks(const var& p) {
     const auto position = c->getPosition();
     const auto length = position.getLength().inSeconds();
     const auto offset = position.offset.inSeconds();
+    require(length > 0, "Audio clip is empty");
+    const auto startBeat = timeBeat(*edit, position.getStart());
+    const auto beats = timeBeat(*edit, position.getEnd()) - startBeat;
+    const auto& sequence = edit->tempoSequence;
+    const bool variableTempo = sequence.getNumTempos() > 1;
+    const auto gridKey = variableTempo
+        ? String((int64)sequence.getInternalSequence().hash()) + ":" + String(startBeat, 12) : String();
+    std::vector<double> edges((size_t)points + 1);
+    for (int i = 1; i < points; ++i)
+        edges[(size_t)i] = variableTempo
+            ? (beatTime(*edit, startBeat + beats * i / points) - position.getStart()).inSeconds()
+            : length * i / points;
+    edges.back() = length;
     if (auto stack = takeStack(*c); stack.isValid()) {
         auto forTake = [&](int id) -> var {
             for (const auto& take : stack) if (take.hasType("AFM_TAKE") && (int)take["takeId"] == id) {
@@ -17,7 +30,7 @@ var Session::audioPeaks(const var& p) {
                 const double sourceOffset = take["offset"];
                 const auto valid = te::TimeRange(te::TimePosition::fromSeconds(sourceOffset + (double)take["start"]),
                     te::TimePosition::fromSeconds(sourceOffset + (double)take["length"]));
-                if (file.existsAsFile()) return filePeaks(file, sourceOffset + offset, length, points, valid);
+                if (file.existsAsFile()) return filePeaks(file, sourceOffset + offset, 1.0, edges, gridKey, valid);
             }
             return {};
         };
@@ -31,9 +44,16 @@ var Session::audioPeaks(const var& p) {
         std::map<int, var> lanes;
         Array<var> preview;
         preview.insertMultiple(0, 0.0f, points * 2);
+        const auto bin = [&](double source) {
+            if (source <= offset) return 0.0;
+            if (source >= offset + length) return (double)points;
+            if (!variableTempo) return (source - offset) / length * points;
+            const auto time = position.getStart() + te::TimeDuration::fromSeconds(source - offset);
+            return (timeBeat(*edit, time) - startBeat) / beats * points;
+        };
         for (const auto& section : stack) if (section.hasType("AFM_COMP_SECTION")) {
-            const auto start = jlimit(0, points, (int)std::floor(((double)section["start"] - offset) / length * points));
-            const auto end = jlimit(0, points, (int)std::ceil(((double)section["end"] - offset) / length * points));
+            const auto start = jlimit(0, points, (int)std::floor(bin((double)section["start"])));
+            const auto end = jlimit(0, points, (int)std::ceil(bin((double)section["end"])));
             if (end <= start) continue;
             const auto id = (int)section["takeId"];
             if (!lanes.contains(id)) lanes.emplace(id, forTake(id));
@@ -44,10 +64,11 @@ var Session::audioPeaks(const var& p) {
     }
     require(!p.hasProperty("takeId"), "This clip has no take stack");
     const auto speed = c->getSpeedRatio();
-    return filePeaks(c->getCurrentSourceFile(), offset * speed, length * speed, points);
+    return filePeaks(c->getCurrentSourceFile(), offset * speed, speed, edges, gridKey);
 }
 
-var Session::filePeaks(const File& file, double fromSeconds, double lengthSeconds, int points, std::optional<te::TimeRange> sourceRange) {
+var Session::filePeaks(const File& file, double fromSeconds, double speed, const std::vector<double>& edges,
+                       const String& gridKey, std::optional<te::TimeRange> sourceRange) {
     require(file.existsAsFile(), "Audio source file not found");
     AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(file));
@@ -77,17 +98,19 @@ var Session::filePeaks(const File& file, double fromSeconds, double lengthSecond
         }
     }
     const double from = fromSeconds * cache.sampleRate;
-    const double frames = lengthSeconds * cache.sampleRate;
+    const double framesPerSecond = speed * cache.sampleRate;
+    const int points = (int)edges.size() - 1;
     const auto minFrame = sourceRange ? jlimit((int64)0, cache.frames, (int64)std::llround(sourceRange->getStart().inSeconds() * cache.sampleRate)) : 0;
     const auto maxFrame = sourceRange ? jlimit(minFrame, cache.frames, (int64)std::llround(sourceRange->getEnd().inSeconds() * cache.sampleRate)) : cache.frames;
-    auto rangeKey = String(from, 9) + ":" + String(frames, 9) + ":" + String(points) + ":" + String(minFrame) + ":" + String(maxFrame);
+    auto rangeKey = String(from, 9) + ":" + String(edges.back(), 12) + ":" + String(speed, 12) + ":"
+        + String(points) + ":" + String(minFrame) + ":" + String(maxFrame) + ":" + gridKey;
     if (auto found = cache.ranges.find(rangeKey); found != cache.ranges.end()) return found->second;
     Array<var> peaks;
     peaks.ensureStorageAllocated(points * 2);
     AudioBuffer<float> edge(cache.channels, binSize);
     for (int point = 0; point < points; ++point) {
-        auto first = (int64)std::floor(from + frames * point / points);
-        auto last = (int64)std::floor(from + frames * (point + 1) / points);
+        auto first = (int64)std::floor(from + edges[(size_t)point] * framesPerSecond);
+        auto last = (int64)std::floor(from + edges[(size_t)point + 1] * framesPerSecond);
         if (last <= first) last = first + 1;
         float low = std::numeric_limits<float>::infinity(), high = -low;
         if (first < minFrame || last > maxFrame) { low = high = 0; }

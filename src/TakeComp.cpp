@@ -90,11 +90,6 @@ int takeCount(const ValueTree& stack) {
     return count;
 }
 
-void setPartTempo(te::WaveAudioClip& clip, double bpm) {
-    const auto source = te::AudioFile(clip.edit.engine, clip.getCurrentSourceFile());
-    if (source.isValid()) clip.getLoopInfo().setBpm(bpm, source.getInfo());
-}
-
 void rebuildComp(te::ContainerClip& comp, const ValueTree& stack, const std::vector<Section>& ranges, double fadeMs) {
     struct Part {
         File file;
@@ -135,12 +130,8 @@ void rebuildComp(te::ContainerClip& comp, const ValueTree& stack, const std::vec
             require(child != nullptr, "Could not build the comp audio section");
             created.add(child.get());
             child->setSyncType(te::Clip::syncAbsolute);
-            // The container's offset node moves its children in beat time.
-            // Match the child's source tempo to the project to play the samples
-            // at their original speed while using that beat-time graph.
             child->setUsesProxy(false);
-            setPartTempo(*child, comp.edit.tempoSequence.getTempo(0)->getBpm());
-            child->setAutoTempo(true);
+            child->setAutoTempo(false);
             child->setAutoPitch(false);
             child->setAutoCrossfade(false);
             child->setGainDB(comp.getGainDB());
@@ -231,15 +222,6 @@ void setTakeCompGain(te::AudioClipBase& clip, float gain) {
     if (auto* comp = dynamic_cast<te::ContainerClip*>(&clip); comp && takeStack(clip).isValid())
         for (auto* part : comp->getClips())
             if (auto* audio = dynamic_cast<te::AudioClipBase*>(part)) audio->setGainDB(gain);
-}
-
-void updateTakeCompTempo(te::Edit& edit) {
-    const auto bpm = edit.tempoSequence.getTempo(0)->getBpm();
-    for (auto* track : te::getAudioTracks(edit))
-        for (auto* clip : track->getClips())
-            if (auto* comp = dynamic_cast<te::ContainerClip*>(clip); comp && takeStack(*clip).isValid())
-                for (auto* child : comp->getClips())
-                    if (auto* wave = dynamic_cast<te::WaveAudioClip*>(child)) setPartTempo(*wave, bpm);
 }
 
 void Session::adoptAudioTakes(te::AudioTrack& track, te::WaveAudioClip& wave, double captureSeconds, bool keepCurrent) {

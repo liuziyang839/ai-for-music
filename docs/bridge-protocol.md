@@ -137,7 +137,7 @@ Track IDs may be the literal `"master"` where noted.
 - `transport.seek` {seconds} **or** ★{beat}
 - ★`transport.loop` {enabled?, startBeat?, endBeat?} — sets edit loop range and transport looping
 - ★`transport.metronome` {enabled}
-- `tempo.set` {bpm} · ★`timesig.set` {numerator 1..32, denominator ∈ 1,2,4,8,16}
+- ★`timesig.set` {numerator 1..32, denominator ∈ 1,2,4,8,16}
 
 ### Song structure
 
@@ -146,6 +146,14 @@ Track IDs may be the literal `"master"` where noted.
 - `timesig.set` {numerator, denominator, beat?, fromBeat?} inserts or updates a change at a quarter-note beat. Omit `beat` for the opening meter. Pass `fromBeat` to move an existing change. `timesig.remove` {beat} removes a later change. Denominators are 1, 2, 4, 8 and 16, with numerators 1 to 32.
 - The opening meter stays at beat zero. Later changes start a new bar at their given beat. A change can shorten the previous bar. `timeSig` remains the opening meter for existing callers. `meter` describes the playhead's current bar, signature and notated beat, all 1-based except the absolute `barStartBeat`. The fast `afm_transport` event includes it.
 - `transport.metronome` {enabled?, accentBars?} sets the supplied fields. The click follows the current meter. Accent uses the stronger click on bar starts.
+
+### Tempo map
+
+- `tempo.set` {bpm, beat?, fromBeat?, transition?} inserts or updates a point. Omit `beat` for the opening tempo. Supply both beats to move a point. BPM is 20–300. A new point defaults to `step`; editing retains the transition when omitted.
+- `tempo.remove` {beat} removes a later point. `tempo.replace` {points: [{beat, bpm, transition?}]} replaces up to 512 points in one transaction. Keep an opening point at beat zero and at least one MIDI tick between points.
+- `step` holds a point's BPM until the next point. `linear` changes BPM linearly over the intervening quarter-note beats. The last point holds its BPM. Legacy curve shapes read as `custom` and remain editable by omitting the transition.
+- Read-only `tempo.convert` accepts {beats: number[]} or {seconds: number[]} and returns [{beat, seconds, bpm}] in the input order. Use 1–64 positions.
+- `session.get` adds `tempoMap: [{beat, seconds, bpm, transition}]` and `currentBpm`. The existing `bpm` remains the opening tempo. The fast `afm_transport` event's `bpm` follows the playhead. Musical edits follow the beat grid, with source-speed audio and absolute take comp timing. Tempo edits require stopped recording and unfrozen tracks.
 
 ### Tracks
 - `track.add` {name, ★kind?: "instrument"|"audio", ★index?, ★color?} → {trackId}. `kind:"instrument"` also inserts the built-in 4OSC synth unless `instrument:false`.

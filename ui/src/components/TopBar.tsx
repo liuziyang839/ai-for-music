@@ -6,7 +6,7 @@ import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
-import { openSongMap } from "./SongMap";
+import { openSongMap, tempoAtPlayhead } from "./SongMap";
 
 export async function openProject() {
   const path = await backend.dialog("open_project", "打开工程");
@@ -22,8 +22,7 @@ export async function exportMix() {
   const useLoop = s.loop.enabled && s.loop.endBeat > s.loop.startBeat;
   const startBeat = useLoop ? s.loop.startBeat : 0;
   const endBeat = useLoop ? s.loop.endBeat : Math.max(4, s.lengthBeats + 4);
-  const seconds = ((endBeat - startBeat) * 60) / s.bpm;
-  const r = await cmd("render.start", { startBeat, endBeat, seconds: Math.min(600, Math.max(0.1, seconds)) });
+  const r = await cmd("render.start", { startBeat, endBeat });
   if (r) useStore.getState().toast(useLoop ? "正在导出循环区间…" : "正在导出整首…");
 }
 export const save = () => cmd("project.save").then((r) => r && useStore.getState().toast("工程已保存"));
@@ -64,24 +63,49 @@ function Position() {
 
 function Tempo() {
   const bpm = useStore((s) => s.session?.bpm ?? 120);
+  const variable = useStore((s) => (s.session?.tempoMap?.length ?? 0) > 1);
+  const current = useStore((s) => Math.round(s.transport.bpm * 10) / 10);
+  const locked = useStore((s) => !!s.session?.recording);
   const [local, setLocal] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
-  const v = local ?? bpm;
+  const cancelled = useRef(false);
+  const v = local ?? (variable ? current : bpm);
+  const menu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    openMenu(e, [
+      { label: "查看速度图…", action: () => openSongMap({ page: "tempo" }) },
+      { label: "在播放头设置速度点…", disabled: locked, action: tempoAtPlayhead },
+    ]);
+  };
   const down = (e: React.PointerEvent) => {
-    if (editing) return;
+    if (editing || locked || e.button !== 0) return;
     let last = bpm, moved = false;
     dragPointer(e, (_dx, dy, ev) => {
       if (Math.abs(dy) > 2) moved = true;
-      last = Math.max(20, Math.min(400, Math.round((bpm - dy / (ev.shiftKey ? 20 : 2)) * 10) / 10));
+      last = Math.max(20, Math.min(300, Math.round((bpm - dy / (ev.shiftKey ? 20 : 2)) * 10) / 10));
       setLocal(last);
     }, () => { if (moved) cmd("tempo.set", { bpm: last }); setLocal(null); });
   };
+  if (variable) return <button type="button" className="cell map-sig-button" onContextMenu={menu}
+    onClick={() => openSongMap({ page: "tempo" })} title="当前速度 · 打开速度图">
+    <span className="big">{v.toFixed(v % 1 ? 1 : 0)}</span><span className="small">Tempo</span>
+  </button>;
   return (
-    <div className="cell drag" onPointerDown={down} onDoubleClick={() => setEditing(true)} title="速度：上下拖动调整（Shift 精细），双击输入">
+    <div className="cell drag" onPointerDown={down} onContextMenu={menu}
+      onDoubleClick={() => { if (!locked) { cancelled.current = false; setEditing(true); } }}
+      title="上下拖动调整速度（Shift 精细） · 双击输入 · 右键打开速度图">
       {editing ? (
-        <input className="big" autoFocus defaultValue={v.toFixed(1)}
-          onBlur={(e) => { setEditing(false); const n = parseFloat(e.target.value); if (n >= 20 && n <= 400) cmd("tempo.set", { bpm: n }); }}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setEditing(false); }} />
+        <input className="big" type="number" min={20} max={300} step="any" autoFocus defaultValue={v}
+          onBlur={(e) => {
+            setEditing(false);
+            const n = e.currentTarget.valueAsNumber;
+            if (!cancelled.current && n >= 20 && n <= 300) cmd("tempo.set", { bpm: n });
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") cancelled.current = true;
+            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          }} />
       ) : <span className="big">{v.toFixed(v % 1 ? 1 : 0).padStart(3, " ")}</span>}
       <span className="small">Tempo</span>
     </div>

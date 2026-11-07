@@ -135,7 +135,8 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
 function TakeWave({ clip, takeId, sectionKey }: { clip: Clip; takeId?: number; sectionKey?: string }) {
   const ref = useRef<SVGSVGElement>(null);
   const [path, setPath] = useState("");
-  const { id, offsetBeats, lengthBeats } = clip;
+  const { id, startBeat, offsetBeats, lengthBeats } = clip;
+  const tempoKey = useStore((s) => JSON.stringify(s.session?.tempoMap ?? []));
   useEffect(() => {
     let live = true;
     const observer = new IntersectionObserver((entries) => {
@@ -155,7 +156,7 @@ function TakeWave({ clip, takeId, sectionKey }: { clip: Clip; takeId?: number; s
     });
     if (ref.current) observer.observe(ref.current);
     return () => { live = false; observer.disconnect(); };
-  }, [id, takeId, offsetBeats, lengthBeats, sectionKey]);
+  }, [id, takeId, startBeat, offsetBeats, lengthBeats, sectionKey, tempoKey]);
   return <svg ref={ref} className="take-peaks" viewBox="0 0 512 40" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 20H512" className="take-midline" />
     <path d={path} className="take-ink" />

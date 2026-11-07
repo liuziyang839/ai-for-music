@@ -112,6 +112,8 @@ class ToolTests(unittest.TestCase):
             result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
         elif method == "takes.get":
             result = self.take_stack
+        elif method == "tempo.convert":
+            result = [{"beat": 4.0, "seconds": 2.0, "bpm": 120.0}]
         elif method == "preset.list":
             result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
@@ -163,10 +165,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_63_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_64_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 63)
+        self.assertEqual(len(tools), 64)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
+        self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -177,6 +180,7 @@ class ToolTests(unittest.TestCase):
         schema = tools["transport"].inputSchema
         self.assertEqual(schema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertEqual(schema["$defs"]["Tempo"]["properties"]["bpm"]["minimum"], 20)
+        self.assertEqual(schema["$defs"]["Tempo"]["properties"]["bpm"]["maximum"], 300)
         self.assertEqual(schema["$defs"]["TimeSignature"]["properties"]["denominator"]["enum"], [1, 2, 4, 8, 16])
         note_schema = tools["create_midi_clip"].inputSchema["$defs"]["MidiNote"]["properties"]
         self.assertIn("C4", note_schema["pitch"]["description"])
@@ -345,7 +349,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 63)
+                self.assertEqual(len(tools), 64)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -364,6 +368,11 @@ class ToolTests(unittest.TestCase):
                   "transport.punch", {"enabled": True, "startBeat": 8, "endBeat": 9.25,
                                       "preRollBars": 1, "postRollBars": 2, "countIn": True}),
                  ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
+                 ({"action": "set_tempo", "bpm": 96, "beat": 6.5, "from_beat": 4, "transition": "linear"},
+                  "tempo.set", {"bpm": 96, "beat": 6.5, "fromBeat": 4, "transition": "linear"}),
+                 ({"action": "remove_tempo_point", "beat": 6.5}, "tempo.remove", {"beat": 6.5}),
+                 ({"action": "set_tempo_map", "points": [{"beat": 0, "bpm": 100, "transition": "linear"}, {"beat": 6, "bpm": 140}]},
+                  "tempo.replace", {"points": [{"beat": 0, "bpm": 100, "transition": "linear"}, {"beat": 6, "bpm": 140, "transition": "step"}]}),
                  ({"action": "set_time_signature", "numerator": 7, "denominator": 8},
                   "timesig.set", {"numerator": 7, "denominator": 8}),
                  ({"action": "set_time_signature", "numerator": 7, "denominator": 8, "beat": 7.5, "from_beat": 4},
@@ -382,6 +391,19 @@ class ToolTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "greater"):
             self.tool("transport", command={"action": "set_loop", "start_beat": 20})
         self.assertEqual(len(self.mutations()), 1)
+
+    def test_tempo_discovery_and_timeline_conversion_are_read_only(self):
+        self.state.update(tempoMap=[{"beat": 0, "seconds": 0, "bpm": 120, "transition": "step"},
+                                    {"beat": 8, "seconds": 4, "bpm": 150, "transition": "step"}],
+                          currentBpm=150, positionBeats=8, positionSeconds=4)
+        result = self.tool("get_project")
+        self.assertEqual((result["bpm"], result["current_bpm"], result["position_seconds"]), (120, 150, 4))
+        self.assertEqual(result["tempo_map"], self.state["tempoMap"])
+        for value in ({"beats": [4]}, {"seconds": [2]}):
+            result = self.tool("convert_timeline", positions=value)
+            self.assertEqual(result["positions"], [{"beat": 4, "seconds": 2, "bpm": 120}])
+            self.assertEqual(self.calls("tempo.convert")[-1].args, ("tempo.convert", value))
+        self.assertEqual(self.mutations(), [])
 
     def test_song_map_discovery_and_marker_requests(self):
         self.state.update(markers=[self.marker],
@@ -757,7 +779,13 @@ class ToolTests(unittest.TestCase):
     def test_invalid_schema_inputs_make_no_host_requests(self):
         cases = [("transport", {"command": {"action": "seek"}}),
                  ("transport", {"command": {"action": "play", "bpm": 120}}),
-                 ("transport", {"command": {"action": "set_tempo", "bpm": 401}}),
+                 ("transport", {"command": {"action": "set_tempo", "bpm": 301}}),
+                 ("transport", {"command": {"action": "set_tempo", "bpm": 90, "from_beat": 4}}),
+                 ("transport", {"command": {"action": "remove_tempo_point", "beat": 0}}),
+                 ("transport", {"command": {"action": "set_tempo_map", "points": [{"beat": 4, "bpm": 120}]}}),
+                 ("transport", {"command": {"action": "set_tempo_map", "points": [{"beat": 0, "bpm": 120},
+                                                                                 {"beat": 0, "bpm": 150}]}}),
+                 ("convert_timeline", {"positions": {"beats": [1], "seconds": [2]}}),
                  ("transport", {"command": {"action": "set_time_signature", "numerator": 0, "denominator": 4}}),
                  ("transport", {"command": {"action": "set_time_signature", "numerator": 3, "denominator": 3}}),
                  ("transport", {"command": {"action": "set_loop"}}),
@@ -960,7 +988,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 63)
+                self.assertEqual(len(tools.tools), 64)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

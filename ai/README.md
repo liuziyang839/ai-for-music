@@ -1,4 +1,4 @@
-AI for Music exposes 63 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 64 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -8,8 +8,8 @@ The tools are:
 
 | Area | Tools |
 | --- | --- |
-| Read | `get_project`, `get_clip_notes` |
-| Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
+| Read | `get_project`, `get_clip_notes`, `convert_timeline` |
+| Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
@@ -44,6 +44,24 @@ For `action="jump"`, pass a marker ID or `direction="previous"` / `"next"`.
 Use `marker_id` as the range argument to `render_and_analyze` or `export_stems`.
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.
+
+Read `tempo_map` and `current_bpm` in `get_project`. The original `bpm`
+field is the opening tempo. Each point sets BPM and the transition to the
+following point. With `set_tempo`, omit `beat` to edit the opening tempo,
+or supply `from_beat` and `beat` to move a point. `set_tempo_map` validates
+and applies the entire map as one undoable edit.
+
+```json
+{"command": {"action": "set_tempo_map", "points": [
+  {"beat": 0, "bpm": 104, "transition": "step"},
+  {"beat": 16, "bpm": 104, "transition": "linear"},
+  {"beat": 24, "bpm": 128, "transition": "step"}
+]}}
+```
+
+Call `convert_timeline` with `{"positions": {"beats": [16, 20, 24]}}`
+or supply `seconds` in place of `beats`. Each result contains its beat,
+elapsed seconds and instantaneous BPM.
 
 ```json
 {"command": {"action": "create", "name": "Chorus", "start_beat": 32, "end_beat": 48}}

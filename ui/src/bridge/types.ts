@@ -158,12 +158,21 @@ export interface TimeSignatureChange {
   denominator: number;
 }
 
+export interface TempoPoint {
+  beat: number;
+  bpm: number;
+  seconds: number;
+  transition: "step" | "linear" | "custom";
+}
+
 export interface Session {
   revision: number;
   presetLibraryRevision?: number;
   projectName: string;
   projectPath: string;
   bpm: number;
+  currentBpm?: number;
+  tempoMap?: TempoPoint[];
   timeSig: { numerator: number; denominator: number };
   timeSignatureMap?: TimeSignatureChange[];
   markers?: SongMarker[];

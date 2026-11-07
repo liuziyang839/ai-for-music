@@ -209,6 +209,7 @@ select.input { padding: 0 4px; }
 .map-chip:hover, .map-chip:focus-visible { background: color-mix(in srgb, var(--marker-color) 48%, var(--panel-3)); }
 .map-meter { padding: 0 5px; font-family: var(--mono); background: var(--panel-3); cursor: pointer; }
 .map-meter:hover, .map-meter:focus-visible { color: var(--accent); }
+.tempo-band .map-meter { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); overflow: hidden; white-space: nowrap; }
 .lcd .map-sig-button { background: transparent; border: 0; color: inherit; cursor: pointer; }
 .lcd .map-sig-button:hover { background: var(--hover); }
 .hscroll { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; }
@@ -430,6 +431,12 @@ select.input { padding: 0 4px; }
 .map-row-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-row-title small { color: var(--text-3); font-family: var(--mono); }
 .map-row-title:hover { color: var(--accent); }
+.tempo-preview { display: block; width: calc(100% - 28px); margin: 0 14px 8px; background: var(--panel); border-radius: 4px; }
+.tempo-preview text { fill: var(--text-3); font: 9px var(--mono); }
+.tempo-preview circle { fill: var(--accent); }
+.tempo-axis { fill: none; stroke: var(--seam); }
+.tempo-curve { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.tempo-list { max-height: 36vh; }
 .map-form { padding: 12px 14px 0; overflow: auto; }
 .map-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
 .map-fields > .stem-field { flex: 1; min-width: 122px; }

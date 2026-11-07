@@ -47,7 +47,6 @@ inline constexpr int maxAudioTakes = 1024;
 var takeStackSnapshot(te::Clip&);
 juce::File takeFile(te::Edit&, const juce::ValueTree&);
 void setTakeCompGain(te::AudioClipBase&, float);
-void updateTakeCompTempo(te::Edit&);
 inline void requireEditableClips(const te::AudioTrack& track) {
     require(!isFrozenTrack(track), "Unfreeze the track to edit clips");
 }
@@ -134,6 +133,7 @@ juce::Array<var> songMarkers(const te::Edit&);
 var songMarker(const te::Edit&, const String& id);
 var exportMarkerRange(const te::Edit&, const var& params);
 juce::Array<var> timeSignatureMap(const te::Edit&);
+juce::Array<var> tempoMap(const te::Edit&);
 double offsetBars(const te::Edit&, double beat, int bars);
 inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());

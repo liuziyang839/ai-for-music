@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Session, StemMode } from "../bridge/types";
 import { formatBBT, formatTime, isMixTrack, trackKindNames } from "../lib/music";
-import { cmd, useStore } from "../store";
+import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
 
 export function openStemExport(markerId?: string) {
@@ -39,7 +39,17 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
   const startBeat = marker?.startBeat ?? (useLoop ? session.loop.startBeat : 0);
   const endBeat = marker?.endBeat ?? (useLoop ? session.loop.endBeat : Math.max(1, session.lengthBeats));
   const tail = useLoop || marker ? 0 : tailSeconds;
-  const approximateTime = (endBeat - startBeat) * 60 / session.bpm + tail;
+  const [rangeSeconds, setRangeSeconds] = useState<number | null>(null);
+  const tempoKey = JSON.stringify(session.tempoMap ?? []);
+  useEffect(() => {
+    let live = true;
+    setRangeSeconds(null);
+    void backend.request<{ seconds: number }[]>("tempo.convert", { beats: [startBeat, endBeat] }).then((response) => {
+      if (live && response.ok && response.result?.length === 2)
+        setRangeSeconds(response.result[1].seconds - response.result[0].seconds);
+    });
+    return () => { live = false; };
+  }, [startBeat, endBeat, tempoKey]);
   const busy = submitting || session.jobs.some((job) => job.running);
 
   async function start() {
@@ -123,7 +133,7 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
         </div>
         <div className="stem-footer">
           <span title={missingMarker ? undefined : `${formatBBT(startBeat, session)} 至 ${formatBBT(endBeat, session)}`}>
-            {missingMarker ? "请重新选择导出范围" : `${trackIds.length + Number(includeMix)} 个等长 WAV · 约 ${formatTime(approximateTime)}`}
+            {missingMarker ? "请重新选择导出范围" : `${trackIds.length + Number(includeMix)} 个等长 WAV${rangeSeconds === null ? "" : ` · 约 ${formatTime(rangeSeconds + tail)}`}`}
           </span>
           <button className="btn primary" onClick={start} disabled={busy || missingMarker || !trackIds.length}
             title={busy ? "等待当前扫描或导出任务完成" : "导出到工程的 Exports 文件夹"}>导出</button>

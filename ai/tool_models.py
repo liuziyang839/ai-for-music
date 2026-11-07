@@ -145,10 +145,62 @@ class Punch(InputModel):
         return self
 
 
+TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,
+                                 description="Tempo in quarter-note beats per minute, 20..300.")]
+TempoTransition = Annotated[Literal["step", "linear"], Field(description="Hold this BPM or ramp to the following point.")]
+
+
 class Tempo(InputModel):
-    action: Literal["set_tempo"] = Field(description="Set the project tempo.")
-    bpm: Annotated[float, Field(ge=20, le=400, allow_inf_nan=False,
-                                description="Tempo in quarter-note beats per minute, 20..400.")]
+    action: Literal["set_tempo"] = Field(description="Insert or update a tempo point. Omit beat to edit the opening tempo.")
+    bpm: TempoBpm
+    beat: Beat | None = None
+    transition: TempoTransition | None = None
+    from_beat: Annotated[Beat | None, Field(description="Existing point position when moving it to beat.")] = None
+
+    @model_validator(mode="after")
+    def validate_move(self) -> Tempo:
+        if self.from_beat is not None and self.beat is None:
+            raise ValueError("Supply a destination beat when moving a tempo point")
+        return self
+
+
+class RemoveTempo(InputModel):
+    action: Literal["remove_tempo_point"] = Field(description="Remove a tempo point after beat zero.")
+    beat: Annotated[Beat, Field(gt=0)]
+
+
+class TempoPoint(InputModel):
+    beat: Beat
+    bpm: TempoBpm
+    transition: TempoTransition = "step"
+
+
+class TempoMap(InputModel):
+    action: Literal["set_tempo_map"] = Field(description="Replace the complete map in one undoable edit.")
+    points: Annotated[list[TempoPoint], Field(min_length=1, max_length=512)]
+
+    @model_validator(mode="after")
+    def validate_points(self) -> TempoMap:
+        beats = sorted(point.beat for point in self.points)
+        if beats[0] != 0:
+            raise ValueError("Include an opening tempo point at beat 0")
+        if any(end - start < 1 / 960 - 1e-8 for start, end in zip(beats, beats[1:])):
+            raise ValueError("Tempo points must be at least one MIDI tick apart")
+        return self
+
+
+TimelineSeconds = Annotated[float, Field(ge=0, allow_inf_nan=False, description="Position in elapsed seconds.")]
+
+
+class TimelinePositions(InputModel):
+    beats: Annotated[list[Beat], Field(min_length=1, max_length=64)] | None = None
+    seconds: Annotated[list[TimelineSeconds], Field(min_length=1, max_length=64)] | None = None
+
+    @model_validator(mode="after")
+    def validate_units(self) -> TimelinePositions:
+        if (self.beats is None) == (self.seconds is None):
+            raise ValueError("Choose beats or seconds")
+        return self
 
 
 class TimeSignature(InputModel):
@@ -182,7 +234,7 @@ class Metronome(InputModel):
         return self
 
 
-TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | TimeSignature | RemoveTimeSignature | Metronome,
+TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | RemoveTempo | TempoMap | TimeSignature | RemoveTimeSignature | Metronome,
                              Field(discriminator="action", description="One typed transport or musical-settings command.")]
 
 

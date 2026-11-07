@@ -26,12 +26,12 @@ if __package__:
     from .client import HostClient
     from .tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                              TrackId, TrackKind, TransportCommand)
+                              TimelinePositions, TrackId, TrackKind, TransportCommand)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                            TrackId, TrackKind, TransportCommand)
+                            TimelinePositions, TrackId, TrackKind, TransportCommand)
 
 mcp = FastMCP(
     "AI for Music",
@@ -246,7 +246,8 @@ def get_project() -> dict[str, Any]:
     punch = state.get("punch")
     meter = state.get("meter")
     return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
-            "bpm": state["bpm"], "time_signature": state["timeSig"],
+            "bpm": state["bpm"], "current_bpm": state.get("currentBpm", state["bpm"]),
+            "tempo_map": state.get("tempoMap", []), "time_signature": state["timeSig"],
             "time_signatures": state.get("timeSignatureMap", []),
             "current_meter": {"bar": meter["bar"], "beat_in_bar": meter["beatInBar"], "bar_start_beat": meter["barStartBeat"],
                               "numerator": meter["numerator"], "denominator": meter["denominator"]} if meter else None,
@@ -257,7 +258,7 @@ def get_project() -> dict[str, Any]:
                       "count_in": punch["countIn"], "phase": punch["phase"]} if punch else None,
             "metronome": state["metronome"], "metronome_accent": state.get("metronomeAccent", False),
             "playing": state["playing"], "recording": state.get("recording", False),
-            "inputs": state.get("inputs", []), "position_beat": state["positionBeats"],
+            "inputs": state.get("inputs", []), "position_beat": state["positionBeats"], "position_seconds": state.get("positionSeconds", 0),
             "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
             "master": {"gain_db": master.get("gainDb"), "pan": master.get("pan"),
                        "plugins": [_plugin_summary(plugin) for plugin in master.get("plugins", [])]},
@@ -277,10 +278,11 @@ def get_clip_notes(clip_id: Id) -> dict[str, Any]:
 
 @_tool()
 def transport(command: TransportCommand) -> dict[str, Any]:
-    """Play, stop, seek, set_loop, set_punch, set_tempo, set_time_signature, remove_time_signature or set_metronome. Positions use quarter-note beats."""
+    """Control playback, loops, punch, tempo, meter and click. Set or remove individual tempo points, or replace the entire tempo map in one edit. Positions use quarter-note beats."""
     action = command.action
     methods = {"play": "transport.play", "stop": "transport.stop", "seek": "transport.seek",
-               "set_loop": "transport.loop", "set_tempo": "tempo.set", "set_time_signature": "timesig.set",
+               "set_loop": "transport.loop", "set_tempo": "tempo.set", "remove_tempo_point": "tempo.remove",
+               "set_tempo_map": "tempo.replace", "set_time_signature": "timesig.set",
                "remove_time_signature": "timesig.remove", "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
     fields = command.model_dump(exclude={"action"}, exclude_none=True)
     aliases = {"start_beat": "startBeat", "end_beat": "endBeat", "pre_roll_bars": "preRollBars",
@@ -297,6 +299,12 @@ def transport(command: TransportCommand) -> dict[str, Any]:
         return params
 
     return _result(_mutate(methods[action], prepare), f"Transport: {action}.", **fields)
+
+
+@_tool(annotations=READ_ONLY)
+def convert_timeline(positions: TimelinePositions) -> dict[str, Any]:
+    """Convert positions using the current project's tempo map. Send beats or seconds. Each result contains beat, seconds and BPM."""
+    return {"positions": _read("tempo.convert", positions.model_dump(exclude_none=True))}
 
 
 def _marker_summary(marker: dict[str, Any]) -> dict[str, Any]:
