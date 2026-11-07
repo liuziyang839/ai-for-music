@@ -1,0 +1,92 @@
+# 开发与验证
+
+## 开发基线
+
+用户已确定开发独立桌面音乐宿主，有自己的界面和工程格式。优先兼容 Kontakt、Serum、Omnisphere、FabFilter，以及常用 Cubase 编曲、录音和混音流程。各插件仍需按具体版本实测，不能将目标清单视为已兼容清单。
+
+当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。
+
+当前原生侧提供 WebView2 桥接、拍单位轨道/片段/MIDI 编辑、音频导入与波形、内置音源和效果器、VST3 扫描与加载、混音及电平、撤销、工程保存与打开、离线 WAV 渲染，以及 MCP 控制接口。React 界面位于 `ui/`，以实际构建和测试记录确认状态。
+
+## 构建
+
+已有开发环境时运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+```
+
+新环境使用 `scripts/bootstrap.ps1` 准备依赖。该脚本需要 Git 与 Python。需要下载微软工具链时，先阅读其条款，再显式提供 `-AcceptCompilerLicense`；工具链下载来自微软，下载辅助脚本来自 mmozeiko 的公开 Gist，并校验内容哈希。脚本和构建输出在 `.tools` 与 `.deps` 内。
+
+Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到 `.deps/webview2/Microsoft.Web.WebView2.1.0.3485.44`。CMake 通过 `JUCE_WEBVIEW2_PACKAGE_LOCATION` 使用 SDK，静态链接 WebView2 loader。`scripts/build.ps1` 在原生编译后尝试在 `ui/` 运行 `npm ci`（没有 lockfile 时用 `npm install`）和 `npm run build`，将 `ui/dist` 复制到 `app/ui`；UI 尚未就绪或构建失败时只给出警告，原生构建仍成功。
+
+成功构建的程序放在 `app/AIForMusic.exe`。双击项目根目录的 `Start Music.vbs` 启动，或运行：
+
+```powershell
+.\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music"
+```
+
+默认设备支持 WASAPI 等 JUCE 内置设备类型。本轮未启用 ASIO，尚未验证实时录音和低延迟监听。
+
+开发 React UI 时可运行 `.\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music" --dev-ui http://localhost:5173`。不带该参数时，浏览器资源由原生 resource provider 从可执行文件旁的 `ui/` 提供；WebView 用户数据在工作目录的 `.runtime/webview`。`--headless` 不创建浏览器，`--scan`、`--render` 保留独立进程工作模式。
+
+## 原生架构与桥接
+
+`src/Main.cpp` 负责进程模式、原生主窗口和退出保存；`WebHost.*` 承载 WebView2、异步文件选择器和桥接事件。React 的 `afm_request` 与 `ControlServer` 均调用 `Session::request`，只有 UI 来源可以省略 `expectedRevision`。所有修改请求（包括失败）在该边界发布带 `ui`/`ai` 来源的活动事件。协议见 `docs/bridge-protocol.md`。
+
+`Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 以 5 Hz 对比并推送状态，以 30 Hz 推送传输和播放中的电平。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。
+
+`Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
+
+引擎边界：Tracktion 的 split 操作不接受距片段边缘约 1 ms 内的切点；音频片段也不能通过负 offset 扩展到源文件开头之前，此时命令明确报错。另存为要求目标文件夹为空，避免覆盖其他工程。
+
+## 工程格式
+
+`project.aimusic` 是带格式标记和版本号的 JSON 清单，引用同目录的 `session.tracktionedit` 引擎数据；导入音频复制进 `Assets`，导出在 `Exports`。移动工程时需要移动整个工程文件夹。
+
+外部插件同时保存自身状态块及可自动化、非元参数的原生 ID / 数值快照，以保留停止播放时尚未进入处理块的参数修改。数值快照只在插件版本匹配时恢复，其他版本的兼容性仍需单独测试。
+
+这是一版基于 Tracktion 数据的工程容器，还不是单文件打包格式。主工程文件与清单分别以临时文件替换保存；这不等于整个目录具备跨文件的事务原子性。工程恢复、迁移和跨版本兼容需要后续完善。
+
+## 连接 AI
+
+`ai/mcp_server.py` 使用官方 MCP Python SDK，通过标准输入输出提供工具；本地客户端读取 `.runtime/session.json`，用仅绑定回环地址的随机端口和会话令牌访问桌面程序。服务端只执行明确的工程命令，没有任意代码执行接口。
+
+运行 `scripts/mcp-config.ps1` 会生成适合本机的 `ai/mcp-config.local.json`，供使用 `mcpServers` 配置结构的客户端参考。此配置对应 `Start Music.vbs` 指定的工作目录。通用启动命令为：
+
+```powershell
+$env:PYTHONPATH = "$PWD\.tools\python"
+python ai/mcp_server.py
+```
+
+MCP 客户端需要单独配置此服务；程序不会自行改写客户端的全局设置，也没有内置模型账号或 API 密钥。
+
+工具有 `get_session`、`list_plugins`、`get_plugin_parameters`、`get_job` 和 `edit_project`。修改需提供工程版本与唯一请求 ID；不确定是否成功时，用相同请求 ID 和内容重试。缓存仅覆盖当前进程最近 256 次成功请求，进程重启或缓存淘汰后不保证去重。插件自己的原生界面直接修改参数目前不纳入全局版本冲突检查。
+
+## 集成测试
+
+```powershell
+python tests/integration.py
+python tests/test_commands_v2.py
+python tests/test_webhost.py
+python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
+python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
+```
+
+测试启动真实原生进程，验证请求重试、版本冲突、音频导入、真实 WAV 渲染及 6 dB 音量变化、撤销、工程重开、MIDI 音源发声和官方 MCP SDK 连接。测试可以额外扫描并加载一个本机 VST3 效果器，再实际渲染。报告写入 `.runtime/verification.json`，验证工程和音频保留在 `.runtime/verification-*` 中。
+
+`test_commands_v2.py` 在 headless 进程验证 v2 命令、参数校验、单步撤销/重做、波形可见范围、扫描隔离与另存为；报告为 `.runtime/commands-v2.json`。`test_webhost.py` 用本地测试页启动真实 WebView2，验证 UI 原生调用、两种来源的活动、推送频率、原生插件编辑器、实际轨道/主输出电平及关闭保存；无需改动 `ui/`，报告为 `.runtime/webhost-verification.json`。
+
+可选 `python tests/test_commands_v2.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"` 会额外验证成功的文件夹扫描、master 外部插件链、原生参数撤销/重做与带 master 插件的渲染。
+
+## 目前的产品边界
+
+- 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
+- 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
+- 还需实现完整录音工作流、MIDI 硬件输入分配、自动化编辑、总线/侧链、多输出音源和完整混音工作流。
+- 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
+- 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
+- 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。
+- 关闭程序会保存当前工程；异常退出恢复和安装升级流程尚未完成。
+
+依赖保留各自许可，JUCE 与 Tracktion 分别授权。当前是本地开发验证；在对外分发前，需要按拟采用的开源或商业发行方式确认依赖许可。[JUCE 9 条款](https://juce.com/legal/juce-9-licence/)、[Tracktion 许可](https://github.com/Tracktion/tracktion_engine/blob/develop/LICENSE.md)

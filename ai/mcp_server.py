@@ -1,0 +1,572 @@
+"""Typed MCP tools for the native DAW. Run with: python ai/mcp_server.py."""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import math
+import site
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from functools import wraps
+from pathlib import Path, PureWindowsPath
+from typing import Annotated, Any, Literal
+
+local_dependencies = Path(__file__).resolve().parents[1] / ".tools" / "python"
+if local_dependencies.is_dir():
+    site.addsitedir(str(local_dependencies))
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+if __package__:
+    from .client import HostClient
+    from .tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
+                              Id, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                              TrackId, TrackKind, TransportCommand)
+else:
+    from client import HostClient
+    from tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
+                            Id, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                            TrackId, TrackKind, TransportCommand)
+
+mcp = FastMCP(
+    "AI for Music",
+    instructions=(
+        "All musical positions and durations use quarter-note beats, never seconds. "
+        "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
+        "get_plugin_parameters. Revisions and request IDs are managed internally. "
+        "transport groups playback and musical settings; control_plugin groups "
+        "remove, enable and editor operations; edit_history provides undo/redo."
+    ),
+)
+host = HostClient()
+READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+_mutation_lock = threading.RLock()
+JOB_TIMEOUT_SECONDS = 300.0
+JOB_POLL_SECONDS = 0.5
+
+
+def _tool(*, annotations: ToolAnnotations | None = None):
+    """Keep synchronous TCP I/O off the MCP event loop, preserving typed signatures."""
+    def register(function):
+        if inspect.iscoroutinefunction(function):
+            registered = function
+        else:
+            @wraps(function)
+            async def registered(*args, **kwargs):
+                return await asyncio.to_thread(function, *args, **kwargs)
+        mcp.add_tool(registered, annotations=annotations)
+        return function
+    return register
+
+
+def _send(method: str, params: dict[str, Any], *, revision: int | None = None) -> dict[str, Any]:
+    """Retry uncertain wire outcomes once with exactly the same envelope identity."""
+    request_id = str(uuid.uuid4())
+    for attempt in range(2):
+        try:
+            return host.request(method, params, expected_revision=revision, request_id=request_id)
+        except (OSError, EOFError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            if attempt:
+                guidance = "Inspect get_project before repeating the tool; the request may have been applied. " if revision is not None else ""
+                raise ConnectionError(f"{method}: transport failed twice (request_id={request_id}). {guidance}{error}") from error
+    raise AssertionError("unreachable")
+
+
+def _check(response: dict[str, Any], method: str) -> dict[str, Any]:
+    if not response.get("ok"):
+        raise RuntimeError(f"{method}: {response.get('error', 'Native host request failed')}")
+    return response
+
+
+def _read(method: str, params: dict[str, Any] | None = None) -> Any:
+    return _check(_send(method, params or {}), method)["result"]
+
+
+def _snapshot() -> tuple[dict[str, Any], int]:
+    response = _check(_send("session.get", {}), "session.get")
+    state = response["result"]
+    revision = response.get("revision", state.get("revision"))
+    if type(revision) is not int:
+        raise RuntimeError("session.get did not return an integer revision")
+    return state, revision
+
+
+def _mutate(method: str, params: dict[str, Any] | Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    """New revision/UUID per logical attempt; rebuild state-dependent edits on conflict."""
+    with _mutation_lock:
+        for conflict_attempt in range(2):
+            state, revision = _snapshot()
+            payload = params(state) if callable(params) else params
+            response = _send(method, payload, revision=revision)
+            if response.get("ok"):
+                return response
+            if conflict_attempt == 0 and "project changed" in str(response.get("error", "")).casefold():
+                continue
+            return _check(response, method)
+    raise AssertionError("unreachable")
+
+
+def _steps(steps: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """The bridge has no batch transaction: apply validated steps in order."""
+    with _mutation_lock:
+        for index, (method, params) in enumerate(steps):
+            try:
+                response = _mutate(method, params)
+            except Exception as error:
+                if index:
+                    completed = ", ".join(name for name, _ in steps[:index])
+                    raise RuntimeError(f"Partial update: {index}/{len(steps)} changes completed ({completed}); {error}") from error
+                raise
+    return response
+
+
+def _result(response: dict[str, Any], summary: str, **details: Any) -> dict[str, Any]:
+    result = {"revision": response["revision"], "summary": summary}
+    native = response.get("result")
+    if isinstance(native, dict):
+        for source, target in (("trackId", "track_id"), ("clipId", "clip_id"), ("clipIds", "clip_ids"),
+                               ("instanceId", "instance_id"), ("jobId", "job_id"), ("path", "path")):
+            if source in native:
+                result[target] = native[source]
+    result.update(details)
+    return result
+
+
+def _clip(state: dict[str, Any], clip_id: str, *, midi: bool = False) -> dict[str, Any]:
+    for track in state.get("tracks", []):
+        for clip in track.get("clips", []):
+            if clip["id"] == clip_id:
+                if midi and clip.get("type") != "midi":
+                    raise ValueError(f"Clip {clip_id} is not a MIDI clip")
+                return clip
+    raise ValueError(f"Clip not found: {clip_id}")
+
+
+def _validate_notes(notes: list[dict[str, Any]], length: float) -> None:
+    if len(notes) > 10000:
+        raise ValueError("A clip may contain at most 10000 notes")
+    if any(note["startBeat"] + note["lengthBeats"] > length + 1e-9 for note in notes):
+        raise ValueError("Note extends beyond the clip length in quarter-note beats")
+
+
+def _plugin_summary(plugin: dict[str, Any]) -> dict[str, Any]:
+    result = {key: plugin[key] for key in ("id", "name", "manufacturer", "type", "builtin", "enabled", "ready") if key in plugin}
+    if "hasEditor" in plugin:
+        result["has_editor"] = plugin["hasEditor"]
+    if plugin.get("error"):
+        result["error"] = plugin["error"]
+    return result
+
+
+def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
+    """Keep scan status useful without returning worker XML/plugin inventories."""
+    summary = {"job_id": job["jobId"], "kind": job["kind"], "running": job["running"]}
+    result = job.get("result")
+    if isinstance(result, dict):
+        summary["result"] = {key: result[key] for key in ("ok", "path", "added", "error") if key in result}
+        if isinstance(result.get("failed"), list):
+            summary["result"].update(failed_count=len(result["failed"]), failures=result["failed"][:10])
+    return summary
+
+
+@_tool(annotations=READ_ONLY)
+def get_project() -> dict[str, Any]:
+    """Compact project overview: mix, clip ranges (no notes), plugin chains and recent jobs. All times are quarter-note beats."""
+    state, revision = _snapshot()
+    tracks = []
+    for track in state.get("tracks", []):
+        clips = []
+        for clip in track.get("clips", []):
+            item = {"id": clip["id"], "type": clip["type"], "name": clip["name"],
+                    "start_beat": clip["startBeat"], "length_beats": clip["lengthBeats"], "mute": clip.get("muted", False)}
+            if clip["type"] == "midi":
+                item["note_count"] = len(clip.get("notes", []))
+            else:
+                item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0)})
+            clips.append(item)
+        tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
+                       "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
+                       "mute": track["muted"], "solo": track["solo"], "clips": clips,
+                       "armed": track.get("armed", False), "input": track.get("input"),
+                       "automation": track.get("automation", []),
+                       "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
+    master = state.get("master", {})
+    loop = state["loop"]
+    return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
+            "bpm": state["bpm"], "time_signature": state["timeSig"],
+            "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
+            "metronome": state["metronome"], "playing": state["playing"], "recording": state.get("recording", False),
+            "inputs": state.get("inputs", []), "position_beat": state["positionBeats"],
+            "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
+            "master": {"gain_db": master.get("gainDb"), "pan": master.get("pan"),
+                       "plugins": [_plugin_summary(plugin) for plugin in master.get("plugins", [])]},
+            "tracks": tracks, "jobs": [_job_summary(job) for job in state.get("jobs", [])]}
+
+
+@_tool(annotations=READ_ONLY)
+def get_clip_notes(clip_id: Id) -> dict[str, Any]:
+    """Read one MIDI clip's notes. Pitches are MIDI numbers; note starts are relative quarter-note beats (C4 = 60)."""
+    state, revision = _snapshot()
+    clip = _clip(state, clip_id, midi=True)
+    notes = [{"pitch": note["pitch"], "start_beat": note["startBeat"],
+              "length_beats": note["lengthBeats"], "velocity": note["velocity"]} for note in clip.get("notes", [])]
+    return {"revision": revision, "clip_id": clip_id, "length_beats": clip["lengthBeats"], "notes": notes}
+
+
+@_tool()
+def transport(command: TransportCommand) -> dict[str, Any]:
+    """Play, stop, seek, set_loop, set_tempo, set_time_signature or set_metronome. Positions/ranges use quarter-note beats."""
+    action = command.action
+    methods = {"play": "transport.play", "stop": "transport.stop", "seek": "transport.seek",
+               "set_loop": "transport.loop", "set_tempo": "tempo.set", "set_time_signature": "timesig.set",
+               "set_metronome": "transport.metronome"}
+    fields = command.model_dump(exclude={"action"}, exclude_none=True)
+    aliases = {"start_beat": "startBeat", "end_beat": "endBeat"}
+    params = {aliases.get(key, key): value for key, value in fields.items()}
+
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        if action == "set_loop":
+            loop = state["loop"]
+            start = params.get("startBeat", loop["startBeat"])
+            end = params.get("endBeat", loop["endBeat"])
+            if ("startBeat" in params or "endBeat" in params or params.get("enabled")) and end <= start:
+                raise ValueError("Loop end_beat must be greater than start_beat")
+        return params
+
+    return _result(_mutate(methods[action], prepare), f"Transport: {action}.", **fields)
+
+
+@_tool()
+def add_track(name: Name, kind: Annotated[TrackKind, Field(description="instrument inserts the built-in 4OSC synth; audio creates an audio track.")],
+              color: Color | None = None) -> dict[str, Any]:
+    """Create an instrument or audio track and return its track ID."""
+    params = {"name": name, "kind": kind}
+    if color is not None:
+        params["color"] = color
+    return _result(_mutate("track.add", params), f"Created {kind} track '{name}'.")
+
+
+@_tool()
+def delete_track(track_id: TrackId) -> dict[str, Any]:
+    """Delete a track and all of its clips and plugins."""
+    return _result(_mutate("track.delete", {"trackId": track_id}), "Deleted track.", track_id=track_id)
+
+
+@_tool()
+def duplicate_track(track_id: TrackId) -> dict[str, Any]:
+    """Duplicate a track below itself, including independent clips, notes, plugin state, automation and mix. Return the new track ID."""
+    return _result(_mutate("track.duplicate", {"trackId": track_id}), "Duplicated track.")
+
+
+@_tool(annotations=READ_ONLY)
+def get_automation_params(track_id: TrackId) -> dict[str, Any]:
+    """Discover up to 400 automatable parameters: volume, pan, then user plugins. Values are normalized 0..1; volume uses Tracktion's native fader (0.740818 = 0 dB, 1 = +6 dB), pan 0.5 is center."""
+    parameters = _read("automation.params", {"trackId": track_id})
+    return {"track_id": track_id, "parameters": parameters, "count": len(parameters)}
+
+
+@_tool()
+def write_automation(track_id: TrackId, param: Id, points: AutomationPoints) -> dict[str, Any]:
+    """Replace one curve in one undo transaction. param is volume, pan, or <pluginInstanceId>:<parameterId> from get_automation_params. Empty points removes the curve and holds its current value. Beats are absolute; volume is the Tracktion fader, pan 0.5 is center."""
+    return _result(_mutate("automation.set", {"trackId": track_id, "param": param,
+                                             "points": [point.model_dump() for point in points]}),
+                   f"Wrote {len(points)} automation points.", track_id=track_id, param=param, point_count=len(points))
+
+
+@_tool(annotations=READ_ONLY)
+def get_inputs() -> dict[str, Any]:
+    """List available native audio and MIDI input device IDs for set_track_input and arm_track."""
+    state, revision = _snapshot()
+    inputs = state.get("inputs", [])
+    return {"revision": revision, "inputs": inputs, "count": len(inputs)}
+
+
+@_tool()
+def set_track_input(track_id: TrackId, input_id: Id | None) -> dict[str, Any]:
+    """Assign an input ID from get_inputs; null clears it. Audio tracks require audio inputs; instruments require MIDI inputs."""
+    return _result(_mutate("track.input", {"trackId": track_id, "inputId": input_id}),
+                   "Updated track input.", track_id=track_id, input_id=input_id)
+
+
+@_tool()
+def arm_track(track_id: TrackId, enabled: Annotated[bool, Field(description="Enable recording and live monitoring on this track; false disarms it.")]) -> dict[str, Any]:
+    """Arm/disarm a track. Arming auto-assigns the first suitable input when unset and enables MIDI monitoring through the instrument. Recording requires an available input."""
+    return _result(_mutate("track.arm", {"trackId": track_id, "enabled": enabled}),
+                   "Armed track." if enabled else "Disarmed track.", track_id=track_id, armed=enabled)
+
+
+@_tool()
+def record() -> dict[str, Any]:
+    """Toggle recording on armed tracks, starting playback if stopped. Toggling off stops playback and creates clips in one Record undo transaction. Missing inputs produce an error."""
+    return _result(_mutate("transport.record", {}), "Toggled recording.")
+
+
+@_tool(annotations=READ_ONLY)
+def get_plugin_state(instance_id: Id) -> dict[str, Any]:
+    """Read non-automatable numeric/boolean properties of 4OSC, EQ, compressor, reverb, delay or chorus built-ins, with the native XML type. Names are exact ValueTree keys; FourOsc delayValue is stored as 'delay'. For external VST3 use get_plugin_parameters/set_plugin_parameters."""
+    return {"instance_id": instance_id, **_read("plugin.state", {"instanceId": instance_id})}
+
+
+@_tool()
+def set_plugin_state(instance_id: Id, properties: PluginStateProperties) -> dict[str, Any]:
+    """Set existing non-automatable built-in properties from get_plugin_state in one undo transaction. Preserve discovered types (e.g. waveShape1 integer, reverbOn boolean). Unknown/internal/automatable names are rejected. External VST3 plugins require set_plugin_parameters."""
+    return _result(_mutate("plugin.state_set", {"instanceId": instance_id, "properties": properties}),
+                   f"Updated {len(properties)} built-in properties.", instance_id=instance_id)
+
+
+@_tool()
+def update_track(track_id: TrackId, name: Name | None = None, color: Color | None = None,
+                 index: Annotated[int | None, Field(ge=0, strict=True, description="Zero-based destination track index, 0 or greater.")] = None) -> dict[str, Any]:
+    """Rename, recolor or reorder a track. Supply at least one field. Multiple fields use separate native undo transactions."""
+    steps = []
+    for method, key, value in (("track.rename", "name", name), ("track.color", "color", color), ("track.move", "index", index)):
+        if value is not None:
+            steps.append((method, {"trackId": track_id, key: value}))
+    if not steps:
+        raise ValueError("Supply at least one of name, color or index")
+    return _result(_steps(steps), f"Updated {len(steps)} track field(s).", track_id=track_id)
+
+
+@_tool()
+def set_mix(track_id: MixTrackId, gain_db: Gain | None = None, pan: Pan | None = None,
+            mute: Annotated[bool | None, Field(description="Mute/unmute a track; unavailable on master.")] = None,
+            solo: Annotated[bool | None, Field(description="Solo/unsolo a track; unavailable on master.")] = None) -> dict[str, Any]:
+    """Set track mix, or master gain/pan. Supply at least one field. Multiple fields use separate native undo transactions."""
+    if track_id == "master" and (mute is not None or solo is not None):
+        raise ValueError("Master supports gain_db and pan; mute/solo require a track ID")
+    steps = []
+    for method, key, value in (("track.gain", "db", gain_db), ("track.pan", "pan", pan),
+                                ("track.mute", "enabled", mute), ("track.solo", "enabled", solo)):
+        if value is not None:
+            steps.append((method, {"trackId": track_id, key: value}))
+    if not steps:
+        raise ValueError("Supply at least one of gain_db, pan, mute or solo")
+    return _result(_steps(steps), f"Updated {len(steps)} mix field(s).", track_id=track_id)
+
+
+@_tool()
+def create_midi_clip(track_id: TrackId, start_beat: Beat, length_beats: ClipLength,
+                     notes: Notes, name: Name | None = None) -> dict[str, Any]:
+    """Create a MIDI clip. Clip position/duration and clip-relative notes use quarter-note beats. Return the new clip ID."""
+    native_notes = [note.native() for note in notes]
+    _validate_notes(native_notes, length_beats)
+    return _result(_mutate("midi.add", {"trackId": track_id, "startBeat": start_beat,
+                                       "lengthBeats": length_beats, "notes": native_notes, "name": name or "MIDI"}),
+                   f"Created MIDI clip with {len(notes)} notes.")
+
+
+@_tool()
+def write_notes(clip_id: Id, notes: Notes,
+                mode: Annotated[Literal["replace", "add"], Field(description="replace overwrites all notes (empty clears); add appends to current notes.")] = "replace") -> dict[str, Any]:
+    """Write notes in one native transaction, rebasing additions on conflict. Note starts are relative quarter-note beats."""
+    new_notes = [note.native() for note in notes]
+    count = 0
+
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        nonlocal count
+        clip = _clip(state, clip_id, midi=True)
+        merged = list(clip.get("notes", [])) + new_notes if mode == "add" else new_notes
+        _validate_notes(merged, clip["lengthBeats"])
+        count = len(merged)
+        return {"clipId": clip_id, "notes": merged}
+
+    response = _mutate("midi.set_notes", prepare)
+    return _result(response, f"Clip now contains {count} notes.", clip_id=clip_id, note_count=count)
+
+
+@_tool()
+def move_clip(clip_id: Id, start_beat: Beat, track_id: TrackId | None = None) -> dict[str, Any]:
+    """Move a clip to an absolute quarter-note beat, optionally onto another track; preserve its length."""
+    params = {"clipId": clip_id, "startBeat": start_beat}
+    if track_id is not None:
+        params["trackId"] = track_id
+    return _result(_mutate("clip.move", params), f"Moved clip to beat {start_beat:g}.", clip_id=clip_id)
+
+
+@_tool()
+def resize_clip(clip_id: Id, start_beat: Beat, length_beats: ClipLength) -> dict[str, Any]:
+    """Trim a clip's edges using absolute start and duration in quarter-note beats. Audio content stays aligned."""
+    return _result(_mutate("clip.resize", {"clipId": clip_id, "startBeat": start_beat, "lengthBeats": length_beats}),
+                   f"Resized clip to {length_beats:g} beats.", clip_id=clip_id)
+
+
+@_tool()
+def duplicate_clip(clip_id: Id, start_beat: Beat | None = None, track_id: TrackId | None = None) -> dict[str, Any]:
+    """Duplicate a clip; default position is its end on the same track. Positions are absolute quarter-note beats."""
+    params = {"clipId": clip_id}
+    if start_beat is not None:
+        params["startBeat"] = start_beat
+    if track_id is not None:
+        params["trackId"] = track_id
+    return _result(_mutate("clip.duplicate", params), "Duplicated clip.")
+
+
+@_tool()
+def split_clip(clip_id: Id, beat: Beat) -> dict[str, Any]:
+    """Split a clip at an absolute quarter-note beat strictly inside its range; return left/right clip IDs."""
+    return _result(_mutate("clip.split", {"clipId": clip_id, "beat": beat}), f"Split clip at beat {beat:g}.")
+
+
+@_tool()
+def delete_clips(clip_ids: Annotated[list[Id], Field(min_length=1, max_length=10000, description="IDs of 1..10000 clips to delete in one native transaction.")]) -> dict[str, Any]:
+    """Delete one or more clips in one native undo transaction."""
+    unique = list(dict.fromkeys(clip_ids))
+    return _result(_mutate("clip.delete", {"clipIds": unique}), f"Deleted {len(unique)} clip(s).", clip_ids=unique)
+
+
+@_tool()
+def quantize(clip_id: Id,
+             grid: Annotated[float, Field(gt=0, le=4096, allow_inf_nan=False, description="Grid spacing in quarter-note beats, >0..4096; 0.25 is a sixteenth note.")],
+             strength: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, description="Fraction moved toward the grid, 0 unchanged..1 fully quantized.")] = 1.0) -> dict[str, Any]:
+    """Quantize MIDI note starts using a quarter-note beat grid and strength 0..1."""
+    return _result(_mutate("midi.quantize", {"clipId": clip_id, "grid": grid, "strength": strength}),
+                   f"Quantized clip to {grid:g}-beat grid at strength {strength:g}.", clip_id=clip_id)
+
+
+@_tool()
+def import_audio(track_id: TrackId, path: HostPath, start_beat: Beat) -> dict[str, Any]:
+    """Copy an audio file into project assets and create a clip at an absolute quarter-note beat."""
+    return _result(_mutate("audio.import", {"trackId": track_id, "path": path, "startBeat": start_beat}), "Imported audio clip.")
+
+
+@_tool(annotations=READ_ONLY)
+def list_available_plugins(filter: Annotated[str | None, Field(description="Case-insensitive substring of plugin name, ID, manufacturer or category.")] = None,
+                            type: Annotated[Literal["instrument", "effect"] | None, Field(description="Only instruments or effects; omit for both.")] = None) -> dict[str, Any]:
+    """List scanned VST3 plugin IDs for add_plugin. Built-in types need no scan: 4osc, eq, reverb, delay, compressor, chorus."""
+    plugins = []
+    for plugin in _read("plugins.list"):
+        kind = "instrument" if plugin["instrument"] else "effect"
+        haystack = " ".join(str(plugin.get(key, "")) for key in ("id", "name", "manufacturer", "category"))
+        if (type is None or kind == type) and (filter is None or filter.casefold() in haystack.casefold()):
+            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version") if key in plugin} | {"type": kind})
+    return {"count": len(plugins), "plugins": plugins}
+
+
+@_tool()
+def scan_plugins(path: HostPath | None = None) -> dict[str, Any]:
+    """Start a VST3 file/bundle or folder scan. Omit path for the system VST3 folder. Check recent jobs with get_project."""
+    single_plugin = path is not None and PureWindowsPath(path.rstrip("/\\")).suffix.casefold() == ".vst3"
+    method = "plugins.scan" if single_plugin else "plugins.scan_folder"
+    return _result(_mutate(method, {"path": path} if path is not None else {}), "Started plugin scan; check get_project jobs for completion.")
+
+
+@_tool()
+def add_plugin(track_id: MixTrackId,
+                plugin_id: Annotated[str | None, Field(min_length=1, description="Scanned VST3 ID from list_available_plugins; supply this OR builtin_type.")] = None,
+                builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None) -> dict[str, Any]:
+    """Insert a scanned VST3 or a built-in and return its instance ID. External VST3s also support track_id='master'."""
+    if (plugin_id is None) == (builtin_type is None):
+        raise ValueError("Supply exactly one of plugin_id or builtin_type")
+    if builtin_type is not None:
+        if track_id == "master":
+            raise ValueError("The bridge documents master support for external VST3s only")
+        method, params = "plugin.builtin", {"trackId": track_id, "type": builtin_type}
+    else:
+        method, params = "plugin.load", {"trackId": track_id, "pluginId": plugin_id}
+    return _result(_mutate(method, params), "Added plugin; inspect readiness with get_project.")
+
+
+@_tool()
+def control_plugin(instance_id: Id, command: PluginCommand) -> dict[str, Any]:
+    """Remove a plugin, set_enabled (bypass), or open_editor. Use instance IDs from get_project/add_plugin."""
+    method = {"remove": "plugin.remove", "set_enabled": "plugin.enable", "open_editor": "plugin.editor"}[command.action]
+    params = {"instanceId": instance_id}
+    if isinstance(command, EnablePlugin):
+        params["enabled"] = command.enabled
+    return _result(_mutate(method, params), f"Plugin: {command.action}.", instance_id=instance_id)
+
+
+@_tool(annotations=READ_ONLY)
+def get_plugin_parameters(instance_id: Id,
+                           search: Annotated[str | None, Field(description="Case-insensitive substring of parameter name, ID or unit label.")] = None) -> dict[str, Any]:
+    """Read parameter IDs, names, display text, unit labels and normalized values 0..1; optionally search."""
+    parameters = []
+    for parameter in _read("plugin.parameters", {"instanceId": instance_id}):
+        haystack = " ".join(str(parameter.get(key, "")) for key in ("id", "name", "label"))
+        if search is None or search.casefold() in haystack.casefold():
+            parameters.append({"parameter_id": parameter["id"], **{key: parameter[key] for key in ("name", "label", "text", "normalized") if key in parameter}})
+    return {"instance_id": instance_id, "count": len(parameters), "parameters": parameters}
+
+
+@_tool()
+def set_plugin_parameters(instance_id: Id,
+                           values: Annotated[list[ParameterValue], Field(min_length=1, max_length=10000, description="1..10000 parameter ID/value pairs; normalized values are 0..1.")]) -> dict[str, Any]:
+    """Set a batch of normalized plugin values. The bridge applies one native request/undo transaction per parameter; partial failures are reported."""
+    ids = [value.parameter_id for value in values]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Each parameter_id must appear only once in the batch")
+    available = {parameter["id"] for parameter in _read("plugin.parameters", {"instanceId": instance_id})}
+    missing = set(ids) - available
+    if missing:
+        raise ValueError(f"Unknown parameter IDs: {', '.join(sorted(missing))}")
+    steps = [("plugin.parameter_set", {"instanceId": instance_id, "parameterId": value.parameter_id,
+                                        "normalized": value.normalized}) for value in values]
+    return _result(_steps(steps), f"Set {len(values)} plugin parameter(s).", instance_id=instance_id, parameter_ids=ids)
+
+
+async def _wait_job(job_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + JOB_TIMEOUT_SECONDS
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Job {job_id} did not finish within {JOB_TIMEOUT_SECONDS:g}s; inspect get_project jobs before starting another render")
+        try:
+            status = await asyncio.wait_for(asyncio.to_thread(_read, "jobs.get", {"jobId": job_id}), timeout=remaining)
+        except TimeoutError as error:
+            raise TimeoutError(f"Timed out polling job {job_id}; inspect get_project jobs") from error
+        if not status["running"]:
+            result = status["result"]
+            if not isinstance(result, dict) or not result.get("ok"):
+                message = result.get("error", "Worker failed") if isinstance(result, dict) else "Worker returned no result"
+                raise RuntimeError(f"Job {job_id}: {message}")
+            return result
+        await asyncio.sleep(min(JOB_POLL_SECONDS, max(0, deadline - time.monotonic())))
+
+
+def _dbfs(amplitude: float) -> float | str:
+    if not math.isfinite(amplitude) or amplitude < 0:
+        raise ValueError("Render returned an invalid audio amplitude")
+    return round(20 * math.log10(amplitude), 2) if amplitude else "-inf"
+
+
+@_tool()
+async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None) -> dict[str, Any]:
+    """Render a quarter-note beat range (default 0 to project end), poll for up to 5 minutes, and return WAV path, peak/RMS dBFS. Silence is '-inf'."""
+    rendered_range: dict[str, float] = {}
+
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        start = 0.0 if start_beat is None else start_beat
+        end = state["lengthBeats"] if end_beat is None else end_beat
+        if end <= start:
+            raise ValueError("Render end_beat must be greater than start_beat; specify an end for an empty project")
+        rendered_range.update({"start_beat": start, "end_beat": end})
+        return {"startBeat": start, "endBeat": end}
+
+    response = await asyncio.to_thread(_mutate, "render.start", prepare)
+    job_id = response["result"]["jobId"]
+    rendered = await _wait_job(job_id)
+    return _result(response, "Rendered and analyzed audio.", job_id=job_id, path=rendered["path"],
+                   peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]), **rendered_range)
+
+
+@_tool()
+def edit_history(action: Annotated[Literal["undo", "redo"], Field(description="Undo or redo one native transaction.")]) -> dict[str, Any]:
+    """Undo or redo one native edit; report whether an action was available."""
+    response = _mutate(f"edit.{action}", {})
+    applied = bool(response["result"])
+    return _result(response, f"{action.capitalize()} applied." if applied else f"Nothing to {action}.", applied=applied)
+
+
+@_tool()
+def save_project() -> dict[str, Any]:
+    """Save the current project to disk and return its path."""
+    return _result(_mutate("project.save", {}), "Saved project.")
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

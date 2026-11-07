@@ -1,0 +1,162 @@
+#include "Commands.h"
+
+namespace afm {
+using namespace juce;
+
+void Session::saveAs(File folder) {
+    require(folder != projectFolder && !folder.isAChildOf(projectFolder), "Choose a different project folder outside the current project");
+    require(!folder.exists() || (folder.isDirectory() && folder.getNumberOfChildFiles(File::findFilesAndDirectories) == 0),
+        "Destination folder must be empty");
+    save();
+    const auto previous = projectFolder;
+    require(previous.copyDirectoryTo(folder), "Could not copy project folder");
+    openProject(folder.getChildFile("project.aimusic"));
+    // Existing versions may have written absolute asset paths. Rebind those too.
+    for (auto* t : te::getAudioTracks(*edit)) for (auto* c : t->getClips()) {
+        auto file = c->getCurrentSourceFile();
+        if (file.isAChildOf(previous)) {
+            te::SourceFileReference reference(*edit, c->state, te::IDs::source);
+            reference.setToFile(folder.getChildFile(file.getRelativePathFrom(previous)), te::SourceFileReference::PathStyle::chooseBest, true);
+        }
+    }
+    save();
+}
+
+var Session::execute(const String& method, const var& p) {
+    if (method == "session.get") return snapshot();
+    if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
+    if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
+    if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("automation.")) return executeAutomation(method, p);
+    if (method == "track.input" || method == "track.arm" || method == "transport.record") return executeRecording(method, p);
+    if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
+    if (method == "project.save") { save(); return object({{"path", projectFolder.getFullPathName()}}); }
+    if (method == "project.new") { newProject(); return snapshot(); }
+    if (method == "project.open") { openProject(File(stringField(p, "path"))); return snapshot(); }
+    if (method == "project.save_as") { saveAs(File(stringField(p, "path"))); return object({{"path", projectFolder.getFullPathName()}}); }
+    auto& transport = edit->getTransport();
+    if (method == "transport.play" || method == "transport.stop" || method == "transport.toggle") {
+        const bool wasPlaying = transport.isPlaying();
+        const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
+        if (!play && transport.isRecording()) { transport.stop(false, false); return true; }
+        auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
+        edit->getUndoManager().perform(new CallbackAction([setPlaying, play] { setPlaying(play); }, [setPlaying, wasPlaying] { setPlaying(wasPlaying); }));
+        return true;
+    }
+    if (method == "transport.seek") {
+        const auto before = transport.getPosition();
+        const auto after = p.hasProperty("beat") ? beatTime(*edit, numberField(p, "beat", 0, 1000000))
+            : te::TimePosition::fromSeconds(numberField(p, "seconds", 0, 86400));
+        edit->getUndoManager().perform(new CallbackAction([&transport, after] { transport.setPosition(after); }, [&transport, before] { transport.setPosition(before); }));
+        return true;
+    }
+    if (method == "transport.loop") {
+        auto range = transport.getLoopRange();
+        auto start = p.hasProperty("startBeat") ? numberField(p, "startBeat", 0, 1000000) : timeBeat(*edit, range.getStart());
+        auto end = p.hasProperty("endBeat") ? numberField(p, "endBeat", 0, 1000000) : timeBeat(*edit, range.getEnd());
+        auto enabled = p.hasProperty("enabled") ? boolField(p, "enabled") : transport.looping.get();
+        require(end >= start && (!enabled || end > start), "Loop end must be after loop start");
+        // Transport's cached values intentionally have no UndoManager in TE.
+        transport.loopPoint1.setValue(beatTime(*edit, start), &edit->getUndoManager());
+        transport.loopPoint2.setValue(beatTime(*edit, end), &edit->getUndoManager());
+        transport.looping.setValue(enabled, &edit->getUndoManager());
+        return true;
+    }
+    if (method == "transport.metronome") {
+        auto enabled = boolField(p, "enabled");
+        edit->state.getChildWithName(te::IDs::CLICKTRACK).setProperty(te::IDs::active, enabled, &edit->getUndoManager());
+        return true;
+    }
+    if (method == "tempo.set") {
+        auto bpm = numberField(p, "bpm", 20, 400);
+        edit->tempoSequence.getTempo(0)->setBpm(bpm);
+        return true;
+    }
+    if (method == "timesig.set") {
+        auto numerator = integerField(p, "numerator", 1, 32);
+        auto denominator = integerField(p, "denominator", 1, 16);
+        require(denominator == 1 || denominator == 2 || denominator == 4 || denominator == 8 || denominator == 16,
+            "denominator must be 1, 2, 4, 8 or 16");
+        auto* ts = edit->tempoSequence.getTimeSig(0);
+        ts->numerator = numerator; ts->denominator = denominator;
+        edit->tempoSequence.updateTempoData();
+        return true;
+    }
+    if (method == "track.add") {
+        auto name = stringField(p, "name").substring(0, 128);
+        auto tracks = te::getAudioTracks(*edit);
+        require(tracks.size() < 128, "Prototype track limit reached");
+        auto kind = p.hasProperty("kind") ? stringField(p, "kind") : "audio";
+        require(kind == "audio" || kind == "instrument", "Unknown track kind");
+        int index = p.hasProperty("index") ? integerField(p, "index", 0, tracks.size()) : tracks.size();
+        auto colour = p.hasProperty("color") ? colourField(p) : Colour(0xff7c9cbf);
+        bool instrument = !p.hasProperty("instrument") || boolField(p, "instrument");
+        edit->ensureNumberOfAudioTracks(tracks.size() + 1);
+        auto* t = te::getAudioTracks(*edit).getLast();
+        t->setName(name); t->setColour(colour);
+        t->state.setProperty("AFM_KIND", kind, &edit->getUndoManager());
+        t->getVolumePlugin()->setVolumeDb(-12.0f);
+        for (auto* plugin : t->pluginList) seedParameterState(*plugin);
+        if (index < tracks.size()) edit->moveTrack(t, te::TrackInsertPoint(*tracks[index], true));
+        if (kind == "instrument" && instrument) {
+            auto synth = edit->getPluginCache().createNewPlugin(te::FourOscPlugin::xmlTypeName, {});
+            require(synth != nullptr, "Cannot create 4OSC");
+            t->pluginList.insertPlugin(synth, 0, nullptr);
+            seedParameterState(*synth);
+        }
+        return object({{"trackId", t->itemID.toString()}});
+    }
+    if (method == "track.gain" || method == "track.pan") {
+        auto id = stringField(p, "trackId");
+        auto* volume = id == "master" ? edit->getMasterVolumePlugin().get() : track(id)->getVolumePlugin();
+        require(volume != nullptr, "Volume plugin unavailable");
+        if (method == "track.gain") {
+            volume->setVolumeDb((float)numberField(p, "db", -100, 12));
+            volume->state.setProperty("AFM_STATIC_VOLUME", volume->volParam->getCurrentExplicitValue(), &edit->getUndoManager());
+        } else {
+            volume->setPan((float)numberField(p, "pan", -1, 1));
+            volume->state.setProperty("AFM_STATIC_PAN", volume->panParam->getCurrentExplicitValue(), &edit->getUndoManager());
+        }
+        return true;
+    }
+    if (method.startsWith("track.")) {
+        auto* t = track(stringField(p, "trackId"));
+        if (method == "track.duplicate") {
+            require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
+            captureNativeParameterState();
+            auto copy = edit->copyTrack(t, te::TrackInsertPoint(*t, false));
+            auto* duplicate = dynamic_cast<te::AudioTrack*>(copy.get());
+            require(duplicate != nullptr, "Could not duplicate track");
+            duplicate->setName(t->getName() + " 2");
+            for (auto* plugin : userPlugins(duplicate->pluginList)) queueNativeParameterRestore(*plugin);
+            // Persist a disconnected assignment too; duplicating saved music
+            // must not depend on the original input hardware being connected.
+            auto input = duplicate->state["AFM_INPUT"].toString();
+            for (auto* device : availableInputs()) if (device->getDeviceID() == input) { assignInput(*duplicate, input); break; }
+            return object({{"trackId", duplicate->itemID.toString()}});
+        }
+        if (method == "track.delete") { edit->deleteTrack(t); return true; }
+        if (method == "track.rename") { t->setName(stringField(p, "name").substring(0, 128)); return true; }
+        if (method == "track.color") { t->setColour(colourField(p)); return true; }
+        if (method == "track.move") {
+            auto tracks = te::getAudioTracks(*edit);
+            auto index = integerField(p, "index", 0, tracks.size() - 1);
+            tracks.removeFirstMatchingValue(t);
+            edit->moveTrack(t, te::TrackInsertPoint(nullptr, index == 0 ? nullptr : tracks[index - 1]));
+            return true;
+        }
+        if (method == "track.mute") { t->setMute(boolField(p, "enabled")); return true; }
+        if (method == "track.solo") { t->setSolo(boolField(p, "enabled")); return true; }
+    }
+    if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
+    if (method.startsWith("plugin.") || method == "plugins.list") return executePlugins(method, p);
+    if (method == "edit.undo" || method == "edit.redo") {
+        finishRecording();
+        const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
+        if (method == "edit.undo") edit->undo(); else edit->redo();
+        edit->tempoSequence.updateTempoData();
+        return possible;
+    }
+    throw std::runtime_error("Unknown method: " + method.toStdString());
+}
+}

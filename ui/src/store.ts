@@ -1,0 +1,149 @@
+import { create } from "zustand";
+import { createMockBackend } from "./bridge/mock";
+import { createNativeBackend, hasNativeBackend } from "./bridge/native";
+import type { Activity, Backend, Meters, Session, Transport } from "./bridge/types";
+
+export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
+
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "automation.params"]);
+
+export type DockTab = "editor" | "mixer" | "devices";
+export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
+export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
+
+export interface Toast { id: number; kind: "error" | "info"; text: string }
+
+interface State {
+  session: Session | null;
+  transport: Transport;
+  activity: Activity[];
+  toasts: Toast[];
+
+  selectedTrackId: string | null;
+  selectedClipIds: string[];
+  editClipId: string | null;
+
+  dock: DockTab;
+  dockOpen: boolean;
+  dockHeight: number;
+  browserOpen: boolean;
+  inspectorOpen: boolean;
+  snap: Snap;
+  pxPerBeat: number;
+  trackHeight: number;
+  follow: boolean;
+  tool: Tool;
+  showHelp: boolean;
+  showSettings: boolean;
+  autoLanes: Record<string, string>;
+  scale: { root: number; mode: string };
+
+  set: (p: Partial<State>) => void;
+  applySession: (s: Session) => void;
+  selectTrack: (id: string | null) => void;
+  selectClips: (ids: string[], editId?: string | null) => void;
+  toast: (text: string, kind?: Toast["kind"]) => void;
+}
+
+export const useStore = create<State>((set, get) => ({
+  session: null,
+  transport: { playing: false, recording: false, positionBeats: 0, positionSeconds: 0, bpm: 120 },
+  activity: [],
+  toasts: [],
+
+  selectedTrackId: null,
+  selectedClipIds: [],
+  editClipId: null,
+
+  dock: "editor",
+  dockOpen: true,
+  dockHeight: 300,
+  browserOpen: true,
+  inspectorOpen: true,
+  snap: 1,
+  pxPerBeat: 24,
+  trackHeight: 58,
+  follow: true,
+  tool: "pointer",
+  showHelp: false,
+  showSettings: false,
+  autoLanes: {},
+  scale: { root: 9, mode: "off" },
+
+  set: (p) => set(p),
+  applySession: (s) => {
+    const cur = get().session;
+    if (cur && s.revision < cur.revision) return;
+    const ids = new Set(s.tracks.map((t) => t.id));
+    const clipIds = new Set(s.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+    const st = get();
+    set({
+      session: s,
+      selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
+      selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
+      editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
+    });
+  },
+  selectTrack: (id) => set({ selectedTrackId: id }),
+  selectClips: (ids, editId) => set((st) => ({ selectedClipIds: ids, editClipId: editId === undefined ? st.editClipId : editId })),
+  toast: (text, kind = "info") => {
+    const id = Date.now() + Math.random();
+    set((st) => ({ toasts: [...st.toasts.slice(-3), { id, kind, text }] }));
+    setTimeout(() => set((st) => ({ toasts: st.toasts.filter((t) => t.id !== id) })), kind === "error" ? 6000 : 3000);
+  },
+}));
+
+/** Send a command through the shared engine command layer. Throws nothing; reports errors as toasts. */
+export async function cmd<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T | undefined> {
+  try {
+    const r = await backend.request<T>(method, params);
+    if (!r.ok) {
+      useStore.getState().toast(translateError(r.error ?? "未知错误"), "error");
+      return undefined;
+    }
+    if (!READ_ONLY.has(method)) {
+      // Pull the new state right away so drags don't snap back while waiting for the 5 Hz push.
+      const s = await backend.request<Session>("session.get");
+      if (s.ok && s.result) useStore.getState().applySession(s.result);
+    }
+    return r.result;
+  } catch (e) {
+    useStore.getState().toast(String(e), "error");
+    return undefined;
+  }
+}
+
+function translateError(e: string): string {
+  const map: [RegExp, string][] = [
+    [/Plugin unavailable/i, "插件不可用，请先扫描"],
+    [/Track not found/i, "找不到这条轨道"],
+    [/clip not found/i, "找不到这个片段"],
+    [/Another scan or render/i, "已有扫描或导出任务在运行"],
+    [/Unknown method/i, "引擎还不支持这个操作：" + e.replace(/.*Unknown method:\s*/i, "")],
+  ];
+  for (const [re, zh] of map) if (re.test(e)) return zh;
+  return e;
+}
+
+// Wire engine events into the store.
+let meters: Meters = { master: [0, 0], tracks: {} };
+export const getMeters = () => meters;
+
+backend.on("afm_state", (s) => useStore.getState().applySession(s));
+backend.on("afm_transport", (t) => {
+  const cur = useStore.getState().transport;
+  // Only trigger React renders for coarse changes; canvases read transport via getState() each frame.
+  transportRef.current = t;
+  if (cur.playing !== t.playing || cur.bpm !== t.bpm || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
+    useStore.setState({ transport: t });
+});
+backend.on("afm_meters", (m) => { meters = m; });
+backend.on("afm_activity", (a) => useStore.setState((st) => ({ activity: [a, ...st.activity].slice(0, 200) })));
+
+export const transportRef: { current: Transport } = { current: useStore.getState().transport };
+
+backend.request<Session>("session.get").then((r) => r.ok && r.result && useStore.getState().applySession(r.result));
+
+/** Imperative hooks the arranger registers (used by global shortcuts / menus). */
+export const arrangerApi: { zoomToFit?: () => void; zoomH?: (f: number) => void; zoomV?: (f: number) => void } = {};
+if (!backend.native) (window as any).__afm = { backend, useStore };

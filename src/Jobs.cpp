@@ -1,0 +1,126 @@
+#include "Commands.h"
+
+namespace afm {
+using namespace juce;
+
+static void findVst3(const File& folder, StringArray& paths) {
+    for (const auto& file : folder.findChildFiles(File::findFilesAndDirectories, false)) {
+        if (file.hasFileExtension("vst3")) paths.add(file.getFullPathName());
+        else if (file.isDirectory()) findVst3(file, paths);
+    }
+}
+void Session::startScanWorker(Job& job) {
+    job.resultFile.deleteFile();
+    job.started = Time::getMillisecondCounterHiRes();
+    StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(), "--scan",
+        job.scanPaths[job.scanIndex], job.resultFile.getFullPathName()};
+    if (!job.process.start(args, 0))
+        job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Could not start scan worker"}})));
+}
+void Session::collectScan(Job& job, const var& result) {
+    if ((bool)result["ok"]) {
+        if (auto* descriptions = result["plugins"].getArray()) for (const auto& xmlText : *descriptions) {
+            if (auto xml = XmlDocument::parse(xmlText.toString())) {
+                PluginDescription d;
+                if (d.loadFromXml(*xml)) {
+                    auto& list = engine.getPluginManager().knownPluginList;
+                    const int before = list.getNumTypes();
+                    list.addType(d);
+                    job.added += list.getNumTypes() - before;
+                }
+            }
+        }
+        if (auto xml = engine.getPluginManager().knownPluginList.createXml())
+            xml->writeTo(root.getChildFile(".runtime/plugins.xml"));
+    } else job.failed.add(object({{"path", job.scanPaths[job.scanIndex]}, {"error", result["error"].toString()}}));
+}
+void Session::updateJob(Job& job) {
+    if (job.collected) return;
+    if (job.process.isRunning() && Time::getMillisecondCounterHiRes() - job.started > (job.kind == "scan" ? 90000 : 300000)) {
+        job.process.kill();
+        job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Worker timed out"}})));
+    }
+    if (job.process.isRunning()) return;
+    auto result = JSON::parse(job.resultFile.loadFileAsString());
+    if (!result.isObject()) result = object({{"ok", false}, {"error", "Worker exited without result (exit " + String(job.process.getExitCode()) + ")"}});
+    if (job.kind == "scan") {
+        collectScan(job, result);
+        ++job.scanIndex;
+        if (job.scanIndex < job.scanPaths.size()) {
+            job.result = object({{"added", job.added}, {"failed", job.failed}, {"scanned", job.scanIndex}, {"total", job.scanPaths.size()}});
+            startScanWorker(job);
+            return;
+        }
+        if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}});
+    }
+    job.result = result;
+    job.snapshotFile.deleteFile();
+    job.collected = true;
+}
+void Session::timerCallback() {
+    enableMidiInputs();
+    restoreInputAssignments();
+    for (auto it = pendingNativeRestores.begin(); it != pendingNativeRestores.end();) {
+        te::ExternalPlugin* external = nullptr;
+        for (auto* plugin : te::getAllPlugins(*edit, true)) if (plugin->itemID.toString() == *it)
+            external = dynamic_cast<te::ExternalPlugin*>(plugin);
+        if (!external) it = pendingNativeRestores.erase(it);
+        else if (!external->isInitialising() && !external->isInitialisingAsync() && external->getAudioPluginInstance()) {
+            restoreNativeParameterState(external);
+            it = pendingNativeRestores.erase(it);
+        } else ++it;
+    }
+    for (auto& job : jobs) updateJob(*job);
+}
+var Session::jobStatus(const String& id) {
+    for (auto& job : jobs) if (job->id == id) {
+        updateJob(*job);
+        return object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+    }
+    throw std::runtime_error("Job not found");
+}
+var Session::startJob(const String& method, const var& p) {
+    for (auto& job : jobs) { updateJob(*job); require(job->collected, "Another scan or render is still running"); }
+    auto job = std::make_unique<Job>();
+    job->id = Uuid().toString();
+    job->kind = method.startsWith("plugins.") ? "scan" : "render";
+    job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
+    if (job->kind == "scan") {
+        job->folderScan = method == "plugins.scan_folder";
+        auto path = File(p.hasProperty("path") ? stringField(p, "path") : "C:\\Program Files\\Common Files\\VST3");
+        if (job->folderScan) {
+            require(path.isDirectory(), "Plugin folder not found");
+            findVst3(path, job->scanPaths);
+            job->scanPaths.sort(true);
+        } else {
+            require(path.exists() && path.hasFileExtension("vst3"), "Choose a VST3 file or bundle");
+            job->scanPaths.add(path.getFullPathName());
+        }
+        if (!job->scanPaths.isEmpty()) startScanWorker(*job);
+        else { job->result = object({{"ok", true}, {"added", 0}, {"failed", Array<var>{}}}); job->collected = true; }
+    } else {
+        double start = 0, seconds;
+        if (p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
+            auto startBeat = numberField(p, "startBeat", 0, 1000000);
+            auto endBeat = numberField(p, "endBeat", 0, 1000000);
+            require(endBeat > startBeat, "Render end must be after start");
+            start = beatTime(*edit, startBeat).inSeconds();
+            seconds = beatTime(*edit, endBeat).inSeconds() - start;
+            require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+        } else seconds = numberField(p, "seconds", 0.1, 600);
+        auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
+        auto output = exports.getChildFile("Mix-" + job->id.substring(0, 8) + ".wav");
+        job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
+        captureNativeParameterState();
+        require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");
+        StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
+            "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
+            job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9)};
+        require(job->process.start(args, 0), "Could not start worker process");
+    }
+    auto id = job->id;
+    if (jobs.size() >= 10) jobs.erase(jobs.begin());
+    jobs.push_back(std::move(job));
+    return object({{"jobId", id}});
+}
+}

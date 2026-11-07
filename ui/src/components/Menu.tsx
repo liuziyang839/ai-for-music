@@ -1,0 +1,54 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { create } from "zustand";
+
+export type MenuItem =
+  | { label: string; icon?: ReactNode; kbd?: string; danger?: boolean; disabled?: boolean; action: () => void }
+  | { sep: true }
+  | { header: string };
+
+const useMenu = create<{ x: number; y: number; items: MenuItem[] | null }>(() => ({ x: 0, y: 0, items: null }));
+
+export function openMenu(e: { clientX: number; clientY: number; preventDefault?: () => void }, items: MenuItem[]) {
+  e.preventDefault?.();
+  useMenu.setState({ x: e.clientX, y: e.clientY, items });
+}
+
+export function MenuHost() {
+  const { x, y, items } = useMenu();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: Math.min(x, window.innerWidth - r.width - 8), y: Math.min(y, window.innerHeight - r.height - 8) });
+  }, [x, y, items]);
+  useEffect(() => {
+    if (!items) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e.type === "pointerdown" && ref.current?.contains(e.target as Node)) return;
+      useMenu.setState({ items: null });
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", close, true);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+      window.removeEventListener("blur", close);
+    };
+  }, [items]);
+  if (!items) return null;
+  return (
+    <div className="menu" ref={ref} style={{ left: pos.x, top: pos.y }} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((it, i) =>
+        "sep" in it ? <div key={i} className="sep" /> :
+        "header" in it ? <div key={i} className="mh label">{it.header}</div> :
+        <div key={i} className={"mi" + (it.danger ? " danger" : "")} style={it.disabled ? { opacity: .4, pointerEvents: "none" } : undefined}
+          onClick={() => { useMenu.setState({ items: null }); it.action(); }}>
+          {it.icon}{it.label}{it.kbd && <span className="k">{it.kbd}</span>}
+        </div>,
+      )}
+    </div>
+  );
+}

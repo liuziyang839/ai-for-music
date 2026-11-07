@@ -1,0 +1,881 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AutomationParam, Clip, Session, Track } from "../bridge/types";
+import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
+import { rgba } from "../lib/color";
+import { beatsPerBar, snapFloor, snapTo, trackColors } from "../lib/music";
+import { T } from "../lib/theme";
+import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap } from "../store";
+import { EditableText } from "./Controls";
+import * as I from "./Icons";
+import { openMenu, type MenuItem } from "./Menu";
+
+const RULER = 28;
+const LOOP_BAND = 10;
+const EDGE = 7;
+export const LANE_H = 64;
+const PPB_MIN = 2, PPB_MAX = 400, TH_MIN = 36, TH_MAX = 220;
+
+type Drag =
+  | { kind: "move"; ids: string[]; dBeat: number; dTrack: number; copy: boolean }
+  | { kind: "resize"; id: string; start: number; length: number }
+  | { kind: "loop"; start: number; end: number }
+  | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
+  | { kind: "draw"; trackIndex: number; start: number; length: number }
+  | { kind: "auto"; trackId: string; points: { beat: number; value: number }[] }
+  | null;
+
+interface Row { t: Track; i: number; y: number; h: number; lane: string | null }
+
+const peakCache = new Map<string, number[] | "loading">();
+function getPeaks(c: Clip): number[] | null {
+  const key = `${c.id}:${c.offsetBeats.toFixed(3)}:${c.lengthBeats.toFixed(3)}`;
+  const hit = peakCache.get(key);
+  if (hit === "loading") return null;
+  if (hit) return hit;
+  peakCache.set(key, "loading");
+  backend.request<{ peaks: number[] }>("audio.peaks", { clipId: c.id, points: 1024 }).then((r) => {
+    if (r.ok && r.result) peakCache.set(key, r.result.peaks);
+    else peakCache.delete(key);
+  });
+  return null;
+}
+
+/** Automatable parameter lists per track, fetched on demand. */
+const paramCache = new Map<string, AutomationParam[]>();
+export async function loadParams(trackId: string, force = false) {
+  if (!force && paramCache.has(trackId)) return paramCache.get(trackId)!;
+  const r = await backend.request<AutomationParam[]>("automation.params", { trackId });
+  const list = r.ok && Array.isArray(r.result) ? r.result : [{ param: "volume", name: "音量", value: 0.77 }, { param: "pan", name: "声像", value: 0.5 }];
+  paramCache.set(trackId, list);
+  return list;
+}
+
+export function snapGrid(snap: Snap, s: Session | null) {
+  return snap === 4 ? beatsPerBar(s) : snap;
+}
+
+function layout(tracks: Track[], th: number, lanes: Record<string, string>): Row[] {
+  let y = 0;
+  return tracks.map((t, i) => {
+    const lane = lanes[t.id] ?? null;
+    const h = th + (lane ? LANE_H : 0);
+    const r = { t, i, y, h, lane };
+    y += h;
+    return r;
+  });
+}
+
+export function Arranger() {
+  const session = useStore((s) => s.session);
+  const ppb = useStore((s) => s.pxPerBeat);
+  const th = useStore((s) => s.trackHeight);
+  const snap = useStore((s) => s.snap);
+  const tool = useStore((s) => s.tool);
+  const follow = useStore((s) => s.follow);
+  const lanes = useStore((s) => s.autoLanes);
+  const selectedTrackId = useStore((s) => s.selectedTrackId);
+  const set = useStore((s) => s.set);
+  const [scrollX, setScrollX] = useState(0);
+  const [scrollY, setScrollY] = useState(0);
+  const [cursor, setCursor] = useState("default");
+  const [dropTrack, setDropTrack] = useState<string | null>(null);
+  const hoverX = useRef<number | null>(null);
+  const drag = useRef<Drag>(null);
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const tracks = session?.tracks ?? [];
+  const rows = useMemo(() => layout(tracks, th, lanes), [tracks, th, lanes]);
+  const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
+  const view = useRef({ scrollX, scrollY, ppb, th, rows });
+  view.current = { scrollX, scrollY, ppb, th, rows };
+
+  const bpb = beatsPerBar(session);
+  const grid = snapGrid(snap, session);
+  const contentBeats = Math.max((session?.lengthBeats ?? 0) + bpb * 16, bpb * 64);
+  const laneW = () => lanesRef.current?.clientWidth ?? 800;
+  const laneH = () => (lanesRef.current?.clientHeight ?? 400) - RULER;
+
+  const x2b = (x: number) => x / view.current.ppb + view.current.scrollX;
+  const b2x = (b: number) => (b - view.current.scrollX) * view.current.ppb;
+  const rowAt = (y: number): { row: Row; inLane: boolean } | null => {
+    const cy = y - RULER + view.current.scrollY;
+    for (const r of view.current.rows) if (cy >= r.y && cy < r.y + r.h) return { row: r, inLane: cy - r.y >= view.current.th };
+    return null;
+  };
+  const rowIndexAt = (y: number) => {
+    const cy = y - RULER + view.current.scrollY;
+    const rs = view.current.rows;
+    if (!rs.length) return -1;
+    if (cy < 0) return 0;
+    for (const r of rs) if (cy < r.y + r.h) return r.i;
+    return rs.length; // below last track
+  };
+
+  const clampScrollY = (v: number) => Math.max(0, Math.min(Math.max(0, totalH + 80 - laneH()), v));
+
+  // Zoom helpers (anchor = x pixel inside the lanes, default centre).
+  const zoomTo = (np: number, anchorX = laneW() / 2) => {
+    np = Math.max(PPB_MIN, Math.min(PPB_MAX, np));
+    const b = x2b(anchorX);
+    set({ pxPerBeat: np });
+    setScrollX(Math.max(0, b - anchorX / np));
+  };
+  const zoomV = (nh: number) => set({ trackHeight: Math.max(TH_MIN, Math.min(TH_MAX, Math.round(nh))) });
+  const zoomToFit = () => {
+    const st = useStore.getState();
+    const clips = tracks.flatMap((t) => t.clips).filter((c) => st.selectedClipIds.includes(c.id));
+    const list = clips.length ? clips : tracks.flatMap((t) => t.clips);
+    if (!list.length) { zoomTo(24); setScrollX(0); return; }
+    const a = Math.min(...list.map((c) => c.startBeat)), b = Math.max(...list.map((c) => c.startBeat + c.lengthBeats));
+    const np = Math.max(PPB_MIN, Math.min(PPB_MAX, (laneW() - 60) / Math.max(1, b - a)));
+    set({ pxPerBeat: np });
+    setScrollX(Math.max(0, a - 30 / np));
+    if (!clips.length && tracks.length) zoomV(Math.max(TH_MIN, Math.min(96, laneH() / tracks.length - 2)));
+  };
+  arrangerApi.zoomToFit = zoomToFit;
+  arrangerApi.zoomH = (f) => zoomTo(view.current.ppb * f);
+  arrangerApi.zoomV = (f) => zoomV(view.current.th * f);
+
+  useEffect(() => {
+    if (!follow) return;
+    let raf = 0;
+    const tick = () => {
+      const t = transportRef.current;
+      const w = laneW();
+      const { scrollX: sx, ppb: p } = view.current;
+      if (t.playing && w > 0 && !drag.current) {
+        const x = (t.positionBeats - sx) * p;
+        if (x > w * 0.9 || x < 0) setScrollX(Math.max(0, t.positionBeats - (w * 0.08) / p));
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [follow]);
+
+  // Fetch parameter lists for open lanes.
+  const [, forceRender] = useState(0);
+  useEffect(() => {
+    for (const id of Object.keys(lanes)) if (!paramCache.has(id)) loadParams(id).then(() => forceRender((n) => n + 1));
+  }, [lanes]);
+
+  const canvas = useCanvas((ctx, w, h) => {
+    const s = useStore.getState().session;
+    const st = useStore.getState();
+    const { scrollX: sx, scrollY: sy, ppb: p, th: TH, rows: R } = view.current;
+    const sel = new Set(st.selectedClipIds);
+    const d = drag.current;
+    const bpbNow = beatsPerBar(s);
+    const lastBeat = sx + w / p;
+    const endY = RULER + (R.length ? R[R.length - 1].y + R[R.length - 1].h : 0) - sy;
+
+    // lanes + alternating bars
+    ctx.fillStyle = T.lane;
+    ctx.fillRect(0, RULER, w, h - RULER);
+    for (let bar = Math.floor(sx / bpbNow); bar * bpbNow < lastBeat; bar++) {
+      if (bar % 2 === 1) { ctx.fillStyle = T.laneAlt; ctx.fillRect(b2x(bar * bpbNow), RULER, bpbNow * p, Math.max(0, endY - RULER)); }
+    }
+    if (endY < h) { ctx.fillStyle = T.laneEnd; ctx.fillRect(0, Math.max(RULER, endY), w, h); }
+    for (const r of R) {
+      const y = RULER + r.y - sy;
+      if (y > h || y + r.h < RULER) continue;
+      if (r.t.id === st.selectedTrackId) { ctx.fillStyle = rgba(T.text, 0.03); ctx.fillRect(0, y, w, TH); }
+      if (r.t.id === dropTrack) { ctx.fillStyle = rgba(T.accent, 0.12); ctx.fillRect(0, y, w, TH); }
+      if (r.lane) { ctx.fillStyle = rgba(T.panel, 0.55); ctx.fillRect(0, y + TH, w, LANE_H); ctx.fillStyle = T.seam; ctx.fillRect(0, y + TH, w, 1); }
+      ctx.fillStyle = T.seam;
+      ctx.fillRect(0, y + r.h - 1, w, 1);
+    }
+
+    // grid
+    const sub = p >= 64 ? 0.25 : p >= 28 ? 0.5 : 1;
+    for (let b = Math.floor(sx / sub) * sub; b <= lastBeat; b += sub) {
+      const x = Math.round(b2x(b)) + 0.5;
+      const isBar = Math.abs(b / bpbNow - Math.round(b / bpbNow)) < 1e-6;
+      const isBeat = Math.abs(b - Math.round(b)) < 1e-6;
+      if (!isBar && p < 8) continue;
+      ctx.fillStyle = isBar ? T.gridBar : isBeat ? T.gridBeat : T.gridSub;
+      ctx.fillRect(x - 0.5, RULER, 1, Math.max(0, Math.min(h, endY) - RULER));
+    }
+
+    // cycle shading
+    if (s?.loop && (s.loop.enabled || d?.kind === "loop")) {
+      const ls = d?.kind === "loop" ? Math.min(d.start, d.end) : s.loop.startBeat;
+      const le = d?.kind === "loop" ? Math.max(d.start, d.end) : s.loop.endBeat;
+      ctx.fillStyle = rgba(T.cycle, 0.06);
+      ctx.fillRect(b2x(ls), RULER, (le - ls) * p, h - RULER);
+    }
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, RULER, w, h - RULER); ctx.clip();
+    // regions
+    for (const r of R) {
+      for (const c of r.t.clips) {
+        let start = c.startBeat, len = c.lengthBeats, row = r.i;
+        if (d?.kind === "move" && d.ids.includes(c.id)) {
+          if (d.copy) drawRegion(c, r.t, c.startBeat, c.lengthBeats, r.i, false, 0.45);
+          start = Math.max(0, c.startBeat + d.dBeat);
+          row = Math.max(0, Math.min(R.length - 1, r.i + d.dTrack));
+        }
+        if (d?.kind === "resize" && d.id === c.id) { start = d.start; len = d.length; }
+        drawRegion(c, R[row]?.t ?? r.t, start, len, row, sel.has(c.id), 1);
+      }
+    }
+    if (d?.kind === "draw" && R[d.trackIndex]) {
+      const t = R[d.trackIndex].t;
+      drawRegion({ id: "_", type: "midi", name: t.name, startBeat: d.start, lengthBeats: d.length, offsetBeats: 0, muted: false, notes: [] }, t, d.start, d.length, d.trackIndex, true, 0.8);
+    }
+    // automation lanes
+    for (const r of R) if (r.lane) drawLane(r);
+    ctx.restore();
+
+    function drawRegion(c: Clip, t: Track, start: number, len: number, rowIndex: number, selected: boolean, alpha: number) {
+      const row = R[rowIndex];
+      if (!row) return;
+      const x = Math.round(b2x(start)) + 0.5, cw = Math.max(3, Math.round(len * p) - 1);
+      const y = RULER + row.y - sy + 1.5, ch = TH - 3;
+      if (x > w || x + cw < 0 || y > h || y + ch < RULER) return;
+      const base = c.muted ? T.text3 : t.color;
+      ctx.globalAlpha = alpha;
+      roundRect(ctx, x, y, cw, ch, 4);
+      ctx.fillStyle = T.regionBody(base, selected);
+      ctx.fill();
+      ctx.save();
+      roundRect(ctx, x, y, cw, ch, 4); ctx.clip();
+      ctx.fillStyle = T.regionHead(base, selected);
+      ctx.fillRect(x, y, cw, 15);
+      if (cw > 22) {
+        ctx.fillStyle = "rgba(10,11,12,.88)";
+        ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.fillText(c.name, x + 6, y + 8, cw - 10);
+      }
+      const cy = y + 17, chh = ch - 19;
+      ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
+      if (c.type === "midi" && c.notes?.length && chh > 4) {
+        let lo = 127, hi = 0;
+        for (const n of c.notes) { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); }
+        lo -= 1; hi += 1;
+        const rowH = Math.max(1.5, Math.min(4, chh / (hi - lo + 1)));
+        const top = cy + (chh - (hi - lo + 1) * rowH) / 2;
+        for (const n of c.notes) {
+          if (n.startBeat >= len) continue;
+          ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
+        }
+      } else if (c.type === "audio" && chh > 4) {
+        const peaks = getPeaks(c);
+        const mid = cy + chh / 2;
+        if (peaks) {
+          const scale = peaks.length / 2 / Math.max(1, cw);
+          for (let px = 0; px < cw; px++) {
+            const i = Math.floor(px * scale);
+            const lo = peaks[i * 2] ?? 0, hi2 = peaks[i * 2 + 1] ?? 0;
+            const y0 = mid - (hi2 * chh) / 2, y1 = mid - (lo * chh) / 2;
+            ctx.fillRect(x + px, y0, 1, Math.max(1, y1 - y0));
+          }
+        } else ctx.fillRect(x, mid, cw, 1);
+      }
+      ctx.restore();
+      if (selected) {
+        roundRect(ctx, x, y, cw, ch, 4);
+        ctx.lineWidth = 1.5; ctx.strokeStyle = T.text; ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawLane(r: Row) {
+      const top = RULER + r.y - sy + TH + 4, hh = LANE_H - 9;
+      if (top > h || top + hh < RULER) return;
+      const pts = d?.kind === "auto" && d.trackId === r.t.id ? d.points : r.t.automation?.find((a) => a.param === r.lane)?.points ?? [];
+      const vy = (v: number) => top + (1 - v) * hh;
+      ctx.strokeStyle = rgba(T.text, 0.08); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, vy(0.5) + 0.5); ctx.lineTo(w, vy(0.5) + 0.5); ctx.stroke();
+      const col = r.t.color;
+      if (!pts.length) {
+        const cur = paramCache.get(r.t.id)?.find((p2) => p2.param === r.lane)?.value ?? 0.5;
+        ctx.setLineDash([4, 4]); ctx.strokeStyle = rgba(col, 0.6);
+        ctx.beginPath(); ctx.moveTo(0, vy(cur)); ctx.lineTo(w, vy(cur)); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = T.text3; ctx.font = "500 10.5px 'Inter Variable', sans-serif"; ctx.textBaseline = "middle";
+        ctx.fillText("点击添加自动化点 · 画笔工具拖动可连续绘制", 10, top + hh / 2);
+        return;
+      }
+      // fill + line
+      ctx.beginPath();
+      ctx.moveTo(-1, vy(pts[0].value));
+      for (const pt of pts) ctx.lineTo(b2x(pt.beat), vy(pt.value));
+      ctx.lineTo(w + 1, vy(pts[pts.length - 1].value));
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.lineTo(w + 1, top + hh); ctx.lineTo(-1, top + hh); ctx.closePath();
+      ctx.fillStyle = rgba(col, 0.12); ctx.fill();
+      for (const pt of pts) {
+        const x = b2x(pt.beat);
+        if (x < -6 || x > w + 6) continue;
+        ctx.beginPath(); ctx.arc(x, vy(pt.value), 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = T.panel; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+    }
+
+    // rubber band
+    if (d?.kind === "rubber") {
+      const rx = Math.min(d.x0, d.x1), ry = Math.min(d.y0, d.y1);
+      ctx.fillStyle = rgba(T.accent, 0.1);
+      ctx.fillRect(rx, ry, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+      ctx.strokeStyle = T.accent; ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    }
+    if (st.tool === "split" && hoverX.current !== null && !d) {
+      const xx = Math.round(b2x(snapTo(x2b(hoverX.current), snapGrid(st.snap, s)))) + 0.5;
+      ctx.strokeStyle = rgba(T.text, 0.7); ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(xx, RULER); ctx.lineTo(xx, h); ctx.stroke(); ctx.setLineDash([]);
+    }
+
+    // ruler
+    ctx.fillStyle = T.ruler; ctx.fillRect(0, 0, w, RULER);
+    ctx.fillStyle = T.seam; ctx.fillRect(0, RULER - 1, w, 1);
+    ctx.fillStyle = T.inset; ctx.fillRect(0, 0, w, LOOP_BAND);
+    if (s?.loop) {
+      const ls = d?.kind === "loop" ? Math.min(d.start, d.end) : s.loop.startBeat;
+      const le = d?.kind === "loop" ? Math.max(d.start, d.end) : s.loop.endBeat;
+      if (le > ls) {
+        const on = s.loop.enabled || d?.kind === "loop";
+        roundRect(ctx, b2x(ls), 1.5, (le - ls) * p, LOOP_BAND - 3, 2);
+        ctx.fillStyle = on ? T.cycle : rgba(T.text3, 0.5); ctx.fill();
+      }
+    }
+    const barPx = bpbNow * p;
+    const labelEvery = barPx < 34 ? Math.pow(2, Math.ceil(Math.log2(34 / barPx))) : 1;
+    ctx.font = "600 10px 'JetBrains Mono', Consolas, monospace";
+    ctx.textBaseline = "middle";
+    for (let bar = Math.floor(sx / bpbNow); bar * bpbNow <= lastBeat; bar++) {
+      const x = Math.round(b2x(bar * bpbNow)) + 0.5;
+      const labeled = bar % labelEvery === 0;
+      ctx.fillStyle = T.rulerTick;
+      ctx.fillRect(x - 0.5, labeled ? LOOP_BAND + 2 : RULER - 6, 1, labeled ? RULER - LOOP_BAND - 2 : 6);
+      if (labeled) { ctx.fillStyle = T.rulerText; ctx.fillText(String(bar + 1), x + 4, LOOP_BAND + 9); }
+      if (barPx > 70) for (let k = 1; k < bpbNow; k++) { ctx.fillStyle = rgba(T.rulerTick, 0.6); ctx.fillRect(Math.round(b2x(bar * bpbNow + k)), RULER - 4, 1, 4); }
+    }
+
+    // playhead
+    const px = Math.round(b2x(transportRef.current.positionBeats)) + 0.5;
+    if (px >= -6 && px <= w + 6) {
+      ctx.fillStyle = T.playhead;
+      ctx.fillRect(px - 0.5, LOOP_BAND, 1, h - LOOP_BAND);
+      ctx.beginPath(); ctx.moveTo(px - 5, LOOP_BAND); ctx.lineTo(px + 5, LOOP_BAND); ctx.lineTo(px, LOOP_BAND + 7); ctx.closePath(); ctx.fill();
+    }
+  });
+
+  // ---------- pointer handling ----------
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = lanesRef.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top] as const;
+  };
+
+  const hit = (x: number, y: number): { clip: Clip; track: Track; ti: number; edge: "l" | "r" | null } | null => {
+    const at = rowAt(y);
+    if (!at || at.inLane || y < RULER) return null;
+    const t = at.row.t;
+    for (let i = t.clips.length - 1; i >= 0; i--) {
+      const c = t.clips[i];
+      const x0 = b2x(c.startBeat), x1 = b2x(c.startBeat + c.lengthBeats);
+      if (x >= x0 && x <= x1) return { clip: c, track: t, ti: at.row.i, edge: x - x0 < EDGE && x1 - x0 > EDGE * 3 ? "l" : x1 - x < EDGE ? "r" : null };
+    }
+    return null;
+  };
+
+  /** Middle mouse (or Alt+right) drag pans the view in both directions. */
+  const startPan = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const sx0 = view.current.scrollX, sy0 = view.current.scrollY;
+    setCursor("grabbing");
+    dragPointer(e, (dx, dy) => {
+      setScrollX(Math.max(0, sx0 - dx / view.current.ppb));
+      setScrollY(clampScrollY(sy0 - dy));
+    }, () => setCursor("default"));
+  };
+
+  const laneEdit = (e: React.PointerEvent, row: Row, x: number, y: number) => {
+    const param = row.lane!;
+    const top = RULER + row.y - view.current.scrollY + th + 4, hh = LANE_H - 9;
+    const val = (yy: number) => Math.max(0, Math.min(1, 1 - (yy - top) / hh));
+    const existing = [...(row.t.automation?.find((a) => a.param === param)?.points ?? [])].sort((a, b) => a.beat - b.beat);
+    const g = grid || 0.25;
+    const nearest = existing.findIndex((pt) => Math.abs(b2x(pt.beat) - x) < 7 && Math.abs(top + (1 - pt.value) * hh - y) < 7);
+    const commit = (pts: { beat: number; value: number }[]) => {
+      const sorted = [...pts].sort((a, b) => a.beat - b.beat);
+      drag.current = { kind: "auto", trackId: row.t.id, points: sorted };
+      cmd("automation.set", { trackId: row.t.id, param, points: sorted }).finally(() => { drag.current = null; });
+    };
+    if (e.button === 2 || tool === "erase") {
+      if (nearest >= 0) commit(existing.filter((_, i) => i !== nearest));
+      return;
+    }
+    if (tool === "draw") {
+      // freehand: write one point per grid step along the drag
+      const pts = new Map<number, number>();
+      existing.forEach((pt) => pts.set(pt.beat, pt.value));
+      const put = (xx: number, yy: number) => { const b = Math.max(0, snapFloor(x2b(xx), g)); pts.set(b, val(yy)); };
+      put(x, y);
+      const show = () => { drag.current = { kind: "auto", trackId: row.t.id, points: [...pts].map(([beat, value]) => ({ beat, value })).sort((a, b) => a.beat - b.beat) }; };
+      show();
+      dragPointer(e, (dx, dy) => { put(x + dx, y + dy); show(); }, () => commit((drag.current as Extract<Drag, { kind: "auto" }>).points));
+      return;
+    }
+    let pts = existing.map((p) => ({ ...p }));
+    let idx = nearest;
+    if (idx < 0) { pts.push({ beat: Math.max(0, snapTo(x2b(x), g)), value: val(y) }); pts.sort((a, b) => a.beat - b.beat); idx = pts.findIndex((p) => p.value === val(y)); }
+    drag.current = { kind: "auto", trackId: row.t.id, points: pts };
+    const b0 = pts[idx].beat;
+    dragPointer(e, (dx, dy, ev) => {
+      pts = pts.map((p, i) => (i === idx ? { beat: Math.max(0, snapTo(b0 + dx / view.current.ppb, ev.shiftKey ? 0 : g)), value: val(y + dy) } : p));
+      drag.current = { kind: "auto", trackId: row.t.id, points: [...pts].sort((a, b) => a.beat - b.beat) };
+    }, () => commit(pts));
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!session) return;
+    if (e.button === 1 || (e.button === 2 && e.altKey)) return startPan(e);
+    const [x, y] = local(e);
+    const st = useStore.getState();
+
+    if (y < RULER) {
+      if (e.button !== 0) return;
+      if (y < LOOP_BAND) {
+        const b0 = snapTo(x2b(x), grid || 1);
+        drag.current = { kind: "loop", start: b0, end: b0 };
+        dragPointer(e, (dx) => { drag.current = { kind: "loop", start: b0, end: Math.max(0, snapTo(x2b(x + dx), grid || 1)) }; }, () => {
+          const d = drag.current as Extract<Drag, { kind: "loop" }>;
+          drag.current = null;
+          const a = Math.min(d.start, d.end), b = Math.max(d.start, d.end);
+          if (b - a >= (grid || 1)) cmd("transport.loop", { enabled: true, startBeat: a, endBeat: b });
+          else cmd("transport.loop", { enabled: !session.loop.enabled });
+        });
+        return;
+      }
+      // Ableton-style: drag vertically in the ruler to zoom around the click, horizontally to scrub.
+      const ppb0 = view.current.ppb;
+      const anchorBeat = x2b(x);
+      let mode: "seek" | "zoom" | null = null;
+      dragPointer(e, (dx, dy) => {
+        if (!mode && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) mode = Math.abs(dy) > Math.abs(dx) ? "zoom" : "seek";
+        if (mode === "zoom") {
+          const np = Math.max(PPB_MIN, Math.min(PPB_MAX, ppb0 * Math.pow(1.012, dy)));
+          set({ pxPerBeat: np });
+          setScrollX(Math.max(0, anchorBeat - x / np));
+        } else if (mode === "seek") cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x + dx), grid)) });
+      }, () => { if (!mode) cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x), e.altKey ? 0 : grid)) }); });
+      return;
+    }
+
+    const at = rowAt(y);
+    if (at?.inLane) { st.selectTrack(at.row.t.id); return laneEdit(e, at.row, x, y); }
+    if (e.button === 2) return;
+
+    const h = hit(x, y);
+    const ti = rowIndexAt(y);
+
+    if (tool === "split" && h) {
+      const b = snapTo(x2b(x), grid);
+      if (b > h.clip.startBeat && b < h.clip.startBeat + h.clip.lengthBeats) cmd("clip.split", { clipId: h.clip.id, beat: b });
+      return;
+    }
+    if (tool === "mute" && h) { cmd("clip.mute", { clipId: h.clip.id, enabled: !h.clip.muted }); return; }
+    if (tool === "erase") {
+      const doomed = new Set<string>();
+      if (h) doomed.add(h.clip.id);
+      dragPointer(e, (dx, dy) => { const hh = hit(x + dx, y + dy); if (hh) doomed.add(hh.clip.id); }, () => { if (doomed.size) cmd("clip.delete", { clipIds: [...doomed] }); });
+      return;
+    }
+    if (tool === "draw" && !h && tracks[ti]) {
+      const t = tracks[ti];
+      if (t.kind !== "instrument") { st.toast("音频轨不能画 MIDI 片段，请在乐器轨上画"); return; }
+      const g = grid || 1;
+      const start = snapFloor(x2b(x), g);
+      drag.current = { kind: "draw", trackIndex: ti, start, length: bpb };
+      dragPointer(e, (dx) => {
+        const end = Math.max(start + g, snapTo(x2b(x + dx), g));
+        drag.current = { kind: "draw", trackIndex: ti, start, length: Math.abs(dx) > 4 ? end - start : bpb };
+      }, async () => {
+        const d = drag.current as Extract<Drag, { kind: "draw" }>;
+        const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: d.start, lengthBeats: d.length, notes: [] });
+        drag.current = null;
+        if (r) useStore.setState({ selectedClipIds: [r.clipId], editClipId: r.clipId });
+      });
+      return;
+    }
+
+    if (!h) {
+      if (tracks[ti]) st.selectTrack(tracks[ti].id);
+      if (!e.ctrlKey && !e.shiftKey) st.selectClips([]);
+      const base = e.ctrlKey || e.shiftKey ? st.selectedClipIds : [];
+      drag.current = { kind: "rubber", x0: x, y0: y, x1: x, y1: y };
+      dragPointer(e, (dx, dy) => {
+        const d = { kind: "rubber" as const, x0: x, y0: y, x1: x + dx, y1: y + dy };
+        drag.current = d;
+        const b0 = x2b(Math.min(d.x0, d.x1)), b1 = x2b(Math.max(d.x0, d.x1));
+        const t0 = rowIndexAt(Math.min(d.y0, d.y1)), t1 = rowIndexAt(Math.max(d.y0, d.y1));
+        const ids = tracks.slice(Math.max(0, t0), t1 + 1).flatMap((t) => t.clips.filter((c) => c.startBeat < b1 && c.startBeat + c.lengthBeats > b0).map((c) => c.id));
+        st.selectClips([...new Set([...base, ...ids])]);
+      }, (dx, dy) => {
+        drag.current = null;
+        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) cmd("transport.seek", { beat: Math.max(0, snapTo(x2b(x), grid)) });
+      });
+      return;
+    }
+
+    const { clip, track, ti: clipTrack, edge } = h;
+    st.selectTrack(track.id);
+    let ids = st.selectedClipIds;
+    if (e.ctrlKey) ids = ids.includes(clip.id) ? ids.filter((i) => i !== clip.id) : [...ids, clip.id];
+    else if (!ids.includes(clip.id)) ids = [clip.id];
+    st.selectClips(ids, clip.type === "midi" ? clip.id : st.editClipId);
+
+    if (edge) {
+      const end0 = clip.startBeat + clip.lengthBeats;
+      drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: clip.lengthBeats };
+      dragPointer(e, (dx, _dy, ev) => {
+        const b = x2b(x + dx);
+        const g = ev.shiftKey ? 0 : grid;
+        const minLen = g || 0.0625;
+        if (edge === "r") {
+          const end = Math.max(clip.startBeat + minLen, snapTo(b, g));
+          drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: end - clip.startBeat };
+        } else {
+          const start = Math.max(0, Math.min(end0 - minLen, snapTo(b, g)));
+          drag.current = { kind: "resize", id: clip.id, start, length: end0 - start };
+        }
+      }, () => {
+        const d = drag.current as Extract<Drag, { kind: "resize" }>;
+        if (d.start !== clip.startBeat || d.length !== clip.lengthBeats)
+          cmd("clip.resize", { clipId: clip.id, startBeat: d.start, lengthBeats: d.length }).finally(() => { drag.current = null; });
+        else drag.current = null;
+      });
+      return;
+    }
+
+    const sel = ids.includes(clip.id) ? ids : [clip.id];
+    const clipsSel = tracks.flatMap((t) => t.clips).filter((c) => sel.includes(c.id));
+    const minStart = Math.min(...clipsSel.map((c) => c.startBeat));
+    let moved = false;
+    dragPointer(e, (dx, dy, ev) => {
+      if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      moved = true;
+      const g = ev.shiftKey ? 0 : grid;
+      const dBeat = Math.max(-minStart, snapTo(clip.startBeat + dx / view.current.ppb, g) - clip.startBeat);
+      const targetRow = Math.max(0, Math.min(tracks.length - 1, rowIndexAt(y + dy)));
+      drag.current = { kind: "move", ids: sel, dBeat, dTrack: targetRow - clipTrack, copy: ev.altKey || ev.ctrlKey };
+    }, async () => {
+      const d = drag.current;
+      if (!moved || d?.kind !== "move" || (d.dBeat === 0 && d.dTrack === 0 && !d.copy)) { drag.current = null; return; }
+      const newIds: string[] = [];
+      for (const c of clipsSel) {
+        const owner = tracks.findIndex((t) => t.clips.some((x2) => x2.id === c.id));
+        const target = tracks[Math.max(0, Math.min(tracks.length - 1, owner + d.dTrack))];
+        if (d.copy) {
+          const r = await cmd<{ clipId: string }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
+          if (r) newIds.push(r.clipId);
+        } else await cmd("clip.move", { clipId: c.id, startBeat: c.startBeat + d.dBeat, ...(target.id !== tracks[owner].id ? { trackId: target.id } : {}) });
+      }
+      if (d.copy && newIds.length) useStore.getState().selectClips(newIds);
+      drag.current = null;
+    });
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const [x, y] = local(e);
+    if (y < RULER || tool !== "pointer") return;
+    if (rowAt(y)?.inLane) return;
+    const h = hit(x, y);
+    if (h) { if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }); return; }
+    const t = tracks[rowIndexAt(y)];
+    if (t && t.kind === "instrument") createClipAt(t, snapFloor(x2b(x), bpb));
+  };
+
+  const onMouseMove = (e: React.MouseEvent) => {
+    const [x, y] = local(e);
+    hoverX.current = x;
+    if (drag.current || cursor === "grabbing") return;
+    if (y < LOOP_BAND) return setCursor("col-resize");
+    if (y < RULER) return setCursor("zoom-in");
+    if (rowAt(y)?.inLane) return setCursor(tool === "erase" ? "pointer" : "crosshair");
+    const h = hit(x, y);
+    if (tool === "draw") return setCursor(h ? "grab" : "crosshair");
+    if (tool === "split") return setCursor(h ? "col-resize" : "default");
+    if (tool === "erase" || tool === "mute") return setCursor(h ? "pointer" : "default");
+    setCursor(h?.edge ? "ew-resize" : h ? "grab" : "default");
+  };
+
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (e.altKey) return;
+    const [x, y] = local(e);
+    if (y < RULER || rowAt(y)?.inLane) return;
+    const h = hit(x, y);
+    const st = useStore.getState();
+    const beat = x2b(x);
+    if (h) {
+      const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];
+      if (!st.selectedClipIds.includes(h.clip.id)) st.selectClips(ids);
+      openMenu(e, [
+        ...(h.clip.type === "midi" ? [{ label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) }] : []),
+        { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
+        { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapTo(beat, grid) }) },
+        { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
+        ...(h.clip.type === "midi" ? [{ label: "量化到 1/16", action: () => ids.forEach((id) => cmd("midi.quantize", { clipId: id, grid: 0.25 })) }] : []),
+        { label: "缩放到所选", kbd: "Z", action: zoomToFit },
+        { sep: true },
+        { label: "删除", icon: <I.Trash />, kbd: "Del", danger: true, action: () => cmd("clip.delete", { clipIds: ids }) },
+      ]);
+      return;
+    }
+    const t = tracks[rowIndexAt(y)];
+    openMenu(e, [
+      ...(t ? [
+        ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, snapFloor(beat, bpb)) }] : []),
+        { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapFloor(beat, grid || 1)) },
+        { sep: true } as MenuItem,
+      ] : []),
+      { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
+      { label: "新建音频轨", icon: <I.Wave />, action: () => addTrack("audio") },
+      { sep: true },
+      { label: "缩放到全部", kbd: "Z", action: zoomToFit },
+    ]);
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const [x] = local(e);
+    if (e.ctrlKey && e.shiftKey) zoomV(th * Math.pow(1.0015, -e.deltaY));
+    else if (e.ctrlKey) zoomTo(ppb * Math.pow(1.0018, -e.deltaY), x);
+    else if (e.altKey) zoomV(th * Math.pow(1.0015, -e.deltaY));
+    else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) setScrollX((v) => Math.max(0, v + (e.deltaX || e.deltaY) / ppb));
+    else setScrollY((v) => clampScrollY(v + e.deltaY));
+  };
+
+  const onDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes("application/x-afm-plugin")) return;
+    e.preventDefault();
+    const [, y] = local(e);
+    setDropTrack(tracks[rowIndexAt(y)]?.id ?? "new");
+  };
+  const onDrop = async (e: React.DragEvent) => {
+    const data = e.dataTransfer.getData("application/x-afm-plugin");
+    setDropTrack(null);
+    if (!data) return;
+    e.preventDefault();
+    const p = JSON.parse(data) as { id?: string; builtin?: string; instrument: boolean; name: string };
+    const [, y] = local(e);
+    let trackId: string | undefined = tracks[rowIndexAt(y)]?.id;
+    if (!trackId) {
+      const r = await cmd<{ trackId: string }>("track.add", { name: p.name, kind: p.instrument ? "instrument" : "audio", instrument: false });
+      trackId = r?.trackId;
+    }
+    if (!trackId) return;
+    if (p.builtin) cmd("plugin.builtin", { trackId, type: p.builtin });
+    else cmd("plugin.load", { trackId, pluginId: p.id });
+    useStore.getState().selectTrack(trackId);
+  };
+
+  const maxScrollX = Math.max(0, contentBeats - laneW() / ppb);
+  const thumbW = Math.min(100, Math.max(6, (laneW() / (contentBeats * ppb)) * 100));
+  const hSlider = Math.log(ppb / PPB_MIN) / Math.log(PPB_MAX / PPB_MIN);
+
+  return (
+    <div className="arranger">
+      <div className="arr-toolbar">
+        <button className="btn small" onClick={() => addTrack("instrument")} title="新建乐器轨 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
+        <button className="btn small" onClick={() => addTrack("audio")} title="新建音频轨 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
+        <span className="vsep" />
+        <span className="label">网格</span>
+        <SnapPicker />
+        <button className={"btn icon small" + (follow ? " on" : "")} title="播放时自动翻页" onClick={() => set({ follow: !follow })}><I.Follow size={14} /></button>
+        <div style={{ flex: 1 }} />
+        <label className="zoom" title="水平缩放：Ctrl+滚轮，或在标尺上上下拖动；快捷键 G / H">
+          <I.ZoomH size={14} />
+          <input type="range" min={0} max={1} step={0.001} value={hSlider}
+            onChange={(e) => zoomTo(PPB_MIN * Math.pow(PPB_MAX / PPB_MIN, parseFloat(e.target.value)))} />
+        </label>
+        <label className="zoom" title="垂直缩放（轨道高度）：Alt+滚轮；快捷键 Shift+G / Shift+H">
+          <I.ZoomV size={14} />
+          <input type="range" min={TH_MIN} max={TH_MAX} step={1} value={th} onChange={(e) => zoomV(parseFloat(e.target.value))} />
+        </label>
+        <button className="btn small" title="缩放到所选片段，未选时显示全部 (Z)" onClick={zoomToFit}>适应</button>
+      </div>
+      <div className="arr-body">
+        <div className="headers">
+          <div className="ruler-pad">
+            <span className="label" style={{ flex: 1 }}>{tracks.length} 条轨道</span>
+          </div>
+          <div className="list" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}>
+            {rows.map((r) => (
+              <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={th} lane={r.lane} selected={r.t.id === selectedTrackId} count={tracks.length} />
+            ))}
+            <div className="add-track-row" style={{ top: totalH - scrollY }}>
+              <button className="btn small" style={{ flex: 1 }} onClick={() => addTrack("instrument")}><I.Plus size={13} />添加轨道</button>
+            </div>
+          </div>
+        </div>
+        <div className="lanes" ref={lanesRef} style={{ cursor }}
+          onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} onMouseMove={onMouseMove} onMouseLeave={() => { hoverX.current = null; }}
+          onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+          onContextMenu={onContextMenu} onWheel={onWheel}
+          onDragOver={onDragOver} onDragLeave={() => setDropTrack(null)} onDrop={onDrop}
+          title={tool === "pointer" ? "中键拖动平移视图 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放 · 双击空白处新建片段" : undefined}>
+          <canvas ref={canvas} />
+          {tracks.length === 0 && (
+            <div className="roll-empty" style={{ top: RULER }}>
+              <div>
+                <div style={{ fontSize: 14, color: "var(--text-2)", marginBottom: 6 }}>空工程</div>
+                <div>点「乐器轨」添加第一条轨道，或把左边的音源拖到这里</div>
+              </div>
+            </div>
+          )}
+          {thumbW < 100 && (
+            <div className="hscroll" onPointerDown={(e) => {
+              e.stopPropagation();
+              const w = laneW();
+              const v0 = maxScrollX ? scrollX / maxScrollX : 0;
+              dragPointer(e, (dx) => setScrollX(Math.max(0, Math.min(1, v0 + dx / (w * (1 - thumbW / 100)))) * maxScrollX));
+            }}>
+              <div className="thumb" style={{ left: `${(maxScrollX ? scrollX / maxScrollX : 0) * (100 - thumbW)}%`, width: `${thumbW}%` }} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SnapPicker() {
+  const snap = useStore((s) => s.snap);
+  const set = useStore((s) => s.set);
+  const opts: [Snap, string][] = [[4, "小节"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"], [0, "关"]];
+  return (
+    <div className="seg" title="吸附网格（拖动时按住 Shift 临时关闭吸附）">
+      {opts.map(([v, l]) => <button key={l} className={"btn" + (snap === v ? " on" : "")} onClick={() => set({ snap: v })}>{l}</button>)}
+    </div>
+  );
+}
+
+export function toggleLane(t: Track, param?: string) {
+  const st = useStore.getState();
+  const lanes = { ...st.autoLanes };
+  if (lanes[t.id] && !param) delete lanes[t.id];
+  else lanes[t.id] = param ?? t.automation?.[0]?.param ?? "volume";
+  st.set({ autoLanes: lanes });
+}
+
+function LaneHeader({ track }: { track: Track }) {
+  const lane = useStore((s) => s.autoLanes[track.id]);
+  const [params, setParams] = useState<AutomationParam[]>(paramCache.get(track.id) ?? []);
+  useEffect(() => { loadParams(track.id, true).then(setParams); }, [track.id, track.plugins.length]);
+  const has = new Set(track.automation?.map((a) => a.param));
+  const cur = track.automation?.find((a) => a.param === lane);
+  return (
+    <div className="autolane" style={{ ["--lane-h" as any]: LANE_H + "px" }}>
+      <select className="input" value={lane} onChange={(e) => toggleLane(track, e.target.value)} title="选择要自动化的参数">
+        {!params.some((p) => p.param === lane) && <option value={lane}>{cur?.name ?? lane}</option>}
+        {params.map((p) => <option key={p.param} value={p.param}>{has.has(p.param) ? "● " : ""}{p.name}</option>)}
+      </select>
+      {cur && <button className="btn flat icon small" title="清除这条自动化曲线" onClick={() => cmd("automation.set", { trackId: track.id, param: lane, points: [] })}><I.Trash size={12} /></button>}
+      <button className="btn flat icon small" title="收起自动化" onClick={() => toggleLane(track)}><I.X size={12} /></button>
+    </div>
+  );
+}
+
+function TrackHeader({ track: t, index, top, height, lane, selected, count }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number }) {
+  const meterRef = useCanvas((ctx, w, h) => {
+    const v = getMeters().tracks[t.id] ?? [0, 0];
+    const g = Math.max(v[0], v[1]);
+    const db = g > 0 ? 20 * Math.log10(g) : -100;
+    const lit = Math.max(0, Math.min(1, (db + 60) / 66)) * h;
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, "#2fbf6a"); grad.addColorStop(0.75, "#9be15d"); grad.addColorStop(0.88, "#f2c94c"); grad.addColorStop(0.95, "#ff4d4f");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, h - lit, w, lit);
+  });
+  const instrument = t.plugins.find((p) => p.type === "instrument");
+  const hasAuto = (t.automation?.length ?? 0) > 0;
+  const menu = (e: React.MouseEvent) => openMenu(e, [
+    { header: t.name },
+    { label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) },
+    { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
+    { sep: true },
+    { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
+    { label: "下移", disabled: index === count - 1, action: () => cmd("track.move", { trackId: t.id, index: index + 1 }) },
+    { sep: true },
+    { label: "删除轨道", danger: true, icon: <I.Trash />, action: () => cmd("track.delete", { trackId: t.id }) },
+  ]);
+  return (
+    <div className={"track-head" + (selected ? " selected" : "")} style={{ top, height: height + (lane ? LANE_H : 0) }}
+      onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={menu}>
+      <div className="main" style={{ height, flex: "none" }}>
+        <div className="num">{index + 1}</div>
+        <div className="color" style={{ background: t.color }} />
+        <div className="body">
+          <div className="row">
+            <span className="kind">{t.kind === "instrument" ? <I.Note size={13} /> : <I.Wave size={13} />}</span>
+            <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
+            <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
+            <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>
+            <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>
+            <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
+              style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>
+          </div>
+          {height >= 48 && (
+            <div className="row">
+              <span className="sub" title={instrument?.name}>{instrument ? instrument.name : t.kind === "audio" ? "音频" : "无音源 · 从浏览器拖入"}</span>
+              <span className="gain">{t.gainDb <= -99 ? "-∞" : t.gainDb.toFixed(1)} dB</span>
+            </div>
+          )}
+        </div>
+        <div className="vmeter"><canvas ref={meterRef} /></div>
+      </div>
+      {lane && <LaneHeader track={t} />}
+    </div>
+  );
+}
+
+// ---------- shared actions ----------
+export async function addTrack(kind: "instrument" | "audio") {
+  const s = useStore.getState().session;
+  const n = (s?.tracks.filter((t) => t.kind === kind).length ?? 0) + 1;
+  const pal = trackColors();
+  const r = await cmd<{ trackId: string }>("track.add", { name: kind === "instrument" ? `乐器 ${n}` : `音频 ${n}`, kind, color: pal[(s?.tracks.length ?? 0) % pal.length] });
+  if (r) useStore.getState().selectTrack(r.trackId);
+}
+
+export async function createClipAt(t: Track, beat: number) {
+  const s = useStore.getState().session;
+  const r = await cmd<{ clipId: string }>("midi.add", { trackId: t.id, name: t.name, startBeat: beat, lengthBeats: beatsPerBar(s) * 2, notes: [] });
+  if (r) useStore.setState({ selectedClipIds: [r.clipId], editClipId: r.clipId, dock: "editor", dockOpen: true });
+}
+
+export async function duplicateClips(ids: string[]) {
+  const s = useStore.getState().session;
+  if (!s) return;
+  const clips = s.tracks.flatMap((t) => t.clips).filter((c) => ids.includes(c.id));
+  if (!clips.length) return;
+  const start = Math.min(...clips.map((c) => c.startBeat));
+  const end = Math.max(...clips.map((c) => c.startBeat + c.lengthBeats));
+  const out: string[] = [];
+  for (const c of clips) {
+    const r = await cmd<{ clipId: string }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + (end - start) });
+    if (r) out.push(r.clipId);
+  }
+  useStore.getState().selectClips(out);
+}
+
+export async function importAudio(trackId?: string, beat = 0) {
+  const path = await backend.dialog("import_audio", "导入音频");
+  if (!path) return;
+  let id = trackId;
+  const t = useStore.getState().session?.tracks.find((x) => x.id === id);
+  if (!id || t?.kind === "instrument") {
+    const r = await cmd<{ trackId: string }>("track.add", { name: path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ""), kind: "audio" });
+    id = r?.trackId;
+  }
+  if (id) cmd("audio.import", { trackId: id, path, startBeat: beat });
+}
+
+export function useSelectedTrack() {
+  const s = useStore((st) => st.session);
+  const id = useStore((st) => st.selectedTrackId);
+  return useMemo(() => s?.tracks.find((t) => t.id === id) ?? null, [s, id]);
+}

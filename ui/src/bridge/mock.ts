@@ -1,0 +1,375 @@
+// In-browser stand-in for the native engine, used when the UI runs outside the
+// desktop app (vite dev server in a normal browser). Implements the commands of
+// docs/bridge-protocol.md closely enough to design and test the UI.
+import type {
+  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, Track, Transport,
+} from "./types";
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+const palette = ["#e8913a", "#5a7fe0", "#8cc84b", "#3fa9d8", "#d86cb4", "#e5c443", "#9b6ee0", "#3fbf9a"];
+
+const AVAILABLE: AvailablePlugin[] = [
+  { id: "vst3-serum", name: "Serum", manufacturer: "Xfer Records", instrument: true, version: "1.3.6.8", path: "C:/Program Files/Common Files/VST3/Serum.vst3", category: "Instrument|Synth" },
+  { id: "vst3-kontakt", name: "Kontakt 7", manufacturer: "Native Instruments", instrument: true, version: "7.10", path: "C:/Program Files/Common Files/VST3/Kontakt 7.vst3", category: "Instrument|Sampler" },
+  { id: "vst3-omni", name: "Omnisphere", manufacturer: "Spectrasonics", instrument: true, version: "2.8", path: "C:/Program Files/Common Files/VST3/Omnisphere.vst3", category: "Instrument|Synth" },
+  { id: "vst3-proq3", name: "Pro-Q 3", manufacturer: "FabFilter", instrument: false, version: "3.2.5.0", path: "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Pro-Q 3.vst3", category: "Fx|EQ" },
+  { id: "vst3-proc2", name: "Pro-C 2", manufacturer: "FabFilter", instrument: false, version: "2.1", path: "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Pro-C 2.vst3", category: "Fx|Dynamics" },
+  { id: "vst3-prol2", name: "Pro-L 2", manufacturer: "FabFilter", instrument: false, version: "2.1", path: "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Pro-L 2.vst3", category: "Fx|Dynamics" },
+  { id: "vst3-valhalla", name: "ValhallaRoom", manufacturer: "Valhalla DSP", instrument: false, version: "2.0", path: "C:/Program Files/Common Files/VST3/ValhallaRoom.vst3", category: "Fx|Reverb" },
+];
+
+const BUILTIN_NAMES: Record<string, [string, "instrument" | "effect"]> = {
+  "4osc": ["4OSC 合成器", "instrument"], eq: ["均衡器", "effect"], reverb: ["混响", "effect"],
+  delay: ["延迟", "effect"], compressor: ["压缩器", "effect"], chorus: ["合唱", "effect"],
+};
+
+function plugin(name: string, type: "instrument" | "effect", builtin: boolean, manufacturer = "AI for Music"): Plugin {
+  return { id: uid(), name, manufacturer, type, builtin, enabled: true, ready: true, error: "", hasEditor: true };
+}
+
+function demoNotes(): Note[] {
+  const n: Note[] = [];
+  const chords = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
+  chords.forEach((c, bar) => c.forEach((p) => n.push({ pitch: p, startBeat: bar * 4, lengthBeats: 3.5, velocity: 90 })));
+  return n;
+}
+function drumNotes(): Note[] {
+  const n: Note[] = [];
+  for (let b = 0; b < 16; b++) {
+    if (b % 4 === 0 || b % 4 === 2.5) n.push({ pitch: 36, startBeat: b, lengthBeats: 0.25, velocity: 110 });
+    if (b % 2 === 1) n.push({ pitch: 38, startBeat: b, lengthBeats: 0.25, velocity: 100 });
+    for (let s = 0; s < 2; s++) n.push({ pitch: 42, startBeat: b + s * 0.5, lengthBeats: 0.25, velocity: s ? 70 : 95 });
+  }
+  return n;
+}
+function bassNotes(): Note[] {
+  const roots = [45, 41, 36, 43];
+  const n: Note[] = [];
+  roots.forEach((r, bar) => [0, 1.5, 2, 3].forEach((o, i) => n.push({ pitch: i === 2 ? r + 12 : r, startBeat: bar * 4 + o, lengthBeats: 0.5, velocity: 100 })));
+  return n;
+}
+
+function initialSession(): Session {
+  const mk = (name: string, i: number, clips: Clip[], plugins: Plugin[], kind: Track["kind"] = "instrument"): Track => ({
+    id: uid(), name, color: palette[i], kind, muted: false, solo: false, armed: false, gainDb: -8 - i, pan: 0, clips, plugins,
+  });
+  const midi = (name: string, start: number, len: number, notes: Note[]): Clip => ({
+    id: uid(), type: "midi", name, startBeat: start, lengthBeats: len, offsetBeats: 0, muted: false, notes,
+  });
+  return {
+    revision: 1, projectName: "First Session", projectPath: "D:/Workplace/AI for Music/Examples/First Session/project.aimusic",
+    bpm: 122, timeSig: { numerator: 4, denominator: 4 }, loop: { enabled: true, startBeat: 0, endBeat: 32 },
+    metronome: false, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
+    positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "Speakers (Realtek) · WASAPI",
+    sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
+    master: { gainDb: 0, pan: 0, plugins: [plugin("Pro-L 2", "effect", false, "FabFilter")] },
+    tracks: [
+      mk("Drums", 0, [midi("Beat A", 0, 16, drumNotes()), midi("Beat A", 16, 16, drumNotes()), midi("Beat B", 32, 32, drumNotes())], [plugin("4OSC 合成器", "instrument", true)]),
+      mk("Bass", 1, [midi("Bassline", 16, 16, bassNotes()), midi("Bassline", 32, 16, bassNotes()), midi("Bassline", 48, 16, bassNotes())], [plugin("Serum", "instrument", false, "Xfer Records"), plugin("Pro-C 2", "effect", false, "FabFilter")]),
+      mk("Chords", 2, [midi("Chords", 0, 16, demoNotes()), midi("Chords", 32, 32, [...demoNotes(), ...demoNotes().map((n) => ({ ...n, startBeat: n.startBeat + 16 }))])], [plugin("Serum", "instrument", false, "Xfer Records"), plugin("Pro-Q 3", "effect", false, "FabFilter"), plugin("混响", "effect", true)]),
+      mk("Vocal", 3, [{ id: uid(), type: "audio", name: "Lead Vox", startBeat: 32, lengthBeats: 28, offsetBeats: 0, muted: false, file: "Assets/lead.wav", gainDb: 0 }], [plugin("Pro-Q 3", "effect", false, "FabFilter")], "audio"),
+    ],
+    jobs: [],
+    recording: false,
+    inputs: [{ id: "audio-in-1", name: "麦克风 (Realtek)", type: "audio" }, { id: "midi-in-1", name: "MIDI 键盘", type: "midi" }],
+  };
+}
+
+type Handler = (p: any) => unknown;
+
+export function createMockBackend(): Backend {
+  let s = initialSession();
+  const undoStack: { label: string; state: Session }[] = [];
+  const redoStack: { label: string; state: Session }[] = [];
+  const listeners: Record<string, Set<(p: any) => void>> = {};
+  const emit = (e: string, p: unknown) => listeners[e]?.forEach((fn) => fn(p));
+  let position = 0;
+  let lastTick = performance.now();
+  const peaks = new Map<string, [number, number]>();
+  const paramValues = new Map<string, Record<string, number>>();
+  const PARAM_NAMES = ["Cutoff", "Resonance", "Attack", "Decay", "Sustain", "Release", "Drive", "Mix", "Width", "Detune", "Glide", "Volume"];
+  const pluginParams = (id: string) => {
+    if (!paramValues.has(id)) paramValues.set(id, Object.fromEntries(PARAM_NAMES.map((n, i) => [n.toLowerCase(), ((i * 37) % 100) / 100])));
+    return paramValues.get(id)!;
+  };
+  const fmt = (n: string, v: number) => (n === "cutoff" ? `${Math.round(20 * Math.pow(1000, v))} Hz` : n === "volume" ? `${(v * 66 - 60).toFixed(1)} dB` : `${Math.round(v * 100)} %`);
+
+  const findTrack = (id: string) => {
+    const t = s.tracks.find((t) => t.id === id);
+    if (!t) throw new Error("Track not found");
+    return t;
+  };
+  const findClip = (id: string): [Track, Clip] => {
+    for (const t of s.tracks) for (const c of t.clips) if (c.id === id) return [t, c];
+    throw new Error("Clip not found");
+  };
+  const findPlugin = (id: string): [Plugin[], Plugin] => {
+    for (const list of [s.master.plugins, ...s.tracks.map((t) => t.plugins)]) {
+      const p = list.find((p) => p.id === id);
+      if (p) return [list, p];
+    }
+    throw new Error("Plugin instance not found");
+  };
+  const recompute = () => {
+    s.lengthBeats = Math.max(0, ...s.tracks.flatMap((t) => t.clips.map((c) => c.startBeat + c.lengthBeats)));
+    s.canUndo = undoStack.length > 0; s.canRedo = redoStack.length > 0;
+    s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
+  };
+  const secondsPerBeat = () => 60 / s.bpm;
+
+  const read: Record<string, Handler> = {
+    "session.get": () => clone(s),
+    "plugins.list": () => clone(AVAILABLE),
+    "plugin.parameters": (p) => {
+      findPlugin(p.instanceId);
+      return Object.entries(pluginParams(p.instanceId)).map(([id, v]) => ({ id, name: PARAM_NAMES.find((n) => n.toLowerCase() === id)!, label: "", normalized: v, text: fmt(id, v) }));
+    },
+    "automation.params": (p) => {
+      const t = findTrack(p.trackId);
+      const list = [{ param: "volume", name: "音量", value: Math.pow(10, t.gainDb / 40) * 0.77 }, { param: "pan", name: "声像", value: (t.pan + 1) / 2 }];
+      for (const pl of t.plugins) for (const [id, v] of Object.entries(pluginParams(pl.id))) list.push({ param: `${pl.id}:${id}`, name: `${pl.name} · ${PARAM_NAMES.find((n) => n.toLowerCase() === id)}`, value: v });
+      return list;
+    },
+    "audio.peaks": (p) => {
+      const n = p.points ?? 256;
+      const out: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const env = 0.25 + 0.6 * Math.abs(Math.sin(i / 23)) * (0.6 + 0.4 * Math.sin(i / 5.3));
+        const v = env * (0.7 + 0.3 * Math.random());
+        out.push(-v, v);
+      }
+      return { channels: 1, peaks: out };
+    },
+    "jobs.get": (p) => s.jobs.find((j) => j.jobId === p.jobId),
+  };
+
+  const write: Record<string, Handler> = {
+    "project.new": () => { s = { ...initialSession(), tracks: [], projectName: "Untitled", lengthBeats: 0 }; undoStack.length = 0; },
+    "project.save": () => ({ path: s.projectPath }),
+    "project.open": () => { s = initialSession(); },
+    "transport.play": () => { s.playing = true; lastTick = performance.now(); },
+    "transport.stop": () => { s.playing = false; s.recording = false; },
+    "transport.toggle": () => { s.playing = !s.playing; lastTick = performance.now(); },
+    "transport.seek": (p) => { position = p.beat ?? p.seconds / secondsPerBeat(); },
+    "transport.loop": (p) => { Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined))); },
+    "transport.metronome": (p) => { s.metronome = !!p.enabled; },
+    "tempo.set": (p) => { s.bpm = Math.min(400, Math.max(20, p.bpm)); },
+    "timesig.set": (p) => { s.timeSig = { numerator: p.numerator, denominator: p.denominator }; },
+    "track.add": (p) => {
+      const kind = p.kind ?? "instrument";
+      const t: Track = {
+        id: uid(), name: p.name, color: p.color ?? palette[s.tracks.length % palette.length], kind, muted: false, solo: false,
+        armed: false, gainDb: -12, pan: 0, clips: [],
+        plugins: kind === "instrument" && p.instrument !== false ? [plugin("4OSC 合成器", "instrument", true)] : [],
+      };
+      s.tracks.splice(p.index ?? s.tracks.length, 0, t);
+      return { trackId: t.id };
+    },
+    "track.delete": (p) => { findTrack(p.trackId); s.tracks = s.tracks.filter((t) => t.id !== p.trackId); },
+    "track.rename": (p) => { findTrack(p.trackId).name = p.name; },
+    "track.color": (p) => { findTrack(p.trackId).color = p.color; },
+    "track.move": (p) => {
+      const t = findTrack(p.trackId);
+      s.tracks = s.tracks.filter((x) => x !== t);
+      s.tracks.splice(Math.max(0, Math.min(s.tracks.length, p.index)), 0, t);
+    },
+    "track.gain": (p) => { if (p.trackId === "master") s.master.gainDb = p.db; else findTrack(p.trackId).gainDb = p.db; },
+    "track.pan": (p) => { if (p.trackId === "master") s.master.pan = p.pan; else findTrack(p.trackId).pan = p.pan; },
+    "track.mute": (p) => { findTrack(p.trackId).muted = p.enabled; },
+    "track.solo": (p) => { findTrack(p.trackId).solo = p.enabled; },
+    "track.arm": (p) => { findTrack(p.trackId).armed = p.enabled; },
+    "midi.add": (p) => {
+      const t = findTrack(p.trackId);
+      const c: Clip = { id: uid(), type: "midi", name: p.name || "MIDI", startBeat: p.startBeat, lengthBeats: p.lengthBeats, offsetBeats: 0, muted: false, notes: p.notes ?? [] };
+      t.clips.push(c);
+      return { clipId: c.id };
+    },
+    "clip.move": (p) => {
+      const [t, c] = findClip(p.clipId);
+      c.startBeat = Math.max(0, p.startBeat);
+      if (p.trackId && p.trackId !== t.id) {
+        t.clips = t.clips.filter((x) => x !== c);
+        findTrack(p.trackId).clips.push(c);
+      }
+    },
+    "clip.resize": (p) => {
+      const [, c] = findClip(p.clipId);
+      if (c.type === "audio") c.offsetBeats = Math.max(0, c.offsetBeats + (p.startBeat - c.startBeat));
+      else if (c.notes && p.startBeat !== c.startBeat) {
+        const d = p.startBeat - c.startBeat;
+        c.notes = c.notes.map((n) => ({ ...n, startBeat: n.startBeat - d })).filter((n) => n.startBeat >= 0);
+      }
+      c.startBeat = p.startBeat; c.lengthBeats = Math.max(0.0625, p.lengthBeats);
+      if (c.notes) c.notes = c.notes.filter((n) => n.startBeat < c.lengthBeats);
+    },
+    "clip.delete": (p) => { for (const t of s.tracks) t.clips = t.clips.filter((c) => !p.clipIds.includes(c.id)); },
+    "clip.duplicate": (p) => {
+      const [t, c] = findClip(p.clipId);
+      const copy = { ...clone(c), id: uid(), startBeat: p.startBeat ?? c.startBeat + c.lengthBeats };
+      (p.trackId ? findTrack(p.trackId) : t).clips.push(copy);
+      return { clipId: copy.id };
+    },
+    "clip.split": (p) => {
+      const [t, c] = findClip(p.clipId);
+      const at = p.beat - c.startBeat;
+      if (at <= 0 || at >= c.lengthBeats) throw new Error("Split point outside clip");
+      const right: Clip = { ...clone(c), id: uid(), startBeat: p.beat, lengthBeats: c.lengthBeats - at };
+      if (c.type === "audio") right.offsetBeats = c.offsetBeats + at;
+      if (c.notes) {
+        right.notes = c.notes.filter((n) => n.startBeat >= at).map((n) => ({ ...n, startBeat: n.startBeat - at }));
+        c.notes = c.notes.filter((n) => n.startBeat < at);
+      }
+      c.lengthBeats = at;
+      t.clips.push(right);
+      return { clipIds: [c.id, right.id] };
+    },
+    "clip.rename": (p) => { findClip(p.clipId)[1].name = p.name; },
+    "clip.mute": (p) => { findClip(p.clipId)[1].muted = p.enabled; },
+    "midi.set_notes": (p) => { findClip(p.clipId)[1].notes = clone(p.notes); },
+    "midi.quantize": (p) => {
+      const [, c] = findClip(p.clipId);
+      const g = p.grid, k = p.strength ?? 1;
+      c.notes = (c.notes ?? []).map((n) => ({ ...n, startBeat: n.startBeat + (Math.round(n.startBeat / g) * g - n.startBeat) * k }));
+    },
+    "audio.import": (p) => {
+      const t = findTrack(p.trackId);
+      const name = String(p.path).split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
+      const c: Clip = { id: uid(), type: "audio", name, startBeat: p.startBeat ?? 0, lengthBeats: 16, offsetBeats: 0, muted: false, file: p.path, gainDb: 0 };
+      t.clips.push(c);
+      return { clipId: c.id };
+    },
+    "plugin.load": (p) => {
+      const d = AVAILABLE.find((a) => a.id === p.pluginId);
+      if (!d) throw new Error("Plugin unavailable; scan it first");
+      const list = p.trackId === "master" ? s.master.plugins : findTrack(p.trackId).plugins;
+      const inst = plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer);
+      if (d.instrument) { const i = list.findIndex((x) => x.type === "instrument"); if (i >= 0) list.splice(i, 1); list.unshift(inst); }
+      else list.splice(p.index ?? list.length, 0, inst);
+      return { instanceId: inst.id, name: inst.name };
+    },
+    "plugin.builtin": (p) => {
+      const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];
+      const list = p.trackId === "master" ? s.master.plugins : findTrack(p.trackId).plugins;
+      const inst = plugin(name, type, true);
+      if (type === "instrument") list.unshift(inst); else list.push(inst);
+      return { instanceId: inst.id, name };
+    },
+    "plugin.remove": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); },
+    "plugin.enable": (p) => { findPlugin(p.instanceId)[1].enabled = p.enabled; },
+    "plugin.move": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); list.splice(p.index, 0, pl); },
+    "plugin.parameter_set": (p) => {
+      const vals = pluginParams(p.instanceId);
+      vals[p.parameterId] = p.normalized;
+      return { normalized: p.normalized, text: fmt(p.parameterId, p.normalized) };
+    },
+    "automation.set": (p) => {
+      const t = findTrack(p.trackId);
+      const lanes = (t.automation ??= []);
+      const i = lanes.findIndex((a) => a.param === p.param);
+      if (!p.points.length) { if (i >= 0) lanes.splice(i, 1); return; }
+      const name = p.param === "volume" ? "音量" : p.param === "pan" ? "声像" : p.param;
+      const lane = { param: p.param, name, points: [...p.points].sort((a: any, b: any) => a.beat - b.beat) };
+      if (i >= 0) lanes[i] = lane; else lanes.push(lane);
+    },
+    "track.duplicate": (p) => {
+      const t = findTrack(p.trackId);
+      const copy: Track = { ...clone(t), id: uid(), name: t.name + " 2" };
+      copy.clips = copy.clips.map((c) => ({ ...c, id: uid() }));
+      copy.plugins = copy.plugins.map((pl) => ({ ...pl, id: uid() }));
+      s.tracks.splice(s.tracks.indexOf(t) + 1, 0, copy);
+      return { trackId: copy.id };
+    },
+    "track.input": (p) => { findTrack(p.trackId).input = p.inputId; },
+    "transport.record": () => {
+      if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
+      s.recording = !s.recording; s.playing = s.recording || s.playing; lastTick = performance.now();
+    },
+    "plugin.editor": () => true,
+    "plugins.scan": () => ({ jobId: uid() }),
+    "plugins.scan_folder": () => ({ jobId: uid() }),
+    "render.start": () => {
+      const jobId = uid();
+      s.jobs.unshift({ jobId, kind: "render", running: true, result: null });
+      setTimeout(() => {
+        const j = s.jobs.find((j) => j.jobId === jobId);
+        if (j) { j.running = false; j.result = { ok: true, path: "Exports/Mix.wav", peak: 0.81, rms: 0.17 }; s.revision++; emit("afm_state", clone(s)); }
+      }, 2500);
+      return { jobId };
+    },
+  };
+  const noUndo = new Set(["project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start"]);
+
+  function exec(method: string, params: any): Response {
+    const id = uid();
+    try {
+      if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
+      if (method === "edit.undo" || method === "edit.redo") {
+        const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];
+        const entry = from.pop();
+        if (entry) { to.push({ label: entry.label, state: clone(s) }); const keep = { playing: s.playing }; s = { ...entry.state, ...keep }; }
+      } else {
+        const h = write[method];
+        if (!h) throw new Error("Unknown method: " + method);
+        const before = clone(s);
+        const result = h(params);
+        if (!noUndo.has(method)) { undoStack.push({ label: method, state: before }); redoStack.length = 0; }
+        s.revision++;
+        recompute();
+        emit("afm_state", clone(s));
+        emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
+        return { id, ok: true, revision: s.revision, result };
+      }
+      s.revision++; recompute(); emit("afm_state", clone(s));
+      emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
+      return { id, ok: true, revision: s.revision, result: true };
+    } catch (e) {
+      emit("afm_activity", { source: "ui", method, ok: false, error: String((e as Error).message), revision: s.revision, at: Date.now() });
+      return { id, ok: false, revision: s.revision, error: (e as Error).message };
+    }
+  }
+
+  // Transport + meters at ~30 Hz.
+  setInterval(() => {
+    const now = performance.now();
+    if (s.playing) {
+      position += ((now - lastTick) / 1000) / secondsPerBeat();
+      if (s.loop.enabled && position >= s.loop.endBeat) position = s.loop.startBeat + (position - s.loop.endBeat);
+    }
+    lastTick = now;
+    const t: Transport = { playing: s.playing, recording: false, positionBeats: position, positionSeconds: position * secondsPerBeat(), bpm: s.bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
+    emit("afm_transport", t);
+    const m: Meters = { master: [0, 0], tracks: {} };
+    let ml = 0;
+    for (const tr of s.tracks) {
+      const active = s.playing && !tr.muted && tr.clips.some((c) => position >= c.startBeat && position < c.startBeat + c.lengthBeats);
+      const prev = peaks.get(tr.id) ?? [0, 0];
+      const beatPhase = position % 1;
+      const target = active ? Math.pow(10, tr.gainDb / 20) * (0.9 + 0.8 * (1 - beatPhase)) * (0.8 + Math.random() * 0.3) : 0;
+      const v: [number, number] = [Math.max(target * (1 - Math.max(0, tr.pan) * 0.5), prev[0] * 0.82), Math.max(target * (1 + Math.min(0, tr.pan) * 0.5), prev[1] * 0.82)];
+      peaks.set(tr.id, v);
+      m.tracks[tr.id] = v;
+      ml = Math.max(ml, v[0], v[1]);
+    }
+    m.master = [ml * 1.1, ml * 1.05];
+    emit("afm_meters", m);
+  }, 33);
+
+  // Simulate an AI client editing the project now and then (so the activity feed has life).
+  return {
+    native: false,
+    async request(method, params = {}) {
+      await new Promise((r) => setTimeout(r, 4));
+      return exec(method, params);
+    },
+    async dialog(kind) {
+      if (kind === "import_audio") return "C:/Users/Admin/Music/Samples/guitar_loop.wav";
+      if (kind === "open_project") return s.projectPath;
+      return null;
+    },
+    on(event: string, fn: (p: any) => void) {
+      (listeners[event] ??= new Set()).add(fn);
+      return () => listeners[event].delete(fn);
+    },
+  } as Backend;
+}

@@ -1,0 +1,40 @@
+param([int]$Jobs = 2, [switch]$SkipUI)
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
+$cmakeExe = Join-Path $projectRoot '.tools\python\cmake\data\bin\cmake.exe'
+$ninjaExe = Join-Path $projectRoot '.tools\python\bin\ninja.exe'
+if (-not (Test-Path -LiteralPath $setup)) { throw 'Native compiler is missing. See README for setup.' }
+if (-not (Test-Path -LiteralPath $cmakeExe)) { throw 'CMake is missing. Install cmake and ninja into .tools/python.' }
+# The compiler setup only emits environment variables; it does not operate on files.
+$compilerEnvironment = & $env:ComSpec /d /c "call `"$setup`" >nul && set"
+foreach ($entry in $compilerEnvironment) {
+    $index = $entry.IndexOf('=')
+    if ($index -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0,$index), $entry.Substring($index+1), 'Process') }
+}
+& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release
+if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
+& $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
+if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+$applicationDirectory = Join-Path $projectRoot 'app'
+New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null
+Copy-Item -LiteralPath (Join-Path $projectRoot 'build\AIForMusic_artefacts\Release\AIForMusic.exe') -Destination (Join-Path $applicationDirectory 'AIForMusic.exe') -Force
+$uiDirectory = Join-Path $projectRoot 'ui'
+if ($SkipUI) { Write-Output 'Skipping UI build (-SkipUI).' }
+elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {
+    Push-Location $uiDirectory
+    try {
+        if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw 'npm is not installed.' }
+        if (Test-Path -LiteralPath 'package-lock.json') { & npm.cmd ci } else { & npm.cmd install }
+        if ($LASTEXITCODE -ne 0) { throw 'UI dependency installation failed.' }
+        & npm.cmd run build
+        if ($LASTEXITCODE -ne 0) { throw 'UI build failed.' }
+        if (-not (Test-Path -LiteralPath 'dist\index.html')) { throw 'UI build did not produce dist/index.html.' }
+        $destination = Join-Path $applicationDirectory 'ui'
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Copy-Item -Path (Join-Path $uiDirectory 'dist\*') -Destination $destination -Recurse -Force
+    } catch { Write-Warning "Native build succeeded; skipping UI: $_" }
+    finally { Pop-Location }
+} else { Write-Warning 'ui/package.json is not ready; skipping the UI build.' }
+Write-Output (Join-Path $applicationDirectory 'AIForMusic.exe')

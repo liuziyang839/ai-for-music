@@ -1,0 +1,696 @@
+"""Mocked bridge tests plus official SDK discovery. Run: python -m unittest ai.test_mcp_tools -v."""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import sys
+import threading
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+if __package__:
+    from . import mcp_server as server
+    from .tool_models import MidiNote, parse_note_pitch
+else:
+    import mcp_server as server
+    from tool_models import MidiNote, parse_note_pitch
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.server.fastmcp.exceptions import ToolError
+
+
+def session_state() -> dict:
+    plugin = {"id": "p1", "name": "4OSC", "manufacturer": "Tracktion", "type": "instrument",
+              "builtin": True, "enabled": True, "ready": True, "error": "", "hasEditor": True}
+    return {
+        "revision": 7, "projectName": "Song", "projectPath": "C:/Projects/Song/project.aimusic",
+        "bpm": 120, "timeSig": {"numerator": 4, "denominator": 4},
+        "loop": {"enabled": False, "startBeat": 0, "endBeat": 16}, "metronome": False,
+        "playing": False, "recording": False,
+        "inputs": [{"id": "m1", "name": "MIDI Input", "type": "midi"}, {"id": "a1", "name": "Microphone", "type": "audio"}],
+        "positionBeats": 0, "positionSeconds": 0, "lengthBeats": 16,
+        "canUndo": True, "canRedo": False, "undo": "notes", "redo": "",
+        "master": {"gainDb": 0, "pan": 0, "plugins": [plugin]},
+        "tracks": [{"id": "t1", "name": "Piano", "kind": "instrument", "color": "#abcdef",
+                    "gainDb": -12, "pan": 0.25, "muted": False, "solo": True, "armed": True, "input": "m1",
+                    "automation": [{"param": "volume", "name": "Volume", "points": [{"beat": 0, "value": 0.5}]}],
+                    "plugins": [plugin], "clips": [
+                        {"id": "c1", "type": "midi", "name": "Melody", "startBeat": 4,
+                         "lengthBeats": 4, "muted": False, "offsetBeats": 0,
+                         "notes": [{"pitch": 60, "startBeat": 0, "lengthBeats": 1, "velocity": 90}]},
+                        {"id": "a1", "type": "audio", "name": "Audio", "startBeat": 8,
+                         "lengthBeats": 8, "offsetBeats": 2, "muted": False, "file": "C:/audio.wav"},
+                    ]}],
+        "jobs": [],
+    }
+
+
+class NoteParsingTests(unittest.TestCase):
+    def test_note_names_and_midi_numbers(self):
+        for value, pitch in [(0, 0), (127, 127), ("C4", 60), ("F#3", 54), ("Bb2", 46),
+                             ("C-1", 0), ("G9", 127), ("B#3", 60), ("Cb4", 59),
+                             (" f♯3 ", 54), ("D♭4", 61), ("a4", 69)]:
+            with self.subTest(value=value):
+                self.assertEqual(parse_note_pitch(value), pitch)
+                note = MidiNote(pitch=value, start_beat=0, length_beats=1)
+                self.assertEqual(note.native(), {"pitch": pitch, "startBeat": 0, "lengthBeats": 1, "velocity": 100})
+
+    def test_invalid_pitches_are_rejected_without_clamping(self):
+        for value in [-1, 128, True, 60.0, 60.5, None, "60", "H4", "C", "C##4", "C-2", "G#9", "C99"]:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    parse_note_pitch(value)
+                with self.assertRaises(ValueError):
+                    MidiNote(pitch=value, start_beat=0, length_beats=1)
+
+
+class ToolTests(unittest.TestCase):
+    def setUp(self):
+        self.state = session_state()
+        self.parameters = [{"id": "cutoff", "name": "Filter Cutoff", "label": "Hz", "text": "440 Hz", "normalized": 0.4},
+                           {"id": "gain", "name": "Output Gain", "label": "dB", "text": "0 dB", "normalized": 0.5}]
+        self.automation_params = [{"param": "volume", "name": "Volume", "value": 0.77, "valueText": "0 dB"},
+                                  {"param": "pan", "name": "Pan", "value": 0.5, "valueText": "Center"},
+                                  {"param": "p1:cutoff", "name": "4OSC · Filter Cutoff", "value": 0.4, "valueText": "440 Hz"}]
+        self.plugins = [{"id": "synth", "name": "Synth", "manufacturer": "Acme", "instrument": True, "category": "Synth"},
+                        {"id": "eq", "name": "Equalizer", "manufacturer": "Other", "instrument": False, "category": "EQ"}]
+        self.jobs = [{"jobId": "j1", "running": False,
+                      "result": {"ok": True, "path": "C:/mix.wav", "peak": 0.5, "rms": 0.1}}]
+        self.cache = {}
+        self.drop_replies = set()
+        self.mock_host = Mock(spec=server.HostClient)
+        self.mock_host.request.side_effect = self.reply
+        self.host_patch = patch.object(server, "host", self.mock_host)
+        self.host_patch.start()
+        self.addCleanup(self.host_patch.stop)
+
+    def reply(self, method, params, *, expected_revision=None, request_id=None):
+        if request_id in self.cache:
+            previous_method, previous_params, previous_revision, response = self.cache[request_id]
+            self.assertEqual((method, params, expected_revision), (previous_method, previous_params, previous_revision))
+            return copy.deepcopy(response)
+        if method == "session.get":
+            result = copy.deepcopy(self.state)
+        elif method == "plugins.list":
+            result = copy.deepcopy(self.plugins)
+        elif method == "plugin.parameters":
+            result = copy.deepcopy(self.parameters)
+        elif method == "automation.params":
+            result = copy.deepcopy(self.automation_params)
+        elif method == "plugin.state":
+            result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
+        elif method == "jobs.get":
+            result = copy.deepcopy(self.jobs[0])
+            if len(self.jobs) > 1:
+                self.jobs.pop(0)
+        else:
+            self.assertEqual(expected_revision, self.state["revision"])
+            result = {"track.add": {"trackId": "t2"}, "track.duplicate": {"trackId": "t2"}, "midi.add": {"clipId": "c2"},
+                      "clip.duplicate": {"clipId": "c2"}, "clip.split": {"clipIds": ["left", "right"]},
+                      "audio.import": {"clipId": "a2"}, "plugin.load": {"instanceId": "p2"},
+                      "plugin.builtin": {"instanceId": "p2"}, "plugins.scan": {"jobId": "j1"},
+                      "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
+                      "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
+            self.state["revision"] += 1
+        response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
+        self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
+        if method in self.drop_replies:
+            self.drop_replies.remove(method)
+            raise ConnectionResetError("Applied, but reply was lost")
+        return copy.deepcopy(response)
+
+    def tool(self, tool_name, /, **arguments):
+        result = asyncio.run(server.mcp.call_tool(tool_name, arguments))
+        self.assertIsInstance(result, tuple)
+        return result[1]
+
+    def calls(self, method=None):
+        calls = self.mock_host.request.call_args_list
+        return [call for call in calls if method is None or call.args[0] == method]
+
+    def mutations(self):
+        return [call for call in self.calls() if call.kwargs["expected_revision"] is not None]
+
+    def assert_request(self, method, params):
+        call = self.mutations()[-1]
+        self.assertEqual(call.args, (method, params))
+        self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
+
+    def test_catalog_has_34_typed_tools_and_no_old_catchall(self):
+        tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+        self.assertEqual(len(tools), 34)
+        self.assertNotIn("edit_project", tools)
+        self.assertNotIn("get_session", tools)
+        for tool in tools.values():
+            self.assertTrue(tool.description)
+            self.assertEqual(tool.inputSchema["type"], "object")
+            self.assertNotIn("expected_revision", tool.inputSchema.get("properties", {}))
+            self.assertNotIn("request_id", tool.inputSchema.get("properties", {}))
+        schema = tools["transport"].inputSchema
+        self.assertEqual(schema["properties"]["command"]["discriminator"]["propertyName"], "action")
+        self.assertEqual(schema["$defs"]["Tempo"]["properties"]["bpm"]["minimum"], 20)
+        self.assertEqual(schema["$defs"]["TimeSignature"]["properties"]["denominator"]["enum"], [1, 2, 4, 8, 16])
+        note_schema = tools["create_midi_clip"].inputSchema["$defs"]["MidiNote"]["properties"]
+        self.assertIn("C4", note_schema["pitch"]["description"])
+        self.assertIn("quarter-note beats", note_schema["start_beat"]["description"])
+        self.assertEqual(asyncio.run(server.mcp.list_resources()), [])
+        self.assertEqual(asyncio.run(server.mcp.list_prompts()), [])
+
+    def test_compact_project_and_separate_notes(self):
+        result = self.tool("get_project")
+        self.assertEqual(result["bpm"], 120)
+        self.assertEqual(result["time_signature"], {"numerator": 4, "denominator": 4})
+        track = result["tracks"][0]
+        self.assertEqual((track["id"], track["kind"], track["pan"], track["mute"], track["solo"]),
+                         ("t1", "instrument", 0.25, False, True))
+        self.assertEqual(track["clips"][0]["note_count"], 1)
+        self.assertNotIn('"notes"', json.dumps(result))
+        self.assertNotIn("positionSeconds", result)
+        self.assertEqual(result["master"]["plugins"][0]["id"], "p1")
+        notes = self.tool("get_clip_notes", clip_id="c1")
+        self.assertEqual(notes["notes"], [{"pitch": 60, "start_beat": 0, "length_beats": 1, "velocity": 90}])
+        self.assertEqual(self.mutations(), [])
+
+    def test_get_clip_notes_rejects_audio_or_missing_clip(self):
+        for clip_id in ["a1", "missing"]:
+            with self.subTest(clip_id=clip_id), self.assertRaises(ToolError):
+                self.tool("get_clip_notes", clip_id=clip_id)
+        self.assertEqual(self.mutations(), [])
+
+    def test_v3_discovery_is_read_only_and_project_preserves_recording_fields(self):
+        result = self.tool("get_automation_params", track_id="t1")
+        self.assertEqual(result, {"track_id": "t1", "parameters": self.automation_params, "count": 3})
+        self.assertEqual(self.calls("automation.params")[0].args[1], {"trackId": "t1"})
+        inputs = self.tool("get_inputs")
+        self.assertEqual(inputs["inputs"], self.state["inputs"])
+        self.assertEqual(inputs["count"], 2)
+        project = self.tool("get_project")
+        self.assertFalse(project["recording"])
+        self.assertEqual(project["inputs"], self.state["inputs"])
+        self.assertTrue(project["tracks"][0]["armed"])
+        self.assertEqual(project["tracks"][0]["input"], "m1")
+        self.assertEqual(project["tracks"][0]["automation"], self.state["tracks"][0]["automation"])
+        self.assertEqual(self.mutations(), [])
+
+    def test_v3_tools_expose_typed_schemas_and_read_annotations(self):
+        tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+        for name in ("get_inputs", "get_automation_params"):
+            self.assertTrue(tools[name].annotations.readOnlyHint)
+        schema = tools["write_automation"].inputSchema
+        self.assertEqual(schema["properties"]["points"]["maxItems"], 10000)
+        point = schema["$defs"]["AutomationPoint"]["properties"]
+        self.assertEqual(point["beat"]["minimum"], 0)
+        self.assertEqual((point["value"]["minimum"], point["value"]["maximum"]), (0, 1))
+        self.assertEqual(set(tools["set_track_input"].inputSchema["required"]), {"track_id", "input_id"})
+        self.assertEqual(tools["record"].inputSchema.get("properties", {}), {})
+
+    def test_write_automation_replaces_clears_and_preserves_plugin_parameter_id(self):
+        points = [{"beat": 16, "value": 1}, {"beat": 0, "value": 0}]
+        result = self.tool("write_automation", track_id="t1", param="p1:filter:cutoff", points=points)
+        self.assert_request("automation.set", {"trackId": "t1", "param": "p1:filter:cutoff", "points": points})
+        self.assertEqual(result["point_count"], 2)
+        self.tool("write_automation", track_id="t1", param="volume", points=[])
+        self.assert_request("automation.set", {"trackId": "t1", "param": "volume", "points": []})
+
+    def test_v3_recording_and_duplicate_request_shapes(self):
+        for input_id in ("m1", None):
+            self.tool("set_track_input", track_id="t1", input_id=input_id)
+            self.assert_request("track.input", {"trackId": "t1", "inputId": input_id})
+        for enabled in (True, False):
+            self.tool("arm_track", track_id="t1", enabled=enabled)
+            self.assert_request("track.arm", {"trackId": "t1", "enabled": enabled})
+        duplicate = self.tool("duplicate_track", track_id="t1")
+        self.assert_request("track.duplicate", {"trackId": "t1"})
+        self.assertEqual(duplicate["track_id"], "t2")
+        self.tool("record")
+        self.assert_request("transport.record", {})
+
+    def test_v3_invalid_points_and_missing_or_invalid_input_ids_never_reach_host(self):
+        cases = [("write_automation", {"track_id": "t1", "param": "volume", "points": points})
+                 for points in [[{"beat": -1, "value": 0}], [{"beat": 0, "value": 1.01}],
+                                [{"beat": 0, "value": float("nan")}], [{"beat": float("inf"), "value": 0}],
+                                [{"beat": 0}], [{"beat": 0, "value": 0}] * 10001]]
+        cases.extend([("set_track_input", {"track_id": "t1"}),
+                      ("set_track_input", {"track_id": "t1", "input_id": ""}),
+                      ("set_track_input", {"track_id": "t1", "input_id": 12}),
+                      ("arm_track", {"track_id": "t1"})])
+        for tool, args in cases:
+            with self.subTest(tool=tool), self.assertRaises(ToolError):
+                self.tool(tool, **args)
+        self.mock_host.request.assert_not_called()
+
+    def test_record_lost_reply_reuses_id_and_does_not_toggle_twice(self):
+        self.drop_replies.add("transport.record")
+        self.tool("record")
+        self.assertEqual(*self.calls("transport.record"))
+        self.assertEqual(self.state["revision"], 8)
+
+    def test_duplicate_conflict_retries_with_new_revision_and_uuid(self):
+        self.conflict_once()
+        self.assertEqual(self.tool("duplicate_track", track_id="t1")["track_id"], "t2")
+        first, second = self.calls("track.duplicate")
+        self.assertEqual([first.kwargs["expected_revision"], second.kwargs["expected_revision"]], [7, 8])
+        self.assertNotEqual(first.kwargs["request_id"], second.kwargs["request_id"])
+
+    def test_record_missing_device_native_error_is_clear_and_not_retried(self):
+        def reply(method, params, **kwargs):
+            if method == "transport.record":
+                return {"ok": False, "error": "Armed track has no available MIDI input device"}
+            return self.reply(method, params, **kwargs)
+        self.mock_host.request.side_effect = reply
+        with self.assertRaisesRegex(ToolError, "no available MIDI input device"):
+            self.tool("record")
+        self.assertEqual(len(self.calls("transport.record")), 1)
+
+    def test_builtin_state_discovery_and_atomic_write(self):
+        result = self.tool("get_plugin_state", instance_id="p1")
+        self.assertEqual(result["properties"], {"waveShape1": 1, "reverbOn": False, "delay": 1.0})
+        self.assertEqual(self.mutations(), [])
+        properties = {"waveShape1": 3, "reverbOn": True, "delay": 0.5}
+        self.tool("set_plugin_state", instance_id="p1", properties=properties)
+        self.assert_request("plugin.state_set", {"instanceId": "p1", "properties": properties})
+        self.assertEqual(len(self.mutations()), 1)
+
+    def test_builtin_state_schema_rejects_non_numbers_and_non_finite_values(self):
+        for properties in ({"waveShape1": "3"}, {"reverbOn": None}, {"delay": float("inf")},
+                           {"delay": float("nan")}, {"voices": [1]}, {"waveShape1": {"x": 1}}):
+            with self.subTest(properties=properties), self.assertRaises(ToolError):
+                self.tool("set_plugin_state", instance_id="p1", properties=properties)
+        self.mock_host.request.assert_not_called()
+
+    def test_builtin_state_external_plugin_errors_are_reported(self):
+        def reply(method, params, **kwargs):
+            if method in ("plugin.state", "plugin.state_set"):
+                return {"ok": False, "error": "External VST3 plugins: use plugin.parameter_set"}
+            return self.reply(method, params, **kwargs)
+        self.mock_host.request.side_effect = reply
+        for name, arguments in (("get_plugin_state", {"instance_id": "external"}),
+                                ("set_plugin_state", {"instance_id": "external", "properties": {"x": 1}})):
+            with self.subTest(name=name), self.assertRaisesRegex(ToolError, "use plugin.parameter_set"):
+                self.tool(name, **arguments)
+
+    def test_project_jobs_omit_large_scan_payloads(self):
+        self.state["jobs"] = [{"jobId": "scan1", "kind": "scan", "running": False,
+                               "result": {"ok": True, "added": 3, "plugins": ["large descriptor XML"],
+                                          "failed": [{"path": f"C:/VST/{i}.vst3", "error": "Crashed"} for i in range(12)]}}]
+        result = self.tool("get_project")
+        job = result["jobs"][0]
+        self.assertEqual((job["job_id"], job["result"]["added"], job["result"]["failed_count"]), ("scan1", 3, 12))
+        self.assertEqual(len(job["result"]["failures"]), 10)
+        self.assertNotIn("descriptor XML", json.dumps(result))
+
+    def test_slow_host_io_keeps_mcp_event_loop_responsive(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def slow_reply(method, params, **kwargs):
+            if method == "session.get":
+                entered.set()
+                if not release.wait(1):
+                    raise TimeoutError("Test did not release the slow read")
+            return self.reply(method, params, **kwargs)
+
+        self.mock_host.request.side_effect = slow_reply
+
+        async def probe():
+            task = asyncio.create_task(server.mcp.call_tool("get_project", {}))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+                tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
+                self.assertEqual(len(tools), 34)
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                await task
+
+        asyncio.run(probe())
+
+    def test_all_transport_request_shapes(self):
+        cases = [({"action": "play"}, "transport.play", {}),
+                 ({"action": "stop"}, "transport.stop", {}),
+                 ({"action": "seek", "beat": 3.5}, "transport.seek", {"beat": 3.5}),
+                 ({"action": "set_loop", "enabled": True, "start_beat": 4, "end_beat": 12},
+                  "transport.loop", {"enabled": True, "startBeat": 4, "endBeat": 12}),
+                 ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
+                 ({"action": "set_time_signature", "numerator": 7, "denominator": 8},
+                  "timesig.set", {"numerator": 7, "denominator": 8}),
+                 ({"action": "set_metronome", "enabled": False}, "transport.metronome", {"enabled": False})]
+        for command, method, params in cases:
+            with self.subTest(command=command):
+                self.tool("transport", command=command)
+                self.assert_request(method, params)
+
+    def test_partial_loop_checks_current_range(self):
+        self.tool("transport", command={"action": "set_loop", "enabled": False})
+        self.assert_request("transport.loop", {"enabled": False})
+        with self.assertRaisesRegex(ToolError, "greater"):
+            self.tool("transport", command={"action": "set_loop", "start_beat": 20})
+        self.assertEqual(len(self.mutations()), 1)
+
+    def test_track_add_delete_and_update(self):
+        result = self.tool("add_track", name="Bass", kind="instrument", color="#12ABef")
+        self.assertEqual(result["track_id"], "t2")
+        self.assert_request("track.add", {"name": "Bass", "kind": "instrument", "color": "#12ABef"})
+        self.tool("add_track", name="Audio", kind="audio")
+        self.assert_request("track.add", {"name": "Audio", "kind": "audio"})
+        self.tool("delete_track", track_id="t1")
+        self.assert_request("track.delete", {"trackId": "t1"})
+        self.tool("update_track", track_id="t1", name="Lead", color="#000000", index=0)
+        self.assertEqual([call.args for call in self.mutations()[-3:]], [
+            ("track.rename", {"trackId": "t1", "name": "Lead"}),
+            ("track.color", {"trackId": "t1", "color": "#000000"}),
+            ("track.move", {"trackId": "t1", "index": 0})])
+
+    def test_mix_track_and_master_keep_zero_and_false(self):
+        self.tool("set_mix", track_id="t1", gain_db=0, pan=-1, mute=False, solo=False)
+        self.assertEqual([call.args for call in self.mutations()], [
+            ("track.gain", {"trackId": "t1", "db": 0}), ("track.pan", {"trackId": "t1", "pan": -1}),
+            ("track.mute", {"trackId": "t1", "enabled": False}), ("track.solo", {"trackId": "t1", "enabled": False})])
+        self.tool("set_mix", track_id="master", gain_db=-6, pan=0)
+        self.assert_request("track.pan", {"trackId": "master", "pan": 0})
+        revisions = [call.kwargs["expected_revision"] for call in self.mutations()]
+        self.assertEqual(revisions, list(range(7, 13)))
+
+    def test_midi_creation_parses_note_names_and_maps_beats(self):
+        result = self.tool("create_midi_clip", track_id="t1", start_beat=8, length_beats=4,
+                           notes=[{"pitch": "F#3", "start_beat": 0.5, "length_beats": 1, "velocity": 88}], name="Bass")
+        self.assertEqual(result["clip_id"], "c2")
+        self.assert_request("midi.add", {"trackId": "t1", "startBeat": 8, "lengthBeats": 4, "name": "Bass",
+                                         "notes": [{"pitch": 54, "startBeat": 0.5, "lengthBeats": 1, "velocity": 88}]})
+        self.tool("create_midi_clip", track_id="t1", start_beat=0, length_beats=1, notes=[])
+        self.assertEqual(self.mutations()[-1].args[1]["name"], "MIDI")
+
+    def test_replace_append_and_clear_notes(self):
+        note = {"pitch": "E4", "start_beat": 1, "length_beats": 1}
+        result = self.tool("write_notes", clip_id="c1", notes=[note], mode="replace")
+        self.assertEqual(result["note_count"], 1)
+        self.assert_request("midi.set_notes", {"clipId": "c1", "notes": [{"pitch": 64, "startBeat": 1, "lengthBeats": 1, "velocity": 100}]})
+        result = self.tool("write_notes", clip_id="c1", notes=[note], mode="add")
+        self.assertEqual(result["note_count"], 2)
+        self.tool("write_notes", clip_id="c1", notes=[])
+        self.assert_request("midi.set_notes", {"clipId": "c1", "notes": []})
+
+    def test_clip_edit_shapes(self):
+        cases = [
+            ("move_clip", {"clip_id": "c1", "start_beat": 10, "track_id": "t2"}, "clip.move", {"clipId": "c1", "startBeat": 10, "trackId": "t2"}),
+            ("resize_clip", {"clip_id": "c1", "start_beat": 2, "length_beats": 2}, "clip.resize", {"clipId": "c1", "startBeat": 2, "lengthBeats": 2}),
+            ("duplicate_clip", {"clip_id": "c1", "start_beat": 0, "track_id": "t2"}, "clip.duplicate", {"clipId": "c1", "startBeat": 0, "trackId": "t2"}),
+            ("duplicate_clip", {"clip_id": "c1"}, "clip.duplicate", {"clipId": "c1"}),
+            ("split_clip", {"clip_id": "c1", "beat": 6}, "clip.split", {"clipId": "c1", "beat": 6}),
+            ("delete_clips", {"clip_ids": ["c1", "a1", "c1"]}, "clip.delete", {"clipIds": ["c1", "a1"]}),
+            ("quantize", {"clip_id": "c1", "grid": 0.25, "strength": 0.7}, "midi.quantize", {"clipId": "c1", "grid": 0.25, "strength": 0.7}),
+        ]
+        for tool, args, method, params in cases:
+            with self.subTest(tool=tool, args=args):
+                result = self.tool(tool, **args)
+                self.assert_request(method, params)
+                if tool == "split_clip":
+                    self.assertEqual(result["clip_ids"], ["left", "right"])
+
+    def test_audio_import_uses_beats(self):
+        self.tool("import_audio", track_id="t1", path="C:/Samples/kick.wav", start_beat=4)
+        self.assert_request("audio.import", {"trackId": "t1", "path": "C:/Samples/kick.wav", "startBeat": 4})
+
+    def test_plugin_list_filters_name_manufacturer_category_and_type(self):
+        result = self.tool("list_available_plugins", filter="ACME", type="instrument")
+        self.assertEqual([plugin["id"] for plugin in result["plugins"]], ["synth"])
+        result = self.tool("list_available_plugins", filter="eq", type="effect")
+        self.assertEqual([plugin["id"] for plugin in result["plugins"]], ["eq"])
+        self.assertEqual(self.tool("list_available_plugins", filter="none")["count"], 0)
+        self.assertEqual(self.mutations(), [])
+
+    def test_scan_selects_file_bundle_folder_and_default(self):
+        for path, method, params in [("C:/VST/Synth.VST3", "plugins.scan", {"path": "C:/VST/Synth.VST3"}),
+                                     ("C:/VST/Synth.vst3/", "plugins.scan", {"path": "C:/VST/Synth.vst3/"}),
+                                     ("C:/VST", "plugins.scan_folder", {"path": "C:/VST"}),
+                                     (None, "plugins.scan_folder", {})]:
+            with self.subTest(path=path):
+                self.assertEqual(self.tool("scan_plugins", path=path)["job_id"], "j1")
+                self.assert_request(method, params)
+
+    def test_external_and_all_builtin_plugin_types(self):
+        self.assertEqual(self.tool("add_plugin", track_id="master", plugin_id="eq")["instance_id"], "p2")
+        self.assert_request("plugin.load", {"trackId": "master", "pluginId": "eq"})
+        for kind in ["4osc", "eq", "reverb", "delay", "compressor", "chorus"]:
+            with self.subTest(kind=kind):
+                self.tool("add_plugin", track_id="t1", builtin_type=kind)
+                self.assert_request("plugin.builtin", {"trackId": "t1", "type": kind})
+
+    def test_plugin_controls(self):
+        for command, method, extras in [({"action": "remove"}, "plugin.remove", {}),
+                                         ({"action": "set_enabled", "enabled": False}, "plugin.enable", {"enabled": False}),
+                                         ({"action": "open_editor"}, "plugin.editor", {})]:
+            with self.subTest(command=command):
+                self.tool("control_plugin", instance_id="p1", command=command)
+                self.assert_request(method, {"instanceId": "p1", **extras})
+
+    def test_parameter_search_and_batch_shapes(self):
+        result = self.tool("get_plugin_parameters", instance_id="p1", search="HZ")
+        self.assertEqual(result["parameters"][0]["parameter_id"], "cutoff")
+        self.assertEqual(result["count"], 1)
+        result = self.tool("set_plugin_parameters", instance_id="p1", values=[
+            {"parameter_id": "cutoff", "normalized": 0.25}, {"parameter_id": "gain", "normalized": 1}])
+        self.assertEqual(result["parameter_ids"], ["cutoff", "gain"])
+        self.assertEqual([call.args for call in self.mutations()], [
+            ("plugin.parameter_set", {"instanceId": "p1", "parameterId": "cutoff", "normalized": 0.25}),
+            ("plugin.parameter_set", {"instanceId": "p1", "parameterId": "gain", "normalized": 1})])
+
+    def test_history_and_save_shapes(self):
+        for action in ["undo", "redo"]:
+            self.assertTrue(self.tool("edit_history", action=action)["applied"])
+            self.assert_request(f"edit.{action}", {})
+        self.assertEqual(self.tool("save_project")["path"], "C:/Projects/Song")
+        self.assert_request("project.save", {})
+
+    def test_new_uuid_and_fresh_revision_for_each_mutation(self):
+        self.tool("add_track", name="A", kind="audio")
+        self.tool("add_track", name="B", kind="audio")
+        self.assertEqual([call.args[0] for call in self.calls()], ["session.get", "track.add", "session.get", "track.add"])
+        self.assertEqual([call.kwargs["expected_revision"] for call in self.mutations()], [7, 8])
+        ids = [call.kwargs["request_id"] for call in self.calls()]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def conflict_once(self, change=None):
+        conflicted = False
+
+        def reply(method, params, **kwargs):
+            nonlocal conflicted
+            if kwargs.get("expected_revision") is not None and not conflicted:
+                conflicted = True
+                self.state["revision"] += 1
+                if change:
+                    change()
+                return {"ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
+            return self.reply(method, params, **kwargs)
+
+        self.mock_host.request.side_effect = reply
+
+    def test_conflict_rereads_revision_and_retries_once_with_new_uuid(self):
+        self.conflict_once()
+        result = self.tool("add_track", name="A", kind="audio")
+        self.assertEqual(result["revision"], 9)
+        self.assertEqual([call.args[0] for call in self.calls()], ["session.get", "track.add", "session.get", "track.add"])
+        first, second = self.mutations()
+        self.assertEqual([first.kwargs["expected_revision"], second.kwargs["expected_revision"]], [7, 8])
+        self.assertNotEqual(first.kwargs["request_id"], second.kwargs["request_id"])
+
+    def test_repeated_conflicts_stop_after_one_retry(self):
+        def conflict(method, params, **kwargs):
+            if method == "session.get":
+                return self.reply(method, params, **kwargs)
+            return {"ok": False, "error": "Project changed; read state again"}
+        self.mock_host.request.side_effect = conflict
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("delete_track", track_id="t1")
+        self.assertEqual(len(self.mutations()), 2)
+        self.assertEqual(len(self.calls("session.get")), 2)
+
+    def test_lost_mutation_reply_reuses_same_id_content_and_revision(self):
+        self.drop_replies.add("track.add")
+        result = self.tool("add_track", name="A", kind="audio")
+        self.assertEqual(result["track_id"], "t2")
+        first, second = self.mutations()
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.calls("session.get")), 1)
+        self.assertEqual(self.state["revision"], 8)
+
+    def test_transport_retry_is_bounded(self):
+        def broken(method, params, **kwargs):
+            if method == "session.get":
+                return self.reply(method, params, **kwargs)
+            raise TimeoutError("wire timeout")
+        self.mock_host.request.side_effect = broken
+        with self.assertRaisesRegex(ToolError, "wire timeout"):
+            self.tool("delete_track", track_id="t1")
+        self.assertEqual(len(self.mutations()), 2)
+        self.assertEqual(*self.mutations())
+        self.assertEqual(len(self.calls("session.get")), 1)
+
+    def test_conflict_then_lost_reply_preserves_second_attempt_id(self):
+        self.conflict_once()
+        self.drop_replies.add("track.add")
+        self.tool("add_track", name="A", kind="audio")
+        first, second, third = self.mutations()
+        self.assertNotEqual(first.kwargs["request_id"], second.kwargs["request_id"])
+        self.assertEqual(second, third)
+        self.assertEqual(self.state["revision"], 9)
+
+    def test_reads_also_retry_transport_with_same_id(self):
+        self.drop_replies.add("plugins.list")
+        self.assertEqual(self.tool("list_available_plugins")["count"], 2)
+        first, second = self.calls("plugins.list")
+        self.assertEqual(first, second)
+
+    def test_non_conflict_native_error_is_not_retried(self):
+        def fail(method, params, **kwargs):
+            if method == "session.get":
+                return self.reply(method, params, **kwargs)
+            return {"ok": False, "error": "Track not found"}
+        self.mock_host.request.side_effect = fail
+        with self.assertRaisesRegex(ToolError, "Track not found"):
+            self.tool("delete_track", track_id="missing")
+        self.assertEqual(len(self.mutations()), 1)
+
+    def test_note_append_rebases_after_conflict_without_losing_concurrent_notes(self):
+        concurrent = {"pitch": 67, "startBeat": 2, "lengthBeats": 1, "velocity": 70}
+        self.conflict_once(lambda: self.state["tracks"][0]["clips"][0]["notes"].append(concurrent))
+        result = self.tool("write_notes", clip_id="c1", mode="add",
+                           notes=[{"pitch": "E4", "start_beat": 1, "length_beats": 1}])
+        first, second = self.mutations()
+        self.assertEqual(len(first.args[1]["notes"]), 2)
+        self.assertEqual(len(second.args[1]["notes"]), 3)
+        self.assertIn(concurrent, second.args[1]["notes"])
+        self.assertEqual(result["note_count"], 3)
+
+    def test_invalid_schema_inputs_make_no_host_requests(self):
+        cases = [("transport", {"command": {"action": "seek"}}),
+                 ("transport", {"command": {"action": "play", "bpm": 120}}),
+                 ("transport", {"command": {"action": "set_tempo", "bpm": 401}}),
+                 ("transport", {"command": {"action": "set_time_signature", "numerator": 0, "denominator": 4}}),
+                 ("transport", {"command": {"action": "set_time_signature", "numerator": 3, "denominator": 3}}),
+                 ("transport", {"command": {"action": "set_loop"}}),
+                 ("add_track", {"name": "A", "kind": "midi"}),
+                 ("add_track", {"name": "A", "kind": "audio", "color": "red"}),
+                 ("set_mix", {"track_id": "t1", "gain_db": 13}),
+                 ("set_mix", {"track_id": "t1", "pan": float("nan")}),
+                 ("quantize", {"clip_id": "c1", "grid": 0}),
+                 ("quantize", {"clip_id": "c1", "grid": 0.25, "strength": 1.1}),
+                 ("move_clip", {"clip_id": "c1", "start_beat": -1}),
+                 ("delete_clips", {"clip_ids": []}),
+                 ("import_audio", {"track_id": "t1", "path": "relative.wav", "start_beat": 0}),
+                 ("control_plugin", {"instance_id": "p1", "command": {"action": "set_enabled"}}),
+                 ("set_plugin_parameters", {"instance_id": "p1", "values": [{"parameter_id": "gain", "normalized": float("inf")}]})]
+        for pitch, start, length, velocity in [(128, 0, 1, 100), (True, 0, 1, 100), ("G#9", 0, 1, 100),
+                                               (60, -1, 1, 100), (60, 0, 0, 100), (60, 0, 1, 128)]:
+            cases.append(("create_midi_clip", {"track_id": "t1", "start_beat": 0, "length_beats": 4,
+                          "notes": [{"pitch": pitch, "start_beat": start, "length_beats": length, "velocity": velocity}]}))
+        for tool, args in cases:
+            with self.subTest(tool=tool, args=args), self.assertRaises(ToolError):
+                self.tool(tool, **args)
+        self.mock_host.request.assert_not_called()
+
+    def test_cross_field_validation_rejects_before_mutation(self):
+        cases = [("set_mix", {"track_id": "master", "mute": True}), ("set_mix", {"track_id": "t1"}),
+                 ("update_track", {"track_id": "t1"}), ("add_plugin", {"track_id": "t1"}),
+                 ("add_plugin", {"track_id": "t1", "plugin_id": "eq", "builtin_type": "eq"}),
+                 ("create_midi_clip", {"track_id": "t1", "start_beat": 0, "length_beats": 1,
+                                      "notes": [{"pitch": 60, "start_beat": 0.9, "length_beats": 0.2}]}),
+                 ("write_notes", {"clip_id": "c1", "notes": [{"pitch": 60, "start_beat": 3.9, "length_beats": 0.2}]})]
+        for tool, args in cases:
+            with self.subTest(tool=tool), self.assertRaises(ToolError):
+                self.tool(tool, **args)
+        self.assertEqual(self.mutations(), [])
+
+    def test_parameter_batch_prevalidation_and_partial_failure(self):
+        for values in [[{"parameter_id": "missing", "normalized": 0}],
+                       [{"parameter_id": "gain", "normalized": 0}, {"parameter_id": "gain", "normalized": 1}],
+                       [{"parameter_id": "gain", "normalized": 0}, {"parameter_id": "cutoff", "normalized": 2}]]:
+            with self.subTest(values=values), self.assertRaises(ToolError):
+                self.tool("set_plugin_parameters", instance_id="p1", values=values)
+        self.assertEqual(self.mutations(), [])
+
+        def fail_second(method, params, **kwargs):
+            if method == "plugin.parameter_set" and params["parameterId"] == "gain":
+                return {"ok": False, "error": "Plugin disappeared"}
+            return self.reply(method, params, **kwargs)
+        self.mock_host.request.side_effect = fail_second
+        with self.assertRaisesRegex(ToolError, "Partial update: 1/2 changes completed"):
+            self.tool("set_plugin_parameters", instance_id="p1", values=[
+                {"parameter_id": "cutoff", "normalized": 0}, {"parameter_id": "gain", "normalized": 1}])
+        self.assertEqual(len(self.mutations()), 2)
+
+    def test_render_default_range_polls_and_converts_linear_amplitudes(self):
+        self.jobs.insert(0, {"jobId": "j1", "running": True, "result": None})
+        with patch.object(server, "JOB_POLL_SECONDS", 0):
+            result = self.tool("render_and_analyze")
+        self.assert_request("render.start", {"startBeat": 0, "endBeat": 16})
+        self.assertEqual((result["path"], result["peak_dbfs"], result["rms_dbfs"]), ("C:/mix.wav", -6.02, -20))
+        self.assertEqual(len(self.calls("jobs.get")), 2)
+        self.assertEqual(self.calls("jobs.get")[0].args[1], {"jobId": "j1"})
+
+    def test_render_explicit_range_and_silence_are_json_safe(self):
+        self.jobs[0]["result"].update(peak=0, rms=0)
+        result = self.tool("render_and_analyze", start_beat=2, end_beat=6)
+        self.assert_request("render.start", {"startBeat": 2, "endBeat": 6})
+        self.assertEqual((result["peak_dbfs"], result["rms_dbfs"]), ("-inf", "-inf"))
+        json.dumps(result, allow_nan=False)
+
+    def test_render_worker_error_is_reported_without_resubmitting(self):
+        self.jobs[0]["result"] = {"ok": False, "error": "Worker crashed"}
+        with self.assertRaisesRegex(ToolError, "j1.*Worker crashed"):
+            self.tool("render_and_analyze")
+        self.assertEqual(len(self.calls("render.start")), 1)
+
+    def test_render_timeout_is_bounded_and_names_existing_job(self):
+        self.jobs = [{"jobId": "j1", "running": True, "result": None}]
+        with patch.object(server, "JOB_TIMEOUT_SECONDS", 0.02), patch.object(server, "JOB_POLL_SECONDS", 0.01):
+            with self.assertRaisesRegex(ToolError, "j1"):
+                self.tool("render_and_analyze")
+        self.assertEqual(len(self.calls("render.start")), 1)
+
+    def test_invalid_render_range_never_starts_job(self):
+        for args in [{"start_beat": 8, "end_beat": 4}, {"end_beat": 0}]:
+            with self.subTest(args=args), self.assertRaises(ToolError):
+                self.tool("render_and_analyze", **args)
+        self.state["lengthBeats"] = 0
+        with self.assertRaises(ToolError):
+            self.tool("render_and_analyze")
+        self.assertEqual(self.mutations(), [])
+
+    def test_render_start_and_poll_transport_retries_do_not_start_extra_jobs(self):
+        self.drop_replies.update(["render.start", "jobs.get"])
+        self.tool("render_and_analyze")
+        self.assertEqual(*self.calls("render.start"))
+        self.assertEqual(*self.calls("jobs.get"))
+        self.assertEqual(self.state["revision"], 8)
+
+    def test_legacy_host_client_call_contract_is_preserved(self):
+        client = server.HostClient("unused-session.json")
+        envelope = {"ok": True, "revision": 3, "result": {"trackId": "t1"}}
+        with patch.object(client, "request", return_value=envelope) as request:
+            self.assertEqual(client.call("track.add", {"name": "A"}, expected_revision=2), envelope)
+            request.assert_called_once_with("track.add", {"name": "A"}, expected_revision=2)
+        with patch.object(client, "request", return_value={"ok": False, "error": "Invalid"}):
+            with self.assertRaisesRegex(RuntimeError, "Invalid"):
+                client.call("anything")
+
+
+class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_official_sdk_handshake_discovery_and_validation(self):
+        params = StdioServerParameters(command=sys.executable, args=[str(Path(server.__file__).resolve())])
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as client:
+                await client.initialize()
+                tools = await client.list_tools()
+                self.assertEqual(len(tools.tools), 34)
+                self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
+                invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
+                self.assertTrue(invalid.isError)
+                self.assertIn("beat", invalid.content[0].text)
+
+
+if __name__ == "__main__":
+    unittest.main()

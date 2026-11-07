@@ -1,0 +1,11 @@
+.deps/
+.tools/
+.runtime/
+build/
+app/
+Examples/
+ai/mcp-config.local.json
+verification/*.wav
+Projects/
+__pycache__/
+*.log

@@ -1,0 +1,100 @@
+import type { Plugin, Track } from "../bridge/types";
+import { formatDb, formatPan } from "../lib/music";
+import { cmd, useStore } from "../store";
+import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
+import { openMenu } from "./Menu";
+import { pluginMenuItems } from "./Inspector";
+
+function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
+  return (
+    <div className="slots">
+      {plugins.map((p) => (
+        <div key={p.id} className={"slot" + (p.type === "instrument" ? " inst" : "") + (p.enabled ? "" : " off")}
+          title={`${p.name}${p.error ? " · " + p.error : ""} — 双击打开界面，右键更多`}
+          onDoubleClick={() => cmd("plugin.editor", { instanceId: p.id })}
+          onContextMenu={(e) => openMenu(e, [
+            { label: "打开插件界面", action: () => cmd("plugin.editor", { instanceId: p.id }) },
+            { label: p.enabled ? "旁通" : "启用", action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
+            { sep: true },
+            { label: "移除", danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
+          ])}>
+          <i className="pw" onClick={(e) => { e.stopPropagation(); cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }); }} />
+          <span>{p.name}</span>
+        </div>
+      ))}
+      <div className="slot add" title="添加插件" onClick={(e) => openMenu(e, pluginMenuItems(trackId))}>+</div>
+    </div>
+  );
+}
+
+function Peak({ id }: { id: string }) {
+  const db = usePeak(id);
+  return <div className={"db peak" + (db > 0 ? " clip" : "")} title="峰值，点击复位" onClick={() => resetPeak(id)}>{db <= -99 ? "-∞" : db.toFixed(1)}</div>;
+}
+
+export function Strip({ t, index, selected }: { t: Track; index: number; selected: boolean }) {
+  return (
+    <div className={"strip" + (selected ? " selected" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
+      <Slots plugins={t.plugins} trackId={t.id} />
+      <div className="panrow">
+        <Knob value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
+          onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
+      </div>
+      <div className="panv">{formatPan(t.pan)}</div>
+      <div className="btns">
+        <button className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
+        <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>
+        <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>
+      </div>
+      <div className="dbrow"><div className="db">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
+      <div className="faderzone">
+        <Fader db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
+        <Meter trackId={t.id} />
+      </div>
+      <div className="name" title={t.name}>
+        <div className="cb" style={{ background: t.color }} />
+        <span className="n">{t.name}</span>
+        <span className="i">{index + 1}</span>
+      </div>
+    </div>
+  );
+}
+
+export function MasterStrip() {
+  const s = useStore((st) => st.session);
+  if (!s) return null;
+  return (
+    <div className="strip master">
+      <Slots plugins={s.master.plugins} trackId="master" />
+      <div className="panrow">
+        <Knob value={s.master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
+      </div>
+      <div className="panv">{formatPan(s.master.pan)}</div>
+      <div className="btns" style={{ height: 18 }} />
+      <div className="dbrow"><div className="db">{formatDb(s.master.gainDb)}</div><Peak id="master" /></div>
+      <div className="faderzone">
+        <Fader db={s.master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
+        <Meter trackId="master" width={14} />
+      </div>
+      <div className="name">
+        <div className="cb" style={{ background: "var(--accent)" }} />
+        <span className="n">主输出</span>
+        <span className="i">Stereo Out</span>
+      </div>
+    </div>
+  );
+}
+
+export function Mixer() {
+  const s = useStore((st) => st.session);
+  const sel = useStore((st) => st.selectedTrackId);
+  if (!s) return null;
+  return (
+    <div className="mixer">
+      {s.tracks.map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} />)}
+      {s.tracks.length === 0 && <div className="empty" style={{ alignSelf: "center", flex: 1, background: "var(--inset)" }}>还没有轨道</div>}
+      <div style={{ flex: 1, background: "var(--inset)" }} />
+      <MasterStrip />
+    </div>
+  );
+}

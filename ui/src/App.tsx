@@ -1,0 +1,199 @@
+import { useEffect, useState } from "react";
+import { addTrack, Arranger, duplicateClips, importAudio } from "./components/Arranger";
+import { Browser } from "./components/Browser";
+import * as I from "./components/Icons";
+import { Inspector } from "./components/Inspector";
+import { MenuHost } from "./components/Menu";
+import { Mixer } from "./components/Mixer";
+import { PianoRoll } from "./components/PianoRoll";
+import { Devices } from "./components/Devices";
+import { Settings } from "./components/Settings";
+import { useTheme } from "./lib/theme";
+import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
+import { dragPointer } from "./lib/canvas";
+import { snapTo } from "./lib/music";
+import { arrangerApi, backend, cmd, transportRef, useStore } from "./store";
+import { toggleLane } from "./components/Arranger";
+
+function Dock() {
+  const dock = useStore((s) => s.dock);
+  const height = useStore((s) => s.dockHeight);
+  const set = useStore((s) => s.set);
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
+  // A console strip needs ~420px to show inserts, pan, fader and name without clipping.
+  const h = dock === "mixer" ? Math.max(height, Math.min(440, window.innerHeight - 260)) : height;
+  return (
+    <div className="dock" style={{ height: h }}>
+      <div className="dock-resize" title="拖动调整面板高度" onPointerDown={(e) => {
+        const h0 = h;
+        dragPointer(e, (_dx, dy) => set({ dockHeight: Math.max(160, Math.min(window.innerHeight - 240, h0 - dy)) }));
+      }} />
+      <div className="dock-head">
+        <div className="seg">
+          <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
+          <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
+          <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
+        </div>
+        <div ref={setToolbar} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }} />
+        <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
+      </div>
+      <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+    </div>
+  );
+}
+
+/** FL-style hint bar: shows what the control under the mouse does. */
+function HintBar() {
+  const s = useStore((st) => st.session);
+  const tool = useStore((st) => st.tool);
+  const [hint, setHint] = useState("");
+  useEffect(() => {
+    const over = (e: MouseEvent) => {
+      let el = e.target as HTMLElement | null;
+      while (el && !el.getAttribute?.("title") && !el.dataset?.hint) el = el.parentElement;
+      setHint(el ? el.dataset.hint ?? el.getAttribute("title") ?? "" : "");
+    };
+    window.addEventListener("mouseover", over);
+    return () => window.removeEventListener("mouseover", over);
+  }, []);
+  const running = s?.jobs.filter((j) => j.running) ?? [];
+  const last = s?.jobs.find((j) => !j.running && j.kind === "render");
+  const t = TOOLS.find((x) => x.id === tool)!;
+  return (
+    <div className="hintbar">
+      <span className="hint">{hint ? <><I.Help size={12} />{hint}</> : <span style={{ color: "var(--text-3)" }}>{t.name}工具 · 把鼠标放在任何按钮上，这里会显示它的作用 · 按 F1 查看快捷键</span>}</span>
+      {running.map((j) => <span key={j.jobId} className="item job">{j.kind === "scan" ? "● 正在扫描插件…" : "● 正在导出…"}</span>)}
+      {!running.length && last?.result?.ok && <span className="item" title={last.result.path}>已导出 {String(last.result.path).split(/[\\/]/).pop()}</span>}
+      <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
+      {!backend.native && <span className="item" style={{ color: "var(--accent)" }}>演示模式</span>}
+    </div>
+  );
+}
+
+const SHORTCUTS: [string, [string, string][]][] = [
+  ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
+  ["工具", [["1", "选择"], ["2", "画笔"], ["3", "剪刀"], ["4", "橡皮"], ["5", "静音"]]],
+  ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
+  ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
+  ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
+  ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出 WAV"], ["Ctrl+T", "新建乐器轨"]]],
+];
+
+function Help() {
+  const show = useStore((s) => s.showHelp);
+  const set = useStore((s) => s.set);
+  if (!show) return null;
+  return (
+    <div className="modal-back" onPointerDown={() => set({ showHelp: false })}>
+      <div className="modal" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="phead"><span className="title">快捷键</span><button className="btn flat icon small" onClick={() => set({ showHelp: false })}><I.X size={13} /></button></div>
+        <div className="body">
+          {SHORTCUTS.map(([group, rows]) => (
+            <div key={group}>
+              <h4>{group}</h4>
+              {rows.map(([k, d]) => <div key={k} className="krow"><span>{d}</span><kbd>{k}</kbd></div>)}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Toasts() {
+  const toasts = useStore((s) => s.toasts);
+  return <div className="toasts">{toasts.map((t) => <div key={t.id} className={"toast " + t.kind}>{t.text}</div>)}</div>;
+}
+
+function useShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const st = useStore.getState();
+      const s = st.session;
+      const k = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      const go = (fn: () => void) => { e.preventDefault(); fn(); };
+      if (e.code === "Space" || e.key === " ") return go(() => cmd("transport.toggle"));
+      if (k === "f1") return go(() => st.set({ showHelp: !st.showHelp }));
+      if (k === "f4") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "devices"), dock: "devices" }));
+      if (k === "f3") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "mixer"), dock: "mixer" }));
+      if (k === "f5") return go(() => st.set({ browserOpen: !st.browserOpen }));
+      if (k === "f6") return go(() => st.set({ inspectorOpen: !st.inspectorOpen }));
+      if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
+      if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
+      if (ctrl && k === "y") return go(() => cmd("edit.redo"));
+      if (ctrl && k === "s") return go(save);
+      if (ctrl && k === "o") return go(openProject);
+      if (ctrl && k === "n") return go(() => cmd("project.new"));
+      if (ctrl && k === "e") return go(exportMix);
+      if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
+      if (ctrl && k === "t") return go(() => addTrack(e.shiftKey ? "audio" : "instrument"));
+      if (ctrl && k === "d" && st.selectedClipIds.length) return go(() => duplicateClips(st.selectedClipIds));
+      if (ctrl && k === "a" && s) return go(() => st.selectClips(s.tracks.flatMap((t) => t.clips.map((c) => c.id))));
+      if (ctrl || e.altKey) return;
+      if (k === "g") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1 / 1.25) : arrangerApi.zoomH?.(1 / 1.3)));
+      if (k === "h") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1.25) : arrangerApi.zoomH?.(1.3)));
+      if (k === "z") return go(() => arrangerApi.zoomToFit?.());
+      if (k === "r") return go(() => cmd("transport.record"));
+      if (k === "a" && s && st.selectedTrackId) {
+        const t = s.tracks.find((x) => x.id === st.selectedTrackId);
+        if (t) return go(() => toggleLane(t));
+      }
+      const toolKey = TOOLS.find((t) => t.key === e.key);
+      if (toolKey) return go(() => st.set({ tool: toolKey.id }));
+      if ((k === "delete" || k === "backspace") && st.selectedClipIds.length) return go(() => cmd("clip.delete", { clipIds: st.selectedClipIds }));
+      if (k === "home" || k === "enter") return go(() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 }));
+      if (k === "l" && s) return go(() => cmd("transport.loop", { enabled: !s.loop.enabled }));
+      if (k === "c" && s) return go(() => cmd("transport.metronome", { enabled: !s.metronome }));
+      if (k === "m" && s && st.selectedTrackId) {
+        const t = s.tracks.find((x) => x.id === st.selectedTrackId);
+        if (t) return go(() => cmd("track.mute", { trackId: t.id, enabled: !t.muted }));
+      }
+      if (k === "s" && s && st.selectedClipIds.length) {
+        const at = snapTo(transportRef.current.positionBeats, 0.0625);
+        return go(() => {
+          for (const t of s.tracks) for (const c of t.clips)
+            if (st.selectedClipIds.includes(c.id) && at > c.startBeat && at < c.startBeat + c.lengthBeats) cmd("clip.split", { clipId: c.id, beat: at });
+        });
+      }
+      if (k === "escape") return go(() => { st.selectClips([]); st.set({ tool: "pointer", showHelp: false }); });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+export function App() {
+  useTheme((s) => s.base);
+  const ready = useStore((s) => s.session !== null);
+  const browser = useStore((s) => s.browserOpen);
+  const inspector = useStore((s) => s.inspectorOpen);
+  const dockOpen = useStore((s) => s.dockOpen);
+  useShortcuts();
+  useEffect(() => {
+    const block = (e: MouseEvent) => e.preventDefault();
+    window.addEventListener("contextmenu", block);
+    return () => window.removeEventListener("contextmenu", block);
+  }, []);
+  if (!ready) return <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--text-3)" }}>正在连接音频引擎…</div>;
+  return (
+    <div className="app">
+      <TopBar />
+      <div className="workspace">
+        {browser && <Browser />}
+        <div className="center">
+          <Arranger />
+          {dockOpen && <Dock />}
+        </div>
+        {inspector && <Inspector />}
+      </div>
+      <HintBar />
+      <MenuHost />
+      <Toasts />
+      <Help />
+      <Settings />
+    </div>
+  );
+}

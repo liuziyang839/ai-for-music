@@ -1,0 +1,95 @@
+#pragma once
+#include <tracktion_engine/tracktion_engine.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+namespace afm {
+namespace te = tracktion;
+using juce::String;
+using juce::var;
+var object(std::initializer_list<std::pair<juce::Identifier, var>> fields);
+void require(bool condition, const String& message);
+
+class Session : private juce::Timer {
+public:
+    explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true);
+    ~Session();
+    var execute(const String& method, const var& params);
+    enum class Source { ui, ai };
+    var request(const var& envelope, Source source = Source::ai);
+    static bool isReadOnly(const String& method);
+    var snapshot();
+    var transportSnapshot() const;
+    juce::Array<te::InputDevice*> availableInputs() const;
+    std::function<void(const var&)> onActivity;
+    bool aiEndpoint = false;
+    void newProject();
+    void openProject(juce::File manifest);
+    void save();
+    void finishRecording();
+    void saveAs(juce::File folder);
+    void captureNativeParameterState();
+    void restoreNativeParameterState(te::Plugin* instance = nullptr);
+    te::AudioTrack* track(const String& id) const;
+    te::MidiClip* midiClip(const String& id) const;
+    te::Clip* clip(const String& id) const;
+    te::Plugin* plugin(const String& id) const;
+    var jobStatus(const String& id);
+    te::Engine engine;
+    std::unique_ptr<te::Edit> edit;
+    juce::File root, projectFolder;
+    juce::int64 revision = 0;
+private:
+    struct Job;
+    var executeClips(const String&, const var&);
+    var executePlugins(const String&, const var&);
+    var executeAutomation(const String&, const var&);
+    var executeRecording(const String&, const var&);
+    var executePluginState(const String&, const var&);
+    void assignInput(te::AudioTrack&, const String&, bool undoable = true);
+    void enableMidiInputs();
+    void restoreInputAssignments();
+    void queueNativeParameterRestore(te::Plugin&);
+    var startJob(const String&, const var&);
+    var audioPeaks(const var&);
+    void timerCallback() override;
+    void updateJob(Job&);
+    void startScanWorker(Job&);
+    void collectScan(Job&, const var&);
+    void prepareEdit();
+    String projectId;
+    std::unique_ptr<te::Edit::UndoTransactionInhibitor> commandTransactions;
+    struct Job {
+        String id, kind;
+        juce::ChildProcess process;
+        juce::File resultFile, snapshotFile;
+        var result;
+        bool collected = false;
+        bool folderScan = false;
+        juce::StringArray scanPaths;
+        int scanIndex = 0, added = 0;
+        juce::Array<var> failed;
+        double started = juce::Time::getMillisecondCounterHiRes();
+    };
+    std::vector<std::unique_ptr<Job>> jobs;
+    struct PeakFile {
+        juce::int64 size = 0, modified = 0;
+        double sampleRate = 0;
+        int channels = 0;
+        juce::int64 frames = 0;
+        // Exact source min/max at 256-sample resolution; partial bins read on demand.
+        std::vector<std::pair<float, float>> bins;
+        std::map<String, var> ranges;
+    };
+    std::map<String, PeakFile> peakCache;
+    std::set<String> seenMidiInputs;
+    std::set<String> pendingNativeRestores;
+    bool inputRestorePending = false;
+    std::deque<std::pair<String, std::pair<String, var>>> responses;
+};
+}

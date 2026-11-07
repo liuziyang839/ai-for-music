@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.24)
+project(AIForMusic VERSION 0.1.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# Portable MSVC/Ninja can leave this empty; JUCE's WebView2 finder requires it.
+if(WIN32 AND NOT CMAKE_SYSTEM_PROCESSOR)
+    set(CMAKE_SYSTEM_PROCESSOR AMD64)
+endif()
+set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/.deps/webview2" CACHE PATH "Pinned WebView2 SDK" FORCE)
+add_subdirectory(.deps/tracktion_engine)
+juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
+    BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
+set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
+target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer.cpp
+    src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/Commands.cpp
+    src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp
+    src/Jobs.cpp src/AudioPeaks.cpp tests/RecordingTestDevice.cpp)
+target_compile_definitions(AIForMusic PRIVATE
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0
+    JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0)
+target_link_libraries(AIForMusic PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph
+    tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
+    juce::juce_gui_extra)
+if(MSVC)
+    target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3)
+endif()

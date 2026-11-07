@@ -1,0 +1,199 @@
+# UI ↔ Engine bridge protocol (v2)
+
+The desktop UI is a React app (`ui/`) running inside a JUCE `WebBrowserComponent` (WebView2).
+It talks to the native engine **only** through the same command layer the MCP server uses
+(`Session::request`). There is no second code path for UI edits.
+
+```
+React UI ──(native function "afm_request")──┐
+                                            ├─ Session::request(envelope) ─ Tracktion Engine
+MCP server ─(TCP loopback, ControlServer)───┘
+             ▲
+Native ──(events "afm_state", "afm_transport", "afm_meters", "afm_activity")──▶ React UI
+```
+
+## 1. Native functions (registered with `Options::withNativeFunction`)
+
+| Name | Args | Resolves with |
+| --- | --- | --- |
+| `afm_request` | `[envelope]` — `{id, method, params, expectedRevision?}` (no token) | the response object from `Session::request` (`{id, ok, revision, result | error}`) |
+| `afm_dialog` | `[{kind, title?}]` — kind ∈ `open_project`, `save_project_as`, `import_audio`, `choose_plugin`, `choose_plugin_folder` | absolute path string, or `null` if cancelled. Uses an async `juce::FileChooser`; resolve the completion only when the chooser closes. |
+| `afm_window` | `[{action}]` — action ∈ `minimize`, `toggle_maximize`, `close` | `true`. (Reserved; the window keeps the native title bar for now.) |
+
+UI requests omit `expectedRevision` **for UI-originated edits**; the native side must accept
+mutations without `expectedRevision` when they come through `afm_request` (the UI is always
+looking at the latest pushed state and works optimistically). The MCP/TCP path keeps requiring
+`expectedRevision` exactly as today. Every request originating from the UI is tagged
+`source: "ui"`, TCP requests `source: "ai"` (used for the activity feed).
+
+## 2. Events pushed native → UI (`emitEventIfBrowserIsVisible`)
+
+| Event | When | Payload |
+| --- | --- | --- |
+| `afm_state` | Once after page load (UI also calls `session.get`), then whenever the JSON of `session.get` differs from the last emitted one. Poll at 5 Hz on the message thread (also covers async plugin init). | full Session object (§3) |
+| `afm_transport` | 30 Hz | `{playing, recording, positionBeats, positionSeconds, bpm, cpu}` (`cpu` = 0..1 engine CPU usage if cheaply available, else omit) |
+| `afm_meters` | 30 Hz while playing; once at 0 when playback stops | `{master: [l, r], tracks: {[trackId]: [l, r]}}` — peak linear gain 0..~2 since last emission, from each track's level meter plugin / master level measurer |
+| `afm_activity` | after every **mutating** request from either source | `{source: "ui" | "ai", method, ok, error?, revision, at: ms epoch}` |
+
+## 3. Session object (`session.get` result, also `afm_state` payload)
+
+All musical positions are in **quarter-note beats** (`*Beat`, `*Beats`). Seconds only where the
+key says `Seconds`.
+
+```ts
+interface Session {
+  revision: number;
+  projectName: string;            // project folder name
+  projectPath: string;            // absolute path to project.aimusic
+  bpm: number;
+  timeSig: { numerator: number; denominator: number };
+  loop: { enabled: boolean; startBeat: number; endBeat: number };
+  metronome: boolean;
+  undo: string; redo: string;     // descriptions, "" if none
+  canUndo: boolean; canRedo: boolean;
+  playing: boolean;
+  positionBeats: number; positionSeconds: number;
+  lengthBeats: number;            // end of last clip in beats (0 if empty)
+  audioDevice: string; sampleRate: number; bufferSize: number;
+  aiEndpoint: boolean;            // ControlServer listening
+  master: { gainDb: number; pan: number; plugins: Plugin[] };
+  tracks: Track[];
+  jobs: Job[];                    // running / recently finished scan+render jobs (last 10)
+}
+
+interface Track {
+  id: string;
+  name: string;
+  color: string;                  // "#rrggbb"; persisted on the track (te::Track colour)
+  kind: "instrument" | "audio";   // instrument if the first plugin is a synth or any MIDI clip exists
+  muted: boolean; solo: boolean; armed: boolean;
+  gainDb: number;                 // track VolumeAndPan plugin
+  pan: number;                    // -1..1
+  clips: Clip[];
+  plugins: Plugin[];              // user plugins only — exclude the built-in volume/pan and level meter
+}
+
+interface Clip {
+  id: string;
+  type: "midi" | "audio";
+  name: string;
+  color?: string;
+  startBeat: number; lengthBeats: number;
+  offsetBeats: number;            // content offset (audio trim)
+  muted: boolean;
+  notes?: Note[];                 // midi only, startBeat relative to clip start
+  file?: string;                  // audio only, absolute path of the source asset
+  gainDb?: number;                // audio only
+}
+
+interface Note { pitch: number; startBeat: number; lengthBeats: number; velocity: number }
+
+interface Plugin {
+  id: string; name: string;
+  manufacturer: string;
+  type: "instrument" | "effect";
+  builtin: boolean;               // Tracktion built-in (4OSC etc.)
+  enabled: boolean;
+  ready: boolean; error: string;
+  hasEditor: boolean;
+}
+
+interface Job { jobId: string; kind: "scan" | "render"; running: boolean; result: any }
+```
+
+## 4. Commands (`method` values)
+
+Existing commands keep working unchanged (backward compatibility with `tests/integration.py`).
+New/extended ones are marked ★. Every mutating command is a single undo transaction.
+Track IDs may be the literal `"master"` where noted.
+
+### Project / transport
+- `session.get` {}
+- `project.new` {} · `project.open` {path} · `project.save` {} · ★`project.save_as` {path: folder path; copies the project folder contents and switches to it}
+- `transport.play` {} · `transport.stop` {} · ★`transport.toggle` {}
+- `transport.seek` {seconds} **or** ★{beat}
+- ★`transport.loop` {enabled?, startBeat?, endBeat?} — sets edit loop range and transport looping
+- ★`transport.metronome` {enabled}
+- `tempo.set` {bpm} · ★`timesig.set` {numerator 1..32, denominator ∈ 1,2,4,8,16}
+
+### Tracks
+- `track.add` {name, ★kind?: "instrument"|"audio", ★index?, ★color?} → {trackId}. `kind:"instrument"` also inserts the built-in 4OSC synth unless `instrument:false`.
+- ★`track.delete` {trackId}
+- ★`track.rename` {trackId, name}
+- ★`track.color` {trackId, color "#rrggbb"}
+- ★`track.move` {trackId, index}
+- `track.gain` {trackId | "master", db -100..12}
+- ★`track.pan` {trackId | "master", pan -1..1}
+- `track.mute` / `track.solo` {trackId, enabled}
+- ★`track.arm` {trackId, enabled} (state only for now; recording is a later milestone)
+
+### Clips
+- `midi.add` {trackId, name, startBeat, lengthBeats, notes} → {clipId} (existing)
+- ★`clip.move` {clipId, startBeat, trackId?} — moves (optionally to another track); keeps length
+- ★`clip.resize` {clipId, startBeat, lengthBeats} — trims either edge. For audio clips adjust offset when the start edge moves so content stays put.
+- ★`clip.delete` {clipIds: string[]}
+- ★`clip.duplicate` {clipId, startBeat?, trackId?} → {clipId}; default startBeat = end of source
+- ★`clip.split` {clipId, beat} → {clipIds: [left, right]}
+- ★`clip.rename` {clipId, name}
+- ★`clip.mute` {clipId, enabled}
+- ★`midi.set_notes` {clipId, notes: Note[]} — replaces all notes in one transaction (UI commits a whole drag gesture this way). Validate like `midi.add`; notes may not start before 0; clamp nothing silently — reject invalid.
+- `midi.toggle_note` (existing)
+- ★`midi.quantize` {clipId, grid: beats e.g. 0.25, strength?: 0..1 default 1, lengths?: bool}
+- `audio.import` {trackId, path, startSeconds | ★startBeat}
+- ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only; peaks are interleaved min,max pairs (per channel merged to mono is fine) covering the **visible clip range** (offset → offset+length). Cache per file.
+
+### Plugins
+- `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
+- `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.
+- `plugin.load` {trackId | "master", pluginId, ★index?} · `plugin.builtin` {trackId, ★type?: "4osc" (default) | "eq" | "reverb" | "delay" | "compressor" | "chorus"} — map to Tracktion built-ins (FourOscPlugin, EqualiserPlugin, ReverbPlugin, DelayPlugin, CompressorPlugin, ChorusPlugin)
+- ★`plugin.remove` {instanceId}
+- ★`plugin.enable` {instanceId, enabled}
+- ★`plugin.move` {instanceId, index}
+- `plugin.parameters` {instanceId} · `plugin.parameter_set` {instanceId, parameterId, normalized}
+- `plugin.editor` {instanceId} — for built-ins open a generic editor window instead of failing.
+
+### Edit / render / jobs
+- `edit.undo` · `edit.redo`
+- `render.start` {seconds | ★startBeat+endBeat} · `jobs.get` {jobId}
+
+## 5. Native host requirements
+
+- WebView2 via `JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1` and the `Microsoft.Web.WebView2` NuGet package under `.deps/webview2` (fetched by `scripts/bootstrap.ps1`, pinned version, `JUCE_WEBVIEW2_PACKAGE_LOCATION`).
+- User data folder: `<workspace>/.runtime/webview`.
+- UI files served with `withResourceProvider` from `<exe dir>/ui/` (copied from `ui/dist` by `scripts/build.ps1`). Correct MIME types for html/js/css/svg/woff2/png/json.
+- `--dev-ui <url>` flag loads a Vite dev server instead (e.g. `http://localhost:5173`).
+- Background colour of the window/webview `#0e1014` to avoid a white flash.
+- Keyboard: the webview owns keyboard focus; the UI implements shortcuts and calls commands.
+- `--headless` keeps working (no window, ControlServer only) for tests.
+- Plugin editor windows stay native `DocumentWindow`s.
+
+## 6. v3 additions (automation, recording, track duplicate)
+
+### Automation
+Each track in the Session object gains:
+```ts
+automation: AutomationLane[];   // only parameters that currently have at least one point
+interface AutomationLane {
+  param: string;                // "volume" | "pan" | "<pluginInstanceId>:<parameterId>"
+  name: string;                 // display name, e.g. "音量", "声像", "Pro-Q 3 · Band 1 Gain"
+  points: { beat: number; value: number }[];  // value normalised 0..1, sorted by beat
+  valueText?: string;           // current value as display text
+}
+```
+Normalisation: volume uses Tracktion's fader position (0..1, ~0.77 = 0 dB); pan 0..1 with 0.5 = centre; plugin parameters use their own normalised range.
+
+Commands (each mutating one is a single undo transaction):
+- `automation.params {trackId}` → read-only list of automatable params on the track: `[{param, name, value, valueText}]` (volume, pan, then every automatable parameter of every user plugin; cap 400).
+- `automation.set {trackId, param, points: [{beat, value}]}` — replaces the whole curve. `points: []` removes the curve and leaves the parameter at its current value. Validate beat ≥ 0, 0 ≤ value ≤ 1, ≤ 10000 points.
+- Playback must follow the curves (Tracktion does this once the curve exists). The track's static `gainDb`/`pan` stay as the value when no curve exists.
+
+### Recording
+- Session gains `recording: boolean` and `inputs: {id, name, type: "audio"|"midi"}[]` (available input devices).
+- Track gains `input: string | null` (assigned input device id).
+- `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
+- `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). Arming an instrument track also enables MIDI monitoring through its instrument.
+- `transport.record {}` — toggles recording; starts playback if stopped. On stop, new clips appear on armed tracks (one undo transaction "Record").
+- MIDI input from all connected MIDI devices should be usable without extra setup.
+
+### Tracks
+- `track.duplicate {trackId}` → `{trackId}` new track inserted below with copies of plugins (including state), clips, notes, automation, mix settings; name gets " 2" suffix.

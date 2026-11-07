@@ -1,0 +1,91 @@
+#include "Commands.h"
+#include <algorithm>
+#include <limits>
+
+namespace afm {
+using namespace juce;
+
+std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
+    std::vector<AutomationTarget> targets;
+    if (auto* volume = track.getVolumePlugin()) {
+        targets.push_back({"volume", "Volume", volume->volParam.get()});
+        targets.push_back({"pan", "Pan", volume->panParam.get()});
+    }
+    for (auto* plugin : userPlugins(track.pluginList))
+        for (auto* parameter : plugin->getAutomatableParameters())
+            targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,
+                plugin->getName() + String::fromUTF8(" · ") + parameter->getParameterName(), parameter});
+    return targets;
+}
+
+Array<var> automationSnapshot(te::AudioTrack& track) {
+    Array<var> lanes;
+    for (const auto& target : automationTargets(track)) {
+        auto& curve = target.parameter->getCurve();
+        if (curve.getNumPoints() == 0) continue;
+        Array<var> points;
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+            points.add(object({{"beat", timeBeat(track.edit, curve.getPointTime(i))},
+                {"value", target.parameter->valueRange.convertTo0to1(curve.getPointValue(i))}}));
+        // valueText is optional. Live values stream separately; keep afm_state stable.
+        lanes.add(object({{"param", target.param}, {"name", target.name}, {"points", points}}));
+    }
+    return lanes;
+}
+
+var Session::executeAutomation(const String& method, const var& p) {
+    auto* t = track(stringField(p, "trackId"));
+    auto targets = automationTargets(*t);
+    if (method == "automation.params") {
+        Array<var> list;
+        for (const auto& target : targets) {
+            list.add(object({{"param", target.param}, {"name", target.name},
+                {"value", target.parameter->getCurrentNormalisedValue()},
+                {"valueText", target.parameter->getCurrentValueAsString()}}));
+            if (list.size() == 400) break;
+        }
+        return list;
+    }
+    require(method == "automation.set", "Unknown automation method");
+    auto id = stringField(p, "param");
+    auto found = std::find_if(targets.begin(), targets.end(), [&](const auto& target) { return target.param == id; });
+    require(found != targets.end(), "Automation parameter unavailable on this track");
+    auto* points = p["points"].getArray();
+    require(points != nullptr && points->size() <= 10000, "points must be an array of at most 10000 points");
+    std::vector<std::pair<double, float>> values;
+    for (const auto& point : *points) {
+        require(point.isObject(), "Each automation point must be an object");
+        auto beat = numberField(point, "beat", 0, std::numeric_limits<double>::max());
+        auto value = (float)numberField(point, "value", 0, 1);
+        require(std::isfinite(beatTime(*edit, beat).inSeconds()), "Automation beat cannot be represented");
+        values.emplace_back(beat, value);
+    }
+    std::stable_sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    auto& parameter = *found->parameter;
+    auto& curve = parameter.getCurve();
+    const auto current = parameter.getCurrentValue();
+    auto* undo = &edit->getUndoManager();
+    curve.clear(undo);
+    curve.bypass.setValue(false, undo);
+    for (const auto& [beat, value] : values)
+        curve.addPoint(beatTime(*edit, beat), parameter.valueRange.convertFrom0to1(value), 0, undo);
+    if (values.empty()) {
+        // External parameters have no attached CachedValue, so preserve their
+        // explicit value with an action as well as the curve's ValueTree undo.
+        const auto before = parameter.getCurrentExplicitValue();
+        // Keep the owner alive too: undo history can outlive a removed track
+        // or plugin, and AutomatableParameter refers back to that owner.
+        te::Plugin::Ptr owner(parameter.getPlugin());
+        auto set = [owner, id = parameter.paramID](float value) {
+            if (auto p = owner->getAutomatableParameterByID(id)) p->setParameter(value, sendNotification);
+        };
+        undo->perform(new CallbackAction(
+            [set, current] { set(current); }, [set, before] { set(before); }));
+        if (id == "volume" || id == "pan")
+            parameter.getPlugin()->state.setProperty(id == "volume" ? "AFM_STATIC_VOLUME" : "AFM_STATIC_PAN", current, undo);
+    }
+    edit->getAutomationRecordManager().setReadingAutomation(true);
+    parameter.updateStream();
+    return true;
+}
+}

@@ -1,0 +1,38 @@
+#pragma once
+#include "Session.h"
+#include "Meters.h"
+
+namespace afm {
+class WebHost final : public juce::Component, private juce::Timer {
+public:
+    WebHost(Session&, const String& devUrl = {});
+    ~WebHost() override;
+    void resized() override;
+    void paint(juce::Graphics&) override;
+    void focusBrowser();
+private:
+    using Completion = juce::WebBrowserComponent::NativeFunctionCompletion;
+    class Browser final : public juce::WebBrowserComponent {
+    public:
+        Browser(WebHost& h, const Options& options) : WebBrowserComponent(options), host(h) {}
+        void pageFinishedLoading(const String&) override;
+        bool pageAboutToLoad(const String&) override;
+    private:
+        WebHost& host;
+    };
+    juce::WebBrowserComponent::Options options();
+    std::optional<juce::WebBrowserComponent::Resource> resource(const String&) const;
+    void dialog(const juce::Array<var>&, Completion);
+    void windowAction(const juce::Array<var>&, Completion);
+    void timerCallback() override;
+    void pushState();
+    Session& session;
+    String devUrl, lastState;
+    juce::File uiFolder;
+    std::unique_ptr<Browser> browser;
+    std::unique_ptr<juce::FileChooser> chooser;
+    Meters meters;
+    bool loaded = false, wasPlaying = false;
+    int ticks = 0;
+};
+}

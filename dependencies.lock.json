@@ -1,0 +1,12 @@
+{
+  "tracktion_engine": {
+    "url": "https://github.com/Tracktion/tracktion_engine.git",
+    "commit": "a5e44996f5f08dfa6af5f5d02d900fb3cfa37422",
+    "version": "3.5.0"
+  },
+  "juce": {
+    "url": "https://github.com/juce-framework/JUCE.git",
+    "commit": "7ff644f65d7daa1428c34b9738ebb5c449dc9172",
+    "version": "9.0.5"
+  }
+}

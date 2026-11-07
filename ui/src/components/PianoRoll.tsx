@@ -1,0 +1,582 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Clip, Note, Track } from "../bridge/types";
+import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
+import { beatsPerBar, hexToRgba, isBlackKey, mix, noteName, snapFloor, snapTo } from "../lib/music";
+import { rgba } from "../lib/color";
+import { T } from "../lib/theme";
+
+export const SCALES: Record<string, [string, number[]]> = {
+  off: ["无音阶", []],
+  major: ["大调", [0, 2, 4, 5, 7, 9, 11]],
+  minor: ["自然小调", [0, 2, 3, 5, 7, 8, 10]],
+  dorian: ["多利亚", [0, 2, 3, 5, 7, 9, 10]],
+  mixolydian: ["混合利底亚", [0, 2, 4, 5, 7, 9, 10]],
+  harmonic: ["和声小调", [0, 2, 3, 5, 7, 8, 11]],
+  pentaMajor: ["大调五声", [0, 2, 4, 7, 9]],
+  pentaMinor: ["小调五声", [0, 3, 5, 7, 10]],
+  blues: ["布鲁斯", [0, 3, 5, 6, 7, 10]],
+};
+const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+import { cmd, transportRef, useStore } from "../store";
+import { snapGrid } from "./Arranger";
+import * as I from "./Icons";
+import { openMenu } from "./Menu";
+
+const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
+
+type Gesture =
+  | { kind: "move"; dBeat: number; dPitch: number; copy: boolean }
+  | { kind: "resize"; side: "l" | "r"; dBeat: number }
+  | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
+  | { kind: "draw"; note: Note }
+  | null;
+
+export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
+  const session = useStore((s) => s.session);
+  const editClipId = useStore((s) => s.editClipId);
+  const found = useMemo(() => {
+    for (const t of session?.tracks ?? []) for (const c of t.clips) if (c.id === editClipId && c.type === "midi") return { t, c };
+    return null;
+  }, [session, editClipId]);
+  if (!found) {
+    return (
+      <div className="roll-empty">
+        <div>
+          <I.Piano size={28} style={{ color: "var(--text-3)", marginBottom: 8 }} />
+          <div style={{ color: "var(--text-2)" }}>双击编曲区里的 MIDI 片段，在这里编辑音符</div>
+          <div style={{ fontSize: 11.5 }}>在乐器轨的空白处双击可以新建片段</div>
+        </div>
+      </div>
+    );
+  }
+  return <Editor key={found.c.id} track={found.t} clip={found.c} toolbar={toolbar} />;
+}
+
+function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: HTMLElement | null }) {
+  const session = useStore((s) => s.session);
+  const snap = useStore((s) => s.snap);
+  const grid = snapGrid(snap, session) || 0.0625;
+  const globalTool = useStore((s) => s.tool);
+  const tool: "draw" | "select" | "erase" = globalTool === "draw" ? "draw" : globalTool === "erase" ? "erase" : "select";
+  const [ppb, setPpb] = useState(() => Math.max(40, Math.min(160, 900 / Math.max(4, clip.lengthBeats))));
+  const [rowH, setRowH] = useState(14);
+  const [scrollX, setScrollX] = useState(0);
+  const [scrollY, setScrollY] = useState(() => {
+    const ps = clip.notes?.map((n) => n.pitch) ?? [];
+    const center = ps.length ? (Math.max(...ps) + Math.min(...ps)) / 2 : 62;
+    return Math.max(0, (127 - center) * 14 - 120);
+  });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [lastLen, setLastLen] = useState<number | null>(null);
+  const [hover, setHover] = useState("default");
+  const gesture = useRef<Gesture>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const notes = clip.notes ?? [];
+  const v = useRef({ ppb, rowH, scrollX, scrollY, notes, selected, grid });
+  v.current = { ppb, rowH, scrollX, scrollY, notes, selected, grid };
+  const color = track.color;
+
+  const x2b = (x: number) => x / v.current.ppb + v.current.scrollX;
+  const b2x = (b: number) => (b - v.current.scrollX) * v.current.ppb;
+  const y2p = (y: number) => 127 - Math.floor((y + v.current.scrollY) / v.current.rowH);
+  const p2y = (p: number) => (127 - p) * v.current.rowH - v.current.scrollY;
+
+  const commit = async (next: Note[], select?: Note[]) => {
+    const clean = next
+      .filter((n) => n.pitch >= 0 && n.pitch <= 127 && n.startBeat >= 0 && n.startBeat < clip.lengthBeats && n.lengthBeats > 0)
+      .map((n) => ({ ...n, lengthBeats: Math.min(n.lengthBeats, clip.lengthBeats - n.startBeat), velocity: Math.round(Math.max(1, Math.min(127, n.velocity))) }));
+    if (select) setSelected(new Set(select.map(key)));
+    await cmd("midi.set_notes", { clipId: clip.id, notes: clean });
+  };
+
+  /** Notes as they should be drawn, including any in-progress gesture. */
+  const preview = (): { list: Note[]; sel: Set<number>; ghosts: Note[] } => {
+    const g = gesture.current;
+    const { notes: ns, selected: sk } = v.current;
+    const sel = new Set<number>();
+    ns.forEach((n, i) => sk.has(key(n)) && sel.add(i));
+    if (!g || g.kind === "rubber") return { list: ns, sel, ghosts: [] };
+    if (g.kind === "draw") return { list: [...ns, g.note], sel: new Set([ns.length]), ghosts: [] };
+    const list = ns.map((n, i) => {
+      if (!sel.has(i)) return n;
+      if (g.kind === "move") return { ...n, startBeat: n.startBeat + g.dBeat, pitch: n.pitch + g.dPitch };
+      if (g.side === "r") return { ...n, lengthBeats: Math.max(v.current.grid / 4, n.lengthBeats + g.dBeat) };
+      const start = Math.min(n.startBeat + n.lengthBeats - 0.01, n.startBeat + g.dBeat);
+      return { ...n, startBeat: start, lengthBeats: n.startBeat + n.lengthBeats - start };
+    });
+    const ghosts = g.kind === "move" && g.copy ? ns.filter((_, i) => sel.has(i)) : [];
+    return { list, sel, ghosts };
+  };
+
+  const hitNote = (x: number, y: number) => {
+    const p = y2p(y), b = x2b(x);
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      if (n.pitch === p && b >= n.startBeat && b <= n.startBeat + n.lengthBeats) {
+        const x0 = b2x(n.startBeat), x1 = b2x(n.startBeat + n.lengthBeats);
+        const edge: "l" | "r" | null = x1 - x < 6 ? "r" : x - x0 < 4 && x1 - x0 > 14 ? "l" : null;
+        return { n, i, edge };
+      }
+    }
+    return null;
+  };
+
+  // ---------- drawing ----------
+  const gridCanvas = useCanvas((ctx, w, h) => {
+    const { ppb: p, rowH: rh, scrollX: sx } = v.current;
+    const s = useStore.getState().session;
+    const bpb = beatsPerBar(s);
+    // rows: white-key rows lighter than black-key rows, octave seams at B|C
+    const sc = useStore.getState().scale;
+    const steps = SCALES[sc.mode]?.[1] ?? [];
+    for (let pitch = 127; pitch >= 0; pitch--) {
+      const y = p2y(pitch);
+      if (y > h || y + rh < 0) continue;
+      const deg = (pitch - sc.root + 120) % 12;
+      const inScale = !steps.length || steps.includes(deg);
+      ctx.fillStyle = steps.length ? (inScale ? T.rowWhite : T.rowBlack) : isBlackKey(pitch) ? T.rowBlack : T.rowWhite;
+      ctx.fillRect(0, y, w, rh);
+      if (steps.length && deg === 0) { ctx.fillStyle = rgba(T.accent, 0.1); ctx.fillRect(0, y, w, rh); }
+      ctx.fillStyle = pitch % 12 === 0 ? T.gridBar : T.seam;
+      ctx.fillRect(0, y + rh - 1, w, 1);
+    }
+    // alternate bar tint
+    for (let bar = Math.floor((clip.startBeat + sx) / bpb); (bar * bpb - clip.startBeat - sx) * p < w; bar++) {
+      if (bar % 2) { ctx.fillStyle = rgba("#000000", T.dark ? 0.1 : 0.04); ctx.fillRect(b2x(bar * bpb - clip.startBeat), 0, bpb * p, h); }
+    }
+    // beyond clip end
+    const endX = b2x(clip.lengthBeats);
+    if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
+    // vertical grid
+    const g = v.current.grid;
+    const step = g * p < 6 ? Math.ceil(6 / (g * p)) * g : g;
+    for (let b = Math.floor(sx / step) * step; b <= sx + w / p; b += step) {
+      const x = Math.round(b2x(b)) + 0.5;
+      const abs = b + clip.startBeat;
+      const isBar = Math.abs(abs / bpb - Math.round(abs / bpb)) < 1e-6;
+      const isBeat = Math.abs(b - Math.round(b)) < 1e-6;
+      ctx.fillStyle = isBar ? T.gridBar : isBeat ? T.gridBeat : T.gridSub;
+      ctx.fillRect(x - 0.5, 0, 1, h);
+    }
+    // notes — FL-style beveled bars with names
+    const { list, sel, ghosts } = preview();
+    const drawNote = (n: Note, isSel: boolean, ghost: boolean) => {
+      const x = Math.round(b2x(n.startBeat)) + 0.5, y = Math.round(p2y(n.pitch)) + 0.5, nw = Math.max(3, Math.round(n.lengthBeats * p) - 1);
+      if (x > w || x + nw < 0 || y > h || y + rh < 0) return;
+      const base = isSel ? T.accent : color;
+      const vel = n.velocity / 127;
+      roundRect(ctx, x, y + 0.5, nw, rh - 2, 2);
+      if (ghost) { ctx.fillStyle = hexToRgba(color, 0.25); ctx.fill(); return; }
+      const grad = ctx.createLinearGradient(0, y, 0, y + rh);
+      grad.addColorStop(0, mix(base, "#ffffff", 0.18));
+      grad.addColorStop(1, mix(base, "#000000", 0.12 + 0.2 * (1 - vel)));
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = isSel ? T.text : "rgba(0,0,0,.55)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (nw > 24 && rh >= 11) {
+        ctx.fillStyle = "rgba(10,11,12,.85)";
+        ctx.font = "600 9.5px 'Segoe UI', sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.fillText(noteName(n.pitch), x + 4, y + rh / 2, nw - 6);
+      }
+    };
+    ghosts.forEach((n) => drawNote(n, false, true));
+    list.forEach((n, i) => drawNote(n, sel.has(i), false));
+    // rubber band
+    const gst = gesture.current;
+    if (gst?.kind === "rubber") {
+      ctx.fillStyle = rgba(T.accent, 0.1); ctx.strokeStyle = T.accent;
+      const rx = Math.min(gst.x0, gst.x1), ry = Math.min(gst.y0, gst.y1);
+      ctx.fillRect(rx, ry, Math.abs(gst.x1 - gst.x0), Math.abs(gst.y1 - gst.y0));
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.abs(gst.x1 - gst.x0), Math.abs(gst.y1 - gst.y0));
+    }
+    // playhead
+    const pos = transportRef.current.positionBeats - clip.startBeat;
+    if (pos >= 0 && pos <= clip.lengthBeats) {
+      const x = Math.round(b2x(pos)) + 0.5;
+      ctx.fillStyle = T.playhead;
+      ctx.fillRect(x - 0.5, 0, 1, h);
+    }
+  });
+
+  const keysCanvas = useCanvas((ctx, w, h) => {
+    const { rowH: rh } = v.current;
+    const { list, sel } = preview();
+    const active = new Set<number>();
+    list.forEach((n, i) => sel.has(i) && active.add(n.pitch));
+    const pos = transportRef.current.positionBeats - clip.startBeat;
+    const sounding = new Set(transportRef.current.playing ? list.filter((n) => pos >= n.startBeat && pos < n.startBeat + n.lengthBeats).map((n) => n.pitch) : []);
+    // white keys first (full width), then black keys on top
+    ctx.fillStyle = T.seam; ctx.fillRect(0, 0, w, h);
+    for (let pitch = 127; pitch >= 0; pitch--) {
+      if (isBlackKey(pitch)) continue;
+      const y = p2y(pitch);
+      // a white key visually spans half of each neighbouring black key
+      const top = isBlackKey(pitch + 1) ? y - rh / 2 : y;
+      const bot = isBlackKey(pitch - 1) ? y + rh * 1.5 : y + rh;
+      if (bot < 0 || top > h) continue;
+      const on = sounding.has(pitch) ? color : active.has(pitch) ? mix(color, "#ffffff", 0.45) : null;
+      const g2 = ctx.createLinearGradient(0, 0, w, 0);
+      g2.addColorStop(0, on ?? mix(T.keyWhite, "#000000", 0.14)); g2.addColorStop(0.12, on ?? T.keyWhite); g2.addColorStop(1, on ?? mix(T.keyWhite, "#000000", 0.04));
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, top + 0.5, w - 1, bot - top - 1);
+    }
+    for (let pitch = 127; pitch >= 0; pitch--) {
+      if (!isBlackKey(pitch)) continue;
+      const y = p2y(pitch);
+      if (y > h || y + rh < 0) continue;
+      const on = sounding.has(pitch) ? color : active.has(pitch) ? mix(color, "#000000", 0.2) : null;
+      const g3 = ctx.createLinearGradient(0, 0, w * 0.62, 0);
+      g3.addColorStop(0, on ?? mix(T.keyBlack, "#000000", 0.4)); g3.addColorStop(0.85, on ?? mix(T.keyBlack, "#ffffff", 0.08)); g3.addColorStop(1, on ?? T.keyBlack);
+      ctx.fillStyle = g3;
+      ctx.fillRect(0, y, w * 0.62, rh);
+    }
+    for (let pitch = 127; pitch >= 0; pitch--) {
+      const y = p2y(pitch);
+      if (y > h || y + rh < 0) continue;
+      if (pitch % 12 === 0 && rh >= 9) {
+        ctx.fillStyle = "#5b6067";
+        ctx.font = "600 9.5px 'Segoe UI', sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "right";
+        ctx.fillText(noteName(pitch), w - 5, y + rh / 2);
+        ctx.textAlign = "left";
+      }
+    }
+  });
+
+  const rulerCanvas = useCanvas((ctx, w, h) => {
+    const { ppb: p, scrollX: sx } = v.current;
+    const bpb = beatsPerBar(useStore.getState().session);
+    const rg = ctx.createLinearGradient(0, 0, 0, h);
+    rg.addColorStop(0, T.ruler); rg.addColorStop(1, T.ruler);
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, w, h);
+    ctx.font = "600 10px 'JetBrains Mono', Consolas, monospace";
+    ctx.textBaseline = "middle";
+    const startBar = Math.floor((clip.startBeat + sx) / bpb);
+    for (let bar = startBar; (bar * bpb - clip.startBeat - sx) * p < w; bar++) {
+      const rel = bar * bpb - clip.startBeat;
+      const x = Math.round(b2x(rel)) + 0.5;
+      ctx.fillStyle = T.rulerTick; ctx.fillRect(x - 0.5, 4, 1, h - 4);
+      ctx.fillStyle = T.rulerText; ctx.fillText(String(bar + 1), x + 4, h / 2 + 1);
+      if (bpb * p > 80) for (let k = 1; k < bpb; k++) { ctx.fillStyle = rgba(T.rulerTick, 0.6); ctx.fillRect(Math.round(b2x(rel + k)), h - 5, 1, 5); }
+    }
+    const endX = b2x(clip.lengthBeats);
+    if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
+    const pos = transportRef.current.positionBeats - clip.startBeat;
+    if (pos >= 0 && pos <= clip.lengthBeats) {
+      const x = Math.round(b2x(pos));
+      ctx.fillStyle = T.playhead;
+      ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 7); ctx.closePath(); ctx.fill();
+    }
+  });
+  const onRulerDown = (e: React.PointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const seek = (cx: number) => cmd("transport.seek", { beat: clip.startBeat + Math.max(0, snapTo(x2b(cx - r.left), v.current.grid)) });
+    seek(e.clientX);
+    dragPointer(e, (_dx, _dy, ev) => seek(ev.clientX));
+  };
+
+  const velCanvas = useCanvas((ctx, w, h) => {
+    const { list, sel } = preview();
+    ctx.fillStyle = T.lane; ctx.fillRect(0, 0, w, h);
+    for (const f of [0.25, 0.5, 0.75]) { ctx.fillStyle = T.gridSub; ctx.fillRect(0, Math.round(h * f), w, 1); }
+    list.forEach((n, i) => {
+      const x = b2x(n.startBeat);
+      if (x < -4 || x > w) return;
+      const vh = (n.velocity / 127) * (h - 8);
+      ctx.fillStyle = sel.has(i) ? T.accent : color;
+      ctx.fillRect(Math.round(x), h - vh, 2, vh);
+      ctx.beginPath(); ctx.arc(Math.round(x) + 1, h - vh, 3, 0, Math.PI * 2); ctx.fill();
+    });
+  });
+
+  // ---------- interaction ----------
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = gridRef.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top] as const;
+  };
+
+  const startMove = (e: React.PointerEvent, anchor: Note, sel: Set<string>) => {
+    let moved = false;
+    dragPointer(e, (dx, dy, ev) => {
+      if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      moved = true;
+      const g = ev.shiftKey ? 0 : v.current.grid;
+      const sNotes = v.current.notes.filter((n) => sel.has(key(n)));
+      const minStart = Math.min(...sNotes.map((n) => n.startBeat));
+      let dBeat = snapTo(anchor.startBeat + dx / v.current.ppb, g) - anchor.startBeat;
+      dBeat = Math.max(-minStart, dBeat);
+      const hiP = Math.max(...sNotes.map((n) => n.pitch)), loP = Math.min(...sNotes.map((n) => n.pitch));
+      const dPitch = Math.max(-loP, Math.min(127 - hiP, -Math.round(dy / v.current.rowH)));
+      gesture.current = { kind: "move", dBeat, dPitch, copy: ev.altKey };
+    }, () => {
+      const g = gesture.current;
+      gesture.current = null;
+      if (!moved || g?.kind !== "move" || (!g.dBeat && !g.dPitch)) return;
+      const ns = v.current.notes;
+      const movedNotes = ns.filter((n) => sel.has(key(n))).map((n) => ({ ...n, startBeat: n.startBeat + g.dBeat, pitch: n.pitch + g.dPitch }));
+      const rest = g.copy ? ns : ns.filter((n) => !sel.has(key(n)));
+      commit([...rest, ...movedNotes], movedNotes);
+    });
+  };
+
+  const startPan = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const sx0 = v.current.scrollX, sy0 = v.current.scrollY;
+    const maxY = () => Math.max(0, 128 * v.current.rowH - (gridRef.current?.clientHeight ?? 300));
+    setHover("grabbing");
+    dragPointer(e, (dx, dy) => {
+      setScrollX(Math.max(0, sx0 - dx / v.current.ppb));
+      setScrollY(Math.max(0, Math.min(maxY(), sy0 - dy)));
+    }, () => setHover("default"));
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button === 1 || (e.button === 2 && e.altKey)) return startPan(e);
+    const [x, y] = local(e);
+    const h = hitNote(x, y);
+    if (e.button === 2) {
+      // FL-style: right click deletes the note under the cursor.
+      if (h) {
+        const sel = v.current.selected.has(key(h.n)) ? v.current.selected : new Set([key(h.n)]);
+        commit(notes.filter((n) => !sel.has(key(n))), []);
+      }
+      return;
+    }
+    if (tool === "erase") {
+      const doomed = new Set<string>();
+      if (h) doomed.add(key(h.n));
+      dragPointer(e, (dx, dy) => { const hh = hitNote(x + dx, y + dy); if (hh) doomed.add(key(hh.n)); }, () => {
+        if (doomed.size) commit(v.current.notes.filter((n) => !doomed.has(key(n))), []);
+      });
+      return;
+    }
+    if (h) {
+      let sel = v.current.selected;
+      if (e.ctrlKey) { sel = new Set(sel); sel.has(key(h.n)) ? sel.delete(key(h.n)) : sel.add(key(h.n)); }
+      else if (!sel.has(key(h.n))) sel = new Set([key(h.n)]);
+      setSelected(sel);
+      v.current.selected = sel;
+      if (h.edge) {
+        dragPointer(e, (dx, _dy, ev) => {
+          const g = ev.shiftKey ? 0 : v.current.grid;
+          const edgeBeat = h.edge === "r" ? h.n.startBeat + h.n.lengthBeats : h.n.startBeat;
+          const dBeat = snapTo(edgeBeat + dx / v.current.ppb, g) - edgeBeat;
+          gesture.current = { kind: "resize", side: h.edge!, dBeat };
+        }, () => {
+          const g = gesture.current;
+          gesture.current = null;
+          if (g?.kind !== "resize" || !g.dBeat) return;
+          const before = v.current.notes;
+          const changed = preview_apply(before, sel, g);
+          setLastLen(changed[h.i]?.lengthBeats ?? null);
+          commit(changed, changed.filter((_, i) => sel.has(key(before[i]))));
+        });
+        return;
+      }
+      startMove(e, h.n, sel);
+      return;
+    }
+    // empty space
+    if (tool === "draw" && !e.ctrlKey) {
+      const pitch = y2p(y);
+      const start = snapFloor(x2b(x), grid);
+      if (start >= clip.lengthBeats || pitch < 0 || pitch > 127) return;
+      const len = lastLen ?? grid;
+      const note: Note = { pitch, startBeat: start, lengthBeats: Math.min(len, clip.lengthBeats - start), velocity: 100 };
+      gesture.current = { kind: "draw", note };
+      dragPointer(e, (dx, dy, ev) => {
+        // drag right to set length, drag vertically before horizontal to change pitch
+        const g = ev.shiftKey ? 0.0625 : grid;
+        const end = Math.max(start + g, snapTo(start + (x + dx - b2x(start)) / v.current.ppb, g));
+        const lenNow = Math.abs(dx) > 4 ? end - start : note.lengthBeats;
+        gesture.current = { kind: "draw", note: { ...note, pitch: Math.max(0, Math.min(127, y2p(y + dy))), lengthBeats: Math.min(lenNow, clip.lengthBeats - start) } };
+      }, (dx) => {
+        const g = gesture.current;
+        gesture.current = null;
+        if (g?.kind !== "draw") return;
+        if (Math.abs(dx) > 4) setLastLen(g.note.lengthBeats);
+        commit([...v.current.notes, g.note], [g.note]);
+      });
+      return;
+    }
+    if (!e.ctrlKey && !e.shiftKey) setSelected(new Set());
+    const base = e.ctrlKey || e.shiftKey ? new Set(v.current.selected) : new Set<string>();
+    gesture.current = { kind: "rubber", x0: x, y0: y, x1: x, y1: y };
+    dragPointer(e, (dx, dy) => {
+      const g = { kind: "rubber" as const, x0: x, y0: y, x1: x + dx, y1: y + dy };
+      gesture.current = g;
+      const b0 = x2b(Math.min(g.x0, g.x1)), b1 = x2b(Math.max(g.x0, g.x1));
+      const p0 = y2p(Math.max(g.y0, g.y1)), p1 = y2p(Math.min(g.y0, g.y1));
+      const next = new Set(base);
+      for (const n of v.current.notes) if (n.pitch >= p0 && n.pitch <= p1 && n.startBeat < b1 && n.startBeat + n.lengthBeats > b0) next.add(key(n));
+      setSelected(next);
+    }, () => { gesture.current = null; });
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (tool !== "select") return;
+    const [x, y] = local(e);
+    if (hitNote(x, y)) return;
+    const start = snapFloor(x2b(x), grid);
+    if (start >= clip.lengthBeats) return;
+    const n: Note = { pitch: y2p(y), startBeat: start, lengthBeats: Math.min(lastLen ?? grid, clip.lengthBeats - start), velocity: 100 };
+    commit([...notes, n], [n]);
+  };
+
+  const onMouseMove = (e: React.MouseEvent) => {
+    if (gesture.current) return;
+    const [x, y] = local(e);
+    const h = hitNote(x, y);
+    setHover(h?.edge ? "ew-resize" : h ? "grab" : tool === "draw" ? "crosshair" : "default");
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const [x] = local(e);
+    if (e.ctrlKey) {
+      const b = x2b(x);
+      const np = Math.max(8, Math.min(600, ppb * Math.pow(1.0015, -e.deltaY)));
+      setPpb(np); setScrollX(Math.max(0, b - x / np));
+    } else if (e.altKey) {
+      setRowH((r) => Math.max(5, Math.min(32, r - Math.sign(e.deltaY))));
+    } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      setScrollX((s) => Math.max(0, s + (e.deltaX || e.deltaY) / ppb));
+    } else {
+      const h = gridRef.current?.clientHeight ?? 300;
+      setScrollY((s) => Math.max(0, Math.min(128 * rowH - h, s + e.deltaY)));
+    }
+  };
+
+  const onVelDown = (e: React.PointerEvent) => {
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    const apply = (cx: number, cy: number) => {
+      const b = x2b(cx - r.left);
+      const vel = Math.round(Math.max(1, Math.min(127, (1 - (cy - r.top - 4) / (r.height - 8)) * 127)));
+      const sel = v.current.selected;
+      const tol = 6 / v.current.ppb;
+      let target = v.current.notes.filter((n) => Math.abs(n.startBeat - b) < tol);
+      if (sel.size && target.some((n) => sel.has(key(n)))) target = v.current.notes.filter((n) => sel.has(key(n)));
+      return { target: new Set(target.map(key)), vel };
+    };
+    let last = apply(e.clientX, e.clientY);
+    const working = () => v.current.notes.map((n) => (last.target.has(key(n)) ? { ...n, velocity: last.vel } : n));
+    v.current.notes = working();
+    dragPointer(e, (_dx, _dy, ev) => { last = apply(ev.clientX, ev.clientY); v.current.notes = working(); }, () => {
+      if (last.target.size) commit(working());
+    });
+  };
+
+  // keyboard
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === "INPUT") return;
+      const sel = v.current.selected;
+      const ns = v.current.notes;
+      const selNotes = ns.filter((n) => sel.has(key(n)));
+      if ((e.key === "Delete" || e.key === "Backspace") && selNotes.length) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        commit(ns.filter((n) => !sel.has(key(n))), []);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "a") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        setSelected(new Set(ns.map(key)));
+      } else if (e.ctrlKey && e.key.toLowerCase() === "d" && selNotes.length) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const s0 = Math.min(...selNotes.map((n) => n.startBeat)), s1 = Math.max(...selNotes.map((n) => n.startBeat + n.lengthBeats));
+        const span = snapTo(s1 - s0, v.current.grid) || v.current.grid;
+        const copies = selNotes.map((n) => ({ ...n, startBeat: n.startBeat + span }));
+        commit([...ns, ...copies], copies);
+      } else if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && selNotes.length) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const dp = e.key === "ArrowUp" ? (e.shiftKey ? 12 : 1) : e.key === "ArrowDown" ? (e.shiftKey ? -12 : -1) : 0;
+        const db = e.key === "ArrowRight" ? v.current.grid : e.key === "ArrowLeft" ? -v.current.grid : 0;
+        const moved = selNotes.map((n) => ({ ...n, pitch: n.pitch + dp, startBeat: Math.max(0, n.startBeat + db) }));
+        commit([...ns.filter((n) => !sel.has(key(n))), ...moved], moved);
+      } else if (e.key.toLowerCase() === "q" && !e.ctrlKey) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        quantize();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
+  const quantize = () => {
+    const sel = v.current.selected;
+    const ns = v.current.notes;
+    const g = v.current.grid;
+    const target = sel.size ? (n: Note) => sel.has(key(n)) : () => true;
+    const out = ns.map((n) => (target(n) ? { ...n, startBeat: snapTo(n.startBeat, g) } : n));
+    commit(out, out.filter(target));
+  };
+
+  const velMenu = (e: React.MouseEvent) => openMenu(e, [
+    { header: "力度" },
+    ...[127, 110, 100, 80, 64, 40].map((vel) => ({
+      label: `全部设为 ${vel}`, action: () => {
+        const sel = v.current.selected;
+        commit(notes.map((n) => (!sel.size || sel.has(key(n)) ? { ...n, velocity: vel } : n)));
+      },
+    })),
+  ]);
+
+  const scale = useStore((s) => s.scale);
+  const setScale = (p: Partial<typeof scale>) => useStore.getState().set({ scale: { ...scale, ...p } });
+  const hz = Math.log(ppb / 8) / Math.log(600 / 8);
+  const bar = toolbar && createPortal(
+    <>
+      <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
+      <span className="label">{notes.length} 音符</span>
+      <div style={{ flex: 1 }} />
+      <span className="label">{tool === "draw" ? "画笔：点击画音符，拖动定长度，右键删除" : tool === "erase" ? "橡皮：点击或划过删除音符" : "选择：框选，拖动移动，双击添加"}</span>
+      <select className="input" style={{ height: 22, width: 54 }} value={scale.root} title="音阶主音" onChange={(e) => setScale({ root: parseInt(e.target.value) })}>
+        {ROOTS.map((r, i) => <option key={r} value={i}>{r}</option>)}
+      </select>
+      <select className="input" style={{ height: 22, width: 96 }} value={scale.mode} title="音阶高亮：不在音阶内的行会变暗" onChange={(e) => setScale({ mode: e.target.value })}>
+        {Object.entries(SCALES).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}
+      </select>
+      <button className="btn small" onClick={quantize} title="把所选音符（未选则全部）量化到当前网格 (Q)">量化</button>
+      <label className="zoom" title="水平缩放 (Ctrl+滚轮)"><I.ZoomH size={14} />
+        <input type="range" min={0} max={1} step={0.001} value={hz} onChange={(e) => setPpb(8 * Math.pow(600 / 8, parseFloat(e.target.value)))} /></label>
+      <label className="zoom" title="垂直缩放 (Alt+滚轮)"><I.ZoomV size={14} />
+        <input type="range" min={5} max={32} step={1} value={rowH} onChange={(e) => setRowH(parseInt(e.target.value))} /></label>
+    </>,
+    toolbar,
+  );
+
+  return (
+    <div className="roll">
+      {bar}
+      <div className="roll-ruler">
+        <div className="pad" />
+        <div className="area" onPointerDown={onRulerDown} onWheel={onWheel}><canvas ref={rulerCanvas} /></div>
+      </div>
+      <div className="roll-main">
+        <div className="roll-keys" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}><canvas ref={keysCanvas} /></div>
+        <div className="roll-grid" ref={gridRef} style={{ cursor: hover }}
+          onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} onMouseMove={onMouseMove}
+          onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+          onContextMenu={(e) => e.preventDefault()} onWheel={onWheel} title="中键拖动平移 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放">
+          <canvas ref={gridCanvas} />
+        </div>
+      </div>
+      <div className="roll-vel">
+        <div className="lbl label" onContextMenu={velMenu} title="右键批量设置">力度</div>
+        <div className="area" onPointerDown={onVelDown} onWheel={onWheel} onContextMenu={velMenu}><canvas ref={velCanvas} /></div>
+      </div>
+    </div>
+  );
+}
+
+function preview_apply(ns: Note[], sel: Set<string>, g: Extract<Gesture, { kind: "resize" }>): Note[] {
+  return ns.map((n) => {
+    if (!sel.has(key(n))) return n;
+    if (g.side === "r") return { ...n, lengthBeats: Math.max(0.03125, n.lengthBeats + g.dBeat) };
+    const start = Math.max(0, Math.min(n.startBeat + n.lengthBeats - 0.03125, n.startBeat + g.dBeat));
+    return { ...n, startBeat: start, lengthBeats: n.startBeat + n.lengthBeats - start };
+  });
+}

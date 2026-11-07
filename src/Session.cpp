@@ -1,0 +1,386 @@
+#include "Commands.h"
+#include <cmath>
+
+namespace afm {
+using namespace juce;
+
+var object(std::initializer_list<std::pair<Identifier, var>> fields) {
+    auto* o = new DynamicObject();
+    for (const auto& [key, value] : fields) o->setProperty(key, value);
+    return var(o);
+}
+void require(bool ok, const String& why) {
+    if (!ok) throw std::runtime_error(why.toStdString());
+}
+class DeviceBehaviour final : public te::EngineBehaviour {
+public:
+    explicit DeviceBehaviour(bool useAudio) : audio(useAudio) {}
+    bool autoInitialiseDeviceManager() override { return audio; }
+    // The bridge and MIDI API consistently use quarter notes, including in 6/8.
+    bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
+private:
+    bool audio;
+};
+class EditorWindow final : public DocumentWindow {
+public:
+    EditorWindow(te::Plugin::WindowState& state, AudioPluginInstance& instance)
+        : DocumentWindow(state.plugin.getName(), Colour(0xff191c26), closeButton), owner(state) {
+        setUsingNativeTitleBar(true);
+        auto* editor = instance.createEditorAndMakeActive();
+        if (!editor) editor = new GenericAudioProcessorEditor(instance);
+        setContentOwned(editor, true);
+        setResizable(editor->isResizable(), false);
+        centreWithSize(getWidth(), getHeight());
+        setVisible(true);
+    }
+    void closeButtonPressed() override { owner.closeWindowExplicitly(); }
+private:
+    te::Plugin::WindowState& owner;
+};
+class BuiltinEditor final : public Component, private Timer {
+public:
+    explicit BuiltinEditor(te::Plugin& p) : plugin(p) {
+        addAndMakeVisible(view);
+        view.setViewedComponent(&rows, false);
+        for (auto* ap : plugin.getAutomatableParameters()) {
+            auto label = std::make_unique<Label>();
+            label->setText(ap->getParameterName(), dontSendNotification);
+            rows.addAndMakeVisible(*label);
+            labels.push_back(std::move(label));
+            auto slider = std::make_unique<Slider>(Slider::LinearHorizontal, Slider::TextBoxRight);
+            slider->setRange(0, 1, 0);
+            slider->setValue(ap->getCurrentNormalisedValue(), dontSendNotification);
+            slider->textFromValueFunction = [ap](double) { return ap->getCurrentValueAsString(); };
+            slider->onDragStart = [this, ap] { plugin.edit.getUndoManager().beginNewTransaction("Plugin parameter"); ap->parameterChangeGestureBegin(); };
+            auto* control = slider.get();
+            slider->onValueChange = [ap, control] { ap->setNormalisedParameter((float)control->getValue(), sendNotification); };
+            slider->onDragEnd = [this, ap] { ap->parameterChangeGestureEnd(); plugin.edit.getUndoManager().beginNewTransaction(); };
+            rows.addAndMakeVisible(*slider);
+            sliders.push_back(std::move(slider)); parameters.push_back(ap);
+        }
+        setSize(660, jlimit(160, 760, (int)sliders.size() * 36));
+        startTimerHz(10);
+    }
+    void resized() override {
+        view.setBounds(getLocalBounds());
+        rows.setSize(jmax(100, getWidth() - 20), jmax(getHeight(), (int)sliders.size() * 36));
+        for (size_t i = 0; i < sliders.size(); ++i) {
+            labels[i]->setBounds(8, (int)i * 36, 210, 32);
+            sliders[i]->setBounds(224, (int)i * 36, rows.getWidth() - 232, 32);
+        }
+    }
+private:
+    void timerCallback() override {
+        for (size_t i = 0; i < sliders.size(); ++i) if (!sliders[i]->isMouseButtonDown())
+            sliders[i]->setValue(parameters[i]->getCurrentNormalisedValue(), dontSendNotification);
+    }
+    te::Plugin& plugin;
+    Component rows;
+    Viewport view;
+    std::vector<std::unique_ptr<Label>> labels;
+    std::vector<std::unique_ptr<Slider>> sliders;
+    std::vector<te::AutomatableParameter*> parameters;
+};
+class BuiltinWindow final : public DocumentWindow {
+public:
+    explicit BuiltinWindow(te::Plugin::WindowState& state)
+        : DocumentWindow(state.plugin.getName(), Colour(0xff0e1014), closeButton), owner(state) {
+        setUsingNativeTitleBar(true);
+        setContentOwned(new BuiltinEditor(state.plugin), true);
+        setResizable(true, false);
+        centreWithSize(getWidth(), getHeight()); setVisible(true);
+    }
+    void closeButtonPressed() override { owner.closeWindowExplicitly(); }
+private:
+    te::Plugin::WindowState& owner;
+};
+class HostUI final : public te::UIBehaviour {
+    std::unique_ptr<Component> createPluginWindow(te::PluginWindowState& state) override {
+        if (auto* s = dynamic_cast<te::Plugin::WindowState*>(&state)) {
+            if (auto* p = dynamic_cast<te::ExternalPlugin*>(&s->plugin))
+                if (auto* instance = p->getAudioPluginInstance())
+                    return std::make_unique<EditorWindow>(*s, *instance);
+            return std::make_unique<BuiltinWindow>(*s);
+        }
+        return {};
+    }
+};
+
+Session::Session(File folder, bool devices, bool initialiseProject)
+    : engine("AIForMusic", std::make_unique<HostUI>(), std::make_unique<DeviceBehaviour>(devices)), root(folder) {
+    if (!initialiseProject) return;
+    if (devices) engine.getDeviceManager().rescanMidiDeviceList();
+    root.getChildFile(".runtime").createDirectory();
+    startTimer(100);
+    auto cache = root.getChildFile(".runtime/plugins.xml");
+    if (auto xml = XmlDocument::parse(cache)) engine.getPluginManager().knownPluginList.recreateFromXml(*xml);
+    auto recent = root.getChildFile(".runtime/recent.txt").loadFileAsString().trim();
+    if (File::isAbsolutePath(recent) && File(recent).existsAsFile()) {
+        try { openProject(File(recent)); return; } catch (const std::exception&) {}
+    }
+    newProject();
+}
+Session::~Session() {
+    stopTimer();
+    for (auto& j : jobs) if (j->process.isRunning()) j->process.kill();
+    if (edit) edit->getTransport().stop(false, false);
+    commandTransactions.reset();
+    edit.reset();
+}
+void Session::newProject() {
+    finishRecording();
+    if (edit) save();
+    projectId = Uuid().toString();
+    projectFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + projectId.substring(0, 8), "", true);
+    require(projectFolder.createDirectory().wasOk(), "Cannot create project folder");
+    commandTransactions.reset();
+    edit = te::createEmptyEdit(engine, projectFolder.getChildFile("session.tracktionedit"));
+    pendingNativeRestores.clear();
+    require(edit != nullptr, "Cannot create edit");
+    commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
+    prepareEdit();
+    for (auto* t : te::getAudioTracks(*edit)) edit->deleteTrack(t);
+    edit->playInStopEnabled = true;
+    edit->tempoSequence.getTempo(0)->setBpm(120.0);
+    edit->getUndoManager().clearUndoHistory();
+    save();
+}
+void Session::openProject(File manifest) {
+    auto data = JSON::parse(manifest.loadFileAsString());
+    require(data["format"].toString() == "ai-for-music-project" && (int)data["schemaVersion"] == 1,
+        "Unsupported project format");
+    require(data["editFile"].toString() == "session.tracktionedit", "Invalid edit file reference");
+    stringField(data, "id");
+    auto source = manifest.getSiblingFile("session.tracktionedit");
+    require(source.existsAsFile() && XmlDocument::parse(source) != nullptr, "Missing or invalid session file");
+    finishRecording();
+    if (edit) save();
+    auto loaded = te::loadEditFromFile(engine, source);
+    require(loaded != nullptr, "Cannot load session");
+    commandTransactions.reset();
+    edit = std::move(loaded);
+    pendingNativeRestores.clear();
+    commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
+    prepareEdit();
+    edit->playInStopEnabled = true;
+    edit->initialiseAllPlugins();
+    restoreNativeParameterState();
+    projectFolder = manifest.getParentDirectory();
+    projectId = data["id"].toString();
+    root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
+}
+void Session::prepareEdit() {
+    auto& transport = edit->getTransport();
+    auto* undo = &edit->getUndoManager();
+    transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
+    transport.loopPoint2.referTo(transport.state, te::IDs::loopPoint2, undo);
+    transport.looping.referTo(transport.state, te::IDs::looping, undo);
+    for (auto p : te::getAllPlugins(*edit, true)) seedParameterState(*p);
+    enableMidiInputs();
+    inputRestorePending = true;
+    restoreInputAssignments();
+    undo->clearUndoHistory();
+}
+void Session::finishRecording() {
+    if (edit && edit->getTransport().isRecording()) {
+        edit->getUndoManager().beginNewTransaction("Record");
+        edit->getTransport().stop(false, false);
+        settleClipOrder(*edit);
+        edit->getUndoManager().beginNewTransaction();
+    }
+}
+void Session::save() {
+    require(edit != nullptr, "No project loaded");
+    captureNativeParameterState();
+    auto editFile = projectFolder.getChildFile("session.tracktionedit");
+    TemporaryFile tempEdit(editFile);
+    require(te::EditFileOperations(*edit).writeToFile(tempEdit.getFile(), false), "Could not write session");
+    require(tempEdit.overwriteTargetFileWithTemporary(), "Could not replace session");
+    auto manifest = projectFolder.getChildFile("project.aimusic");
+    TemporaryFile tempManifest(manifest);
+    auto data = object({{"format", "ai-for-music-project"}, {"schemaVersion", 1}, {"id", projectId},
+        {"editFile", "session.tracktionedit"}, {"applicationVersion", "0.1.0"}});
+    require(tempManifest.getFile().replaceWithText(JSON::toString(data, false))
+        && tempManifest.overwriteTargetFileWithTemporary(), "Could not write project manifest");
+    root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
+}
+void Session::captureNativeParameterState() {
+    // VST3 processor state may lag queued edits while stopped. Keep the host's
+    // current public values alongside the opaque plugin chunk, keyed by native ID.
+    for (auto plug : te::getAllPlugins(*edit, true)) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
+        if (pendingNativeRestores.contains(ext->itemID.toString())) {
+            if (ext->isInitialising() || ext->isInitialisingAsync() || !ext->getAudioPluginInstance()) continue;
+            restoreNativeParameterState(ext);
+            pendingNativeRestores.erase(ext->itemID.toString());
+        }
+        if (auto* instance = ext->getAudioPluginInstance()) {
+            ValueTree values("AFM_NATIVE_PARAMETERS");
+            values.setProperty("pluginVersion", ext->desc.version, nullptr);
+            int index = 0;
+            for (auto* parameter : instance->getParameters()) {
+                if (parameter->isAutomatable() && !parameter->isMetaParameter()) {
+                    auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
+                    ValueTree value("PARAM");
+                    value.setProperty("nativeId", hosted ? hosted->getParameterID() : "index:" + String(index), nullptr);
+                    value.setProperty("normalized", parameter->getValue(), nullptr);
+                    values.addChild(value, -1, nullptr);
+                }
+                ++index;
+            }
+            if (auto old = ext->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid())
+                ext->state.removeChild(old, nullptr);
+            ext->state.addChild(values, -1, nullptr);
+        }
+    }
+}
+void Session::restoreNativeParameterState(te::Plugin* only) {
+    for (auto plug : te::getAllPlugins(*edit, true)) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
+        if (only && plug != only) continue;
+        auto values = ext->state.getChildWithName("AFM_NATIVE_PARAMETERS");
+        if (!values.isValid() || values["pluginVersion"].toString() != ext->desc.version) continue;
+        if (auto* instance = ext->getAudioPluginInstance()) {
+            int index = 0;
+            for (auto* parameter : instance->getParameters()) {
+                auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
+                auto id = hosted ? hosted->getParameterID() : "index:" + String(index);
+                auto saved = values.getChildWithProperty("nativeId", id);
+                if (saved.isValid() && parameter->isAutomatable() && !parameter->isMetaParameter()) {
+                    float value = (float)saved["normalized"];
+                    if (std::isfinite(value) && value >= 0 && value <= 1 && std::abs(value - parameter->getValue()) > 1e-7f)
+                        parameter->setValueNotifyingHost(value);
+                }
+                ++index;
+            }
+        }
+    }
+}
+void Session::queueNativeParameterRestore(te::Plugin& plugin) {
+    if (!dynamic_cast<te::ExternalPlugin*>(&plugin)) return;
+    te::Plugin::Ptr keepAlive(&plugin);
+    auto id = plugin.itemID.toString();
+    edit->getUndoManager().perform(new CallbackAction([this, id, keepAlive] {
+        pendingNativeRestores.insert(id);
+        if (!keepAlive->isInitialising()) {
+            auto* external = dynamic_cast<te::ExternalPlugin*>(keepAlive.get());
+            if (external->getAudioPluginInstance() && !external->isInitialisingAsync()) {
+                restoreNativeParameterState(keepAlive.get());
+                pendingNativeRestores.erase(id);
+            }
+        }
+    }, [this, id, keepAlive] { pendingNativeRestores.erase(id); }));
+}
+te::AudioTrack* Session::track(const String& id) const {
+    for (auto* t : te::getAudioTracks(*edit)) if (t->itemID.toString() == id) return t;
+    throw std::runtime_error("Track not found");
+}
+te::MidiClip* Session::midiClip(const String& id) const {
+    for (auto* t : te::getAudioTracks(*edit)) for (auto* c : t->getClips())
+        if (c->itemID.toString() == id) if (auto* mc = dynamic_cast<te::MidiClip*>(c)) return mc;
+    throw std::runtime_error("MIDI clip not found");
+}
+te::Clip* Session::clip(const String& id) const {
+    for (auto* t : te::getAudioTracks(*edit)) for (auto* c : t->getClips())
+        if (c->itemID.toString() == id) return c;
+    throw std::runtime_error("Clip not found");
+}
+te::Plugin* Session::plugin(const String& id) const {
+    for (auto p : te::getAllPlugins(*edit, true))
+        if (p->itemID.toString() == id) return p;
+    throw std::runtime_error("Plugin instance not found");
+}
+bool Session::isReadOnly(const String& method) {
+    return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
+        || method == "jobs.get" || method == "audio.peaks" || method == "automation.params" || method == "plugin.state";
+}
+
+// Tracktion deliberately doesn't update a parameter's explicit value when its
+// ValueTree changes (automation can also change that tree). Refresh within the
+// undo/redo call, where it cannot add a new transaction and erase redo history.
+class ParameterRefreshAction final : public UndoableAction {
+public:
+    ParameterRefreshAction(te::Edit& e, bool onUndo) : edit(e), undoPhase(onUndo) {}
+    bool perform() override { if (!undoPhase) refresh(); return true; }
+    bool undo() override { if (undoPhase) refresh(); return true; }
+private:
+    void refresh() {
+        for (auto p : te::getAllPlugins(edit, true)) {
+            // Automation updates the attached fader values too. Restore the
+            // explicit mix when undo removes a curve, without creating actions
+            // inside undo/redo or reflecting live automation in the snapshot.
+            if (auto* volume = dynamic_cast<te::VolumeAndPanPlugin*>(p)) {
+                if (!volume->volParam->hasAutomationPoints() && p->state.hasProperty("AFM_STATIC_VOLUME"))
+                    volume->volume.setValue((float)p->state["AFM_STATIC_VOLUME"], nullptr);
+                if (!volume->panParam->hasAutomationPoints() && p->state.hasProperty("AFM_STATIC_PAN"))
+                    volume->pan.setValue((float)p->state["AFM_STATIC_PAN"], nullptr);
+            }
+            for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
+        }
+    }
+    te::Edit& edit;
+    bool undoPhase;
+};
+static bool editsMusicalState(const String& method) {
+    return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
+        || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
+        || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
+        || method == "automation.set";
+}
+
+var Session::request(const var& envelope, Source source) {
+    String id, method = envelope["method"].toString();
+    bool transaction = false;
+    auto report = [&](var response) {
+        if (!isReadOnly(method) && method.isNotEmpty() && onActivity) {
+            auto event = object({{"source", source == Source::ui ? "ui" : "ai"}, {"method", method},
+                {"ok", response["ok"]}, {"revision", response["revision"]}, {"at", Time::currentTimeMillis()}});
+            if (!(bool)response["ok"]) event.getDynamicObject()->setProperty("error", response["error"]);
+            onActivity(event);
+        }
+        return response;
+    };
+    try {
+        id = stringField(envelope, "id");
+        method = stringField(envelope, "method");
+        require(envelope["params"].isObject(), "params must be an object");
+        auto fingerprint = JSON::toString(object({{"method", method}, {"params", envelope["params"]},
+            {"source", source == Source::ui ? "ui" : "ai"}, {"expectedRevision", envelope["expectedRevision"]}}), true);
+        for (const auto& cached : responses) if (cached.first == id) {
+            require(cached.second.first == fingerprint, "Request ID reused with different content");
+            return report(cached.second.second);
+        }
+        const bool readOnly = isReadOnly(method);
+        if (!readOnly) {
+            if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
+                require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
+                require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
+            }
+            transaction = !method.startsWith("edit.");
+            if (transaction) {
+                const bool record = method == "transport.record" || (edit->getTransport().isRecording()
+                    && (method == "transport.stop" || method == "transport.toggle"));
+                edit->getUndoManager().beginNewTransaction(record ? "Record" : method);
+                if (editsMusicalState(method)) edit->getUndoManager().perform(new ParameterRefreshAction(*edit, true));
+            }
+        }
+        auto result = execute(method, envelope["params"]);
+        if (!readOnly) {
+            if (!method.startsWith("edit.")) settleClipOrder(*edit);
+            if (transaction && editsMusicalState(method)) edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
+            ++revision;
+            // The next command closes this transaction. Deferred plugin setup
+            // belongs to the command which inserted the plugin, not a new undo step.
+            if (method == "project.new" || method == "project.open") result = snapshot();
+        }
+        auto response = object({{"id", id}, {"ok", true}, {"revision", revision}, {"result", result}});
+        responses.emplace_back(id, std::make_pair(fingerprint, response));
+        if (responses.size() > 256) responses.pop_front();
+        return report(response);
+    } catch (const std::exception& e) {
+        if (transaction && edit) {
+            edit->getUndoManager().undoCurrentTransactionOnly();
+            edit->getUndoManager().beginNewTransaction();
+        }
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String(e.what())}}));
+    }
+}
+}

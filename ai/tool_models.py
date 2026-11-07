@@ -1,0 +1,171 @@
+"""Validated public MCP inputs. Musical time is always quarter-note beats."""
+from __future__ import annotations
+
+import re
+from pathlib import Path, PureWindowsPath
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Id = Annotated[str, Field(min_length=1, description="Native ID returned by a discovery tool.")]
+TrackId = Annotated[str, Field(min_length=1, description="Track ID from get_project.")]
+MixTrackId = Annotated[str, Field(min_length=1, description="Track ID from get_project, or 'master'.")]
+Name = Annotated[str, Field(min_length=1, max_length=128, description="Display name, 1..128 characters.")]
+Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$", description="Track color as #rrggbb.")]
+Beat = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False,
+                              description="Absolute position in quarter-note beats, 0..1000000.")]
+ClipLength = Annotated[float, Field(ge=0.0625, le=4096, allow_inf_nan=False,
+                                    description="Clip duration in quarter-note beats, 0.0625..4096.")]
+Gain = Annotated[float, Field(ge=-100, le=12, allow_inf_nan=False,
+                              description="Gain in dB, -100..12; 0 is unity gain.")]
+Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
+                             description="Stereo pan, -1 fully left, 0 center, +1 fully right.")]
+Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
+BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus"]
+TrackKind = Literal["instrument", "audio"]
+
+
+def _absolute_path(value: str) -> str:
+    if "\x00" in value or not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+        raise ValueError("Use an absolute path on the machine running the native DAW")
+    return value
+
+
+HostPath = Annotated[str, Field(min_length=1, description="Absolute path on the native DAW machine."),
+                     AfterValidator(_absolute_path)]
+
+
+def parse_note_pitch(value: int | str) -> int:
+    """Convert MIDI 0..127 or scientific pitch (C4 = 60) without clamping."""
+    if type(value) is int:
+        pitch = value
+    elif isinstance(value, str):
+        match = re.fullmatch(r"([A-Ga-g])([#b♯♭]?)(-?\d{1,2})", value.strip())
+        if not match:
+            raise ValueError("Pitch must be a MIDI integer or note name such as C4, F#3 or Bb2 (C4 = 60)")
+        letter, accidental, octave = match.groups()
+        semitone = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[letter.upper()]
+        pitch = (int(octave) + 1) * 12 + semitone + {"": 0, "#": 1, "♯": 1, "b": -1, "♭": -1}[accidental]
+    else:
+        raise ValueError("Pitch must be a MIDI integer or a note name (C4 = 60)")
+    if not 0 <= pitch <= 127:
+        raise ValueError("MIDI pitch must be in 0..127")
+    return pitch
+
+
+class InputModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AutomationPoint(InputModel):
+    beat: Annotated[float, Field(ge=0, allow_inf_nan=False,
+                                description="Absolute position in quarter-note beats, 0 or greater.")]
+    value: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False,
+                                 description="Normalized value 0..1: Tracktion volume fader, pan 0.5 center, or plugin range.")]
+
+
+AutomationPoints = Annotated[list[AutomationPoint], Field(max_length=10000, description=(
+    "Whole automation curve, up to 10000 points. Empty removes it, keeping the current value. "
+    "Beats are absolute quarter-note beats; the host sorts the points."
+))]
+
+PluginStateValue = Annotated[bool, Field(strict=True)] | Annotated[int, Field(strict=True)] | Annotated[
+    float, Field(strict=True, allow_inf_nan=False)]
+PluginStateProperties = Annotated[dict[Id, PluginStateValue], Field(description=(
+    "Existing non-automatable properties from get_plugin_state. Values must have the discovered boolean, "
+    "integer or numeric type. Internal, unknown and automatable property names are rejected atomically."
+))]
+
+
+class MidiNote(InputModel):
+    pitch: Annotated[int, Field(strict=True, ge=0, le=127)] | Annotated[
+        str, Field(pattern=r"^\s*[A-Ga-g][#b♯♭]?-?\d{1,2}\s*$")
+    ] = Field(description="MIDI pitch 0..127, or note name such as C4/F#3/Bb2. C4 = MIDI 60.")
+    start_beat: Annotated[float, Field(ge=0, le=4096, allow_inf_nan=False,
+                                      description="Start relative to the clip in quarter-note beats, 0..4096.")]
+    length_beats: Annotated[float, Field(ge=0.001, le=4096, allow_inf_nan=False,
+                                        description="Duration in quarter-note beats, 0.001..4096; must fit inside the clip.")]
+    velocity: Annotated[int, Field(strict=True, ge=1, le=127, description="MIDI velocity, integer 1..127.")] = 100
+
+    @field_validator("pitch")
+    @classmethod
+    def resolve_pitch(cls, value: int | str) -> int:
+        return parse_note_pitch(value)
+
+    def native(self) -> dict:
+        return {"pitch": self.pitch, "startBeat": self.start_beat,
+                "lengthBeats": self.length_beats, "velocity": self.velocity}
+
+
+Notes = Annotated[list[MidiNote], Field(max_length=10000, description=(
+    "Up to 10000 MIDI notes. Positions are relative to the clip in quarter-note beats. "
+    "All notes must fit; invalid notes are rejected without clamping."
+))]
+
+
+class Playback(InputModel):
+    action: Literal["play", "stop"] = Field(description="Start or stop playback.")
+
+
+class Seek(InputModel):
+    action: Literal["seek"] = Field(description="Move the playhead.")
+    beat: Beat
+
+
+class Loop(InputModel):
+    action: Literal["set_loop"] = Field(description="Change looping or its range; omitted fields keep their values.")
+    enabled: Annotated[bool | None, Field(description="Enable or disable looping.")] = None
+    start_beat: Beat | None = None
+    end_beat: Beat | None = None
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Loop:
+        if all(value is None for value in (self.enabled, self.start_beat, self.end_beat)):
+            raise ValueError("Set enabled, start_beat or end_beat")
+        if self.start_beat is not None and self.end_beat is not None and self.end_beat <= self.start_beat:
+            raise ValueError("end_beat must be greater than start_beat")
+        return self
+
+
+class Tempo(InputModel):
+    action: Literal["set_tempo"] = Field(description="Set the project tempo.")
+    bpm: Annotated[float, Field(ge=20, le=400, allow_inf_nan=False,
+                                description="Tempo in quarter-note beats per minute, 20..400.")]
+
+
+class TimeSignature(InputModel):
+    action: Literal["set_time_signature"] = Field(description="Set the project time signature.")
+    numerator: Annotated[int, Field(strict=True, ge=1, le=32, description="Time signature numerator, integer 1..32.")]
+    denominator: Denominator
+
+
+class Metronome(InputModel):
+    action: Literal["set_metronome"] = Field(description="Enable or disable the metronome.")
+    enabled: Annotated[bool, Field(description="True enables the metronome.")]
+
+
+TransportCommand = Annotated[Playback | Seek | Loop | Tempo | TimeSignature | Metronome,
+                             Field(discriminator="action", description="One typed transport or musical-settings command.")]
+
+
+class RemovePlugin(InputModel):
+    action: Literal["remove"] = Field(description="Remove a plugin instance from its chain.")
+
+
+class EnablePlugin(InputModel):
+    action: Literal["set_enabled"] = Field(description="Enable a plugin or bypass it.")
+    enabled: Annotated[bool, Field(description="True enables processing; false bypasses the plugin.")]
+
+
+class OpenPluginEditor(InputModel):
+    action: Literal["open_editor"] = Field(description="Open the native plugin editor (generic editor for built-ins).")
+
+
+PluginCommand = Annotated[RemovePlugin | EnablePlugin | OpenPluginEditor,
+                          Field(discriminator="action", description="One typed plugin control command.")]
+
+
+class ParameterValue(InputModel):
+    parameter_id: Annotated[str, Field(min_length=1, description="Parameter ID from get_plugin_parameters.")]
+    normalized: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False,
+                                       description="Normalized plugin value, 0..1 (not dB or Hz).")]

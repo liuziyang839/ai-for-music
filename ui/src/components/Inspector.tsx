@@ -1,0 +1,134 @@
+import { useState, type ReactNode } from "react";
+import type { Activity } from "../bridge/types";
+import { trackColors } from "../lib/music";
+import { useTheme } from "../lib/theme";
+import { cmd, useStore } from "../store";
+import { useSelectedTrack } from "./Arranger";
+import { BUILTINS, cachedPlugins, scanFolder, usePluginList } from "./Browser";
+import { EditableText } from "./Controls";
+import * as I from "./Icons";
+import { type MenuItem } from "./Menu";
+import { MasterStrip, Strip } from "./Mixer";
+
+/** Menu of plugins that can be added to a track (used by inspector and mixer). */
+export function pluginMenuItems(trackId: string): MenuItem[] {
+  const list = cachedPlugins();
+  const add = (p: { id?: string; builtin?: string }) =>
+    p.builtin ? cmd("plugin.builtin", { trackId, type: p.builtin }) : cmd("plugin.load", { trackId, pluginId: p.id });
+  const inst = list.filter((p) => p.instrument), fx = list.filter((p) => !p.instrument);
+  return [
+    ...(fx.length ? [{ header: "VST3 效果器" } as MenuItem, ...fx.map((p) => ({ label: p.name, action: () => add({ id: p.id }) }))] : []),
+    ...(inst.length && trackId !== "master" ? [{ header: "VST3 音源" } as MenuItem, ...inst.map((p) => ({ label: p.name, action: () => add({ id: p.id }) }))] : []),
+    { header: "内置" },
+    ...BUILTINS.filter((b) => trackId !== "master" || !b.instrument).map((b) => ({ label: b.name, action: () => add({ builtin: b.type }) })),
+    { sep: true },
+    { label: "扫描插件目录…", action: scanFolder },
+  ];
+}
+
+export const METHOD_NAMES: Record<string, string> = {
+  "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
+  "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
+  "midi.add": "新建 MIDI 片段", "midi.set_notes": "编辑音符", "midi.toggle_note": "编辑音符", "midi.quantize": "量化",
+  "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
+  "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
+  "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
+  "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
+  "tempo.set": "速度", "timesig.set": "拍号", "transport.loop": "循环", "transport.metronome": "节拍器",
+  "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",
+  "render.start": "导出音频",
+};
+const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor"]);
+
+function Section({ title, right, children, defaultOpen = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <>
+      <div className={"sec-head" + (open ? " open" : "")} onClick={() => setOpen(!open)}>
+        <span className="chev"><I.Chevron size={12} /></span>
+        <span className="t">{title}</span>
+        <span onClick={(e) => e.stopPropagation()}>{right}</span>
+      </div>
+      {open && children}
+    </>
+  );
+}
+
+function History() {
+  const all = useStore((s) => s.activity);
+  const [onlyAi, setOnlyAi] = useState(false);
+  const items = all.filter((a) => !QUIET.has(a.method) && (!onlyAi || a.source === "ai")).slice(0, 60);
+  const time = (a: Activity) => new Date(a.at).toLocaleTimeString("zh-CN", { hour12: false });
+  return (
+    <Section title="编辑历史" defaultOpen right={
+      <div className="seg">
+        <button className={"btn" + (!onlyAi ? " on" : "")} onClick={() => setOnlyAi(false)}>全部</button>
+        <button className={"btn" + (onlyAi ? " on" : "")} onClick={() => setOnlyAi(true)} title="只看 AI（MCP 客户端）做的修改">AI</button>
+      </div>}>
+      <div className="history">
+        {items.length === 0 && <div className="empty" style={{ padding: 12 }}>{onlyAi ? "AI 还没有修改过这个工程" : "还没有操作"}</div>}
+        {items.map((a, i) => (
+          <div key={a.at + ":" + i} className={"hrow" + (a.ok ? "" : " fail")} title={a.error ?? a.method}>
+            <span className={"src " + a.source}>{a.source === "ai" ? "AI" : "手动"}</span>
+            <span className="w">{METHOD_NAMES[a.method] ?? a.method}{a.ok ? "" : " · 失败"}</span>
+            <span className="t">{time(a)}</span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; input?: string | null }) {
+  const inputs = useStore((s) => s.session?.inputs ?? []);
+  const usable = inputs.filter((i) => (kind === "instrument" ? i.type === "midi" : i.type === "audio"));
+  return (
+    <div className="kv" style={{ gridTemplateColumns: "34px 1fr" }}>
+      <span className="label">输入</span>
+      <select className="input" value={input ?? ""} title={kind === "instrument" ? "MIDI 输入（键盘）" : "音频输入（麦克风 / 声卡）"}
+        onChange={(e) => cmd("track.input", { trackId, inputId: e.target.value || null })}>
+        <option value="">{usable.length ? "无" : kind === "instrument" ? "未检测到 MIDI 设备" : "未检测到音频输入"}</option>
+        {usable.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+      </select>
+    </div>
+  );
+}
+
+export function Inspector() {
+  useTheme((s) => s.base);
+  const t = useSelectedTrack();
+  const index = useStore((s) => s.session?.tracks.findIndex((x) => x.id === t?.id) ?? -1);
+  usePluginList();
+  return (
+    <div className="side right inspector">
+      <div className="phead"><span className="title">检查器</span></div>
+      <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
+        {t ? (
+          <Section title={<span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <i style={{ width: 9, height: 9, borderRadius: 2, background: t.color, display: "block" }} />{t.name}</span>}
+            right={<span className="label">{t.kind === "instrument" ? "乐器轨" : "音频轨"}</span>}>
+            <div className="sec-body">
+              <div className="kv" style={{ gridTemplateColumns: "34px 1fr" }}>
+                <span className="label">名称</span>
+                <EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} />
+              </div>
+              <InputPicker trackId={t.id} kind={t.kind} input={t.input} />
+              <div className="swatches">
+                {trackColors().map((c: string) => (
+                  <span key={c} className={"swatch" + (c.toLowerCase() === t.color.toLowerCase() ? " on" : "")} style={{ background: c }} title="轨道颜色" onClick={() => cmd("track.color", { trackId: t.id, color: c })} />
+                ))}
+              </div>
+            </div>
+          </Section>
+        ) : <div className="empty">选择一条轨道</div>}
+        <Section title="通道条">
+          <div className="strips-pair">
+            {t ? <Strip t={t} index={index} selected={false} /> : <div style={{ flex: 1, background: "var(--panel)" }} />}
+            <MasterStrip />
+          </div>
+        </Section>
+        <History />
+      </div>
+    </div>
+  );
+}

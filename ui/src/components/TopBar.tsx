@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from "react";
+import { dragPointer, useCanvas } from "../lib/canvas";
+import { formatBBT, formatTime } from "../lib/music";
+import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
+import { addTrack, duplicateClips, importAudio } from "./Arranger";
+import * as I from "./Icons";
+import { openMenu, type MenuItem } from "./Menu";
+
+export async function openProject() {
+  const path = await backend.dialog("open_project", "打开工程");
+  if (path) cmd("project.open", { path });
+}
+export async function saveAs() {
+  const path = await backend.dialog("save_project_as", "工程另存为（选择一个空文件夹）");
+  if (path) cmd("project.save_as", { path });
+}
+export async function exportMix() {
+  const s = useStore.getState().session;
+  if (!s) return;
+  const useLoop = s.loop.enabled && s.loop.endBeat > s.loop.startBeat;
+  const startBeat = useLoop ? s.loop.startBeat : 0;
+  const endBeat = useLoop ? s.loop.endBeat : Math.max(4, s.lengthBeats + 4);
+  const seconds = ((endBeat - startBeat) * 60) / s.bpm;
+  const r = await cmd("render.start", { startBeat, endBeat, seconds: Math.min(600, Math.max(0.1, seconds)) });
+  if (r) useStore.getState().toast(useLoop ? "正在导出循环区间…" : "正在导出整首…");
+}
+export const save = () => cmd("project.save").then((r) => r && useStore.getState().toast("工程已保存"));
+
+export const TOOLS: { id: Tool; icon: JSX.Element; name: string; key: string; hint: string }[] = [
+  { id: "pointer", icon: <I.Pointer size={14} />, name: "选择", key: "1", hint: "选择工具：点选/框选片段，拖动移动，拖边缘改长度，Alt+拖动复制" },
+  { id: "draw", icon: <I.Pencil size={14} />, name: "画笔", key: "2", hint: "画笔工具：在乐器轨空白处点击或拖动画出 MIDI 片段；在钢琴卷帘里画音符" },
+  { id: "split", icon: <I.Scissors size={14} />, name: "剪刀", key: "3", hint: "剪刀工具：点击片段在该位置（按网格吸附）拆分" },
+  { id: "erase", icon: <I.Eraser size={14} />, name: "橡皮", key: "4", hint: "橡皮工具：点击或划过片段/音符将其删除" },
+  { id: "mute", icon: <I.MuteTool size={14} />, name: "静音", key: "5", hint: "静音工具：点击片段切换静音" },
+];
+
+function Position() {
+  const bbt = useRef<HTMLSpanElement>(null);
+  const time = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const t = transportRef.current;
+      const s = useStore.getState().session;
+      if (bbt.current) {
+        const [bar, beat, six] = formatBBT(t.positionBeats, s).split(".");
+        bbt.current.textContent = `${bar.padStart(3, " ")}. ${beat}. ${six}`;
+      }
+      if (time.current) time.current.textContent = formatTime(t.positionSeconds);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <>
+      <div className="cell" style={{ minWidth: 104 }} title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">Bars</span></div>
+      <div className="cell" style={{ minWidth: 104 }} title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">Time</span></div>
+    </>
+  );
+}
+
+function Tempo() {
+  const bpm = useStore((s) => s.session?.bpm ?? 120);
+  const [local, setLocal] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
+  const v = local ?? bpm;
+  const down = (e: React.PointerEvent) => {
+    if (editing) return;
+    let last = bpm, moved = false;
+    dragPointer(e, (_dx, dy, ev) => {
+      if (Math.abs(dy) > 2) moved = true;
+      last = Math.max(20, Math.min(400, Math.round((bpm - dy / (ev.shiftKey ? 20 : 2)) * 10) / 10));
+      setLocal(last);
+    }, () => { if (moved) cmd("tempo.set", { bpm: last }); setLocal(null); });
+  };
+  return (
+    <div className="cell drag" onPointerDown={down} onDoubleClick={() => setEditing(true)} title="速度：上下拖动调整（Shift 精细），双击输入">
+      {editing ? (
+        <input className="big" autoFocus defaultValue={v.toFixed(1)}
+          onBlur={(e) => { setEditing(false); const n = parseFloat(e.target.value); if (n >= 20 && n <= 400) cmd("tempo.set", { bpm: n }); }}
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setEditing(false); }} />
+      ) : <span className="big">{v.toFixed(v % 1 ? 1 : 0).padStart(3, " ")}</span>}
+      <span className="small">Tempo</span>
+    </div>
+  );
+}
+
+function TimeSig() {
+  const ts = useStore((s) => s.session?.timeSig ?? { numerator: 4, denominator: 4 });
+  const pick = (e: React.MouseEvent) => openMenu(e, [
+    { header: "拍号" },
+    ...[[4, 4], [3, 4], [2, 4], [5, 4], [6, 8], [7, 8], [12, 8]].map(([n, d]) => ({ label: `${n}/${d}`, action: () => cmd("timesig.set", { numerator: n, denominator: d }) })),
+  ]);
+  return <div className="cell drag" style={{ cursor: "pointer" }} onClick={pick} title="拍号：点击选择"><span className="big">{ts.numerator}/{ts.denominator}</span><span className="small">Sig</span></div>;
+}
+
+function OutMeter() {
+  const ref = useCanvas((ctx, w, h) => {
+    const [l, r] = getMeters().master;
+    const pos = (g: number) => Math.max(0, Math.min(1, ((g > 0 ? 20 * Math.log10(g) : -100) + 60) / 66));
+    const rows = [l, r];
+    const hh = (h - 1) / 2;
+    rows.forEach((g, i) => {
+      const y = i * (hh + 1);
+      for (let x = 0; x < w; x += 3) {
+        const p = x / w;
+        const lit = p < pos(g);
+        const col = p > 0.91 ? "255,74,74" : p > 0.78 ? "242,201,76" : "79,212,94";
+        ctx.fillStyle = lit ? `rgb(${col})` : `rgba(${col},0.1)`;
+        ctx.fillRect(x, y, 2, hh);
+      }
+    });
+  });
+  return <div className="outmeter" title="主输出电平"><canvas ref={ref} /></div>;
+}
+
+function Menus() {
+  const set = useStore((s) => s.set);
+  const at = (e: React.MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return { clientX: r.left, clientY: r.bottom + 2 }; };
+  const file: MenuItem[] = [
+    { label: "新建工程", icon: <I.FileNew />, kbd: "Ctrl+N", action: () => cmd("project.new") },
+    { label: "打开工程…", icon: <I.Folder />, kbd: "Ctrl+O", action: openProject },
+    { sep: true },
+    { label: "保存", icon: <I.Save />, kbd: "Ctrl+S", action: save },
+    { label: "另存为…", action: saveAs },
+    { sep: true },
+    { label: "导入音频…", icon: <I.Wave />, kbd: "Ctrl+I", action: () => importAudio(useStore.getState().selectedTrackId ?? undefined) },
+    { label: "导出混音 (WAV)", icon: <I.Export />, kbd: "Ctrl+E", action: exportMix },
+  ];
+  const edit = (): MenuItem[] => {
+    const st = useStore.getState();
+    return [
+      { label: "撤销" + (st.session?.undo ? `：${st.session.undo}` : ""), icon: <I.Undo />, kbd: "Ctrl+Z", disabled: !st.session?.canUndo, action: () => cmd("edit.undo") },
+      { label: "重做", icon: <I.Redo />, kbd: "Ctrl+Y", disabled: !st.session?.canRedo, action: () => cmd("edit.redo") },
+      { sep: true },
+      { label: "复制所选片段", kbd: "Ctrl+D", disabled: !st.selectedClipIds.length, action: () => duplicateClips(st.selectedClipIds) },
+      { label: "删除所选片段", kbd: "Del", disabled: !st.selectedClipIds.length, action: () => cmd("clip.delete", { clipIds: st.selectedClipIds }) },
+      { label: "全选片段", kbd: "Ctrl+A", action: () => st.selectClips(st.session?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []) },
+      { sep: true },
+      { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
+      { label: "新建音频轨", icon: <I.Wave />, kbd: "Ctrl+Shift+T", action: () => addTrack("audio") },
+    ];
+  };
+  const view = (): MenuItem[] => {
+    const st = useStore.getState();
+    const mark = (b: boolean) => (b ? "✓ " : "　 ");
+    return [
+      { label: mark(st.browserOpen) + "浏览器", kbd: "F5", action: () => set({ browserOpen: !st.browserOpen }) },
+      { label: mark(st.inspectorOpen) + "检查器", kbd: "F6", action: () => set({ inspectorOpen: !st.inspectorOpen }) },
+      { sep: true },
+      { label: mark(st.dockOpen && st.dock === "editor") + "钢琴卷帘", kbd: "F7", action: () => set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }) },
+      { label: mark(st.dockOpen && st.dock === "mixer") + "混音台", kbd: "F3", action: () => set({ dockOpen: !(st.dockOpen && st.dock === "mixer"), dock: "mixer" }) },
+      { sep: true },
+      { label: mark(st.follow) + "播放时跟随", action: () => set({ follow: !st.follow }) },
+      { sep: true },
+      { label: "外观与配色…", icon: <I.Palette />, action: () => set({ showSettings: true }) },
+    ];
+  };
+  return (
+    <div className="menubar">
+      <button className="mbtn" onClick={(e) => openMenu(at(e), file)}>文件</button>
+      <button className="mbtn" onClick={(e) => openMenu(at(e), edit())}>编辑</button>
+      <button className="mbtn" onClick={(e) => openMenu(at(e), view())}>视图</button>
+      <button className="mbtn" onClick={() => set({ showHelp: true })}>帮助</button>
+    </div>
+  );
+}
+
+export function TopBar() {
+  const s = useStore((st) => st.session);
+  const playing = useStore((st) => st.transport.playing);
+  const tool = useStore((st) => st.tool);
+  const set = useStore((st) => st.set);
+  const ui = useStore((st) => ({ browser: st.browserOpen, inspector: st.inspectorOpen, mixer: st.dockOpen && st.dock === "mixer", editor: st.dockOpen && st.dock === "editor" }));
+  return (
+    <div className="topbar">
+      <div className="logo" title={s?.projectPath}>
+        <div className="mark"><I.Wave size={13} /></div>
+      </div>
+      <Menus />
+      <span className="vsep" />
+      <div className="tools">
+        {TOOLS.map((t) => (
+          <button key={t.id} className={tool === t.id ? "on" : ""} title={`${t.name} (${t.key}) — ${t.hint}`} onClick={() => set({ tool: t.id })}>{t.icon}</button>
+        ))}
+      </div>
+      <button className="btn flat icon" title="撤销 (Ctrl+Z)" disabled={!s?.canUndo} onClick={() => cmd("edit.undo")}><I.Undo /></button>
+      <button className="btn flat icon" title="重做 (Ctrl+Y)" disabled={!s?.canRedo} onClick={() => cmd("edit.redo")}><I.Redo /></button>
+
+      <div className="transport">
+        <div className="tp">
+          <button title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
+          <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
+          <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
+          <button className={"rec" + (s?.recording ? " active" : "")} title="录音 (R)：录到已按下 R（录音准备）的轨道" onClick={() => cmd("transport.record")}><I.Record /></button>
+        </div>
+        <div className="tp">
+          <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
+          <button className={s?.metronome ? "on" : ""} title="节拍器 (C)" onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}><I.Metronome /></button>
+        </div>
+        <div className="lcd">
+          <Position />
+          <Tempo />
+          <TimeSig />
+        </div>
+      </div>
+
+      <div className="top-right">
+        <OutMeter />
+        <span className="mcp" title={s?.aiEndpoint ? "AI 接口（MCP）在线：Claude 等客户端可以读取和编辑本工程" : "AI 接口未启动"}>
+          <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP
+        </span>
+        <span className="vsep" />
+        <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器 (F5)" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
+        <button className={"btn icon" + (ui.editor ? " on" : "")} title="钢琴卷帘 (F7)" onClick={() => set({ dockOpen: !ui.editor, dock: "editor" })}><I.Piano size={15} /></button>
+        <button className={"btn icon" + (ui.mixer ? " on" : "")} title="混音台 (F3)" onClick={() => set({ dockOpen: !ui.mixer, dock: "mixer" })}><I.Sliders size={15} /></button>
+        <button className={"btn icon" + (ui.inspector ? " on" : "")} title="检查器 (F6)" onClick={() => set({ inspectorOpen: !ui.inspector })}><I.SidebarRight size={15} /></button>
+        <button className="btn icon" title="外观与配色：预设方案和自定义颜色" onClick={() => set({ showSettings: true })}><I.Palette size={15} /></button>
+      </div>
+    </div>
+  );
+}

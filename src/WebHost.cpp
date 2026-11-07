@@ -1,0 +1,130 @@
+#include "WebHost.h"
+#include <cstring>
+
+namespace afm {
+using namespace juce;
+WebHost::WebHost(Session& s, const String& url) : session(s), devUrl(url),
+    uiFolder(File::getSpecialLocation(File::currentExecutableFile).getSiblingFile("ui")) {
+    session.root.getChildFile(".runtime/webview").createDirectory();
+    setOpaque(true);
+    browser = std::make_unique<Browser>(*this, options());
+    addAndMakeVisible(*browser);
+    session.onActivity = [this](const var& event) { browser->emitEventIfBrowserIsVisible("afm_activity", event); };
+    browser->goToURL(devUrl.isEmpty() ? WebBrowserComponent::getResourceProviderRoot() : devUrl);
+    startTimerHz(30);
+}
+WebHost::~WebHost() { stopTimer(); session.onActivity = {}; chooser.reset(); browser.reset(); }
+void WebHost::resized() { if (browser) browser->setBounds(getLocalBounds()); }
+void WebHost::paint(Graphics& g) { g.fillAll(Colour(0xff0e1014)); }
+// JUCE forwards focus to WebView2 (MoveFocus) only on a focus *change*, and the
+// controller is created asynchronously, so force a fresh transfer each time.
+void WebHost::focusBrowser() {
+    if (!browser || !browser->isShowing()) return;
+    browser->setWantsKeyboardFocus(true);
+    browser->giveAwayKeyboardFocus();
+    browser->grabKeyboardFocus();
+}
+WebBrowserComponent::Options WebHost::options() {
+    return WebBrowserComponent::Options()
+        .withBackend(WebBrowserComponent::Options::Backend::webview2)
+        .withWinWebView2Options(WebBrowserComponent::Options::WinWebView2()
+            .withUserDataFolder(session.root.getChildFile(".runtime/webview"))
+            .withBackgroundColour(Colour(0xff0e1014)).withStatusBarDisabled())
+        .withKeepPageLoadedWhenBrowserIsHidden()
+        .withNativeIntegrationEnabled()
+        .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
+            complete(session.request(args.size() == 1 ? args[0] : var(), Session::Source::ui));
+        })
+        .withNativeFunction("afm_dialog", [this](const Array<var>& args, Completion complete) { dialog(args, std::move(complete)); })
+        .withNativeFunction("afm_window", [this](const Array<var>& args, Completion complete) { windowAction(args, std::move(complete)); })
+        .withResourceProvider([this](const String& path) { return resource(path); },
+            devUrl.isEmpty() ? std::optional<String>{} : std::optional<String>{URL(devUrl).getScheme() + "://" + URL(devUrl).getDomain()
+                + (URL(devUrl).getPort() != 0 ? ":" + String(URL(devUrl).getPort()) : "")});
+}
+void WebHost::Browser::pageFinishedLoading(const String&) {
+    host.loaded = true; host.lastState.clear(); host.pushState();
+    SafePointer<WebHost> safe(&host);
+    MessageManager::callAsync([safe] { if (safe) safe->focusBrowser(); });
+}
+bool WebHost::Browser::pageAboutToLoad(const String& url) {
+    return url == "about:blank" || url.startsWith(WebBrowserComponent::getResourceProviderRoot())
+        || (host.devUrl.isNotEmpty() && URL(url).getScheme() == URL(host.devUrl).getScheme()
+            && URL(url).getDomain() == URL(host.devUrl).getDomain() && URL(url).getPort() == URL(host.devUrl).getPort());
+}
+std::optional<WebBrowserComponent::Resource> WebHost::resource(const String& requested) const {
+    auto path = URL::removeEscapeChars(requested.upToFirstOccurrenceOf("?", false, false));
+    while (path.startsWithChar('/')) path = path.substring(1);
+    if (path.isEmpty()) path = "index.html";
+    if (path.containsChar(':') || path.containsChar('\\') || path.contains("..")) return {};
+    auto file = uiFolder.getChildFile(path);
+    if (!file.isAChildOf(uiFolder)) return {};
+    if (!file.existsAsFile()) {
+        if (path != "index.html") return {};
+        const String fallback = "<!doctype html><html><meta charset='utf-8'><style>body{background:#0e1014;color:#d4d8df;font:16px system-ui;padding:40px}</style><h1>AI for Music</h1><p>The native host is ready. Build ui/ with scripts/build.ps1 or launch with --dev-ui http://localhost:5173.</p></html>";
+        WebBrowserComponent::Resource result;
+        result.mimeType = "text/html"; result.data.resize(fallback.getNumBytesAsUTF8());
+        std::memcpy(result.data.data(), fallback.toRawUTF8(), result.data.size());
+        return result;
+    }
+    static const std::map<String, String> mime{{".html", "text/html"}, {".js", "text/javascript"}, {".mjs", "text/javascript"},
+        {".css", "text/css"}, {".svg", "image/svg+xml"}, {".woff2", "font/woff2"}, {".woff", "font/woff"},
+        {".png", "image/png"}, {".json", "application/json"}, {".map", "application/json"}, {".jpg", "image/jpeg"}, {".ico", "image/x-icon"}};
+    auto type = mime.find(file.getFileExtension().toLowerCase());
+    MemoryBlock bytes;
+    if (!file.loadFileAsData(bytes)) return {};
+    WebBrowserComponent::Resource result;
+    result.mimeType = type != mime.end() ? type->second : "application/octet-stream";
+    result.data.resize(bytes.getSize());
+    std::memcpy(result.data.data(), bytes.getData(), bytes.getSize());
+    return result;
+}
+void WebHost::dialog(const Array<var>& args, Completion complete) {
+    if (args.size() != 1 || chooser) { complete(var()); return; }
+    auto kind = args[0]["kind"].toString();
+    String filter = "*", title = args[0]["title"].toString();
+    int flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles;
+    if (kind == "open_project") filter = "*.aimusic";
+    else if (kind == "import_audio") filter = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg";
+    else if (kind == "choose_plugin") { filter = "*.vst3"; flags |= FileBrowserComponent::canSelectDirectories; }
+    else if (kind == "choose_plugin_folder") flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories;
+    else if (kind == "save_project_as") flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectDirectories;
+    else { complete(var()); return; }
+    if (title.isEmpty()) title = kind.replaceCharacter('_', ' ');
+    chooser = std::make_unique<FileChooser>(title, session.projectFolder, filter);
+    SafePointer<WebHost> safe(this);
+    chooser->launchAsync(flags, [safe, complete = std::move(complete)](const FileChooser& fc) {
+        auto file = fc.getResult();
+        complete(file == File() ? var() : var(file.getFullPathName()));
+        // Destroy the chooser after its own callback has unwound.
+        MessageManager::callAsync([safe] { if (safe) safe->chooser.reset(); });
+    });
+}
+void WebHost::windowAction(const Array<var>& args, Completion complete) {
+    auto action = args.size() == 1 ? args[0]["action"].toString() : String();
+    complete(true);
+    if (auto* window = findParentComponentOfClass<DocumentWindow>()) {
+        if (action == "minimize") window->setMinimised(true);
+        else if (action == "toggle_maximize") window->setFullScreen(!window->isFullScreen());
+        else if (action == "close") MessageManager::callAsync([] { JUCEApplication::getInstance()->systemRequestedQuit(); });
+    }
+}
+void WebHost::pushState() {
+    if (!loaded || !browser->isShowing()) return;
+    auto state = session.snapshot();
+    // The playhead streams separately via afm_transport; leaving it out keeps the
+    // diff quiet during playback so the UI only re-renders on real changes.
+    if (auto* o = state.getDynamicObject()) { o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); }
+    auto json = JSON::toString(state, true);
+    if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }
+}
+void WebHost::timerCallback() {
+    const bool playing = session.edit->getTransport().isPlaying();
+    auto levels = meters.sample(session, playing);
+    if (loaded) {
+        browser->emitEventIfBrowserIsVisible("afm_transport", session.transportSnapshot());
+        if (playing || wasPlaying) browser->emitEventIfBrowserIsVisible("afm_meters", levels);
+        if (++ticks % 6 == 0) pushState();
+    }
+    wasPlaying = playing;
+}
+}

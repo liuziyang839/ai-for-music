@@ -1,0 +1,50 @@
+import type { Session } from "../bridge/types";
+
+const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+export const noteName = (pitch: number) => NAMES[pitch % 12] + (Math.floor(pitch / 12) - 1);
+export const isBlackKey = (pitch: number) => [1, 3, 6, 8, 10].includes(pitch % 12);
+
+/** Beats per bar in quarter notes. */
+export const beatsPerBar = (s: Session | null) => (s ? (s.timeSig.numerator * 4) / s.timeSig.denominator : 4);
+
+/** "BAR.BEAT.SIXTEENTH" — 1-based like Cubase. */
+export function formatBBT(beats: number, s: Session | null) {
+  const bpb = beatsPerBar(s);
+  const bar = Math.floor(beats / bpb) + 1;
+  const inBar = beats - (bar - 1) * bpb;
+  const beat = Math.floor(inBar) + 1;
+  const six = Math.floor((inBar % 1) * 4) + 1;
+  return `${bar}.${beat}.${six}`;
+}
+
+export function formatTime(seconds: number) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(3).padStart(6, "0")}`;
+}
+
+export const snapTo = (beat: number, grid: number) => (grid > 0 ? Math.round(beat / grid) * grid : beat);
+export const snapFloor = (beat: number, grid: number) => (grid > 0 ? Math.floor(beat / grid + 1e-9) * grid : beat);
+
+export const dbToGain = (db: number) => Math.pow(10, db / 20);
+export const gainToDb = (g: number) => (g <= 0 ? -Infinity : 20 * Math.log10(g));
+
+/** Fader law: position 0..1 ↔ dB (-60..+6), roughly like hardware consoles. */
+export function faderPosToDb(p: number) {
+  if (p <= 0) return -100;
+  if (p >= 0.75) return (p - 0.75) / 0.25 * 6;
+  return -60 * Math.pow(1 - p / 0.75, 1.6);
+}
+export function dbToFaderPos(db: number) {
+  if (db <= -100) return 0;
+  if (db >= 0) return 0.75 + Math.min(db, 6) / 6 * 0.25;
+  return Math.max(0, 0.75 * (1 - Math.pow(Math.min(1, -db / 60), 1 / 1.6)));
+}
+export const formatDb = (db: number) => (db <= -99 ? "-∞" : (db > 0 ? "+" : "") + db.toFixed(1));
+export const formatPan = (p: number) => (Math.abs(p) < 0.005 ? "C" : (p < 0 ? "L" : "R") + Math.round(Math.abs(p) * 100));
+
+import { T } from "./theme";
+export { mix } from "./color";
+/** Current theme's track palette. */
+export const trackColors = () => T.trackColors;
+export { rgba as hexToRgba } from "./color";

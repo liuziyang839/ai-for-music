@@ -1,0 +1,150 @@
+#include "Session.h"
+#include "ControlServer.h"
+#include "WebHost.h"
+#include "../tests/RecordingTestDevice.h"
+#include <cmath>
+
+namespace afm {
+using namespace juce;
+class App final : public JUCEApplication, private Timer {
+public:
+    const String getApplicationName() override { return "AI for Music"; }
+    const String getApplicationVersion() override { return "0.1.0"; }
+    bool moreThanOneInstanceAllowed() override { return true; }
+    void initialise(const String&) override {
+        args = getCommandLineParameterArray();
+        if (args.size() == 3 && args[0] == "--scan") { scan(); quit(); return; }
+        if ((args.size() == 6 || args.size() == 7) && args[0] == "--render") {
+            resultFile = File(args[4]);
+            try {
+                worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false);
+                if (auto catalog = XmlDocument::parse(File(args[5])))
+                    worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
+                worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
+                require(worker->edit != nullptr, "Could not load render snapshot");
+                worker->edit->initialiseAllPlugins();
+                started = Time::getMillisecondCounterHiRes(); startTimer(100);
+            } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
+            return;
+        }
+        File workspace = File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("AI for Music");
+        for (int i = 0; i + 1 < args.size(); ++i) if (args[i] == "--workspace") workspace = File(args[i + 1]);
+        lock = std::make_unique<InterProcessLock>("AIForMusic-" + String::toHexString(workspace.getFullPathName().hashCode64()));
+        if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
+        try {
+            session = std::make_unique<Session>(workspace, !args.contains("--headless"));
+            if (args.contains("--headless") && args.contains("--test-inputs")) testDevices = std::make_unique<RecordingTestDevice>(*session);
+            server = std::make_unique<ControlServer>(*session);
+            if (!args.contains("--headless")) {
+                String devUrl;
+                for (int i = 0; i + 1 < args.size(); ++i) if (args[i] == "--dev-ui") devUrl = args[i + 1];
+                web = std::make_unique<WebHost>(*session, devUrl);
+                window = std::make_unique<Window>(*web, workspace.getChildFile(".runtime/window.txt")); window->setVisible(true); web->focusBrowser();
+            }
+        } catch (const std::exception& ex) {
+            workspace.getChildFile("startup-error.log").replaceWithText(ex.what()); setApplicationReturnValue(1); quit();
+        }
+    }
+    void shutdown() override {
+        stopTimer(); window.reset(); web.reset(); server.reset(); testDevices.reset(); session.reset(); worker.reset();
+        if (lock) { lock->exit(); lock.reset(); }
+    }
+    void systemRequestedQuit() override {
+        try { if (session) { session->finishRecording(); session->save(); } }
+        catch (const std::exception& ex) { AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, String::fromUTF8("保存失败"), ex.what()); return; }
+        quit();
+    }
+private:
+    struct Window final : DocumentWindow {
+        Window(Component& content, File stateFile) : DocumentWindow("AI for Music", Colour(0xff1b1d20), allButtons), stateFile(stateFile) {
+            setUsingNativeTitleBar(true); setContentNonOwned(&content, false); setResizable(true, false);
+            // Fit the user area of the screen we open on (HiDPI laptops can have < 1000 logical px of height).
+            auto area = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt();
+            setResizeLimits(jmin(960, area.getWidth()), jmin(600, area.getHeight()), 16384, 16384);
+            auto saved = stateFile.loadFileAsString();
+            if (saved.isEmpty() || !restoreWindowStateFromString(saved)) {
+                setBounds(area.withSizeKeepingCentre(jmin(1600, area.getWidth() - 40), jmin(1000, area.getHeight() - 40)));
+                setFullScreen(true); // maximised, keeps the native title bar and its buttons
+            }
+            // Never leave the title bar off-screen (e.g. after a monitor change).
+            auto b = getBounds();
+            auto onScreen = Desktop::getInstance().getDisplays().getDisplayForRect(b);
+            if (onScreen == nullptr || !onScreen->userBounds.toNearestInt().intersects(b) || b.getY() < onScreen->userBounds.getY())
+                setBounds(area.withSizeKeepingCentre(jmin(b.getWidth(), area.getWidth()), jmin(b.getHeight(), area.getHeight())));
+        }
+        ~Window() override { stateFile.replaceWithText(getWindowStateAsString()); }
+        void activeWindowStatusChanged() override {
+            DocumentWindow::activeWindowStatusChanged();
+            if (isActiveWindow()) if (auto* host = dynamic_cast<WebHost*>(getContentComponent())) host->focusBrowser();
+        }
+        void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
+        File stateFile;
+    };
+    StringArray args;
+    std::unique_ptr<InterProcessLock> lock;
+    std::unique_ptr<Session> session;
+    std::unique_ptr<RecordingTestDevice> testDevices;
+    std::unique_ptr<ControlServer> server;
+    std::unique_ptr<WebHost> web;
+    std::unique_ptr<Window> window;
+    std::unique_ptr<Session> worker;
+    File resultFile;
+    double started = 0;
+    void finish(var result) {
+        resultFile.replaceWithText(JSON::toString(result, false));
+        setApplicationReturnValue((bool)result["ok"] ? 0 : 1); stopTimer(); quit();
+    }
+    void scan() {
+        resultFile = File(args[2]);
+        try {
+            VST3PluginFormat format;
+            OwnedArray<PluginDescription> types;
+            format.findAllTypesForFile(types, args[1]);
+            Array<var> xml;
+            for (auto* d : types) if (auto entry = d->createXml()) xml.add(entry->toString());
+            require(!xml.isEmpty(), "No loadable VST3 plugin found");
+            finish(object({{"ok", true}, {"plugins", xml}}));
+        } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
+    }
+    void timerCallback() override {
+        try {
+            for (auto p : te::getAllPlugins(*worker->edit, true)) {
+                if (p->isInitialising() || (dynamic_cast<te::ExternalPlugin*>(p) && dynamic_cast<te::ExternalPlugin*>(p)->isInitialisingAsync())) {
+                    require(Time::getMillisecondCounterHiRes() - started < 120000, "Plugin initialization timed out"); return;
+                }
+            }
+            stopTimer();
+            for (auto p : te::getAllPlugins(*worker->edit, true))
+                if (auto* ext = dynamic_cast<te::ExternalPlugin*>(p)) require(ext->getAudioPluginInstance() != nullptr, "External plugin failed to load: " + ext->getLoadError());
+            worker->restoreNativeParameterState();
+            WavAudioFormat wav;
+            te::Renderer::Parameters params(*worker->edit);
+            params.destFile = File(args[2]); params.audioFormat = &wav;
+            params.bitDepth = 24; params.sampleRateForAudio = 48000; params.blockSizeForAudio = 512;
+            params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
+            const double startSeconds = args.size() == 7 ? args[6].getDoubleValue() : 0.0;
+            params.time = {te::TimePosition::fromSeconds(startSeconds), te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
+            params.usePlugins = true; params.useMasterPlugins = true; params.canRenderInMono = false;
+            te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
+            while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
+            require(task.errorMessage.isEmpty() && params.destFile.existsAsFile(), "Render failed: " + task.errorMessage);
+            AudioFormatManager formats; formats.registerBasicFormats();
+            std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(params.destFile));
+            require(reader && reader->lengthInSamples > 0, "No audio frames were rendered");
+            AudioBuffer<float> buffer((int)reader->numChannels, 4096);
+            double energy = 0, peak = 0; int64 samples = 0;
+            for (int64 frame = 0; frame < reader->lengthInSamples; frame += 4096) {
+                int n = (int)jmin((int64)4096, reader->lengthInSamples - frame);
+                reader->read(&buffer, 0, n, frame, true, true);
+                for (int c = 0; c < buffer.getNumChannels(); ++c) for (int i = 0; i < n; ++i) {
+                    auto v = (double)buffer.getSample(c, i); require(std::isfinite(v), "Non-finite audio sample");
+                    energy += v * v; peak = jmax(peak, std::abs(v)); ++samples;
+                }
+            }
+            finish(object({{"ok", true}, {"path", params.destFile.getFullPathName()}, {"sampleRate", reader->sampleRate},
+                {"frames", reader->lengthInSamples}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));
+        } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
+    }
+};
+}
+START_JUCE_APPLICATION(afm::App)

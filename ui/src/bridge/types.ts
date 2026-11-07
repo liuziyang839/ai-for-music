@@ -1,0 +1,151 @@
+// Mirrors docs/bridge-protocol.md §3. All positions are quarter-note beats.
+
+export interface Note {
+  pitch: number;
+  startBeat: number;
+  lengthBeats: number;
+  velocity: number;
+}
+
+export interface Clip {
+  id: string;
+  type: "midi" | "audio";
+  name: string;
+  color?: string;
+  startBeat: number;
+  lengthBeats: number;
+  offsetBeats: number;
+  muted: boolean;
+  notes?: Note[];
+  file?: string;
+  gainDb?: number;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  manufacturer: string;
+  type: "instrument" | "effect";
+  builtin: boolean;
+  enabled: boolean;
+  ready: boolean;
+  error: string;
+  hasEditor: boolean;
+}
+
+export interface Track {
+  id: string;
+  name: string;
+  color: string;
+  kind: "instrument" | "audio";
+  muted: boolean;
+  solo: boolean;
+  armed: boolean;
+  gainDb: number;
+  pan: number;
+  clips: Clip[];
+  plugins: Plugin[];
+  automation?: AutomationLane[];
+  input?: string | null;
+}
+
+export interface AutomationLane {
+  param: string;
+  name: string;
+  points: { beat: number; value: number }[];
+  valueText?: string;
+}
+
+export interface AutomationParam { param: string; name: string; value: number; valueText?: string }
+
+export interface Job {
+  jobId: string;
+  kind: "scan" | "render";
+  running: boolean;
+  result: any;
+}
+
+export interface Session {
+  revision: number;
+  projectName: string;
+  projectPath: string;
+  bpm: number;
+  timeSig: { numerator: number; denominator: number };
+  loop: { enabled: boolean; startBeat: number; endBeat: number };
+  metronome: boolean;
+  undo: string;
+  redo: string;
+  canUndo: boolean;
+  canRedo: boolean;
+  playing: boolean;
+  positionBeats: number;
+  positionSeconds: number;
+  lengthBeats: number;
+  audioDevice: string;
+  sampleRate: number;
+  bufferSize: number;
+  aiEndpoint: boolean;
+  master: { gainDb: number; pan: number; plugins: Plugin[] };
+  tracks: Track[];
+  jobs: Job[];
+  recording?: boolean;
+  inputs?: { id: string; name: string; type: "audio" | "midi" }[];
+}
+
+export interface Transport {
+  playing: boolean;
+  recording: boolean;
+  positionBeats: number;
+  positionSeconds: number;
+  bpm: number;
+  cpu?: number;
+}
+
+export interface Meters {
+  master: [number, number];
+  tracks: Record<string, [number, number]>;
+}
+
+export interface Activity {
+  source: "ui" | "ai";
+  method: string;
+  ok: boolean;
+  error?: string;
+  revision: number;
+  at: number;
+}
+
+export interface AvailablePlugin {
+  id: string;
+  name: string;
+  manufacturer: string;
+  instrument: boolean;
+  version: string;
+  path: string;
+  category?: string;
+}
+
+export interface Response<T = any> {
+  id: string;
+  ok: boolean;
+  revision: number;
+  result?: T;
+  error?: string;
+}
+
+export type DialogKind =
+  | "open_project"
+  | "save_project_as"
+  | "import_audio"
+  | "choose_plugin"
+  | "choose_plugin_folder";
+
+export interface Backend {
+  readonly native: boolean;
+  request<T = any>(method: string, params?: Record<string, unknown>): Promise<Response<T>>;
+  dialog(kind: DialogKind, title?: string): Promise<string | null>;
+  on(event: "afm_state", fn: (s: Session) => void): () => void;
+  on(event: "afm_transport", fn: (t: Transport) => void): () => void;
+  on(event: "afm_meters", fn: (m: Meters) => void): () => void;
+  on(event: "afm_activity", fn: (a: Activity) => void): () => void;
+}

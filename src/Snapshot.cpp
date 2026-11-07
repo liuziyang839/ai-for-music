@@ -1,0 +1,84 @@
+#include "Commands.h"
+
+namespace afm {
+using namespace juce;
+static String colourString(Colour colour) { return "#" + colour.toDisplayString(false).toLowerCase(); }
+static Array<var> pluginSnapshot(const te::PluginList& list) {
+    Array<var> plugins;
+    for (auto* p : list) if (isUserPlugin(p)) {
+        auto* ext = dynamic_cast<te::ExternalPlugin*>(p);
+        const bool ready = !p->isInitialising() && (!ext || (ext->getAudioPluginInstance() && !ext->isInitialisingAsync()));
+        plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
+            {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
+            {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true}}));
+    }
+    return plugins;
+}
+var Session::transportSnapshot() const {
+    auto& transport = edit->getTransport();
+    auto position = transport.getPosition();
+    return object({{"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
+        {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
+        {"bpm", edit->tempoSequence.getTempo(0)->getBpm()}});
+}
+var Session::snapshot() {
+    auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+    Array<var> tracks, jobList;
+    double length = 0;
+    static const uint32 palette[] = {0xffe8913a, 0xff5a7fe0, 0xff8cc84b, 0xff3fa9d8, 0xffd86cb4, 0xffe5c443, 0xff9b6ee0, 0xff3fbf9a};
+    int trackIndex = 0;
+    for (auto* t : te::getAudioTracks(*edit)) {
+        // Tracks from older projects have no stored colour; give them a stable palette colour.
+        const auto trackColour = t->getColour().isTransparent() || t->getColour().getBrightness() < 0.05f
+            ? Colour(palette[trackIndex % 8]) : t->getColour();
+        ++trackIndex;
+        Array<var> clips;
+        bool instrument = isInstrumentTrack(*t);
+        for (auto* c : t->getClips()) {
+            const auto pos = c->getPosition();
+            auto* mc = dynamic_cast<te::MidiClip*>(c);
+            instrument |= mc != nullptr;
+            length = jmax(length, timeBeat(*edit, pos.getEnd()));
+            auto item = object({{"id", c->itemID.toString()}, {"name", c->getName()}, {"type", mc ? "midi" : "audio"},
+                {"color", colourString(c->getColour())}, {"startBeat", timeBeat(*edit, pos.getStart())}, {"lengthBeats", clipLength(*c)},
+                {"offsetBeats", c->getOffsetInBeats().inBeats()}, {"muted", c->isMuted()},
+                // Compatibility with pre-bridge clients.
+                {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
+            if (mc) item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
+            else {
+                item.getDynamicObject()->setProperty("file", c->getCurrentSourceFile().getFullPathName());
+                if (auto* ac = dynamic_cast<te::AudioClipBase*>(c)) item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
+            }
+            clips.add(item);
+        }
+        auto* volume = t->getVolumePlugin();
+        tracks.add(object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
+            {"kind", instrument ? "instrument" : "audio"}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
+            {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
+            {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
+            {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}}));
+    }
+    for (auto& job : jobs) { updateJob(*job); jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}})); }
+    auto& transport = edit->getTransport();
+    auto loop = transport.getLoopRange();
+    auto* ts = edit->tempoSequence.getTimeSig(0);
+    auto volume = edit->getMasterVolumePlugin();
+    auto manifest = projectFolder.getChildFile("project.aimusic").getFullPathName();
+    Array<var> inputs;
+    for (auto* input : availableInputs()) inputs.add(object({{"id", input->getDeviceID()}, {"name", input->getName()},
+        {"type", input->isMidi() ? "midi" : "audio"}}));
+    return object({{"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
+        {"audioDevice", audioDevice ? audioDevice->getName() : String()}, {"sampleRate", audioDevice ? audioDevice->getCurrentSampleRate() : 0.0},
+        {"bufferSize", audioDevice ? audioDevice->getCurrentBufferSizeSamples() : 0}, {"aiEndpoint", aiEndpoint},
+        {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
+        {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
+        {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
+        {"metronome", edit->clickTrackEnabled.get()},
+        {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
+        {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},
+        {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},
+        {"positionBeats", timeBeat(*edit, transport.getPosition())}, {"lengthBeats", length},
+        {"master", object({{"gainDb", staticGain(volume.get())}, {"pan", staticPan(volume.get())},
+            {"plugins", pluginSnapshot(edit->getMasterPluginList())}})}, {"tracks", tracks}, {"jobs", jobList}});
+}
+}
