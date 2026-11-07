@@ -18,7 +18,7 @@ Native ──(events "afm_state", "afm_transport", "afm_meters", "afm_activity")
 | --- | --- | --- |
 | `afm_request` | `[envelope]` — `{id, method, params, expectedRevision?}` (no token) | the response object from `Session::request` (`{id, ok, revision, result | error}`) |
 | `afm_dialog` | `[{kind, title?}]` — kind ∈ `open_project`, `save_project_as`, `import_audio`, `choose_plugin`, `choose_plugin_folder` | absolute path string, or `null` if cancelled. Uses an async `juce::FileChooser`; resolve the completion only when the chooser closes. |
-| `afm_window` | `[{action}]` — action ∈ `minimize`, `toggle_maximize`, `close` | `true`. (Reserved; the window keeps the native title bar for now.) |
+| `afm_window` | `[{action, jobId?}]` — action ∈ `minimize`, `toggle_maximize`, `close`, `reveal_export` | Window actions return `true`. `reveal_export` looks up a successful export job by ID and reveals its output in the file manager. It returns whether that output exists. |
 
 UI requests omit `expectedRevision` **for UI-originated edits**; the native side must accept
 mutations without `expectedRevision` when they come through `afm_request` (the UI is always
@@ -103,7 +103,7 @@ interface Plugin {
   hasEditor: boolean;
 }
 
-interface Job { jobId: string; kind: "scan" | "render"; running: boolean; result: any }
+interface Job { jobId: string; kind: "scan" | "render" | "stems"; running: boolean; result: any }
 ```
 
 ## 4. Commands (`method` values)
@@ -172,6 +172,10 @@ Track IDs may be the literal `"master"` where noted.
 ### Edit / render / jobs
 - `edit.undo` · `edit.redo`
 - `render.start` {seconds | ★startBeat+endBeat} · `jobs.get` {jobId}
+- `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be 0.1 to 1800 seconds including a tail of 0 to 30 seconds. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, 48000 Hz, 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
+- `mix_stems` renders each selected top-level channel before master processing. Groups include their sources, returns include their sends, and track mute and solo are respected. `tracks` renders individual material tracks with inserts, gain, pan and automation, independent of downstream groups and returns. This mode bypasses track mute and solo and preserves clip mute. `includeMix` adds the entire original master mix with master processing in either mode.
+- While a stem job runs, `jobs.get` reports `{completed, total, trackName}` in its result. On success, the result contains the export folder `path`, start/end beats, absolute start seconds, format, common frame count, and file entries with absolute paths, relative names, track IDs, peak and RMS. The on-disk `stems.json` has relative file names and no machine-specific paths.
+- `jobs.cancel` {jobId} cancels a running stem job. Each job renders one immutable snapshot and publishes a directory only after all files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting a batch requires no active scan/render or recording. `project.save_as` reports an error if a stem job is exporting the project being copied. Export and cancellation are outside the edit undo history.
 
 ## 5. Native host requirements
 

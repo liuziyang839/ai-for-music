@@ -9,6 +9,7 @@ import { PianoRoll } from "./components/PianoRoll";
 import { Devices } from "./components/Devices";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
+import { openStemExport, StemExport } from "./components/StemExport";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
@@ -61,13 +62,26 @@ function HintBar() {
     return () => window.removeEventListener("mouseover", over);
   }, []);
   const running = s?.jobs.filter((j) => j.running) ?? [];
-  const last = s?.jobs.find((j) => !j.running && j.kind === "render");
+  const last = s?.jobs.find((j) => !j.running && (j.kind === "render" || j.kind === "stems"));
   const t = TOOLS.find((x) => x.id === tool)!;
   return (
     <div className="hintbar">
       <span className="hint">{hint ? <><I.Help size={12} />{hint}</> : <span style={{ color: "var(--text-3)" }}>{t.name}工具 · 把鼠标放在任何按钮上，这里会显示它的作用 · 按 F1 查看快捷键</span>}</span>
-      {running.map((j) => <span key={j.jobId} className="item job">{j.kind === "scan" ? "● 正在扫描插件…" : "● 正在导出…"}</span>)}
-      {!running.length && last?.result?.ok && <span className="item" title={last.result.path}>已导出 {String(last.result.path).split(/[\\/]/).pop()}</span>}
+      {running.map((j) => j.kind === "stems"
+        ? <span key={j.jobId} className="item job" role="status" title={j.result?.trackName}>
+          正在导出 {j.result?.completed ?? 0}/{j.result?.total ?? "…"}
+          <button className="btn flat small" onClick={() => cmd("jobs.cancel", { jobId: j.jobId })}>取消导出</button>
+        </span>
+        : <span key={j.jobId} className="item job">{j.kind === "scan" ? "● 正在扫描插件…" : "● 正在导出…"}</span>)}
+      {!running.length && last?.result?.ok && <button className="btn flat small item" title={last.result.path}
+        onClick={async () => {
+          if (!await backend.revealExport(last.jobId)) useStore.getState().toast("无法打开导出位置", "error");
+        }}>
+        {last.kind === "stems" ? `已导出 ${last.result.files.length} 个 WAV · 打开位置` : `已导出 ${String(last.result.path).split(/[\\/]/).pop()}`}
+      </button>}
+      {!running.length && last?.result && !last.result.ok && <span className="item" role="status" title={last.result.error}>
+        {last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
+      </span>}
       <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
       {!backend.native && <span className="item" style={{ color: "var(--accent)" }}>演示模式</span>}
     </div>
@@ -82,7 +96,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
   ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
   ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["双击音频片段", "查看片段增益和淡入淡出"]]],
-  ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出 WAV"], ["Ctrl+T", "新建乐器轨"]]],
+  ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出混音"], ["Ctrl+Shift+E", "分轨导出"], ["Ctrl+T", "新建乐器轨"]]],
 ];
 
 function Help() {
@@ -114,10 +128,14 @@ function Toasts() {
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const st = useStore.getState();
+      if (st.showStemExport) {
+        if (e.key === "Escape") st.set({ showStemExport: false });
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target.matches("input, textarea, select, [contenteditable=true]")) return;
       if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible")) return;
-      const st = useStore.getState();
       const s = st.session;
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
@@ -141,7 +159,7 @@ function useShortcuts() {
       if (ctrl && k === "s") return go(save);
       if (ctrl && k === "o") return go(openProject);
       if (ctrl && k === "n") return go(() => cmd("project.new"));
-      if (ctrl && k === "e") return go(exportMix);
+      if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
       if (ctrl && k === "t") return go(() => addTrack(e.shiftKey ? "audio" : "instrument"));
       if (ctrl && k === "d" && st.selectedClipIds.length) return go(() => duplicateClips(st.selectedClipIds));
@@ -208,6 +226,7 @@ export function App() {
       <Toasts />
       <Help />
       <Settings />
+      <StemExport />
     </div>
   );
 }

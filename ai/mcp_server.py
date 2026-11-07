@@ -168,7 +168,7 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
     summary = {"job_id": job["jobId"], "kind": job["kind"], "running": job["running"]}
     result = job.get("result")
     if isinstance(result, dict):
-        summary["result"] = {key: result[key] for key in ("ok", "path", "added", "error") if key in result}
+        summary["result"] = {key: result[key] for key in ("ok", "path", "added", "error", "completed", "total", "cancelled") if key in result}
         if isinstance(result.get("failed"), list):
             summary["result"].update(failed_count=len(result["failed"]), failures=result["failed"][:10])
     return summary
@@ -597,6 +597,47 @@ def _dbfs(amplitude: float) -> float | str:
     if not math.isfinite(amplitude) or amplitude < 0:
         raise ValueError("Render returned an invalid audio amplitude")
     return round(20 * math.log10(amplitude), 2) if amplitude else "-inf"
+
+
+@_tool()
+def export_stems(
+    mode: Annotated[Literal["mix_stems", "tracks"], Field(description="mix_stems exports top-level channels before master processing, including groups and returns; tracks exports individual source channels with inserts and automation.")],
+    start_beat: Beat = 0,
+    end_beat: Beat | None = None,
+    track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=128, description="Optional track IDs. Omit for all channels eligible in this mode.")] = None,
+    sample_rate: Literal[44100, 48000, 96000] = 48000,
+    bit_depth: Literal[24, 32] = 32,
+    tail_seconds: Annotated[float, Field(strict=True, ge=0, le=30, allow_inf_nan=False)] = 0,
+    include_mix: Annotated[bool, Field(strict=True)] = True,
+) -> dict[str, Any]:
+    """Start an aligned WAV batch from a frozen project snapshot. Returns a job ID. Poll get_stem_export for progress and output paths."""
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        end = end_beat if end_beat is not None else max(1, state["lengthBeats"])
+        if end <= start_beat:
+            raise ValueError("end_beat must be greater than start_beat")
+        fields = {"mode": mode, "startBeat": start_beat, "endBeat": end, "sampleRate": sample_rate,
+                  "bitDepth": bit_depth, "tailSeconds": tail_seconds, "includeMix": include_mix}
+        if track_ids is not None:
+            fields["trackIds"] = list(dict.fromkeys(track_ids))
+        return fields
+
+    response = _mutate("render.stems", prepare)
+    return _result(response, "Started stem export.", total_files=response["result"]["total"])
+
+
+@_tool(annotations=READ_ONLY)
+def get_stem_export(job_id: Id) -> dict[str, Any]:
+    """Get stem export progress or the published folder, WAV paths, common start/length and format."""
+    job = _read("jobs.get", {"jobId": job_id})
+    if job["kind"] != "stems":
+        raise ValueError("Use the job ID returned by export_stems")
+    return {"job_id": job_id, "running": job["running"], "result": job["result"]}
+
+
+@_tool()
+def cancel_stem_export(job_id: Id) -> dict[str, Any]:
+    """Cancel an unpublished stem batch and discard its temporary output."""
+    return _result(_mutate("jobs.cancel", {"jobId": job_id}), "Cancelled stem export.", job_id=job_id)
 
 
 @_tool()

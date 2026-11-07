@@ -4,6 +4,10 @@ namespace afm {
 using namespace juce;
 
 void Session::saveAs(File folder) {
+    for (auto& job : jobs) if (job->stems && job->stems->stage.isAChildOf(projectFolder)) {
+        updateJob(*job);
+        require(job->collected, "Wait for stem export before copying this project");
+    }
     require(folder != projectFolder && !folder.isAChildOf(projectFolder), "Choose a different project folder outside the current project");
     require(!folder.exists() || (folder.isDirectory() && folder.getNumberOfChildFiles(File::findFilesAndDirectories) == 0),
         "Destination folder must be empty");
@@ -25,6 +29,8 @@ void Session::saveAs(File folder) {
 var Session::execute(const String& method, const var& p) {
     if (method == "session.get") return snapshot();
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
+    if (method == "render.stems") return startStemExport(p);
+    if (method == "jobs.cancel") return cancelStemExport(stringField(p, "jobId"));
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
     if (method.startsWith("routing.")) return executeRouting(method, p);

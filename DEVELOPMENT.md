@@ -36,7 +36,7 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 `Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 以 5 Hz 对比并推送状态，以 30 Hz 推送传输和播放中的电平。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。
 
-`Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
+`Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`StemExport.cpp` 从同一工程快照用独立进程逐份渲染 WAV，校验格式和帧数后一次发布整套文件。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
 
 引擎边界：Tracktion 的 split 操作不接受距片段边缘约 1 ms 内的切点；音频片段也不能通过负 offset 扩展到源文件开头之前，此时命令明确报错。另存为要求目标文件夹为空，避免覆盖其他工程。
 
@@ -73,6 +73,7 @@ python tests/test_commands_v2.py
 python tests/test_v3.py
 python tests/test_webhost.py
 python tests/test_routing.py
+python tests/test_stems.py
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 ```
@@ -87,13 +88,15 @@ python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilt
 
 `test_routing.py` 使用不同频率的音轨测量导出结果，覆盖嵌套分组、发送位置、静音独奏、返回插件与发送自动化。也检查路由回授、重做分支、删除和重开工程。报告在 `.runtime/routing-verification.json`。
 
+`test_stems.py` 比较各份分轨的实际格式、帧数及采样值，并检查循环范围、全曲尾音、组与返回的信号、工程快照、取消和重复请求。报告在 `.runtime/stems-verification.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
 - 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
-- 后续验收包括实体录音设备、补录与多次录制管理、侧链、多输出音源、分轨导出及更完整的监听流程。
+- 后续验收包括实体录音设备、补录与多次录制管理、侧链、多输出音源、冻结轨道及更完整的监听流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。

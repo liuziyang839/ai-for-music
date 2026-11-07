@@ -101,6 +101,22 @@ void WebHost::dialog(const Array<var>& args, Completion complete) {
 }
 void WebHost::windowAction(const Array<var>& args, Completion complete) {
     auto action = args.size() == 1 ? args[0]["action"].toString() : String();
+    if (action == "reveal_export") {
+        try {
+            const auto job = session.jobStatus(args[0]["jobId"].toString());
+            const auto path = job["result"]["path"].toString();
+            if (!(bool)job["running"] && (bool)job["result"]["ok"] && File::isAbsolutePath(path)) {
+                const File file(path);
+                if (file.exists()) {
+                    complete(true);
+                    MessageManager::callAsync([file] { file.revealToUser(); });
+                    return;
+                }
+            }
+        } catch (const std::exception&) {}
+        complete(false);
+        return;
+    }
     complete(true);
     if (auto* window = findParentComponentOfClass<DocumentWindow>()) {
         if (action == "minimize") window->setMinimised(true);

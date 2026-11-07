@@ -123,7 +123,13 @@ Session::Session(File folder, bool devices, bool initialiseProject)
 }
 Session::~Session() {
     stopTimer();
-    for (auto& j : jobs) if (j->process.isRunning()) j->process.kill();
+    for (auto& j : jobs) {
+        if (j->process.isRunning()) {
+            j->process.kill();
+            j->process.waitForProcessToFinish(1000);
+        }
+        if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
+    }
     if (edit) edit->getTransport().stop(false, false);
     commandTransactions.reset();
     edit.reset();
@@ -372,7 +378,12 @@ var Session::request(const var& envelope, Source source) {
         }
         auto result = execute(method, envelope["params"]);
         if (!readOnly) {
-            if (!method.startsWith("edit.")) settleClipOrder(*edit);
+            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel") {
+                // Serialising the render snapshot flushes temporary plugin state
+                // into the edit tree. Drop those writes and keep the redo branch.
+                edit->getUndoManager().undoCurrentTransactionOnly();
+                edit->getUndoManager().beginNewTransaction();
+            } else if (!method.startsWith("edit.")) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
             ++revision;

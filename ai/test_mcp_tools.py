@@ -115,6 +115,7 @@ class ToolTests(unittest.TestCase):
                       "plugin.builtin": {"instanceId": "p2"}, "plugins.scan": {"jobId": "j1"},
                       "routing.send_set": {"sendId": "s1"},
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
+                      "render.stems": {"jobId": "s1", "total": 3},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
@@ -141,9 +142,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_39_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_42_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 39)
+        self.assertEqual(len(tools), 42)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -322,7 +323,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 39)
+                self.assertEqual(len(tools), 42)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -681,6 +682,29 @@ class ToolTests(unittest.TestCase):
                 {"parameter_id": "cutoff", "normalized": 0}, {"parameter_id": "gain", "normalized": 1}])
         self.assertEqual(len(self.mutations()), 2)
 
+    def test_stem_export_has_selection_format_status_and_cancel(self):
+        result = self.tool("export_stems", mode="tracks", track_ids=["t1", "t2", "t1"],
+                           start_beat=1, sample_rate=44100, bit_depth=24, include_mix=False)
+        self.assert_request("render.stems", {"mode": "tracks", "trackIds": ["t1", "t2"], "startBeat": 1,
+                                            "endBeat": 16, "sampleRate": 44100, "bitDepth": 24,
+                                            "tailSeconds": 0, "includeMix": False})
+        self.assertEqual((result["job_id"], result["total_files"]), ("s1", 3))
+        self.jobs = [{"jobId": "s1", "kind": "stems", "running": True, "result": {"completed": 1, "total": 3}}]
+        status = self.tool("get_stem_export", job_id="s1")
+        self.assertEqual(status, {"job_id": "s1", "running": True, "result": {"completed": 1, "total": 3}})
+        self.tool("cancel_stem_export", job_id="s1")
+        self.assert_request("jobs.cancel", {"jobId": "s1"})
+
+    def test_stem_export_rejects_invalid_inputs_before_queueing(self):
+        for args in [
+            {"mode": "wrong"}, {"mode": "mix_stems", "track_ids": []},
+            {"mode": "tracks", "start_beat": 6, "end_beat": 5},
+            {"mode": "tracks", "tail_seconds": 31}, {"mode": "tracks", "bit_depth": 16},
+        ]:
+            with self.subTest(args=args), self.assertRaises(ToolError):
+                self.tool("export_stems", **args)
+        self.assertEqual(self.mutations(), [])
+
     def test_render_default_range_polls_and_converts_linear_amplitudes(self):
         self.jobs.insert(0, {"jobId": "j1", "running": True, "result": None})
         with patch.object(server, "JOB_POLL_SECONDS", 0):
@@ -744,7 +768,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 39)
+                self.assertEqual(len(tools.tools), 42)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

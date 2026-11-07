@@ -51,6 +51,9 @@ export function createNativeBackend(): Backend {
       const r = await call("afm_dialog", { kind, title });
       return typeof r === "string" && r.length > 0 ? r : null;
     },
+    async revealExport(jobId: string) {
+      return await call("afm_window", { action: "reveal_export", jobId }) === true;
+    },
     on(event: string, fn: (p: any) => void) {
       const token = juce.addEventListener(event, fn);
       return () => juce.removeEventListener(token);

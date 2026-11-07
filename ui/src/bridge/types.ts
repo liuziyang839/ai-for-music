@@ -75,9 +75,11 @@ export interface AutomationLane {
 
 export interface AutomationParam { param: string; name: string; value: number; valueText?: string }
 
+export type StemMode = "tracks" | "mix_stems";
+
 export interface Job {
   jobId: string;
-  kind: "scan" | "render";
+  kind: "scan" | "render" | "stems";
   running: boolean;
   result: any;
 }
@@ -161,6 +163,7 @@ export interface Backend {
   readonly native: boolean;
   request<T = any>(method: string, params?: Record<string, unknown>): Promise<Response<T>>;
   dialog(kind: DialogKind, title?: string): Promise<string | null>;
+  revealExport(jobId: string): Promise<boolean>;
   on(event: "afm_state", fn: (s: Session) => void): () => void;
   on(event: "afm_transport", fn: (t: Transport) => void): () => void;
   on(event: "afm_meters", fn: (m: Meters) => void): () => void;

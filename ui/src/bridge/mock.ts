@@ -385,8 +385,28 @@ export function createMockBackend(): Backend {
       }, 2500);
       return { jobId };
     },
+    "render.stems": (p) => {
+      const jobId = uid(), total = p.trackIds.length + Number(p.includeMix);
+      s.jobs.unshift({ jobId, kind: "stems", running: true, result: { completed: 0, total } });
+      setTimeout(() => {
+        const j = s.jobs.find((item) => item.jobId === jobId && item.running);
+        if (!j) return;
+        j.running = false;
+        j.result = { ok: true, path: "Exports/Stems-Demo", files: Array.from({ length: total }) };
+        s.revision++;
+        emit("afm_state", clone(s));
+      }, 1600);
+      return { jobId, total };
+    },
+    "jobs.cancel": (p) => {
+      const job = s.jobs.find((j) => j.jobId === p.jobId && j.kind === "stems" && j.running);
+      if (!job) throw new Error("No running stem export for this job");
+      job.running = false;
+      job.result = { ok: false, cancelled: true };
+      return true;
+    },
   };
-  const noUndo = new Set(["project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start"]);
+  const noUndo = new Set(["project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
   function exec(method: string, params: any): Response {
     const id = uid();
@@ -455,6 +475,7 @@ export function createMockBackend(): Backend {
       if (kind === "open_project") return s.projectPath;
       return null;
     },
+    async revealExport() { return false; },
     on(event: string, fn: (p: any) => void) {
       (listeners[event] ??= new Set()).add(fn);
       return () => listeners[event].delete(fn);

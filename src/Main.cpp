@@ -14,7 +14,7 @@ public:
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
         if (args.size() == 3 && args[0] == "--scan") { scan(); quit(); return; }
-        if ((args.size() == 6 || args.size() == 7) && args[0] == "--render") {
+        if ((args.size() == 6 || args.size() == 7 || args.size() == 11) && args[0] == "--render") {
             resultFile = File(args[4]);
             try {
                 worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false);
@@ -23,6 +23,7 @@ public:
                 worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);
+                if (args.size() == 11 && args[8] != "master") isolateStem(args[7], args[8]);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
             } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
@@ -107,6 +108,26 @@ private:
             finish(object({{"ok", true}, {"plugins", xml}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }
+    void isolateStem(const String& mode, const String& trackId) {
+        auto& edit = *worker->edit;
+        auto* target = worker->track(trackId);
+        const auto tracks = te::getAudioTracks(edit);
+        if (mode == "tracks") {
+            target->getOutput().setOutputToDefaultDevice(false);
+            for (auto* track : tracks) { track->setMute(false); track->setSolo(false); }
+        }
+        // Silencing an output with a fader preserves all its upstream processing
+        // and aux sends. Muting the track would also cut the signal feeding a return.
+        edit.ensureNumberOfAudioTracks(tracks.size() + 1);
+        const auto all = te::getAudioTracks(edit);
+        require(all.size() == tracks.size() + 1, "Could not create the render sink");
+        auto* sink = all.getLast();
+        sink->getVolumePlugin()->setSliderPos(0.0f);
+        for (auto* track : tracks)
+            if (track != target && track->getOutput().getDestinationTrack() == nullptr)
+                track->getOutput().setOutputToTrack(sink);
+        edit.dispatchPendingUpdatesSynchronously();
+    }
     void timerCallback() override {
         try {
             for (auto p : te::getAllPlugins(*worker->edit, true)) {
@@ -121,11 +142,16 @@ private:
             WavAudioFormat wav;
             te::Renderer::Parameters params(*worker->edit);
             params.destFile = File(args[2]); params.audioFormat = &wav;
-            params.bitDepth = 24; params.sampleRateForAudio = 48000; params.blockSizeForAudio = 512;
+            params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
+            params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
+            params.blockSizeForAudio = 512;
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
-            const double startSeconds = args.size() == 7 ? args[6].getDoubleValue() : 0.0;
+            const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
             params.time = {te::TimePosition::fromSeconds(startSeconds), te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
-            params.usePlugins = true; params.useMasterPlugins = true; params.canRenderInMono = false;
+            params.usePlugins = true;
+            params.useMasterPlugins = args.size() != 11 || args[8] == "master";
+            params.canRenderInMono = false;
+            if (args.size() == 11) params.channelConfig = te::ChannelConfiguration::stereo();
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
             while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
             require(task.errorMessage.isEmpty() && params.destFile.existsAsFile(), "Render failed: " + task.errorMessage);
@@ -143,7 +169,8 @@ private:
                 }
             }
             finish(object({{"ok", true}, {"path", params.destFile.getFullPathName()}, {"sampleRate", reader->sampleRate},
-                {"frames", reader->lengthInSamples}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));
+                {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
+                {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }
 };

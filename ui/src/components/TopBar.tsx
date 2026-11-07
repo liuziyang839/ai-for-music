@@ -5,6 +5,7 @@ import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../s
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
+import { openStemExport } from "./StemExport";
 
 export async function openProject() {
   const path = await backend.dialog("open_project", "打开工程");
@@ -127,6 +128,7 @@ function Menus() {
     { sep: true },
     { label: "导入音频…", icon: <I.Wave />, kbd: "Ctrl+I", action: () => importAudio(useStore.getState().selectedTrackId ?? undefined) },
     { label: "导出混音 (WAV)", icon: <I.Export />, kbd: "Ctrl+E", action: exportMix },
+    { label: "分轨导出 (WAV)…", icon: <I.Export />, kbd: "Ctrl+Shift+E", action: openStemExport },
   ];
   const edit = (): MenuItem[] => {
     const st = useStore.getState();

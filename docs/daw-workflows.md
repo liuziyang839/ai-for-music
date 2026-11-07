@@ -28,6 +28,13 @@
 - **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。应把录次合成做成主轨下的可展开内容，并在混音路由稳定后增加文件夹和可汇总混音的轨道组。Flex Pitch 的音高编辑属于后续独立的音频工作流。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
 - **Step Sequencer 与 Live Loops。** 步进可以编辑 Pattern，网格演奏可以写回 Tracks 区域。我们的步进和线性 MIDI 已共享编辑结果。待补可重复使用的 Pattern、每行播放长度、逐格时值与力度，以及按拍触发、录制到编曲区的场景。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
+## 分轨交付
+
+- **Cubase Pro** 在同一导出界面选择多个通道，并区分通道设置、分组及发送的处理范围。本项目把顶层分组和共享返回分别导出，让接收方能独立调节鼓组和混响。 [音频混音导出选项](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/export_audio_mixdown/export_audio_mixdown_options_r.html)
+- **FL Studio** 可拆分混音器轨道批量导出，也能带上主输出。我们的逐轨重混保留素材轨效果和自动化，主混音可另存为参考。 [导出工程](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/fformats_save_export.htm)
+- **Ableton Live** 建议从统一起点导出等长的分轨，提供将返回及主输出效果并入各轨的选项。我们的两种方式都保留同一起点和长度；主输出前分轨把共享返回独立保留，分轨与参考混音的处理范围在导出界面中可见。 [Live 分轨导入与导出](https://help.ableton.com/hc/en-us/articles/360000843404-Importing-and-exporting-stems)
+- **Logic Pro** 支持导出指定轨道、范围和效果尾音，并可选是否带上音量、声像自动化。本项目可按轨选择范围和尾音，轨道音量与声像自动化随分轨保留。 [导出轨道音频](https://support.apple.com/en-au/guide/logicpro/lgcpb27f70f9/10.7/mac/11.0)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -35,7 +42,7 @@
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数与自动化 | 做可搜索的收藏与设备链预设。保存后在另一个工程载入，比较音频和插件状态。补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变，基础音频与 MIDI 录制 | 接入片段手柄和交叉淡变、补录和多录次合成，之后实现 Warp。用含瞬态和持续音的素材实测拼接及同步，保存重开后能切回原录次 |
-| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化和整段 WAV | 接入侧链、多输出、分轨导出和冻结。用实测音频验证每条路径、独奏规则、延迟与导出一致性 |
+| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、整段混音和对齐的分轨 WAV | 接入侧链、多输出和冻结。用实测音频验证每条路径、独奏规则、延迟与导出一致性 |
 | 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP | 增加恢复、缺失素材定位、音色快照、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 

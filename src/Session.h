@@ -57,14 +57,32 @@ private:
     void restoreInputAssignments();
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
+    var startStemExport(const var&);
+    var cancelStemExport(const String&);
     var audioPeaks(const var&);
     void timerCallback() override;
     void updateJob(Job&);
     void startScanWorker(Job&);
     void collectScan(Job&, const var&);
+    bool startStemWorker(Job&);
+    void collectStem(Job&, const var&);
+    void cleanStemFiles(Job&);
     void prepareEdit();
     String projectId;
     std::unique_ptr<te::Edit::UndoTransactionInhibitor> commandTransactions;
+    struct StemTarget {
+        String id, name, kind, fileName;
+    };
+    struct StemBatch {
+        juce::File stage, destination;
+        String mode;
+        double startBeat = 0, endBeat = 0, tailSeconds = 0, startSeconds = 0, seconds = 0;
+        int sampleRate = 48000, bitDepth = 32;
+        juce::int64 frames = 0;
+        std::vector<StemTarget> targets;
+        juce::Array<var> files;
+        bool cancelled = false;
+    };
     struct Job {
         String id, kind;
         juce::ChildProcess process;
@@ -75,6 +93,7 @@ private:
         juce::StringArray scanPaths;
         int scanIndex = 0, added = 0;
         juce::Array<var> failed;
+        std::unique_ptr<StemBatch> stems;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

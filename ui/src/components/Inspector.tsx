@@ -45,6 +45,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "tempo.set": "速度", "timesig.set": "拍号", "transport.loop": "循环", "transport.metronome": "节拍器",
   "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",
   "render.start": "导出音频",
+  "render.stems": "分轨导出", "jobs.cancel": "取消分轨导出",
 };
 const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor"]);
 

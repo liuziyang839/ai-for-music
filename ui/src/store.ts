@@ -35,6 +35,7 @@ interface State {
   tool: Tool;
   showHelp: boolean;
   showSettings: boolean;
+  showStemExport: boolean;
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
 
@@ -67,6 +68,7 @@ export const useStore = create<State>((set, get) => ({
   tool: "pointer",
   showHelp: false,
   showSettings: false,
+  showStemExport: false,
   autoLanes: {},
   scale: { root: 9, mode: "off" },
 
@@ -126,6 +128,10 @@ function translateError(e: string): string {
     [/Track not found/i, "找不到这条轨道"],
     [/clip not found/i, "找不到这个片段"],
     [/Another scan or render/i, "已有扫描或导出任务在运行"],
+    [/Stop recording before exporting stems/i, "请先停止录音，再导出分轨"],
+    [/Not enough free space/i, "磁盘剩余空间不足，无法导出这些文件"],
+    [/Stem export duration/i, "分轨导出时长须在 0.1 秒至 30 分钟之间"],
+    [/Export tails are available/i, "导出范围到达最后一个片段末尾时才可追加尾音"],
     [/Unknown method/i, "引擎还不支持这个操作：" + e.replace(/.*Unknown method:\s*/i, "")],
   ];
   for (const [re, zh] of map) if (re.test(e)) return zh;
