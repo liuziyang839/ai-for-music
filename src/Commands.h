@@ -28,13 +28,18 @@ inline juce::Colour colourField(const var& p) {
     require(s.length() == 7 && s[0] == '#' && s.substring(1).containsOnly("0123456789abcdefABCDEF"), "color must be #rrggbb");
     return juce::Colour::fromString("ff" + s.substring(1));
 }
+inline constexpr auto instrumentBusProperty = "AFM_INSTRUMENT_BUS";
+inline bool isInstrumentOutputSlot(const te::Plugin& p) {
+    return dynamic_cast<const te::RackInstance*>(&p) && p.state.hasProperty(instrumentBusProperty);
+}
 inline bool isUserPlugin(te::Plugin* p) {
-    return !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p)
-        && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p);
+    return p && !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p)
+        && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p);
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
 inline bool isReturnTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "return"; }
-inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track); }
+inline bool isInstrumentOutputTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "instrument_output"; }
+inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track) || isInstrumentOutputTrack(track); }
 inline constexpr auto outputRouteProperty = "AFM_OUTPUT";
 inline constexpr auto staticSendProperty = "AFM_STATIC_SEND";
 void beginParameterEdit(te::Edit&);
@@ -46,6 +51,14 @@ void removeTrackRoutes(te::AudioTrack&);
 juce::Array<var> sendSnapshot(te::AudioTrack&);
 te::AudioTrack* sendDestination(te::AuxSendPlugin&);
 int sidechainChannels(te::Plugin&);
+te::RackInstance* managedInstrumentRack(te::Plugin&);
+te::RackInstance* instrumentRackForPlugin(te::Plugin&);
+te::Plugin* displayedPlugin(te::Plugin&);
+juce::Array<var> instrumentOutputBuses(te::Plugin&, te::Plugin& slot);
+var instrumentOutputSource(te::AudioTrack&);
+bool activeInstrumentOutput(te::AudioTrack&);
+void removeInstrumentRack(te::RackInstance&);
+void duplicateInstrumentRacks(te::AudioTrack&);
 inline bool isPluginReady(te::Plugin& plugin) {
     if (plugin.isInitialising()) return false;
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin))
@@ -85,7 +98,7 @@ inline juce::Array<te::Plugin*> userPlugins(const te::PluginList& list) {
 // The return input precedes insert effects; sends and the fader follow them.
 inline int pluginTailIndex(const te::PluginList& list) {
     for (auto* p : list)
-        if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p)) return list.indexOf(p);
+        if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)) return list.indexOf(p);
     return list.size();
 }
 inline int pluginInsertIndex(const te::PluginList& list, int index) {

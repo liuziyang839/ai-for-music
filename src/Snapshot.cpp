@@ -5,14 +5,14 @@ using namespace juce;
 static String colourString(Colour colour) { return "#" + colour.toDisplayString(false).toLowerCase(); }
 static Array<var> pluginSnapshot(const te::PluginList& list) {
     Array<var> plugins;
-    for (auto* p : list) if (isUserPlugin(p)) {
+    for (auto* slot : userPlugins(list)) if (auto* p = displayedPlugin(*slot)) {
         auto* ext = dynamic_cast<te::ExternalPlugin*>(p);
         const bool ready = isPluginReady(*p);
         plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
             {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
             {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true},
             {"sidechainChannels", sidechainChannels(*p)}, {"sidechainSourceId", p->getSidechainSourceID().isValid()
-                ? var(p->getSidechainSourceID().toString()) : var()}}));
+                ? var(p->getSidechainSourceID().toString()) : var()}, {"outputBuses", instrumentOutputBuses(*p, *slot)}}));
     }
     return plugins;
 }
@@ -49,6 +49,7 @@ var Session::snapshot() {
             if (mc) {
                 item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
                 item.getDynamicObject()->setProperty("looped", mc->isLooping());
+                item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
             } else {
                 item.getDynamicObject()->setProperty("file", c->getCurrentSourceFile().getFullPathName());
                 if (auto* ac = dynamic_cast<te::AudioClipBase*>(c)) {
@@ -61,10 +62,12 @@ var Session::snapshot() {
         }
         auto* volume = t->getVolumePlugin();
         const auto* destination = t->getOutput().getDestinationTrack();
-        const String kind = isGroupTrack(*t) ? "group" : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
+        const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
+            : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
         tracks.add(object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
             {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
             {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
+            {"instrumentOutput", instrumentOutputSource(*t)},
             {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
             {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
             {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}}));

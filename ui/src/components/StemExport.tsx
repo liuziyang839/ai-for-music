@@ -26,7 +26,10 @@ function ExportDialog({ session }: { session: Session }) {
   const close = () => useStore.getState().set({ showStemExport: false });
   const canUseLoop = session.loop.endBeat > session.loop.startBeat;
   const useLoop = range === "loop" && canUseLoop;
-  const candidates = session.tracks.filter((t) => mode === "mix_stems" ? !t.outputId || t.outputId === "master" : !isMixTrack(t.kind));
+  const candidates = session.tracks.filter((t) => {
+    if (t.kind === "instrument_output" && !t.instrumentOutput?.enabled) return false;
+    return mode === "mix_stems" ? !t.outputId || t.outputId === "master" : !isMixTrack(t.kind) || t.kind === "instrument_output";
+  });
   const trackIds = candidates.filter((t) => !excluded.has(t.id)).map((t) => t.id);
   const startBeat = useLoop ? session.loop.startBeat : 0;
   const endBeat = useLoop ? session.loop.endBeat : Math.max(1, session.lengthBeats);

@@ -49,7 +49,7 @@ var Session::executePlugins(const String& method, const var& p) {
             list = &track(id)->pluginList;
         }
         if (instance->isSynth()) {
-            require(id == "master" || !isMixerTrack(*track(id)), "Group and return tracks accept effects only");
+            require(id == "master" || !isMixerTrack(*track(id)), "Mixer channels accept effects only");
             if (!p.hasProperty("index")) index = 0;
         }
         require(list->canInsertPlugin(), "The channel's plugin and send slots are full");
@@ -86,24 +86,32 @@ var Session::executePlugins(const String& method, const var& p) {
         }
         return object({{"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}});
     }
-    require(isUserPlugin(plug.get()), "Cannot modify a channel's fixed routing or mixer plugin");
-    if (method == "plugin.remove") { plug->deleteFromParent(); return true; }
+    require(isUserPlugin(plug.get()) && !managedInstrumentRack(*plug), "Cannot modify a channel's fixed routing or mixer plugin");
+    if (method == "plugin.remove") {
+        if (auto* primary = instrumentRackForPlugin(*plug)) {
+            require(!edit->getTransport().isRecording(), "Stop recording before changing routing");
+            removeInstrumentRack(*primary);
+        } else plug->deleteFromParent();
+        return true;
+    }
     if (method == "plugin.enable") { plug->setEnabled(boolField(p, "enabled")); return true; }
     if (method == "plugin.move") {
-        auto* list = plug->getOwnerList();
+        auto* rack = instrumentRackForPlugin(*plug);
+        te::Plugin* slot = rack ? rack : plug.get();
+        auto* list = slot->getOwnerList();
         require(list != nullptr, "Plugin has no owner chain");
         auto users = userPlugins(*list);
         auto index = integerField(p, "index", 0, users.size() - 1);
-        users.removeFirstMatchingValue(plug.get());
+        users.removeFirstMatchingValue(slot);
         // Move the ValueTree child in place; preserve plugin identity and editor state.
-        auto parent = plug->state.getParent();
+        auto parent = slot->state.getParent();
         int target;
         if (index < users.size()) target = parent.indexOf(users[index]->state);
         else {
             const int tail = pluginTailIndex(*list);
             target = tail < list->size() ? parent.indexOf((*list)[tail]->state) : parent.getNumChildren();
         }
-        const int old = parent.indexOf(plug->state);
+        const int old = parent.indexOf(slot->state);
         if (target > old) --target;
         parent.moveChild(old, target, &edit->getUndoManager());
         return true;

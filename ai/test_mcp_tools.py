@@ -119,6 +119,9 @@ class ToolTests(unittest.TestCase):
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
+            if method == "routing.instrument_outputs_set":
+                result = {"instanceId": params["instanceId"], "outputBuses": [
+                    {"index": 1, "name": "Aux", "channels": 2, "enabled": 1 in params["busIndices"], "trackId": "out1"}]}
             self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
         self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
@@ -144,9 +147,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_43_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_45_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 43)
+        self.assertEqual(len(tools), 45)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -325,7 +328,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 43)
+                self.assertEqual(len(tools), 45)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -445,6 +448,31 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual((result["instance_id"], result["source_track_id"]), ("compressor", source))
         with self.assertRaises(ToolError):
             self.tool("set_plugin_sidechain", instance_id="compressor")
+
+    def test_instrument_output_discovery_and_selection(self):
+        output = {"index": 1, "name": "Aux", "channels": 2, "enabled": True, "trackId": "out1"}
+        self.state["tracks"][0]["plugins"][0]["outputBuses"] = [output]
+        expected = {"index": 1, "name": "Aux", "channels": 2, "enabled": True, "track_id": "out1"}
+        plugin = self.tool("get_project")["tracks"][0]["plugins"][0]
+        self.assertEqual(plugin["output_buses"], [expected])
+        result = self.tool("set_instrument_outputs", instance_id="p1", bus_indices=[1, 1])
+        self.assert_request("routing.instrument_outputs_set", {"instanceId": "p1", "busIndices": [1]})
+        self.assertEqual(result["output_buses"], [expected])
+        self.tool("set_instrument_outputs", instance_id="p1", bus_indices=[])
+        self.assert_request("routing.instrument_outputs_set", {"instanceId": "p1", "busIndices": []})
+        with self.assertRaises(ToolError):
+            self.tool("set_instrument_outputs", instance_id="p1", bus_indices=[0])
+
+    def test_midi_clip_channels_are_discoverable_and_editable(self):
+        self.state["tracks"][0]["clips"][0]["midiChannel"] = 5
+        self.assertEqual(self.tool("get_clip_notes", clip_id="c1")["midi_channel"], 5)
+        self.tool("set_midi_channel", clip_id="c1", midi_channel=16)
+        self.assert_request("midi.channel_set", {"clipId": "c1", "midiChannel": 16})
+        self.tool("create_midi_clip", track_id="t1", start_beat=0, length_beats=4, notes=[], midi_channel=2)
+        self.assert_request("midi.add", {"trackId": "t1", "startBeat": 0, "lengthBeats": 4,
+                                         "notes": [], "name": "MIDI", "midiChannel": 2})
+        with self.assertRaises(ToolError):
+            self.tool("set_midi_channel", clip_id="c1", midi_channel=17)
 
     def test_routing_discovery_and_validation(self):
         self.state["tracks"][0].update(outputId="g1", sends=[{
@@ -783,7 +811,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 43)
+                self.assertEqual(len(tools.tools), 45)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

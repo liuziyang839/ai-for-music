@@ -1,4 +1,4 @@
-AI for Music exposes 43 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 45 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -11,8 +11,8 @@ The tools are:
 | Read | `get_project`, `get_clip_notes` |
 | Transport | `transport` — typed commands `play`, `stop`, `seek`, `set_loop`, `set_tempo`, `set_time_signature`, `set_metronome` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
-| Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain` |
-| MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
+| Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
+| MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
 | Audio | `import_audio`, `set_audio_clip`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Automation | `get_automation_params`, `write_automation` |
@@ -96,6 +96,12 @@ to route a post-fader detector signal, or pass `null` as the source to clear
 the route. Set the effect's own external detector mode with
 `get_plugin_parameters` and `set_plugin_parameters` when its controls require it.
 
+`get_project` lists available `output_buses` for VST3 instruments. Use
+`set_instrument_outputs(instance_id, bus_indices)` to enable the chosen
+additional buses, or pass an empty list to disable them and keep their mixer
+settings. The result includes receiving track IDs. Use `set_midi_channel` or
+the optional `midi_channel` on `create_midi_clip` to address instrument parts.
+
 For Claude Desktop, merge this entry into the file opened by **Settings →
 Developer → Edit Config** (usually `%APPDATA%\Claude\claude_desktop_config.json`
 on Windows), then fully restart Claude Desktop. Adjust these absolute paths for
@@ -148,7 +154,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 43
+test launches the actual server, completes the MCP handshake, discovers the 45
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

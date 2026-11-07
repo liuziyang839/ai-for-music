@@ -37,6 +37,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
   "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "routing.sidechain_set": "设置侧链",
+  "routing.instrument_outputs_set": "设置音源多输出", "midi.channel_set": "设置 MIDI 通道",
   "midi.add": "新建 MIDI 片段", "midi.set_notes": "编辑音符", "midi.toggle_note": "编辑音符", "midi.quantize": "量化",
   "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
   "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
@@ -148,10 +149,10 @@ function AudioClipSettings({ clip }: { clip: Clip }) {
 export function Inspector() {
   useTheme((s) => s.base);
   const t = useSelectedTrack();
-  const audioClip = useStore((s) => {
+  const selectedClip = useStore((s) => {
     if (s.selectedClipIds.length !== 1) return undefined;
     for (const track of s.session?.tracks ?? []) {
-      const clip = track.clips.find((c) => c.id === s.selectedClipIds[0] && c.type === "audio");
+      const clip = track.clips.find((c) => c.id === s.selectedClipIds[0]);
       if (clip) return clip;
     }
     return undefined;
@@ -162,7 +163,16 @@ export function Inspector() {
     <div className="side right inspector">
       <div className="phead"><span className="title">检查器</span></div>
       <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
-        {audioClip && <AudioClipSettings key={audioClip.id} clip={audioClip} />}
+        {selectedClip?.type === "audio" && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
+        {selectedClip?.type === "midi" && <Section title="MIDI 片段">
+          <div className="sec-body"><div className="kv route-pick">
+            <span className="label">通道</span>
+            <select className="input" aria-label="片段 MIDI 通道" value={selectedClip.midiChannel ?? 1}
+              onChange={(e) => cmd("midi.channel_set", { clipId: selectedClip.id, midiChannel: Number(e.target.value) })}>
+              {Array.from({ length: 16 }, (_, i) => <option value={i + 1} key={i}>MIDI {i + 1}</option>)}
+            </select>
+          </div></div>
+        </Section>}
         {t ? (
           <Section title={<span style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <i style={{ width: 9, height: 9, borderRadius: 2, background: t.color, display: "block" }} />{t.name}</span>}

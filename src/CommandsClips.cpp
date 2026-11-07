@@ -72,19 +72,21 @@ static void writeNotes(te::MidiClip& c, const Array<var>& notes) {
 var Session::executeClips(const String& method, const var& p) {
     if (method == "midi.add") {
         auto* t = track(stringField(p, "trackId"));
-        require(!isMixerTrack(*t), "Group and return tracks do not contain clips");
+        require(!isMixerTrack(*t), "Mixer channels do not contain clips");
         auto start = numberField(p, "startBeat", 0, 1000000);
         auto length = numberField(p, "lengthBeats", 0.0625, 4096);
+        const auto channel = p.hasProperty("midiChannel") ? integerField(p, "midiChannel", 1, 16) : 0;
         const auto& notes = validatedNotes(p, length);
         auto c = t->insertMIDIClip(p["name"].toString().isEmpty() ? "MIDI" : p["name"].toString(),
             {beatTime(*edit, start), beatTime(*edit, start + length)}, nullptr);
         require(c != nullptr, "Cannot create MIDI clip");
+        if (channel != 0) c->setMidiChannel(te::MidiChannel(channel));
         writeNotes(*c, notes);
         return object({{"clipId", c->itemID.toString()}});
     }
     if (method == "audio.import") {
         auto* t = track(stringField(p, "trackId"));
-        require(!isMixerTrack(*t), "Group and return tracks do not contain clips");
+        require(!isMixerTrack(*t), "Mixer channels do not contain clips");
         auto source = File(stringField(p, "path"));
         auto start = p.hasProperty("startBeat") ? beatTime(*edit, numberField(p, "startBeat", 0, 1000000))
             : te::TimePosition::fromSeconds(numberField(p, "startSeconds", 0, 86400));
@@ -117,7 +119,7 @@ var Session::executeClips(const String& method, const var& p) {
         if (method == "clip.move") require(p.hasProperty("startBeat"), "startBeat is required");
         auto* target = p.hasProperty("trackId") ? track(stringField(p, "trackId")) : dynamic_cast<te::AudioTrack*>(c->getTrack());
         require(target != nullptr, "Target track unavailable");
-        require(!isMixerTrack(*target), "Group and return tracks do not contain clips");
+        require(!isMixerTrack(*target), "Mixer channels do not contain clips");
         auto* moved = c;
         if (method == "clip.duplicate") {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));
@@ -178,6 +180,10 @@ var Session::executeClips(const String& method, const var& p) {
     }
     auto* mc = dynamic_cast<te::MidiClip*>(c);
     require(mc != nullptr, "MIDI clip required");
+    if (method == "midi.channel_set") {
+        mc->setMidiChannel(te::MidiChannel(integerField(p, "midiChannel", 1, 16)));
+        return true;
+    }
     if (method == "midi.set_notes") { writeNotes(*mc, validatedNotes(p, length)); return true; }
     if (method == "midi.step_set") {
         require(!mc->isLooping(), "Edit a non-looped MIDI clip in the step grid");

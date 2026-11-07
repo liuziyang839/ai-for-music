@@ -1,7 +1,7 @@
 import type { Session, TrackKind } from "../bridge/types";
 
-export const trackKindNames: Record<TrackKind, string> = { instrument: "乐器", audio: "音频", group: "分组", return: "返回" };
-export const isMixTrack = (kind: TrackKind) => kind === "group" || kind === "return";
+export const trackKindNames: Record<TrackKind, string> = { instrument: "乐器", audio: "音频", group: "分组", return: "返回", instrument_output: "音源输出" };
+export const isMixTrack = (kind: TrackKind) => kind === "group" || kind === "return" || kind === "instrument_output";
 
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export const noteName = (pitch: number) => NAMES[pitch % 12] + (Math.floor(pitch / 12) - 1);

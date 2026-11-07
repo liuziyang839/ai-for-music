@@ -16,7 +16,7 @@ set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
 target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/Commands.cpp
     src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
-    src/Jobs.cpp src/StemExport.cpp src/AudioPeaks.cpp tests/RecordingTestDevice.cpp)
+    src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/AudioPeaks.cpp tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
@@ -26,4 +26,17 @@ target_link_libraries(AIForMusic PRIVATE tracktion::tracktion_engine tracktion::
     juce::juce_gui_extra)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3)
+endif()
+
+option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
+if(AFM_BUILD_MULTI_OUT_TEST)
+    juce_add_plugin(AFMMultiOutTest COMPANY_NAME "AI for Music" BUNDLE_ID "music.aiformusic.multiout-test" PLUGIN_MANUFACTURER_CODE Afmu
+        PLUGIN_CODE Mtst FORMATS VST3 PRODUCT_NAME "AFM Multi Out Test"
+        IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE VST3_AUTO_MANIFEST FALSE)
+    target_sources(AFMMultiOutTest PRIVATE tests/MultiOutTestPlugin.cpp)
+    target_compile_definitions(AFMMultiOutTest PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(AFMMultiOutTest PRIVATE juce::juce_audio_utils)
+    if(MSVC)
+        target_compile_options(AFMMultiOutTest PRIVATE /utf-8 /bigobj /W3)
+    endif()
 endif()

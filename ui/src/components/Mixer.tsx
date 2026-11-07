@@ -7,6 +7,7 @@ import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
 import { addTrack } from "./Arranger";
 import { OutputPicker, SidechainPicker } from "./Routing";
+import { openInstrumentOutputs } from "./InstrumentOutputs";
 import * as I from "./Icons";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
@@ -25,6 +26,8 @@ function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
           <button className="slot-editor" title={editorLabel(p)} aria-label={editorLabel(p)} disabled={!p.hasEditor || !p.ready || !!p.error}
             onClick={() => openPluginEditor(p)}><span>{p.name}</span><I.Window size={11} /></button>
           <SidechainPicker plugin={p} trackId={trackId} compact />
+          {(p.outputBuses?.length ?? 0) > 1 && <button className="btn flat small slot-outputs" title={`设置 ${p.name} 的多输出`}
+            onClick={() => openInstrumentOutputs(p.id)}>OUT</button>}
         </div>
       ))}
       <div className="slot add" title="添加插件" onClick={(e) => openMenu(e, pluginMenuItems(trackId))}>+</div>

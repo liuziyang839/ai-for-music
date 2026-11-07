@@ -10,6 +10,7 @@ import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
 import { SidechainPicker } from "./Routing";
+import { openInstrumentOutputs } from "./InstrumentOutputs";
 
 interface Param { id: string; name: string; label?: string; normalized: number; text: string }
 const PAGE = 16;
@@ -56,6 +57,10 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <SidechainPicker plugin={p} trackId={trackId} />
+      {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
+        <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
+        <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
+      </div>}
       <div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
         {!p.ready && !p.error && <div className="empty">加载中…</div>}
         {p.error && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}

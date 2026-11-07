@@ -86,10 +86,17 @@ function SendRow({ track, send, name }: { track: Track; send: Send; name: string
 export function RoutingPanel({ track }: { track: Track }) {
   const tracks = useStore((s) => s.session?.tracks);
   const sends = track.sends ?? [];
+  const source = tracks?.find((t) => t.id === track.instrumentOutput?.trackId);
   const available = tracks?.filter((t) => t.kind === "return" && t.id !== track.id &&
     !sends.some((send) => send.returnId === t.id)) ?? [];
   return (
     <div className="sec-body">
+      {track.kind === "instrument_output" && <div className="kv route-pick">
+        <span className="label">来源</span>
+        {source ? <button className="btn flat small" onClick={() => useStore.getState().selectTrack(source.id)}>
+          {source.name} · 输出 {(track.instrumentOutput?.busIndex ?? 0) + 1}{track.instrumentOutput?.enabled ? "" : "（已关闭）"}
+        </button> : <span className="label">音源已断开</span>}
+      </div>}
       <div className="kv route-pick"><span className="label">输出</span><OutputPicker track={track} /></div>
       {sends.map((send) => <SendRow key={send.id} track={track} send={send}
         name={tracks?.find((t) => t.id === send.returnId)?.name ?? "返回轨"} />)}

@@ -48,6 +48,8 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 _mutation_lock = threading.RLock()
 JOB_TIMEOUT_SECONDS = 300.0
 JOB_POLL_SECONDS = 0.5
+MidiChannel = Annotated[int, Field(strict=True, ge=1, le=16)]
+InstrumentBusIndex = Annotated[int, Field(strict=True, gt=0, description="Additional bus index from get_project.")]
 
 
 def _tool(*, annotations: ToolAnnotations | None = None):
@@ -161,9 +163,16 @@ def _plugin_summary(plugin: dict[str, Any]) -> dict[str, Any]:
     if plugin.get("sidechainChannels") or plugin.get("sidechainSourceId"):
         result["sidechain_channels"] = plugin.get("sidechainChannels", 0)
         result["sidechain_source_track_id"] = plugin.get("sidechainSourceId")
+    if plugin.get("outputBuses"):
+        result["output_buses"] = [_output_bus(bus) for bus in plugin["outputBuses"]]
     if plugin.get("error"):
         result["error"] = plugin["error"]
     return result
+
+
+def _output_bus(bus: dict[str, Any]) -> dict[str, Any]:
+    return {"index": bus["index"], "name": bus["name"], "channels": bus["channels"],
+            "enabled": bus["enabled"], "track_id": bus.get("trackId")}
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
@@ -189,16 +198,20 @@ def get_project() -> dict[str, Any]:
                     "start_beat": clip["startBeat"], "length_beats": clip["lengthBeats"], "mute": clip.get("muted", False)}
             if clip["type"] == "midi":
                 item["note_count"] = len(clip.get("notes", []))
+                item["midi_channel"] = clip.get("midiChannel", 1)
             else:
                 item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                              "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
                              "fade_out_ms": clip.get("fadeOutMs", 0)})
             clips.append(item)
+        output = track.get("instrumentOutput")
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
                        "armed": track.get("armed", False), "input": track.get("input"),
                        "output_id": track.get("outputId", "master"),
+                       "instrument_output": {"source_track_id": output["trackId"], "bus_index": output["busIndex"],
+                                             "enabled": output["enabled"]} if output else None,
                        "sends": [{"id": send["id"], "return_id": send["returnId"], "gain_db": send["db"],
                                   "pre_fader": send["preFader"], "enabled": send["enabled"]}
                                  for send in track.get("sends", [])],
@@ -224,7 +237,8 @@ def get_clip_notes(clip_id: Id) -> dict[str, Any]:
     clip = _clip(state, clip_id, midi=True)
     notes = [{"pitch": note["pitch"], "start_beat": note["startBeat"],
               "length_beats": note["lengthBeats"], "velocity": note["velocity"]} for note in clip.get("notes", [])]
-    return {"revision": revision, "clip_id": clip_id, "length_beats": clip["lengthBeats"], "notes": notes}
+    return {"revision": revision, "clip_id": clip_id, "length_beats": clip["lengthBeats"],
+            "midi_channel": clip.get("midiChannel", 1), "notes": notes}
 
 
 @_tool()
@@ -287,6 +301,14 @@ def set_plugin_sidechain(instance_id: Id, source_track_id: TrackId | None) -> di
     payload = {"instanceId": instance_id, "sourceTrackId": source_track_id}
     response = _mutate("routing.sidechain_set", payload)
     return _result(response, "Updated effect sidechain.", source_track_id=response["result"]["sourceTrackId"])
+
+
+@_tool()
+def set_instrument_outputs(instance_id: Id, bus_indices: Annotated[list[InstrumentBusIndex], Field(max_length=64)]) -> dict[str, Any]:
+    """Set which additional output buses of one instrument have mixer channels. Use get_project to discover bus indices. An empty list deactivates the additional buses and keeps their channel settings."""
+    payload = {"instanceId": instance_id, "busIndices": list(dict.fromkeys(bus_indices))}
+    response = _mutate("routing.instrument_outputs_set", payload)
+    return _result(response, "Updated instrument outputs.", output_buses=[_output_bus(bus) for bus in response["result"]["outputBuses"]])
 
 
 @_tool()
@@ -395,13 +417,22 @@ def set_mix(track_id: MixTrackId, gain_db: Gain | None = None, pan: Pan | None =
 
 @_tool()
 def create_midi_clip(track_id: TrackId, start_beat: Beat, length_beats: ClipLength,
-                     notes: Notes, name: Name | None = None) -> dict[str, Any]:
+                     notes: Notes, name: Name | None = None, midi_channel: MidiChannel | None = None) -> dict[str, Any]:
     """Create a MIDI clip. Clip position/duration and clip-relative notes use quarter-note beats. Return the new clip ID."""
     native_notes = [note.native() for note in notes]
     _validate_notes(native_notes, length_beats)
-    return _result(_mutate("midi.add", {"trackId": track_id, "startBeat": start_beat,
-                                       "lengthBeats": length_beats, "notes": native_notes, "name": name or "MIDI"}),
-                   f"Created MIDI clip with {len(notes)} notes.")
+    payload = {"trackId": track_id, "startBeat": start_beat, "lengthBeats": length_beats,
+               "notes": native_notes, "name": name or "MIDI"}
+    if midi_channel is not None:
+        payload["midiChannel"] = midi_channel
+    return _result(_mutate("midi.add", payload), f"Created MIDI clip with {len(notes)} notes.")
+
+
+@_tool()
+def set_midi_channel(clip_id: Id, midi_channel: MidiChannel) -> dict[str, Any]:
+    """Set which MIDI channel an existing clip plays on. This routes notes to a part of a multitimbral instrument."""
+    payload = {"clipId": clip_id, "midiChannel": midi_channel}
+    return _result(_mutate("midi.channel_set", payload), "Updated MIDI clip channel.", clip_id=clip_id, midi_channel=midi_channel)
 
 
 @_tool()

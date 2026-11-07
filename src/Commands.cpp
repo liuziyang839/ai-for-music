@@ -154,8 +154,10 @@ var Session::execute(const String& method, const var& p) {
                 require(receiver != nullptr, "Return track has no return input");
                 receiver->busNumber = bus;
             }
+            duplicateInstrumentRacks(*duplicate);
             syncTrackOutputs(*edit);
-            for (auto* plugin : userPlugins(duplicate->pluginList)) queueNativeParameterRestore(*plugin);
+            for (auto* slot : userPlugins(duplicate->pluginList))
+                if (auto* plugin = displayedPlugin(*slot)) queueNativeParameterRestore(*plugin);
             // Persist a disconnected assignment too; duplicating saved music
             // must not depend on the original input hardware being connected.
             auto input = duplicate->state["AFM_INPUT"].toString();
@@ -164,6 +166,11 @@ var Session::execute(const String& method, const var& p) {
         }
         if (method == "track.delete") {
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
+            for (auto* slot : userPlugins(t->pluginList))
+                if (auto* primary = managedInstrumentRack(*slot)) {
+                    require(!transport.isRecording(), "Stop recording before changing routing");
+                    removeInstrumentRack(*primary);
+                }
             removeTrackRoutes(*t);
             edit->deleteTrack(t);
             syncTrackOutputs(*edit);

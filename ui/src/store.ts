@@ -36,6 +36,7 @@ interface State {
   showHelp: boolean;
   showSettings: boolean;
   showStemExport: boolean;
+  instrumentOutputsId: string | null;
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
 
@@ -69,6 +70,7 @@ export const useStore = create<State>((set, get) => ({
   showHelp: false,
   showSettings: false,
   showStemExport: false,
+  instrumentOutputsId: null,
   autoLanes: {},
   scale: { root: 9, mode: "off" },
 
@@ -128,6 +130,7 @@ function translateError(e: string): string {
     [/Track not found/i, "找不到这条轨道"],
     [/This route would create a feedback loop/i, "这条路由会形成反馈回路，请选择其他来源或输出"],
     [/does not have a supported sidechain input/i, "此效果器没有可用的外部侧链输入"],
+    [/ready instrument with additional|Instrument output is unavailable/i, "此音源没有可用的额外输出，请检查插件的输出设置"],
     [/clip not found/i, "找不到这个片段"],
     [/Another scan or render/i, "已有扫描或导出任务在运行"],
     [/Stop recording before exporting stems/i, "请先停止录音，再导出分轨"],

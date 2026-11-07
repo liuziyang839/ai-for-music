@@ -17,7 +17,7 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
                 targets.push_back({"send:" + send->itemID.toString(), "Send to " + destination->getName(), send->gain.get()});
         }
     }
-    for (auto* plugin : userPlugins(track.pluginList))
+    for (auto* slot : userPlugins(track.pluginList)) if (auto* plugin = displayedPlugin(*slot))
         for (auto* parameter : plugin->getAutomatableParameters())
             targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,
                 plugin->getName() + String::fromUTF8(" · ") + parameter->getParameterName(), parameter});

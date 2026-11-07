@@ -65,13 +65,14 @@ interface Track {
   id: string;
   name: string;
   color: string;                  // "#rrggbb"; persisted on the track (te::Track colour)
-  kind: "instrument" | "audio" | "group" | "return";
+  kind: "instrument" | "audio" | "group" | "return" | "instrument_output";
   muted: boolean; solo: boolean; armed: boolean;
   gainDb: number;                 // track VolumeAndPan plugin
   pan: number;                    // -1..1
   clips: Clip[];
   plugins: Plugin[];              // insert effects and instruments
   outputId: string;               // group ID or "master"
+  instrumentOutput: { trackId: string; busIndex: number; enabled: boolean } | null;
   sends: { id: string; returnId: string; db: number; preFader: boolean; enabled: boolean }[];
 }
 
@@ -85,6 +86,7 @@ interface Clip {
   offsetBeats: number;            // content offset (audio trim)
   muted: boolean;
   notes?: Note[];                 // midi only, startBeat relative to clip start
+  midiChannel?: number;           // MIDI clip's channel, 1..16
   file?: string;                  // audio only, absolute path of the source asset
   gainDb?: number;                // audio only
   fadeInMs?: number; fadeOutMs?: number;
@@ -103,6 +105,7 @@ interface Plugin {
   hasEditor: boolean;
   sidechainChannels: number;     // 0 when unsupported or still loading
   sidechainSourceId: string | null;
+  outputBuses: { index: number; name: string; channels: number; enabled: boolean; trackId: string | null }[];
 }
 
 interface Job { jobId: string; kind: "scan" | "render" | "stems"; running: boolean; result: any }
@@ -144,9 +147,11 @@ Track IDs may be the literal `"master"` where noted.
 - Deleting a group reconnects its sources to the group's downstream output. Deleting a return removes the associated sends. Source/group solo preserves their returns, and mute on a source suppresses both dry and sent audio.
 - `routing.sidechain_set` {instanceId, sourceTrackId: string | null} → {instanceId, sourceTrackId}. Connects a track's post-fader output to the detector of a track, group, return, or master insert. Pass `null` to disconnect. Each insert accepts one source. A built-in compressor switches detector mode with the connection. A VST3 with stereo main input/output uses its first enabled mono or stereo auxiliary input. Select external detection within the VST3 when required by its controls.
 - Sidechain dependencies take part in the same cycle checks as outputs and sends. Deleting the source disconnects its receivers. Undo restores the source and its connections in one transaction. The route follows stable IDs on reorder, duplication and reopen. Ordinary material tracks still feed their sidechain connections when muted or excluded by solo. The main mix and both stem modes process the detector independently of its contribution to the output.
+- `routing.instrument_outputs_set` {instanceId, busIndices: number[]} → {instanceId, outputBuses}. Selects additional mono or stereo output buses reported by a VST3 instrument. Index 0 always belongs to the source track. Enabled buses share the original VST3 instance and appear on dedicated mixer channels. Passing an empty array disables their input while retaining channel settings. A source or plugin removal disconnects these channels. Duplicating the source makes an independent instrument with no extra channels initially. Both stem modes can include the active output channels.
 
 ### Clips
-- `midi.add` {trackId, name, startBeat, lengthBeats, notes} → {clipId} (existing)
+- `midi.add` {trackId, name, startBeat, lengthBeats, notes, midiChannel?} → {clipId}
+- `midi.channel_set` {clipId, midiChannel} selects the clip's MIDI channel from 1 to 16, independently of its notes.
 - ★`clip.move` {clipId, startBeat, trackId?} — moves (optionally to another track); keeps length
 - ★`clip.resize` {clipId, startBeat, lengthBeats} — trims either edge. For audio clips adjust offset when the start edge moves so content stays put.
 - ★`clip.delete` {clipIds: string[]}

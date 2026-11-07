@@ -10,6 +10,7 @@ import { Devices } from "./components/Devices";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
+import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
@@ -129,8 +130,8 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
-      if (st.showStemExport) {
-        if (e.key === "Escape") st.set({ showStemExport: false });
+      if (st.showStemExport || st.instrumentOutputsId) {
+        if (e.key === "Escape") st.set({ showStemExport: false, instrumentOutputsId: null });
         return;
       }
       const target = e.target as HTMLElement;
@@ -227,6 +228,7 @@ export function App() {
       <Help />
       <Settings />
       <StemExport />
+      <InstrumentOutputs />
     </div>
   );
 }

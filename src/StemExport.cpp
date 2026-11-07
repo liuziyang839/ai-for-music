@@ -31,7 +31,8 @@ var Session::startStemExport(const var& p) {
     require(batch.bitDepth == 24 || batch.bitDepth == 32, "Stem bit depth must be 24 or 32");
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
     auto eligible = [&](te::AudioTrack& t) {
-        return batch.mode == "tracks" ? !isMixerTrack(t) : t.getOutput().getDestinationTrack() == nullptr;
+        if (isInstrumentOutputTrack(t) && !activeInstrumentOutput(t)) return false;
+        return batch.mode == "tracks" ? !isGroupTrack(t) && !isReturnTrack(t) : t.getOutput().getDestinationTrack() == nullptr;
     };
     std::set<String> selected;
     if (p.hasProperty("trackIds")) {
@@ -56,7 +57,8 @@ var Session::startStemExport(const var& p) {
         const auto name = t->getName();
         const auto legal = File::createLegalFileName(name).trim().substring(0, 64);
         const auto file = String(order).paddedLeft('0', 3) + "-" + (legal.isEmpty() ? "Track" : legal) + ".wav";
-        const String kind = isGroupTrack(*t) ? "group" : isReturnTrack(*t) ? "return" : isInstrumentTrack(*t) ? "instrument" : "audio";
+        const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
+            : isReturnTrack(*t) ? "return" : isInstrumentTrack(*t) ? "instrument" : "audio";
         batch.targets.push_back({id, name, kind, file});
     }
     require(batch.targets.size() > (includeMix ? 1u : 0u), "No tracks match this stem export");

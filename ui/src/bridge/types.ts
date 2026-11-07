@@ -24,6 +24,15 @@ export interface Clip {
   fadeInMs?: number;
   fadeOutMs?: number;
   looped?: boolean;
+  midiChannel?: number;
+}
+
+export interface InstrumentBus {
+  index: number;
+  name: string;
+  channels: number;
+  enabled: boolean;
+  trackId: string | null;
 }
 
 export interface Plugin {
@@ -38,9 +47,10 @@ export interface Plugin {
   hasEditor: boolean;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
+  outputBuses?: InstrumentBus[];
 }
 
-export type TrackKind = "instrument" | "audio" | "group" | "return";
+export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output";
 
 export interface Send {
   id: string;
@@ -63,6 +73,7 @@ export interface Track {
   clips: Clip[];
   plugins: Plugin[];
   outputId?: string;
+  instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
   sends?: Send[];
   automation?: AutomationLane[];
   input?: string | null;

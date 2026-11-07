@@ -27,8 +27,11 @@ const BUILTIN_NAMES: Record<string, [string, "instrument" | "effect"]> = {
 
 function plugin(name: string, type: "instrument" | "effect", builtin: boolean, manufacturer = "AI for Music"): Plugin {
   const sidechainChannels = name === "压缩器" ? 1 : ["Pro-C 2", "Pro-Q 3"].includes(name) ? 2 : 0;
+  const outputBuses = ["Kontakt 7", "Omnisphere"].includes(name) ? ["Main", "Out 3/4", "Out 5/6"].map((name, index) => ({
+    index, name, channels: 2, enabled: index === 0, trackId: null,
+  })) : [];
   return { id: uid(), name, manufacturer, type, builtin, enabled: true, ready: true, error: "", hasEditor: true,
-    sidechainChannels, sidechainSourceId: null };
+    sidechainChannels, sidechainSourceId: null, outputBuses };
 }
 
 function demoNotes(): Note[] {
@@ -131,7 +134,7 @@ export function createMockBackend(): Backend {
       seen.add(id);
       const track = findTrack(id);
       pending.push(track.outputId ?? "master", ...(track.sends ?? []).map((send) => send.returnId));
-      pending.push(...s.tracks.filter((t) => t.plugins.some((p) => p.sidechainSourceId === id)).map((t) => t.id));
+      pending.push(...s.tracks.filter((t) => t.instrumentOutput?.trackId === id || t.plugins.some((p) => p.sidechainSourceId === id)).map((t) => t.id));
     }
     return false;
   };
@@ -150,6 +153,7 @@ export function createMockBackend(): Backend {
       name: p.name ?? inst.name, kind: inst.type === "instrument" ? "instrument" : "audio", color: p.color, instrument: false,
     }).trackId : p.trackId;
     const list = trackId === "master" ? s.master.plugins : findTrack(trackId).plugins;
+    if (inst.outputBuses?.length) inst.outputBuses[0].trackId = trackId;
     list.splice(p.index ?? (inst.type === "instrument" ? 0 : list.length), 0, inst);
     return { instanceId: inst.id, name: inst.name, trackId };
   };
@@ -199,6 +203,9 @@ export function createMockBackend(): Backend {
       s.tracks = s.tracks.filter((t) => t !== removed);
       for (const t of s.tracks) {
         if (t.outputId === removed.id) t.outputId = removed.outputId;
+        if (t.instrumentOutput?.trackId === removed.id) t.instrumentOutput = null;
+        for (const p of t.plugins) for (const bus of p.outputBuses ?? [])
+          if (bus.trackId === removed.id) { bus.trackId = null; bus.enabled = false; }
         const send = t.sends?.find((x) => x.returnId === removed.id);
         if (send) {
           t.sends = t.sends?.filter((x) => x !== send);
@@ -241,6 +248,23 @@ export function createMockBackend(): Backend {
       effect.sidechainSourceId = p.sourceTrackId;
       return { instanceId: effect.id, sourceTrackId: effect.sidechainSourceId };
     },
+    "routing.instrument_outputs_set": (p) => {
+      const [list, instrument] = findPlugin(p.instanceId);
+      const owner = s.tracks.find((track) => track.plugins === list);
+      const buses = instrument.outputBuses ?? [];
+      if (!owner || buses.length < 2) throw new Error("Choose a ready instrument with additional mono or stereo outputs");
+      const selected = new Set<number>(p.busIndices);
+      if ([...selected].some((i) => i < 1 || !buses.some((b) => b.index === i))) throw new Error("Instrument output is unavailable");
+      let index = s.tracks.indexOf(owner) + 1;
+      for (const bus of buses.filter((b) => b.index > 0)) {
+        bus.enabled = selected.has(bus.index);
+        if (bus.enabled && !bus.trackId) bus.trackId = addTrack({
+          name: instrument.name + " / " + bus.name, kind: "instrument_output", index: index++,
+        }).trackId;
+        if (bus.trackId) findTrack(bus.trackId).instrumentOutput = { trackId: owner.id, busIndex: bus.index, enabled: bus.enabled };
+      }
+      return { instanceId: instrument.id, outputBuses: buses };
+    },
     "routing.send_set": (p) => {
       const source = findTrack(p.trackId);
       if (findTrack(p.returnId).kind !== "return") throw new Error("Choose an existing return track");
@@ -266,9 +290,14 @@ export function createMockBackend(): Backend {
     },
     "midi.add": (p) => {
       const t = findTrack(p.trackId);
-      const c: Clip = { id: uid(), type: "midi", name: p.name || "MIDI", startBeat: p.startBeat, lengthBeats: p.lengthBeats, offsetBeats: 0, muted: false, notes: p.notes ?? [] };
+      const c: Clip = { id: uid(), type: "midi", name: p.name || "MIDI", startBeat: p.startBeat, lengthBeats: p.lengthBeats, offsetBeats: 0, muted: false, notes: p.notes ?? [], midiChannel: p.midiChannel ?? 1 };
       t.clips.push(c);
       return { clipId: c.id };
+    },
+    "midi.channel_set": (p) => {
+      const [, clip] = findClip(p.clipId);
+      if (clip.type !== "midi") throw new Error("MIDI clip required");
+      clip.midiChannel = p.midiChannel;
     },
     "clip.move": (p) => {
       const [t, c] = findClip(p.clipId);
@@ -354,7 +383,11 @@ export function createMockBackend(): Backend {
       const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];
       return insertPlugin(p, plugin(name, type, true));
     },
-    "plugin.remove": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); },
+    "plugin.remove": (p) => {
+      const [list, pl] = findPlugin(p.instanceId);
+      for (const bus of pl.outputBuses ?? []) if (bus.index > 0 && bus.trackId) findTrack(bus.trackId).instrumentOutput = null;
+      list.splice(list.indexOf(pl), 1);
+    },
     "plugin.enable": (p) => { findPlugin(p.instanceId)[1].enabled = p.enabled; },
     "plugin.move": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); list.splice(p.index, 0, pl); },
     "plugin.parameter_set": (p) => {
@@ -375,7 +408,10 @@ export function createMockBackend(): Backend {
       const t = findTrack(p.trackId);
       const copy: Track = { ...clone(t), id: uid(), name: t.name + " 2" };
       copy.clips = copy.clips.map((c) => ({ ...c, id: uid() }));
-      copy.plugins = copy.plugins.map((pl) => ({ ...pl, id: uid() }));
+      copy.plugins = copy.plugins.map((pl) => ({ ...pl, id: uid(), outputBuses: pl.outputBuses?.map((bus) => ({
+        ...bus, trackId: bus.index === 0 ? copy.id : null, enabled: bus.index === 0,
+      })) }));
+      copy.instrumentOutput = null;
       for (const send of copy.sends ?? []) {
         const old = send.id;
         send.id = uid();

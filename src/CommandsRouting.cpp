@@ -150,6 +150,7 @@ static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
 
 var Session::executeRouting(const String& method, const var& p) {
     require(!edit->getTransport().isRecording(), "Stop recording before changing routing");
+    if (method == "routing.instrument_outputs_set") return setInstrumentOutputs(p);
     auto* undo = &edit->getUndoManager();
     if (method == "routing.sidechain_set") {
         auto* effect = plugin(stringField(p, "instanceId"));
