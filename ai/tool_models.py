@@ -58,9 +58,9 @@ class InputModel(BaseModel):
 
 
 class AutomationPoint(InputModel):
-    beat: Annotated[float, Field(ge=0, allow_inf_nan=False,
+    beat: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False,
                                 description="Absolute position in quarter-note beats, 0 or greater.")]
-    value: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False,
+    value: Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False,
                                  description="Normalized value 0..1: Tracktion volume fader, pan 0.5 center, or plugin range.")]
 
 

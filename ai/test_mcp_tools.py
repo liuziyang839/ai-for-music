@@ -232,6 +232,7 @@ class ToolTests(unittest.TestCase):
     def test_v3_invalid_points_and_missing_or_invalid_input_ids_never_reach_host(self):
         cases = [("write_automation", {"track_id": "t1", "param": "volume", "points": points})
                  for points in [[{"beat": -1, "value": 0}], [{"beat": 0, "value": 1.01}],
+                                [{"beat": True, "value": 0}], [{"beat": 0, "value": False}],
                                 [{"beat": 0, "value": float("nan")}], [{"beat": float("inf"), "value": 0}],
                                 [{"beat": 0}], [{"beat": 0, "value": 0}] * 10001]]
         cases.extend([("set_track_input", {"track_id": "t1"}),

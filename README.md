@@ -2,9 +2,9 @@
 
 这是面向独立桌面 DAW 的项目开发基线，记录于 2026-11-06。
 
-**当前状态：已实现并编译 Windows 原生开发预览，真实音频、Serum、FabFilter 和 MCP 集成测试已通过。尚未达到 Cubase / FL Studio 的完整功能与稳定性。**
+**当前开发版**已打包新版桌面界面，支持自定义配色、时间线平移和缩放、基础录音与自动化。Serum、FabFilter 和 MCP 的集成验证已通过。
 
-双击根目录的 `Start Music.vbs` 启动。`Examples/First Session` 是包含内置音源、Serum、FabFilter 和生成鼓组素材的四轨示例。构建和当前边界见 [DEVELOPMENT.md](DEVELOPMENT.md)，实际测试数据见 [verification/results.json](verification/results.json)。下文保留完整产品目标与分期验收要求。
+双击根目录的 `Start Music.vbs` 启动。《Neon Rain 霓虹雨》是使用内置音源和合成鼓组的六轨示例，工程和试听 WAV 都在 `Examples/Neon Rain 霓虹雨`。上一版启动包和旧示例已存入本机 `Backups` 目录。构建方法和测试范围见 [开发说明](DEVELOPMENT.md) 与 [验证记录](verification/README.md)。
 
 ## 产品目标
 
@@ -47,7 +47,7 @@ Tracktion Engine 采用 GPLv3 或商业双许可，JUCE 也有其授权条件。
 
 ### AI 应当获得的能力
 
-以下是目标接口范围；当前已经实现其中的工程读取、基础轨道和 MIDI 编辑、公开插件参数控制、扫描与渲染任务及基础撤销。总线、发送和自动化编辑仍待实现：
+目前 AI 可以读取工程、编辑轨道和 MIDI、控制公开插件参数、编辑基础自动化、发起录音以及扫描和渲染。总线与发送属于后续范围。
 
 | 能力 | 例子 |
 | --- | --- |

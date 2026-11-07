@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import math
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -187,7 +186,7 @@ CHORDS = {
 }
 ORDER = ["F", "G", "Em", "Am"]
 ARP = {"F": [65, 69, 72, 76], "G": [67, 71, 74, 76], "Em": [64, 67, 71, 74], "Am": [69, 72, 76, 79]}
-ROOT = {"F": 41, "G": 43, "Em": 40, "Am": 45}
+CHORD_ROOTS = {"F": 41, "G": 43, "Em": 40, "Am": 45}
 
 def N(pitch, start, length, velocity=96):
     return {"pitch": int(pitch), "startBeat": float(start), "lengthBeats": float(length), "velocity": int(velocity)}
@@ -205,7 +204,7 @@ def pad_notes(bars, first_bar):
 def bass_notes(bars, first_bar, busy=False):
     out = []
     for b in range(bars):
-        r = ROOT[ORDER[(first_bar + b) % 4]]
+        r = CHORD_ROOTS[ORDER[(first_bar + b) % 4]]
         o = b * 4
         out += [N(r, o, 1.2, 108), N(r, o + 1.75, 0.25, 84), N(r, o + 2.5, 0.75, 100), N(r + 12, o + 3.5, 0.4, 92)]
         if busy and b % 2 == 1:
@@ -303,6 +302,8 @@ class App:
         self.proc = subprocess.Popen([str(exe), "--workspace", str(workspace), "--headless"])
         endpoint = workspace / ".runtime" / "session.json"
         for _ in range(200):
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"Demo host exited with code {self.proc.returncode}")
             if endpoint.exists():
                 try:
                     self.host = HostClient(endpoint)
@@ -312,6 +313,7 @@ class App:
                     pass
             time.sleep(0.1)
         else:
+            self.close()
             raise RuntimeError("app did not start")
         self.warnings: list[str] = []
 
@@ -335,16 +337,30 @@ class App:
         return r.get("result")
 
     def close(self):
+        if self.proc.poll() is not None:
+            return
         self.proc.terminate()
         try:
             self.proc.wait(10)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait(10)
 
 
 def main():
-    dest = ROOT / "Examples" / TITLE
-    tmp = Path(tempfile.mkdtemp(prefix="afm-demo-"))
+    dest = (ROOT / "Examples" / TITLE).resolve()
+    runtime = (ROOT / ".runtime").resolve()
+    if not dest.is_relative_to(ROOT) or not runtime.is_relative_to(ROOT):
+        raise RuntimeError("Demo paths must stay inside the workspace")
+    if dest.exists():
+        raise FileExistsError(f"A demo already exists at {dest}")
+    runtime.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="afm-demo-", dir=runtime) as tmp:
+        generate_demo(Path(tmp), dest)
+
+
+def generate_demo(tmp: Path, dest: Path):
+    staged_project = tmp / "demo"
     audio = tmp / "audio"; audio.mkdir()
 
     print("synthesising drums and FX …")
@@ -441,27 +457,37 @@ def main():
         app.do("transport.loop", {"enabled": False, "startBeat": 48.0, "endBeat": 80.0}, optional=True)
         app.do("transport.seek", {"beat": 0.0})
 
-        # --- save into Examples/
-        if dest.exists():
-            shutil.rmtree(dest)
-        dest.mkdir(parents=True)
-        app.do("project.save_as", {"path": str(dest)})
+        # Save and render the project before making it available in Examples.
+        app.do("project.save_as", {"path": str(staged_project)})
         app.do("project.save")
 
-        # --- render a preview to prove it plays
-        job = app.do("render.start", {"seconds": 32 * BAR + 2, "startBeat": 0.0, "endBeat": 132.0})["jobId"]
+        job = app.do("render.start", {"startBeat": 0.0, "endBeat": 132.0})["jobId"]
         for _ in range(900):
             j = app.read("jobs.get", {"jobId": job})
             if not j["running"]:
                 break
             time.sleep(0.2)
+        else:
+            raise TimeoutError("Demo rendering did not finish")
         result = j["result"]
-        print("render:", json.dumps(result, ensure_ascii=False))
         if not result.get("ok"):
-            raise RuntimeError("render failed")
+            raise RuntimeError(f"Demo render failed: {result.get('error', result)}")
+        if result["rms"] <= 0.0001 or result["peak"] >= 0.99999:
+            raise RuntimeError(f"Demo audio is silent or clipped: {result}")
     finally:
         app.close()
 
+    rendered_file = Path(result["path"]).resolve()
+    export_folder = staged_project.resolve() / "Exports"
+    if rendered_file.parent != export_folder or not rendered_file.is_file():
+        raise RuntimeError(f"Demo render file is missing: {rendered_file}")
+    rendered_file.rename(export_folder / "Neon Rain.wav")
+    if not staged_project.resolve().is_relative_to(ROOT) or not dest.resolve().is_relative_to(ROOT):
+        raise RuntimeError("Demo paths must stay inside the workspace")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staged_project.rename(dest)
+    result["path"] = str(dest / "Exports" / "Neon Rain.wav")
+    print("render:", json.dumps(result, ensure_ascii=False))
     for w in app.warnings:
         print("warning:", w)
     print("demo written to", dest)

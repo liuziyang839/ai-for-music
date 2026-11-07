@@ -6,7 +6,7 @@
 
 当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。
 
-当前原生侧提供 WebView2 桥接、拍单位轨道/片段/MIDI 编辑、音频导入与波形、内置音源和效果器、VST3 扫描与加载、混音及电平、撤销、工程保存与打开、离线 WAV 渲染，以及 MCP 控制接口。React 界面位于 `ui/`，以实际构建和测试记录确认状态。
+原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
 
 ## 构建
 
@@ -26,7 +26,7 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 .\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music"
 ```
 
-默认设备支持 WASAPI 等 JUCE 内置设备类型。本轮未启用 ASIO，尚未验证实时录音和低延迟监听。
+默认设备使用 JUCE 提供的设备类型，包括 WASAPI。音频和 MIDI 录制已通过测试输入设备验证。实体声卡、MIDI 键盘和 ASIO 低延迟监听仍需验收。
 
 开发 React UI 时可运行 `.\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music" --dev-ui http://localhost:5173`。不带该参数时，浏览器资源由原生 resource provider 从可执行文件旁的 `ui/` 提供；WebView 用户数据在工作目录的 `.runtime/webview`。`--headless` 不创建浏览器，`--scan`、`--render` 保留独立进程工作模式。
 
@@ -61,13 +61,14 @@ python ai/mcp_server.py
 
 MCP 客户端需要单独配置此服务；程序不会自行改写客户端的全局设置，也没有内置模型账号或 API 密钥。
 
-工具有 `get_session`、`list_plugins`、`get_plugin_parameters`、`get_job` 和 `edit_project`。修改需提供工程版本与唯一请求 ID；不确定是否成功时，用相同请求 ID 和内容重试。缓存仅覆盖当前进程最近 256 次成功请求，进程重启或缓存淘汰后不保证去重。插件自己的原生界面直接修改参数目前不纳入全局版本冲突检查。
+MCP 提供面向工程、轨道、音符、插件、自动化、录音和渲染的结构化工具。修改命令在本地桥接层携带工程版本和请求 ID。连接中断时应以相同 ID 和内容重试。请求缓存覆盖当前进程最近 256 次成功请求。工具列表和配置见 [MCP 使用说明](ai/README.md)。
 
 ## 集成测试
 
 ```powershell
 python tests/integration.py
 python tests/test_commands_v2.py
+python tests/test_v3.py
 python tests/test_webhost.py
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
@@ -79,11 +80,15 @@ python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilt
 
 可选 `python tests/test_commands_v2.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"` 会额外验证成功的文件夹扫描、master 外部插件链、原生参数撤销/重做与带 master 插件的渲染。
 
+`test_v3.py` 验证自动化对导出音频的影响、内置音源参数、轨道复制以及使用测试设备录制音频和 MIDI。传入 `--plugin` 可检查外部插件参数在轨道复制和重做时的恢复。报告在 `.runtime/v3-verification.json`。
+
+《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
+
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
 - 实时插件处理仍在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。
-- 还需实现完整录音工作流、MIDI 硬件输入分配、自动化编辑、总线/侧链、多输出音源和完整混音工作流。
+- 后续验收包括实体录音设备、补录与多次录制管理、总线和侧链、多输出音源及更完整的混音流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。
