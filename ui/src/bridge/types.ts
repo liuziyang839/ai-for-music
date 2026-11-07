@@ -64,12 +64,25 @@ export interface Plugin {
   ready: boolean;
   error: string;
   hasEditor: boolean;
+  presetKey?: string;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
   outputBuses?: InstrumentBus[];
 }
 
 export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output";
+
+export type PresetKind = "device" | "effects" | "track";
+export interface SoundPreset {
+  id: string;
+  name: string;
+  kind: PresetKind;
+  trackKind?: "audio" | "instrument";
+  favorite: boolean;
+  devices: { key: string; name: string; manufacturer: string; version: string; instrument: boolean }[];
+  missingDevices: string[];
+  versionDifferences: { name: string; savedVersion: string; installedVersion: string }[];
+}
 
 export interface Send {
   id: string;
@@ -132,6 +145,7 @@ export interface PunchSettings {
 
 export interface Session {
   revision: number;
+  presetLibraryRevision?: number;
   projectName: string;
   projectPath: string;
   bpm: number;

@@ -9,6 +9,7 @@ import { addTrack } from "./Arranger";
 import { OutputPicker, SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import * as I from "./Icons";
+import { devicePresetItems } from "./Presets";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
@@ -18,6 +19,7 @@ function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
           onContextMenu={(e) => openMenu(e, [
             { label: "打开插件界面", disabled: !p.hasEditor || !p.ready || !!p.error, action: () => openPluginEditor(p) },
             { label: p.enabled ? "旁通" : "启用", action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
+            ...devicePresetItems(p),
             { sep: true },
             { label: "移除", danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
           ])}>

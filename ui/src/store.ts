@@ -5,12 +5,15 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
+export type PresetAction = { kind: "device"; instanceId: string; name: string }
+  | { kind: "track" | "effects"; trackId: string; name: string }
+  | { kind: "rename"; presetId: string; name: string };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -39,6 +42,9 @@ interface State {
   showStemExport: boolean;
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
+  presetsOpen: boolean;
+  presetTargetId: string | null;
+  presetAction: PresetAction | null;
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
 
@@ -74,6 +80,9 @@ export const useStore = create<State>((set, get) => ({
   showStemExport: false,
   instrumentOutputsId: null,
   trackRenderAction: null,
+  presetsOpen: false,
+  presetTargetId: null,
+  presetAction: null,
   autoLanes: {},
   scale: { root: 9, mode: "off" },
 
@@ -95,6 +104,7 @@ export const useStore = create<State>((set, get) => ({
       editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
+      ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -130,6 +140,14 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
     [/Plugin unavailable/i, "插件不可用，请先扫描"],
+    [/Missing preset plugins; scan first:\s*(.*)/i, "请先安装并扫描预设所需的插件：" + (e.match(/scan first:\s*(.*)/i)?.[1] ?? "")],
+    [/Preset belongs to a different plugin/i, "这个预设属于另一款插件"],
+    [/Preset not found/i, "找不到这个预设"],
+    [/Invalid preset (file|metadata|device|ID|sound|parameter)/i, "这个预设文件无法读取"],
+    [/Stop recording before changing presets/i, "请先停止录音，再保存或载入预设"],
+    [/Wait until the plugin is ready/i, "请等插件加载完成，再保存或载入预设"],
+    [/Load this track preset on a new track/i, "请载入到新轨道，以保留当前音源的多输出连接"],
+    [/Choose a track of the same type/i, "请选择与预设类型相同的轨道"],
     [/Plugin is still loading/i, "插件正在加载，请稍后打开"],
     [/Could not open the plugin window/i, "插件窗口未打开，请关闭其他弹窗后重试"],
     [/Fades cannot overlap/i, "淡入和淡出的总长度不能超过片段"],

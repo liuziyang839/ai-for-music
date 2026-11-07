@@ -80,6 +80,10 @@ inline bool isPluginReady(te::Plugin& plugin) {
     return true;
 }
 var builtinStateProperties(te::Plugin&);
+void setBuiltinStateProperties(te::Plugin&, const juce::NamedValueSet&, juce::UndoManager*);
+juce::ValueTree captureNativeParameters(te::ExternalPlugin&);
+void applyNativeParameters(te::ExternalPlugin&, const juce::ValueTree&);
+String presetDeviceKey(const te::Plugin&);
 inline void seedParameterState(te::Plugin& plugin) {
     // Materialise attached defaults while creating/loading an object, so an
     // undo to a default does not need to invent a missing property afterwards.

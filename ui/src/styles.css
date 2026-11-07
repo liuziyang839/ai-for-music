@@ -146,6 +146,20 @@ select.input { padding: 0 4px; }
 .empty { padding: 20px 14px; color: var(--text-3); text-align: center; line-height: 1.6; }
 .browser-foot { padding: 6px; display: flex; gap: 4px; border-top: 1px solid var(--seam); flex: none; }
 .browser-foot .btn { flex: 1; }
+.preset-filter { display: flex; gap: 5px; padding: 0 7px 5px; }
+.preset-filter .on, .preset-star[aria-pressed="true"] { color: var(--accent); }
+.preset-target { min-width: 0; gap: 4px; }
+.preset-target span { overflow: hidden; text-overflow: ellipsis; }
+.preset-row { display: flex; align-items: center; gap: 2px; margin: 1px 4px; padding: 4px 2px; border-radius: var(--r); }
+.preset-row:hover { background: var(--hover); }
+.preset-row > .btn { flex: none; }
+.preset-label { display: grid; flex: 1; min-width: 0; text-align: left; gap: 2px; cursor: pointer; border: 0; background: transparent; color: var(--text); }
+.preset-label strong, .preset-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.preset-label strong { font-size: 11.5px; font-weight: 600; }
+.preset-label span { font-size: 10.5px; color: var(--text-3); }
+.preset-label .missing { color: var(--rec); }
+.preset-label:disabled { cursor: default; opacity: .75; }
+.preset-dialog { width: min(430px, calc(100vw - 32px)); }
 
 /* ---------- arranger ---------- */
 .arranger { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }

@@ -7,5 +7,6 @@ Examples/
 ai/mcp-config.local.json
 verification/*.wav
 Projects/
+/Presets/
 __pycache__/
 *.log

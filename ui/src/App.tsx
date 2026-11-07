@@ -13,6 +13,7 @@ import { openStemExport, StemExport } from "./components/StemExport";
 import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
+import { PresetDialog } from "./components/Presets";
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
@@ -150,6 +151,10 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
+      if (st.presetAction) {
+        if (e.key === "Escape") st.set({ presetAction: null });
+        return;
+      }
       if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction) {
         if (e.key === "Escape") st.set({ showStemExport: false, instrumentOutputsId: null, trackRenderAction: null });
         return;
@@ -252,6 +257,7 @@ export function App() {
       <StemExport />
       <InstrumentOutputs />
       <TrackRenderDialog />
+      <PresetDialog />
     </div>
   );
 }

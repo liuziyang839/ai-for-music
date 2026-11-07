@@ -12,18 +12,18 @@
 
 - **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成一排可以点亮的格子，Playlist 可以重复摆放 Pattern。我们先将步进做成已有 MIDI 片段的另一种编辑视图，切回钢琴卷帘可以立即看到同一批音符。待补跨轨共享 Pattern、鼓采样器、连打、逐格力度和偏移，以及重复实例与独立复制的明确区别。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
 - **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度和量化，待补多轨参考音符、琶音、和弦、切片、律动模板和可预览的批量处理。可由 AI 提交处理前后差异，一次应用或撤销。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
-- **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主收藏、采样试听、插件预设快照和全局可视化路由仍需补齐。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
+- **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，采样试听和全局可视化路由仍需补齐。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
 
 ## Ableton Live
 
-- **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化和打开原厂界面。并联设备链、鼓 Rack、宏映射和预设还待补齐。宏映射适合让一个旋钮或一条 AI 命令同时驱动多项已绑定参数。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
+- **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化、打开原厂界面和保存单个设备预设。并联设备链、鼓 Rack 和宏映射还待补齐。宏映射适合让一个旋钮或一条 AI 命令同时驱动多项已绑定参数。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Send 和 Return。** 多个源轨可共享同一条处理链，各自决定送入多少。我们的返回轨使用独立推子和插入效果，发送量能画自动化，也可从混音台和检查器访问。 [Live 混音](https://www.ableton.com/en/live-manual/12/mixing/)
 - **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验段落组合，再把演奏录进时间线。我们当前有时间线、循环范围和片段复制。场景网格、触发量化、轨道播放优先权、捕捉 MIDI 和演奏落地都待实现。场景素材和编曲片段应复用同一组工程对象，才能保存、撤销和由 AI 读写。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/) · [录制片段与 Capture MIDI](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
 - **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。我们已有波形、裁剪和音频录次合成。待补可保存的 Warp 锚点和保音高拉伸，并验证速度地图和不规则拍号下的同步。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 
 ## Logic Pro
 
-- **插件插入与音色库。** 插入插件会打开窗口，也可单击插槽重新打开。Library 的 Patch 能保存整条通道的乐器、效果、路由和控制映射。我们已实现手动插入 VST3 后打开窗口、单击重新打开；当前工程也会保存插件状态。待补可搜索的轨道音色库、设备链预设、缺失插件提示和参数映射。不同 VST3 的工厂音色继续从厂商窗口选择；宿主库应先支持可靠保存和复用用户实际调好的状态。 [插件窗口](https://support.apple.com/en-nz/guide/logicpro/lgcpbc21a1fd/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
+- **插件插入与音色库。** 插入插件会打开窗口，也可单击插槽重新打开。Library 的 Patch 能保存通道的乐器、效果、路由和控制映射。我们的 VST3 原厂界面负责选择工厂音色，宿主音色库负责搜索和复用调好的单个设备、效果链或整轨音色，并显示缺失插件。整轨预设的目标工程路由和宏映射有待扩展。 [插件窗口](https://support.apple.com/en-nz/guide/logicpro/lgcpbc21a1fd/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
 - **发送的取样位置。** Logic 区分推子前、推子后声像前、推子及声像后。我们提供推子前和推子及声像后两种常用位置。需要把发送跟随音量而与声像分离的工作流仍待补充。 [Logic 发送信号流](https://support.apple.com/en-mo/guide/logicpro/lgcp8ea0091c/10.7/mac/11.0)
 - **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。我们的音频录次已可在下方编辑器划选，合成片段保留在原轨。文件夹、可汇总混音的轨道组和 Flex Pitch 类音高编辑仍待补。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
 - **Step Sequencer 与 Live Loops。** 步进可以编辑 Pattern，网格演奏可以写回 Tracks 区域。我们的步进和线性 MIDI 已共享编辑结果。待补可重复使用的 Pattern、每行播放长度、逐格时值与力度，以及按拍触发、录制到编曲区的场景。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
@@ -70,15 +70,22 @@
 - **Ableton Live** 将录音入点和出点放在编曲的循环标记上，并提供录前数拍。我们采用标尺上的可见边界，允许在录前播放中加入节拍提示。多条已准备的音频轨共享同一组时间点，便于同一次补录收集不同输入。独立控制入点和出点、全局录前倒数以及 MIDI 补录还待扩展。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
 - **Logic Pro** 的自动补录适合修一段原录音的中间，保留前后内容。我们将普通音频片段内的补录保存成另一遍，在同一个选段面板里比较原句与新句。跨片段时按实际录到的范围裁切，整次操作可撤销。现有伴奏和旧片段在演唱时可作参考，录入阶段的独立监听切换待接入。 [Punch in and out of audio recordings](https://support.apple.com/en-sg/guide/logicpro/lgcpb19bfd0d/10.7/mac/11.0)
 
+## 跨工程复用音色
+
+- **Cubase Pro** 可以把轨道预设应用到合适的现有轨道，也可以创建新轨。单独保存插入链有利于在人声轨之间迁移处理方式。我们提供同类型轨道载入和新建轨道，并把效果链设为独立的可搜索条目。 [应用轨道预设](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mediabay/mediabay_applying_track_presets_t.html)
+- **FL Studio** 的 Channel Settings 和 Mixer Track State 覆盖单个音源与整条通道的不同保存范围。本项目也把这两种范围分开，让调好的 Serum 和一组混音插入能各自复用。 [Channel Settings](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/chansettings.htm) · [Mixer Menu](https://ww2.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_mixermenu.htm)
+- **Ableton Live** 可以在设备处直接保存预设，并通过浏览器的 Hot-Swap 换音色。我们在设备旁提供保存和筛选入口。点同款插件预设会在原实例应用，保留原来的编曲和参数曲线。 [Saving Presets 与 Hot-Swapping](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/#2324-hot-swapping-presets)
+- **Logic Pro** 将乐器和处理组合成 Library 中可复用的 Patch。我们在轨道检查器保存设备、推子和声像，跨工程用同一套搜索、收藏和缺失提示。目标工程负责发送、侧链和副输出。 [保存自定义 Patch](https://support.apple.com/en-au/guide/logicpro/lgcpe0e71c76/10.7/mac/11.0)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
-| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数与自动化 | 做可搜索的收藏与设备链预设。保存后在另一个工程载入，比较音频和插件状态。补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出 |
+| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 接入任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段、MIDI 补录和录次以及 Warp。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 一条线性时间线、固定速度与拍号、循环区域 | 先补标记、速度拍号地图和和弦轨。场景网格加入后，录一段按拍触发的演奏回时间线，验证音频与 MIDI 保持同步 |
-| 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP | 增加恢复、缺失素材定位、音色快照、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
+| 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

@@ -43,6 +43,7 @@ key says `Seconds`.
 ```ts
 interface Session {
   revision: number;
+  presetLibraryRevision: number; // increments after a library save or metadata update
   projectName: string;            // project folder name
   projectPath: string;            // absolute path to project.aimusic
   bpm: number;
@@ -110,6 +111,7 @@ interface Plugin {
   enabled: boolean;
   ready: boolean; error: string;
   hasEditor: boolean;
+  presetKey: string;            // stable preset identity, or empty if unsupported
   sidechainChannels: number;     // 0 when unsupported or still loading
   sidechainSourceId: string | null;
   outputBuses: { index: number; name: string; channels: number; enabled: boolean; trackId: string | null }[];
@@ -192,6 +194,14 @@ Track IDs may be the literal `"master"` where noted.
 - ★`plugin.move` {instanceId, index}
 - `plugin.parameters` {instanceId} · `plugin.parameter_set` {instanceId, parameterId, normalized}
 - `plugin.editor` {instanceId} — opens or raises a ready plugin's editor. Built-ins have a generic editor. The desktop opens the editor after a manual VST3 insert once the instance is ready.
+
+### Sound library
+
+- `preset.list` {} returns `{presets, unreadable}` from the workspace library. Each entry has `id`, `name`, `kind`, `favorite`, `createdAt` in milliseconds, `devices`, `missingDevices` and `versionDifferences`. Device summaries contain `key`, `name`, `manufacturer`, `version` and `instrument`. Track presets also include `trackKind`, `color`, `gainDb` and `pan`.
+- `preset.save` {name, kind, instanceId? | trackId?} returns the new entry. `device` captures a single instance. `effects` captures the track or master's insert effects in order. `track` captures a regular audio or instrument track's devices and static mix settings.
+- `preset.update` {presetId, name?, favorite?} changes only the supplied metadata. Save and update use request IDs and the current expected project revision. Both advance `presetLibraryRevision` and leave the project revision and history intact.
+- `preset.apply` {presetId, instanceId? | trackId? | newTrack: true, replaceEffects?} returns `{presetId, trackId, instanceIds, versionDifferences}`. Choose exactly one destination. An instance destination changes the state of the same plugin class and preserves its identity, routing and automation curves. Effects append by default and can replace inserts explicitly. A track preset replaces the devices on a matching track type, applies static gain and pan where no curve exists and preserves its clips, input, output and sends. Host-side routes into or out of individual replaced devices must be reconnected. New tracks start with a fresh arrangement. This is one undoable edit.
+- Missing VST3 dependencies prevent an insert or chain load before replacement. The state stays in the host and includes the plugin's native state block and its parameter snapshot. Asset files, timelines, automation curves, sends and host routing are project data.
 
 ### Edit / render / jobs
 - `edit.undo` · `edit.redo`

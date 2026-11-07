@@ -11,6 +11,7 @@ import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
 import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
+import { devicePresetItems, openPresetSave } from "./Presets";
 
 interface Param { id: string; name: string; label?: string; normalized: number; text: string }
 const PAGE = 16;
@@ -49,9 +50,12 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
         <span className="t" title={p.manufacturer}>{p.name}</span>
         {p.hasEditor && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
           onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
+        {p.presetKey && <button className="btn flat icon small" title={`保存 ${p.name} 预设`} aria-label={`保存 ${p.name} 预设`}
+          disabled={!p.ready || !!p.error} onClick={() => openPresetSave({ kind: "device", instanceId: p.id, name: p.name })}><I.Save size={12} /></button>}
         <button className="btn flat icon small" title="更多" onClick={(e) => openMenu(e, [
           { label: "打开插件界面", icon: <I.Window />, disabled: !canOpen, action: () => openPluginEditor(p) },
           { label: p.enabled ? "旁通" : "启用", icon: <I.Power />, action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
+          ...devicePresetItems(p),
           { sep: true },
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>

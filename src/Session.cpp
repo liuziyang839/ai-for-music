@@ -226,55 +226,66 @@ void Session::save() {
         && tempManifest.overwriteTargetFileWithTemporary(), "Could not write project manifest");
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
+ValueTree captureNativeParameters(te::ExternalPlugin& plugin) {
+    ValueTree values("AFM_NATIVE_PARAMETERS");
+    values.setProperty("pluginVersion", plugin.desc.version, nullptr);
+    if (auto* instance = plugin.getAudioPluginInstance()) {
+        int index = 0;
+        for (auto* parameter : instance->getParameters()) {
+            if (parameter->isAutomatable() && !parameter->isMetaParameter()) {
+                auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
+                ValueTree value("PARAM");
+                value.setProperty("nativeId", hosted ? hosted->getParameterID() : "index:" + String(index), nullptr);
+                value.setProperty("normalized", parameter->getValue(), nullptr);
+                values.addChild(value, -1, nullptr);
+            }
+            ++index;
+        }
+    }
+    return values;
+}
+
+void applyNativeParameters(te::ExternalPlugin& plugin, const ValueTree& values) {
+    if (!values.isValid() || values["pluginVersion"].toString() != plugin.desc.version) return;
+    auto* instance = plugin.getAudioPluginInstance();
+    if (!instance) return;
+    std::map<String, float> savedValues;
+    for (const auto& value : values) savedValues.emplace(value["nativeId"].toString(), (float)value["normalized"]);
+    int index = 0;
+    for (auto* parameter : instance->getParameters()) {
+        auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
+        auto id = hosted ? hosted->getParameterID() : "index:" + String(index);
+        const auto saved = savedValues.find(id);
+        if (saved != savedValues.end() && parameter->isAutomatable() && !parameter->isMetaParameter()) {
+            const float value = saved->second;
+            if (std::isfinite(value) && value >= 0 && value <= 1 && std::abs(value - parameter->getValue()) > 1e-7f)
+                parameter->setValueNotifyingHost(value);
+        }
+        ++index;
+    }
+}
+
 void Session::captureNativeParameterState() {
-    // VST3 processor state may lag queued edits while stopped. Keep the host's
-    // current public values alongside the opaque plugin chunk, keyed by native ID.
+    // The VST3 processor chunk can lag queued edits while the transport is stopped.
     for (auto plug : te::getAllPlugins(*edit, true)) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
         if (pendingNativeRestores.contains(ext->itemID.toString())) {
             if (ext->isInitialising() || ext->isInitialisingAsync() || !ext->getAudioPluginInstance()) continue;
             restoreNativeParameterState(ext);
             pendingNativeRestores.erase(ext->itemID.toString());
         }
-        if (auto* instance = ext->getAudioPluginInstance()) {
-            ValueTree values("AFM_NATIVE_PARAMETERS");
-            values.setProperty("pluginVersion", ext->desc.version, nullptr);
-            int index = 0;
-            for (auto* parameter : instance->getParameters()) {
-                if (parameter->isAutomatable() && !parameter->isMetaParameter()) {
-                    auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
-                    ValueTree value("PARAM");
-                    value.setProperty("nativeId", hosted ? hosted->getParameterID() : "index:" + String(index), nullptr);
-                    value.setProperty("normalized", parameter->getValue(), nullptr);
-                    values.addChild(value, -1, nullptr);
-                }
-                ++index;
-            }
+        if (ext->getAudioPluginInstance()) {
             if (auto old = ext->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid())
                 ext->state.removeChild(old, nullptr);
-            ext->state.addChild(values, -1, nullptr);
+            ext->state.addChild(captureNativeParameters(*ext), -1, nullptr);
         }
     }
 }
 void Session::restoreNativeParameterState(te::Plugin* only) {
-    for (auto plug : te::getAllPlugins(*edit, true)) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
-        if (only && plug != only) continue;
-        auto values = ext->state.getChildWithName("AFM_NATIVE_PARAMETERS");
-        if (!values.isValid() || values["pluginVersion"].toString() != ext->desc.version) continue;
-        if (auto* instance = ext->getAudioPluginInstance()) {
-            int index = 0;
-            for (auto* parameter : instance->getParameters()) {
-                auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
-                auto id = hosted ? hosted->getParameterID() : "index:" + String(index);
-                auto saved = values.getChildWithProperty("nativeId", id);
-                if (saved.isValid() && parameter->isAutomatable() && !parameter->isMetaParameter()) {
-                    float value = (float)saved["normalized"];
-                    if (std::isfinite(value) && value >= 0 && value <= 1 && std::abs(value - parameter->getValue()) > 1e-7f)
-                        parameter->setValueNotifyingHost(value);
-                }
-                ++index;
+    for (auto plug : te::getAllPlugins(*edit, true))
+        if (!only || plug == only)
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
+                applyNativeParameters(*ext, ext->state.getChildWithName("AFM_NATIVE_PARAMETERS"));
             }
-        }
-    }
 }
 void Session::queueNativeParameterRestore(te::Plugin& plugin) {
     if (!dynamic_cast<te::ExternalPlugin*>(&plugin)) return;
@@ -312,7 +323,8 @@ te::Plugin* Session::plugin(const String& id) const {
 }
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
-        || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state";
+        || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
+        || method == "preset.list";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -352,7 +364,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method == "tempo.set" || method == "timesig.set" || method == "transport.loop" || method == "transport.metronome"
-        || method == "transport.punch"
+        || method == "transport.punch" || method == "preset.apply"
         || method == "automation.set";
 }
 
@@ -382,12 +394,13 @@ var Session::request(const var& envelope, Source source) {
         const bool readOnly = isReadOnly(method);
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
         const bool isAudition = method == "takes.audition" || method == "takes.audition_stop";
+        const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
             }
-            transaction = !method.startsWith("edit.") && !isAudition;
+            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly;
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -404,7 +417,7 @@ var Session::request(const var& envelope, Source source) {
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
-            if (!startsTrackRender && !isAudition) ++revision;
+            if (!startsTrackRender && !isAudition && !libraryOnly) ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

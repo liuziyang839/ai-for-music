@@ -52,6 +52,9 @@ MidiChannel = Annotated[int, Field(strict=True, ge=1, le=16)]
 InstrumentBusIndex = Annotated[int, Field(strict=True, gt=0, description="Additional bus index from get_project.")]
 TailSeconds = Annotated[float, Field(strict=True, ge=0, le=30, allow_inf_nan=False)]
 TakeId = Annotated[int, Field(strict=True, ge=1, le=1024, description="Take ID from get_audio_takes, scoped to its clip.")]
+PresetId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Preset ID from list_sound_presets.")]
+PresetName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$", description="One-line preset name.")]
+PresetKind = Literal["device", "effects", "track"]
 
 
 def _tool(*, annotations: ToolAnnotations | None = None):
@@ -681,6 +684,77 @@ def set_midi_step(clip_id: Id, pitch: Annotated[int, Field(strict=True, ge=0, le
         if velocity is not None:
             params["velocity"] = velocity
     return _result(_mutate("midi.step_set", params), "Updated MIDI step.", clip_id=clip_id)
+
+
+def _preset_summary(preset: dict[str, Any]) -> dict[str, Any]:
+    result = {key: preset[key] for key in ("id", "name", "kind", "favorite", "devices")}
+    result.update(track_kind=preset.get("trackKind"), missing_devices=preset.get("missingDevices", []),
+                  version_differences=preset.get("versionDifferences", []))
+    return result
+
+
+@_tool(annotations=READ_ONLY)
+def list_sound_presets(query: Annotated[str | None, Field(max_length=100, description="Match the preset name, device name or maker.")] = None,
+                       kind: PresetKind | None = None, favorite_only: bool = False) -> dict[str, Any]:
+    """Search the workspace's reusable plugin, effects chain, and track sound presets. Reports missing plugins."""
+    result = _read("preset.list")
+    needle = (query or "").strip().casefold()
+    presets = []
+    for preset in result["presets"]:
+        if (kind is not None and kind != preset["kind"]) or (favorite_only and not preset["favorite"]):
+            continue
+        searchable = [preset["name"], *[value for device in preset["devices"] for value in (device["name"], device["manufacturer"])]]
+        if any(needle in value.casefold() for value in searchable):
+            presets.append(_preset_summary(preset))
+    presets.sort(key=lambda preset: (not preset["favorite"], preset["name"].casefold()))
+    return {"count": len(presets), "presets": presets, "unreadable": result["unreadable"]}
+
+
+@_tool()
+def save_sound_preset(name: PresetName, kind: PresetKind, track_id: MixTrackId | None = None,
+                      instance_id: Id | None = None) -> dict[str, Any]:
+    """Save reusable sound state. Use instance_id for a device or track_id for effects or a track sound. Track sounds include inserts and static mix settings."""
+    if kind == "device" and (instance_id is None or track_id is not None):
+        raise ValueError("Provide only instance_id for a device preset")
+    if kind != "device" and (track_id is None or instance_id is not None):
+        raise ValueError("Provide only track_id for an effects or track preset")
+    params = {"kind": kind, "name": name}
+    params.update({"instanceId": instance_id} if kind == "device" else {"trackId": track_id})
+    response = _mutate("preset.save", params)
+    return _result(response, "Saved a reusable sound preset.", preset=_preset_summary(response["result"]))
+
+
+@_tool()
+def load_sound_preset(preset_id: PresetId, track_id: MixTrackId | None = None, instance_id: Id | None = None,
+                      new_track: bool = False, replace_effects: bool = False) -> dict[str, Any]:
+    """Load a sound preset in one undoable edit. Choose a new track, an existing track, or a compatible existing device. Effects append unless replace_effects is true."""
+    if sum((track_id is not None, instance_id is not None, new_track)) != 1:
+        raise ValueError("Choose one of track_id, instance_id or new_track")
+    if replace_effects and track_id is None:
+        raise ValueError("replace_effects requires an existing track_id")
+    params = {"presetId": preset_id}
+    if new_track:
+        params["newTrack"] = True
+    elif track_id is not None:
+        params["trackId"] = track_id
+        if replace_effects:
+            params["replaceEffects"] = True
+    else:
+        params["instanceId"] = instance_id
+    response = _mutate("preset.apply", params)
+    result = response["result"]
+    return _result(response, "Loaded the sound preset.", preset_id=preset_id, instance_ids=result["instanceIds"],
+                   version_differences=result["versionDifferences"])
+
+
+@_tool()
+def update_sound_preset(preset_id: PresetId, name: PresetName | None = None, favorite: bool | None = None) -> dict[str, Any]:
+    """Rename or star a reusable preset in the workspace library."""
+    updates = {key: value for key, value in (("name", name), ("favorite", favorite)) if value is not None}
+    if not updates:
+        raise ValueError("Supply a new name or favorite state")
+    response = _mutate("preset.update", {"presetId": preset_id, **updates})
+    return _result(response, "Updated the library entry.", preset=_preset_summary(response["result"]))
 
 
 @_tool(annotations=READ_ONLY)

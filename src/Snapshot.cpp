@@ -11,6 +11,7 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
         plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
             {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
             {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true},
+            {"presetKey", presetDeviceKey(*p)},
             {"sidechainChannels", sidechainChannels(*p)}, {"sidechainSourceId", p->getSidechainSourceID().isValid()
                 ? var(p->getSidechainSourceID().toString()) : var()}, {"outputBuses", instrumentOutputBuses(*p, *slot)}}));
     }
@@ -89,6 +90,7 @@ var Session::snapshot() {
         {"audioDevice", audioDevice ? audioDevice->getName() : String()}, {"sampleRate", audioDevice ? audioDevice->getCurrentSampleRate() : 0.0},
         {"bufferSize", audioDevice ? audioDevice->getCurrentBufferSizeSamples() : 0}, {"aiEndpoint", aiEndpoint},
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
+        {"presetLibraryRevision", presetLibraryRevision},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()},

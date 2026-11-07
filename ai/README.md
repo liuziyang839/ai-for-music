@@ -1,4 +1,4 @@
-AI for Music exposes 57 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 61 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -16,6 +16,7 @@ The tools are:
 | Audio | `import_audio`, `set_audio_clip`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
+| Sound presets | `list_sound_presets`, `save_sound_preset`, `load_sound_preset`, `update_sound_preset` |
 | Automation | `get_automation_params`, `write_automation` |
 | Recording | `get_inputs`, `set_track_input`, `arm_track`, `record` |
 | Audio takes | `get_audio_takes`, `add_audio_take`, `choose_audio_take`, `rename_audio_take`, `set_take_crossfade`, `audition_audio_take`, `stop_take_audition` |
@@ -59,6 +60,16 @@ one undoable action. `control_plugin` takes `instance_id` and a command
 such as `{"action":"set_enabled","enabled":false}`, `{"action":"open_editor"}`
 or `{"action":"remove"}`. Master supports gain/pan and external VST3 loading;
 mute/solo require a regular track ID.
+
+Use `list_sound_presets(query="pluck", favorite_only=True)` to search the same
+sound library as the desktop and check plugin dependencies. Save a plugin sound
+with `save_sound_preset(name="Soft Pluck", kind="device", instance_id=...)`.
+For `kind="effects"` or `kind="track"`, supply `track_id` instead.
+`load_sound_preset(preset_id=..., instance_id=...)` recalls the saved sound on a
+compatible instance with its automation and routing intact. Use `new_track=True`
+to create a track with the saved devices, or use `track_id` to apply to a track.
+Effects append by default. Set `replace_effects=True` to replace that chain.
+Each load is one undoable edit. `update_sound_preset` renames or stars a library entry.
 
 The server reads the latest revision for each native mutation and assigns a fresh
 UUID. A `Project changed` response triggers one state refresh and one new logical
@@ -186,7 +197,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 57
+test launches the actual server, completes the MCP handshake, discovers the 61
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

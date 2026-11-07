@@ -29,18 +29,9 @@ var builtinStateProperties(te::Plugin& plugin) {
     return result;
 }
 
-var Session::executePluginState(const String& method, const var& p) {
-    te::Plugin::Ptr instance = plugin(stringField(p, "instanceId"));
-    require(dynamic_cast<te::ExternalPlugin*>(instance.get()) == nullptr, "External VST3 plugins: use plugin.parameter_set");
-    require(dynamic_cast<te::FourOscPlugin*>(instance.get()) || dynamic_cast<te::EqualiserPlugin*>(instance.get())
-        || dynamic_cast<te::CompressorPlugin*>(instance.get()) || dynamic_cast<te::ReverbPlugin*>(instance.get())
-        || dynamic_cast<te::DelayPlugin*>(instance.get()) || dynamic_cast<te::ChorusPlugin*>(instance.get()),
-        "plugin.state supports 4OSC, EQ, compressor, reverb, delay and chorus built-ins only");
-    auto properties = builtinStateProperties(*instance);
-    if (method == "plugin.state") return object({{"type", instance->getPluginType()}, {"properties", properties}});
-    auto* requested = p["properties"].getDynamicObject();
-    require(requested != nullptr, "properties must be an object");
-    for (const auto& item : requested->getProperties()) {
+void setBuiltinStateProperties(te::Plugin& plugin, const NamedValueSet& requested, UndoManager* undo) {
+    auto properties = builtinStateProperties(plugin);
+    for (const auto& item : requested) {
         require(properties.hasProperty(item.name), "Unknown or automatable built-in property: " + item.name.toString() + "; use plugin.parameter_set for parameters");
         auto expected = properties[item.name];
         const auto& value = item.value;
@@ -54,7 +45,7 @@ var Session::executePluginState(const String& method, const var& p) {
             // Prevent invalid enums, unbounded allocations and zero delay
             // modulo in the engine, with explicit errors rather than clamping.
             auto key = item.name.toString();
-            if (dynamic_cast<te::FourOscPlugin*>(instance.get())) {
+            if (dynamic_cast<te::FourOscPlugin*>(&plugin)) {
                 if (key.startsWith("waveShape") || key.startsWith("lfoWaveShape")) require(number >= 0 && number <= 6, "Wave shape must be 0..6");
                 if (key.startsWith("voices")) require(number >= 1 && number <= 64, "Voice count must be 1..64");
                 if (key == "voiceMode") require(number >= 0 && number <= 2, "voiceMode must be 0..2");
@@ -62,15 +53,27 @@ var Session::executePluginState(const String& method, const var& p) {
                 if (key == "filterSlope") require(number == 12 || number == 24, "filterSlope must be 12 or 24");
                 if (key == "delay" || key.startsWith("lfoBeat")) require(number > 0 && number <= 64, "Beat duration must be greater than 0 and at most 64");
             }
-            if (dynamic_cast<te::DelayPlugin*>(instance.get())) require(number >= 1 && number <= 10000, "Delay length must be 1..10000 ms");
-            if (dynamic_cast<te::ChorusPlugin*>(instance.get())) {
+            if (dynamic_cast<te::DelayPlugin*>(&plugin)) require(number >= 1 && number <= 10000, "Delay length must be 1..10000 ms");
+            if (dynamic_cast<te::ChorusPlugin*>(&plugin)) {
                 auto maximum = key == "depthMs" ? 100.0 : key == "speedHz" ? 100.0 : 1.0;
                 require(number >= 0 && number <= maximum, "Chorus property out of range: " + key);
             }
         }
     }
-    for (const auto& item : requested->getProperties())
-        instance->state.setProperty(item.name, item.value, &edit->getUndoManager());
+    for (const auto& item : requested) plugin.state.setProperty(item.name, item.value, undo);
+}
+
+var Session::executePluginState(const String& method, const var& p) {
+    te::Plugin::Ptr instance = plugin(stringField(p, "instanceId"));
+    require(dynamic_cast<te::ExternalPlugin*>(instance.get()) == nullptr, "External VST3 plugins: use plugin.parameter_set");
+    require(dynamic_cast<te::FourOscPlugin*>(instance.get()) || dynamic_cast<te::EqualiserPlugin*>(instance.get())
+        || dynamic_cast<te::CompressorPlugin*>(instance.get()) || dynamic_cast<te::ReverbPlugin*>(instance.get())
+        || dynamic_cast<te::DelayPlugin*>(instance.get()) || dynamic_cast<te::ChorusPlugin*>(instance.get()),
+        "plugin.state supports 4OSC, EQ, compressor, reverb, delay and chorus built-ins only");
+    if (method == "plugin.state") return object({{"type", instance->getPluginType()}, {"properties", builtinStateProperties(*instance)}});
+    auto* requested = p["properties"].getDynamicObject();
+    require(requested != nullptr, "properties must be an object");
+    setBuiltinStateProperties(*instance, requested->getProperties(), &edit->getUndoManager());
     return true;
 }
 }

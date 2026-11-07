@@ -84,6 +84,8 @@ class ToolTests(unittest.TestCase):
             {"takeId": 1, "startBeat": 8, "endBeat": 16, "name": "Original", "file": "C:/a.wav", "missing": False},
             {"takeId": 2, "startBeat": 8, "endBeat": 12, "name": "Another", "file": "C:/b.wav", "missing": False}],
             "sections": [{"takeId": 1, "startBeat": 8, "endBeat": 16}]}
+        self.sound = {"id": "ab" * 16, "name": "Warm Pad", "kind": "device", "favorite": True,
+                      "devices": [{"name": "4OSC", "manufacturer": "Tracktion"}], "missingDevices": []}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -109,6 +111,8 @@ class ToolTests(unittest.TestCase):
             result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
         elif method == "takes.get":
             result = self.take_stack
+        elif method == "preset.list":
+            result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
             result = copy.deepcopy(self.jobs[0])
             if len(self.jobs) > 1:
@@ -124,6 +128,8 @@ class ToolTests(unittest.TestCase):
                       "render.stems": {"jobId": "s1", "total": 3},
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
+                      "preset.save": self.sound, "preset.update": self.sound,
+                      "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -155,9 +161,10 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_57_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_61_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 57)
+        self.assertEqual(len(tools), 61)
+        self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -336,7 +343,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 57)
+                self.assertEqual(len(tools), 61)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -528,6 +535,33 @@ class ToolTests(unittest.TestCase):
         result = self.tool("list_available_plugins", filter="eq", type="effect")
         self.assertEqual([plugin["id"] for plugin in result["plugins"]], ["eq"])
         self.assertEqual(self.tool("list_available_plugins", filter="none")["count"], 0)
+
+    def test_preset_search_and_mutation_payloads(self):
+        self.assertEqual(self.tool("list_sound_presets", query="tracktion", favorite_only=True)["count"], 1)
+        self.assertEqual(self.tool("list_sound_presets", query="room", kind="effects")["presets"][0]["name"], "Room FX")
+        self.assertEqual(self.mutations(), [])
+        saved = self.tool("save_sound_preset", kind="device", name="Warm Pad", instance_id="p1")
+        preset_id = saved["preset"]["id"]
+        self.assert_request("preset.save", {"kind": "device", "name": "Warm Pad", "instanceId": "p1"})
+        self.tool("update_sound_preset", preset_id=preset_id, favorite=False)
+        self.assert_request("preset.update", {"presetId": preset_id, "favorite": False})
+        result = self.tool("load_sound_preset", preset_id=preset_id, instance_id="p1")
+        self.assert_request("preset.apply", {"presetId": preset_id, "instanceId": "p1"})
+        self.assertEqual(result["instance_ids"], ["p1"])
+        self.tool("load_sound_preset", preset_id=preset_id, track_id="t1", replace_effects=True)
+        self.assert_request("preset.apply", {"presetId": preset_id, "trackId": "t1", "replaceEffects": True})
+
+    def test_preset_rejects_invalid_destinations_and_names(self):
+        for tool, arguments in [
+            ("save_sound_preset", {"kind": "device", "name": "Pad", "track_id": "t1"}),
+            ("save_sound_preset", {"kind": "track", "name": "two\nlines", "track_id": "t1"}),
+            ("load_sound_preset", {"preset_id": "../../escape", "new_track": True}),
+            ("load_sound_preset", {"preset_id": self.sound["id"], "track_id": "t1", "new_track": True}),
+            ("update_sound_preset", {"preset_id": self.sound["id"]}),
+        ]:
+            with self.subTest(tool=tool, arguments=arguments), self.assertRaises(ToolError):
+                self.tool(tool, **arguments)
+        self.assertEqual(self.mutations(), [])
         self.assertEqual(self.mutations(), [])
 
     def test_scan_selects_file_bundle_folder_and_default(self):
@@ -886,7 +920,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 57)
+                self.assertEqual(len(tools.tools), 61)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

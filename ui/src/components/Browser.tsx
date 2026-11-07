@@ -4,6 +4,7 @@ import { backend, cmd, useStore } from "../store";
 import { addPlugin, type PluginChoice } from "../plugins";
 import { importAudio } from "./Arranger";
 import * as I from "./Icons";
+import { openPresetBrowser, PresetPanel } from "./Presets";
 
 export const BUILTINS: { type: string; name: string; desc: string; instrument: boolean }[] = [
   { type: "4osc", name: "4OSC 合成器", desc: "合成器", instrument: true },
@@ -74,6 +75,7 @@ export function Browser() {
   const list = usePluginList();
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | "inst" | "fx">("all");
+  const presets = useStore((s) => s.presetsOpen);
   const scanning = useStore((s) => s.session?.jobs.some((j) => j.kind === "scan" && j.running) ?? false);
 
   const f = useMemo(() => {
@@ -105,9 +107,14 @@ export function Browser() {
       </div>
       <div className="tabs">
         {([["all", "全部"], ["inst", "音源"], ["fx", "效果器"]] as const).map(([k, l]) => (
-          <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{l}</button>
+          <button key={k} className={"tab" + (!presets && tab === k ? " on" : "")} onClick={() => {
+            setTab(k);
+            useStore.getState().set({ presetsOpen: false, presetTargetId: null });
+          }}>{l}</button>
         ))}
+        <button className={"tab" + (presets ? " on" : "")} onClick={() => openPresetBrowser()}>预设</button>
       </div>
+      {presets ? <PresetPanel /> : <>
       <div className="search">
         <I.Search size={13} />
         <input className="input" placeholder="搜索插件或厂商" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
@@ -131,6 +138,7 @@ export function Browser() {
         <button className="btn small" onClick={scanFolder} title="扫描 C:\Program Files\Common Files\VST3"><I.Scan size={13} />扫描插件</button>
         <button className="btn small" onClick={scanFile} title="选择单个 .vst3 文件">添加单个…</button>
       </div>
+      </>}
     </div>
   );
 }

@@ -72,6 +72,7 @@ private:
     var executeRouting(const String&, const var&);
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);
+    var executePresets(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
     void restoreInputAssignments();
@@ -164,6 +165,7 @@ private:
     std::unique_ptr<juce::AudioFormatReaderSource> takePreviewSource;
     var takePreviewState;
     bool inputRestorePending = false;
+    juce::int64 presetLibraryRevision = 0;
     std::deque<std::pair<String, std::pair<String, var>>> responses;
 };
 }

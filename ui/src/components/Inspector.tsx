@@ -13,11 +13,14 @@ import { MasterStrip, Strip } from "./Mixer";
 import { RoutingPanel } from "./Routing";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
+import { openPresetSave } from "./Presets";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
   const list = cachedPlugins();
-  const track = useStore.getState().session?.tracks.find((t) => t.id === trackId);
+  const session = useStore.getState().session;
+  const track = session?.tracks.find((t) => t.id === trackId);
+  const chain = trackId === "master" ? session?.master.plugins : track?.plugins;
   if (track?.frozen?.mode === "pre_fader")
     return [{ label: "解冻轨道", icon: <I.Freeze />, action: () => cmd("track.unfreeze", { trackId }) }];
   const onNewTrack = track?.kind !== "instrument" || track.plugins.some((p) => p.type === "instrument");
@@ -32,6 +35,9 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
       action: () => addPlugin({ ...b, builtin: b.type }, trackId),
     })),
     { sep: true },
+    ...(!track?.frozen && chain?.some((p) => p.type === "effect") ? [{
+      label: "保存效果链…", action: () => openPresetSave({ kind: "effects", trackId, name: track?.name ?? "主输出" }),
+    }] : []),
     { label: "扫描插件目录…", action: scanFolder },
   ];
 }
@@ -50,6 +56,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "clip.audio_set": "片段增益和淡变", "midi.step_set": "编辑 MIDI 步进",
   "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
+  "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
   "tempo.set": "速度", "timesig.set": "拍号", "transport.loop": "循环", "transport.metronome": "节拍器",
   "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",
   "render.start": "导出音频",
@@ -203,6 +210,12 @@ export function Inspector() {
                   <span key={c} className={"swatch" + (c.toLowerCase() === t.color.toLowerCase() ? " on" : "")} style={{ background: c }} title="轨道颜色" onClick={() => cmd("track.color", { trackId: t.id, color: c })} />
                 ))}
               </div>
+              {!t.frozen && <div className="freeze-actions">
+                {!isMixTrack(t.kind) && <button className="btn small" title="保存音源、插入效果、音量和声像"
+                  onClick={() => openPresetSave({ kind: "track", trackId: t.id, name: t.name })}><I.Save size={12} />存轨道音色…</button>}
+                {t.plugins.some((p) => p.type === "effect") && <button className="btn small"
+                  onClick={() => openPresetSave({ kind: "effects", trackId: t.id, name: t.name + " FX" })}>存效果链…</button>}
+              </div>}
               {t.frozen && <p className="freeze-info">
                 {t.frozen.missingAudio ? "冻结音频缺失，解冻可恢复原始素材和设备。"
                   : t.frozen.mode === "instrument" ? "已冻结音源，插入效果仍可调整。" : "正在播放冻结音频。"}

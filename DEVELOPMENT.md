@@ -46,6 +46,8 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 外部插件同时保存自身状态块及可自动化、非元参数的原生 ID / 数值快照，以保留停止播放时尚未进入处理块的参数修改。数值快照只在插件版本匹配时恢复，其他版本的兼容性仍需单独测试。
 
+工作目录的 `Presets/` 是跨工程音色库。每个 `.afmpreset` 按 UUID 命名，由 8 字节 `AFMPRST1`、4 字节小端 JSON 长度、UTF-8 元数据和 JUCE ValueTree 数据组成。列表只读取元数据，重命名和收藏保留声音数据。载入检查 VST3 类、厂商、插件名和版本；同类的其他版本可尝试载入厂商状态块，并报告版本差异。自动化、素材和工程路由由目标工程管理。
+
 混音输出保存目标轨道 ID。Tracktion 的位置索引从该 ID 派生，在移动、撤销、保存重开时同步。发送和返回使用引擎的 Aux 节点。返回输入在插入链之前，推子前发送在插入链和推子之间，推子后发送在音量和声像之后。工程最多使用 32 条返回总线，发送与效果共享原生通道插槽容量。
 
 侧链保存在目标插件的原生状态中，分别记录来源轨 ID 和输入通道映射。效果器的主输入和检测输入在音频图中分开。输出、发送与侧链的依赖在修改时一同检查。直接来源的侧链取样位于来源轨的推子和声像之后、轨道静音之前。
@@ -67,7 +69,7 @@ python ai/mcp_server.py
 
 MCP 客户端需要单独配置此服务；程序不会自行改写客户端的全局设置，也没有内置模型账号或 API 密钥。
 
-MCP 提供面向工程、轨道、音符、插件、混音路由、自动化、录音和渲染的结构化工具。修改命令在本地桥接层携带工程版本和请求 ID。连接中断时应以相同 ID 和内容重试。请求缓存覆盖当前进程最近 256 次成功请求。工具列表和配置见 [MCP 使用说明](ai/README.md)。
+MCP 提供面向工程、轨道、音符、插件、音色库、混音路由、自动化、录音和渲染的结构化工具。修改命令在本地桥接层携带工程版本和请求 ID。连接中断时应以相同 ID 和内容重试。请求缓存覆盖当前进程最近 256 次成功请求。工具列表和配置见 [MCP 使用说明](ai/README.md)。
 
 ## 集成测试
 
@@ -81,6 +83,7 @@ python tests/test_stems.py
 python tests/test_track_render.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
 python tests/test_takes.py
 python tests/test_punch.py
+python tests/test_presets.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3" --instrument "C:\Program Files\Common Files\VST3\Serum.vst3"
@@ -116,6 +119,8 @@ python tests/test_multiout.py
 `test_takes.py` 使用真实引擎的托管测试声卡录制两条音频轨，测量不同录次的频率、交叉淡化、变速、冻结、工程复制和单遍试听。可传入 `--legacy-exe` 录制旧工程，再验证打开时保留原混音。报告在 `.runtime/takes-verification.json`。启动桌面时显式传入 `--test-inputs` 也可使用该设备进行验收。
 
 `test_punch.py` 用两条托管音频输入测试 0.25 秒的区间补录。它测量导出 WAV 中区间内的频率和区间外的采样差，并覆盖录前停止、录后继续播放、部分录次、6/8 节拍提示、跨片段补录、撤销重做和工程另存为。报告在 `.runtime/punch-verification.json`。补录设置保存在工程，当前录制状态和录后停止点只存在于运行中。
+
+`test_presets.py` 验证重试、收藏、缺失插件、损坏状态校验和设备链的撤销、重做及跨工程载入。同时传入 Serum 和 Pro-Q 3 可逐采样比较原轨、当前实例恢复、新轨和工程重开后的 WAV。自动化报告在 `.runtime/presets-verification.json`，桌面验收在 `.runtime/presets-desktop.json`。
 
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
