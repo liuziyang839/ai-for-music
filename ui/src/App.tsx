@@ -8,6 +8,7 @@ import { Mixer } from "./components/Mixer";
 import { PianoRoll } from "./components/PianoRoll";
 import { Devices } from "./components/Devices";
 import { Drums } from "./components/Drums";
+import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
@@ -128,7 +129,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
   ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
   ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
-  ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["双击音频片段", "查看片段增益和淡入淡出"]]],
+  ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["拖动波形上方方块", "编辑淡入或淡出，Shift 吸附到网格"], ["X", "为同轨选中的两段音频设置交叉淡变"]]],
   ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出混音"], ["Ctrl+Shift+E", "分轨导出"], ["Ctrl+T", "新建乐器轨"]]],
 ];
 
@@ -168,6 +169,10 @@ function useShortcuts() {
       }
       if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction || st.songMapView) {
         if (e.key === "Escape") st.set({ showStemExport: false, stemMarkerId: null, stemChainId: null, instrumentOutputsId: null, trackRenderAction: null, songMapView: null });
+        return;
+      }
+      if (st.crossfadeIds) {
+        if (e.key === "Escape") st.set({ crossfadeIds: null });
         return;
       }
       const target = e.target as HTMLElement;
@@ -212,6 +217,7 @@ function useShortcuts() {
       if (k === "g") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1 / 1.25) : arrangerApi.zoomH?.(1 / 1.3)));
       if (k === "h") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1.25) : arrangerApi.zoomH?.(1.3)));
       if (k === "z") return go(() => arrangerApi.zoomToFit?.());
+      if (k === "x" && st.selectedClipIds.length === 2) return go(() => openCrossfade());
       if (k === "r") return go(() => cmd("transport.record"));
       if (k === "a" && s && st.selectedTrackId) {
         const t = s.tracks.find((x) => x.id === st.selectedTrackId);
@@ -275,6 +281,7 @@ export function App() {
       <TrackRenderDialog />
       <PresetDialog />
       <SongMapDialog />
+      <CrossfadeDialog />
     </div>
   );
 }

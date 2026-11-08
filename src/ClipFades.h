@@ -1,0 +1,14 @@
+#pragma once
+#include "Session.h"
+
+namespace afm {
+struct SourceFade {
+    double start = 0, end = 0;
+    double length() const { return end - start; }
+};
+SourceFade sourceClipFade(const te::AudioClipBase&, bool incoming);
+void setClipFadeSpans(te::AudioClipBase&, SourceFade in, SourceFade out, double shift);
+void describeAudioFades(te::AudioClipBase&, juce::DynamicObject&);
+void setAudioClip(te::AudioClipBase&, const var&);
+var crossfadeClips(te::Clip&, te::Clip&, const var&, bool apply);
+}

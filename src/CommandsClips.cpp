@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ClipFades.h"
 #include "DrumPattern.h"
 #include "Harmony.h"
 #include "Timeline.h"
@@ -74,6 +75,8 @@ void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset
 }
 
 var Session::executeClips(const String& method, const var& p) {
+    if (method == "clip.crossfade_preview" || method == "clip.crossfade")
+        return crossfadeClips(*clip(stringField(p, "leftClipId")), *clip(stringField(p, "rightClipId")), p, method == "clip.crossfade");
     if (method == "midi.add") {
         auto* t = track(stringField(p, "trackId"));
         require(!isMixerTrack(*t), "Mixer channels do not contain clips");
@@ -198,9 +201,27 @@ var Session::executeClips(const String& method, const var& p) {
         const auto leftHarmony = planLinkedHarmony(*c, start, beat);
         const auto rightHarmony = leftHarmony ? planLinkedHarmony(*c, beat, start + length) : std::nullopt;
         const auto offset = c->getOffsetInBeats().inBeats() + beat - start;
-        auto* right = te::split(*c, beatTime(*edit, beat));
+        const auto splitAt = beatTime(*edit, beat);
+        const auto original = c->getPosition();
+        auto* audio = dynamic_cast<te::AudioClipBase*>(c);
+        SourceFade fadeIn, fadeOut;
+        if (audio) {
+            fadeIn = sourceClipFade(*audio, true);
+            fadeOut = sourceClipFade(*audio, false);
+            const auto sourceTime = (original.offset + (splitAt - original.getStart())).inSeconds();
+            const auto cuts = [&](SourceFade fade) { return sourceTime > fade.start && sourceTime < fade.end; };
+            require((audio->getFadeInBehaviour() == te::AudioClipBase::gainFade || !cuts(fadeIn))
+                && (audio->getFadeOutBehaviour() == te::AudioClipBase::gainFade || !cuts(fadeOut)), "A split crosses a clip speed fade");
+        }
+        auto* right = te::split(*c, splitAt);
         require(right != nullptr, "Cannot split clip (split is too close to an edge)");
-        if (warpState(*right).isValid()) right->setOffset(warpOffsetAt(*edit, right->getPosition().getStart(), offset));
+        const bool warped = warpState(*right).isValid();
+        if (warped) right->setOffset(warpOffsetAt(*edit, right->getPosition().getStart(), offset));
+        if (audio) {
+            const auto shift = warped ? (right->getPosition().offset - original.offset - (splitAt - original.getStart())).inSeconds() : 0.0;
+            setClipFadeSpans(*audio, fadeIn, fadeOut, 0.0);
+            setClipFadeSpans(*static_cast<te::AudioClipBase*>(right), fadeIn, fadeOut, shift);
+        }
         if (leftHarmony && rightHarmony) {
             replaceHarmonyNotes(*static_cast<te::MidiClip*>(c), *leftHarmony);
             replaceHarmonyNotes(*static_cast<te::MidiClip*>(right), *rightHarmony);
@@ -212,39 +233,7 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.audio_set") {
         auto* audio = dynamic_cast<te::AudioClipBase*>(c);
         require(audio != nullptr, "Audio clip required");
-        const bool hasGain = p.hasProperty("gainDb");
-        const bool hasFades = p.hasProperty("fadeInMs") || p.hasProperty("fadeOutMs");
-        require(hasGain || hasFades, "Provide gain or a fade length");
-        const auto gain = hasGain ? (float)numberField(p, "gainDb", -100, 12) : audio->getGainDB();
-        if (hasFades) {
-            const auto currentIn = audio->getFadeIn();
-            const auto currentOut = audio->getFadeOut();
-            const auto duration = c->getPosition().getLength();
-            const auto in = p.hasProperty("fadeInMs")
-                ? te::TimeDuration::fromSeconds(numberField(p, "fadeInMs", 0, duration.inSeconds() * 1000.0 + 1e-6) / 1000.0) : currentIn;
-            const auto out = p.hasProperty("fadeOutMs")
-                ? te::TimeDuration::fromSeconds(numberField(p, "fadeOutMs", 0, duration.inSeconds() * 1000.0 + 1e-6) / 1000.0) : currentOut;
-            require((in + out - duration).inSeconds() <= 1e-9, "Fades cannot overlap inside the clip");
-            auto* undo = &edit->getUndoManager();
-            if (p.hasProperty("fadeInMs")) {
-                audio->state.removeProperty("AFM_FADE_IN_START", undo);
-                audio->state.removeProperty("AFM_FADE_IN_END", undo);
-            }
-            if (p.hasProperty("fadeOutMs")) {
-                audio->state.removeProperty("AFM_FADE_OUT_START", undo);
-                audio->state.removeProperty("AFM_FADE_OUT_END", undo);
-            }
-            if (in != currentIn || out != currentOut) {
-                // Update both ends without Tracktion scaling an intermediate pair.
-                audio->setFadeIn({});
-                audio->setFadeOut(out);
-                audio->setFadeIn(in);
-            }
-        }
-        if (hasGain) {
-            audio->setGainDB(gain);
-            setTakeCompGain(*audio, gain);
-        }
+        setAudioClip(*audio, p);
         return true;
     }
     auto* mc = dynamic_cast<te::MidiClip*>(c);

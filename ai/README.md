@@ -1,4 +1,4 @@
-AI for Music exposes 89 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 91 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -18,7 +18,7 @@ The tools are:
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
-| Audio | `import_audio`, `set_audio_clip`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
+| Audio | `import_audio`, `set_audio_clip`, `preview_audio_crossfade`, `apply_audio_crossfade`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Audio Warp | `get_audio_warp`, `edit_audio_warp` |
 | Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
@@ -35,6 +35,14 @@ Gain uses dB (`-100..12`), pan uses `-1..1`,
 and plugin values use normalized `0..1`. MIDI notes accept pitches `0..127` or
 names such as `C4`, `F#3`, `Bb2`; **C4 = 60**. Velocity is `1..127`, default `100`.
 The advertised schemas describe every argument and validate ranges before edits.
+
+Use `set_audio_clip` for a single fade. Send `fade_in_ms` or `fade_in_end_beat`
+to control its length, and `fade_in_curve` to select a shape. The fade-out fields
+work the same way. To join two audio clips on one track, call
+`preview_audio_crossfade` with their IDs, an optional `length_ms` and a `curve`
+of `linear` or `equal_power`. Check the returned span and whether it was capped
+by the source audio. Pass the same settings and the preview's `revision` to
+`apply_audio_crossfade`. One undo restores both edges and fade settings.
 
 Example arguments for `transport`:
 

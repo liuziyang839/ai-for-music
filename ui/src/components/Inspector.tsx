@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Activity, Clip } from "../bridge/types";
+import { fadeNames } from "../lib/fades";
 import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { useTheme } from "../lib/theme";
 import { cmd, findSceneCell, useStore } from "../store";
@@ -59,7 +60,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "midi.add": "新建 MIDI 片段", "midi.set_notes": "编辑音符", "midi.toggle_note": "编辑音符", "midi.quantize": "量化",
   "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
   "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
-  "clip.audio_set": "片段增益和淡变", "midi.step_set": "编辑 MIDI 步进",
+  "clip.audio_set": "片段增益和淡变", "clip.crossfade": "交叉淡变", "midi.step_set": "编辑 MIDI 步进",
   "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
   "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
@@ -171,6 +172,16 @@ function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolea
                   }} />
               </label>
             );
+          })}
+          {(["In", "Out"] as const).map((side) => {
+            const key = `fade${side}Curve` as const;
+            return <label className="clip-setting" key={key}>
+              <span className="label">{side === "In" ? "淡入曲线" : "淡出曲线"}</span>
+              <select className="input" value={clip[key] ?? "linear"}
+                onChange={(e) => void cmd("clip.audio_set", { clipId: clip.id, [key]: e.target.value })}>
+                {Object.entries(fadeNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>;
           })}
         </div>
       </div>

@@ -48,14 +48,21 @@ export function dragPointer(
   e: { clientX: number; clientY: number; pointerId?: number },
   move: (dx: number, dy: number, ev: PointerEvent) => void,
   up?: (dx: number, dy: number, ev: PointerEvent) => void,
+  cancel?: () => void,
 ) {
   const x0 = e.clientX, y0 = e.clientY;
   const onMove = (ev: PointerEvent) => move(ev.clientX - x0, ev.clientY - y0, ev);
-  const onUp = (ev: PointerEvent) => {
+  const remove = () => {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+  };
+  const onUp = (ev: PointerEvent) => {
+    remove();
     up?.(ev.clientX - x0, ev.clientY - y0, ev);
   };
+  const onCancel = () => { remove(); cancel?.(); };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
+  if (cancel) window.addEventListener("pointercancel", onCancel);
 }

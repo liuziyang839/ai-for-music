@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ClipFades.h"
 #include "Harmony.h"
 #include "DrumRack.h"
 #include "DrumPattern.h"
@@ -61,8 +62,7 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
         if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
             item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
-            item.getDynamicObject()->setProperty("fadeInMs", ac->getFadeIn().inSeconds() * 1000.0);
-            item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
+            describeAudioFades(*ac, *item.getDynamicObject());
         }
         if (auto takes = takeStackSnapshot(c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
         if (auto warp = warpState(c); warp.isValid())

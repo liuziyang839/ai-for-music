@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } fro
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -50,6 +50,7 @@ interface State {
   stemMarkerId: string | null;
   stemChainId: string | null;
   songMapView: SongMapView | null;
+  crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
@@ -94,6 +95,7 @@ export const useStore = create<State>((set, get) => ({
   stemMarkerId: null,
   stemChainId: null,
   songMapView: null,
+  crossfadeIds: null,
   drumPatternId: null,
   instrumentOutputsId: null,
   trackRenderAction: null,
@@ -125,7 +127,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, drumPatternId: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
+        songMapView: null, crossfadeIds: null, drumPatternId: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -195,6 +197,16 @@ export function translateError(e: string): string {
     [/Plugin is still loading/i, "插件正在加载，请稍后打开"],
     [/Could not open the plugin window/i, "插件窗口未打开，请关闭其他弹窗后重试"],
     [/Fades cannot overlap/i, "淡入和淡出的总长度不能超过片段"],
+    [/Fade handle must stay inside/i, "淡变手柄须在片段内"],
+    [/Choose two audio clips on the same track/i, "请选择同一轨道上的两个音频片段"],
+    [/Crossfade needs two consecutive clips/i, "请选择前后相接的两个片段，片段不能完全包含在另一段内"],
+    [/Bring the two clips together/i, "请把两个片段移到相接或重叠的位置"],
+    [/A third audio clip covers/i, "接缝处还有第三个音频片段，请先调整它的位置"],
+    [/Crossfade would overlap another clip or fade/i, "这个范围会碰到另一段音频或已有淡变，请缩短长度"],
+    [/The clips need more unused source audio/i, "接缝没有足够的源音频余量，请先手动调整片段边缘"],
+    [/This length requires trimming a processed clip edge/i, "这个长度需要裁切受处理的片段边缘，请改用现有重叠长度"],
+    [/Replace the speed fade/i, "请先移除接缝处的速度淡变"],
+    [/Stop recording before editing a crossfade/i, "请先停止录音"],
     [/Out of range: fade/i, "淡变长度必须在片段时长内"],
     [/feedback loop/i, "这条路由会形成反馈回路，请选择其他目标"],
     [/Stop recording before changing routing/i, "请先停止录音，再更改混音路由"],

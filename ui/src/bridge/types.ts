@@ -18,6 +18,7 @@ export interface Clip {
   startBeat: number;
   lengthBeats: number;
   offsetBeats: number;
+  startSeconds?: number;
   lengthSeconds?: number;
   muted: boolean;
   notes?: Note[];
@@ -25,10 +26,34 @@ export interface Clip {
   gainDb?: number;
   fadeInMs?: number;
   fadeOutMs?: number;
+  fadeInEndBeat?: number;
+  fadeOutStartBeat?: number;
+  fadeInCurve?: FadeCurve;
+  fadeOutCurve?: FadeCurve;
+  fadeInRange?: { startBeat: number; endBeat: number };
+  fadeOutRange?: { startBeat: number; endBeat: number };
+  fadeInEditable?: false;
+  fadeOutEditable?: false;
   looped?: boolean;
   midiChannel?: number;
   takeStack?: TakeStack;
   warp?: { version: string; anchorCount: number };
+}
+
+export type FadeCurve = "linear" | "equal_power" | "smooth" | "slow";
+export type CrossfadeCurve = Extract<FadeCurve, "linear" | "equal_power">;
+
+export interface CrossfadePlan {
+  leftClipId: string;
+  rightClipId: string;
+  startBeat: number;
+  endBeat: number;
+  startSeconds: number;
+  endSeconds: number;
+  lengthMs: number;
+  requestedMs: number;
+  curve: CrossfadeCurve;
+  clamped: boolean;
 }
 
 export interface WarpAnchor {

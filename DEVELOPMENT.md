@@ -142,6 +142,8 @@ python tests/test_multiout.py
 
 `test_drums.py` 测量闭镲触发与开镲截断的时点、底鼓移调与连打、实时试听和实际分轨。它也验证共享引用、过期预览、独立变奏、场景写回、另存与缺失文件恢复、冻结和解冻。可用 `--effect` 给鼓轨插入 Pro-Q 3。发布验证在 `.runtime/drums-verification.json` 和 `.runtime/drums-desktop.json`。
 
+`test_clip_fades.py` 用两路独立的音频测量等增益和等功率曲线，核对接缝两端、拆分曲线、源文件、撤销和保存重开。它也验证 Warp 片段在速度渐变中的重叠，以及余量不足和过期预览。发布验证在 `.runtime/fades-verification.json` 和 `.runtime/fades-desktop.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界

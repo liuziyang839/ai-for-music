@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "ClipFades.h"
 #include "Harmony.h"
 #include "Warp.h"
 #include <limits>
@@ -230,22 +231,6 @@ std::vector<MarkerEdit> arrangeMarkers(ValueTree list, const std::vector<Piece>&
     return changes;
 }
 
-constexpr const char* fadeInStart = "AFM_FADE_IN_START";
-constexpr const char* fadeInEnd = "AFM_FADE_IN_END";
-constexpr const char* fadeOutStart = "AFM_FADE_OUT_START";
-constexpr const char* fadeOutEnd = "AFM_FADE_OUT_END";
-
-struct Fade {
-    double start = 0, end = 0;
-    double length() const { return end - start; }
-};
-
-Fade sourceFade(const te::AudioClipBase& clip, const char* first, const char* last, Fade fallback, double edge) {
-    if (clip.state.hasProperty(first) && clip.state.hasProperty(last))
-        return {(double)clip.state[first] + edge, (double)clip.state[last] + edge};
-    return fallback;
-}
-
 struct ClipPart {
     const Piece* piece;
     te::ClipPosition position;
@@ -256,7 +241,7 @@ struct ClipPart {
 struct ClipEdit {
     te::Clip::Ptr original;
     std::vector<ClipPart> parts;
-    Fade in, out;
+    SourceFade in, out;
 };
 
 std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece>& pieces,
@@ -271,9 +256,8 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
         const auto originBeat = timeBeat(edit, position.getStartOfSource());
         ClipEdit change{clip, {}, {}, {}};
         if (audio) {
-            const auto from = position.offset.inSeconds(), to = from + position.getLength().inSeconds();
-            change.in = sourceFade(*audio, fadeInStart, fadeInEnd, {from, from + audio->getFadeIn().inSeconds()}, warped ? from : 0);
-            change.out = sourceFade(*audio, fadeOutStart, fadeOutEnd, {to - audio->getFadeOut().inSeconds(), to}, warped ? to : 0);
+            change.in = sourceClipFade(*audio, true);
+            change.out = sourceClipFade(*audio, false);
         }
         for (const auto& piece : pieces) {
             const auto first = std::max(clipStart, piece.fromSeconds), last = std::min(clipEnd, piece.endSeconds);
@@ -294,7 +278,7 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
             if (audio && trimmed) {
                 const auto sourceStart = position.offset.inSeconds() + first - clipStart;
                 const auto sourceEnd = sourceStart + last - first;
-                const auto cutsFade = [&](Fade fade) {
+                const auto cutsFade = [&](SourceFade fade) {
                     return (sourceStart > fade.start + timeEpsilon && sourceStart < fade.end - timeEpsilon)
                         || (sourceEnd > fade.start + timeEpsilon && sourceEnd < fade.end - timeEpsilon);
                 };
@@ -312,33 +296,6 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
             edits.push_back(std::move(change));
     }
     return edits;
-}
-
-void setFades(te::AudioClipBase& clip, Fade in, Fade out, double shift) {
-    const auto position = clip.getPosition();
-    const auto first = position.offset.inSeconds(), last = first + position.getLength().inSeconds();
-    auto* undo = clip.getUndoManager();
-    const auto warped = warpState(clip).isValid();
-    auto set = [&](Fade fade, const char* start, const char* end, bool isIn) {
-        fade.start += shift;
-        fade.end += shift;
-        const auto overlap = std::max(0.0, std::min(fade.end, last) - std::max(fade.start, first));
-        const auto native = te::TimeDuration::fromSeconds(overlap);
-        if (isIn) clip.setFadeIn(native); else clip.setFadeOut(native);
-        const auto edgeShift = isIn ? std::abs(fade.start - first) : std::abs(fade.end - last);
-        if (overlap > 0 && (edgeShift > timeEpsilon || overlap < fade.length() - timeEpsilon)) {
-            const auto edge = warped ? (isIn ? first : last) : 0.0;
-            clip.state.setProperty(start, fade.start - edge, undo);
-            clip.state.setProperty(end, fade.end - edge, undo);
-        } else {
-            clip.state.removeProperty(start, undo);
-            clip.state.removeProperty(end, undo);
-        }
-    };
-    clip.setFadeIn({});
-    clip.setFadeOut({});
-    set(in, fadeInStart, fadeInEnd, true);
-    set(out, fadeOutStart, fadeOutEnd, false);
 }
 
 struct AutomationPoint {
@@ -458,7 +415,7 @@ void placeContent(te::Edit& edit, const std::vector<ClipEdit>& clipEdits, const 
     for (const auto& [clip, part, change] : placements) {
         clip->setPosition(part.position);
         if (part.trimmed) if (auto* audio = dynamic_cast<te::AudioClipBase*>(clip))
-            setFades(*audio, change.in, change.out, part.fadeShift);
+            setClipFadeSpans(*audio, change.in, change.out, part.fadeShift);
     }
 
     const te::ParameterChangeHandler::Disabler disabler(edit.getParameterChangeHandler());

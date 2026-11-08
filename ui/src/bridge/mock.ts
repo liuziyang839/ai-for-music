@@ -137,6 +137,31 @@ export function createMockBackend(): Backend {
       seconds: units === "seconds" ? value : point.seconds + elapsed(point.bpm, rate, beats) };
   };
   const timeAt = (beat: number) => locate(beat, "beat").seconds;
+  const beatAt = (seconds: number) => locate(seconds, "seconds").beat;
+  const crossfade = (p: Record<string, any>, apply: boolean) => {
+    const [trackA, a] = findClip(p.leftClipId), [trackB, b] = findClip(p.rightClipId);
+    if (trackA !== trackB || a === b || a.type !== "audio" || b.type !== "audio") throw new Error("Choose two audio clips on the same track");
+    const [left, right] = a.startBeat <= b.startBeat ? [a, b] : [b, a];
+    const aEnd = left.startBeat + left.lengthBeats, bEnd = right.startBeat + right.lengthBeats;
+    if (left.startBeat === right.startBeat || aEnd >= bEnd) throw new Error("Crossfade needs two consecutive clips without containment");
+    const aTime = timeAt(aEnd), bTime = timeAt(right.startBeat);
+    const overlap = aTime - bTime;
+    if (overlap < -1e-7) throw new Error("Bring the two clips together before crossfading");
+    const requestedMs = p.lengthMs ?? (overlap > 1e-7 ? overlap * 1000 : 20);
+    // The browser preview has clip geometry but no decoded source files or unused handles.
+    const lengthMs = Math.min(requestedMs, Math.max(0, overlap) * 1000);
+    if (lengthMs <= 1e-4 && requestedMs > 0) throw new Error("The clips need more unused source audio for this crossfade");
+    const startSeconds = (aTime + bTime) / 2 - lengthMs / 2000, endSeconds = startSeconds + lengthMs / 1000;
+    const startBeat = beatAt(startSeconds), endBeat = beatAt(endSeconds);
+    const curve = p.curve ?? "equal_power";
+    if (apply) {
+      Object.assign(left, { lengthBeats: endBeat - left.startBeat, fadeOutMs: lengthMs, fadeOutCurve: curve });
+      Object.assign(right, { offsetBeats: right.offsetBeats + startBeat - right.startBeat,
+        startBeat, lengthBeats: bEnd - startBeat, fadeInMs: lengthMs, fadeInCurve: curve });
+    }
+    return { leftClipId: left.id, rightClipId: right.id, startBeat, endBeat, startSeconds, endSeconds,
+      lengthMs, requestedMs, curve, clamped: Math.abs(lengthMs - requestedMs) > 1e-4 };
+  };
   const setTempos = (points: TempoPoint[]) => {
     points.sort((a, b) => a.beat - b.beat);
     if (points[0]?.beat !== 0) throw new Error("Keep the opening tempo at beat 0");
@@ -153,8 +178,12 @@ export function createMockBackend(): Backend {
     s.bpm = points[0].bpm;
   };
   const recompute = () => {
-    for (const track of s.tracks) for (const clip of track.clips)
-      if (clip.type === "audio") clip.lengthSeconds = timeAt(clip.startBeat + clip.lengthBeats) - timeAt(clip.startBeat);
+    for (const track of s.tracks) for (const clip of track.clips) if (clip.type === "audio") {
+      const start = timeAt(clip.startBeat), end = timeAt(clip.startBeat + clip.lengthBeats);
+      Object.assign(clip, { startSeconds: start, lengthSeconds: end - start,
+        fadeInEndBeat: beatAt(Math.min(end, start + (clip.fadeInMs ?? 0) / 1000)),
+        fadeOutStartBeat: beatAt(Math.max(start, end - (clip.fadeOutMs ?? 0) / 1000)) });
+    }
     s.lengthBeats = Math.max(0, ...s.tracks.flatMap((t) => t.clips.map((c) => c.startBeat + c.lengthBeats)));
     s.canUndo = undoStack.length > 0; s.canRedo = redoStack.length > 0;
     s.undo = undoStack.at(-1)?.label ?? ""; s.redo = redoStack.at(-1)?.label ?? "";
@@ -328,6 +357,7 @@ export function createMockBackend(): Backend {
 
   const read: Record<string, Handler> = {
     "section.preview": (p) => arrangeSection(p, false),
+    "clip.crossfade_preview": (p) => crossfade(p, false),
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": () => clone(s),
@@ -577,11 +607,15 @@ export function createMockBackend(): Backend {
     "clip.audio_set": (p) => {
       const [, c] = findClip(p.clipId);
       if (c.type !== "audio") throw new Error("Audio clip required");
-      const fadeInMs = p.fadeInMs ?? c.fadeInMs ?? 0, fadeOutMs = p.fadeOutMs ?? c.fadeOutMs ?? 0;
-      if (fadeInMs + fadeOutMs > (timeAt(c.startBeat + c.lengthBeats) - timeAt(c.startBeat)) * 1000) throw new Error("Fades cannot overlap inside the clip");
-      Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb });
+      const start = timeAt(c.startBeat), end = timeAt(c.startBeat + c.lengthBeats);
+      const fadeInMs = p.fadeInEndBeat !== undefined ? (timeAt(p.fadeInEndBeat) - start) * 1000 : p.fadeInMs ?? c.fadeInMs ?? 0;
+      const fadeOutMs = p.fadeOutStartBeat !== undefined ? (end - timeAt(p.fadeOutStartBeat)) * 1000 : p.fadeOutMs ?? c.fadeOutMs ?? 0;
+      if (fadeInMs < 0 || fadeOutMs < 0 || fadeInMs + fadeOutMs > (end - start) * 1000 + 1e-6) throw new Error("Fades cannot overlap inside the clip");
+      Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb,
+        fadeInCurve: p.fadeInCurve ?? c.fadeInCurve, fadeOutCurve: p.fadeOutCurve ?? c.fadeOutCurve });
       return true;
     },
+    "clip.crossfade": (p) => crossfade(p, true),
     "midi.set_notes": (p) => { findClip(p.clipId)[1].notes = clone(p.notes); },
     "midi.step_set": (p) => {
       const [, c] = findClip(p.clipId);

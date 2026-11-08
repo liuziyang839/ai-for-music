@@ -226,7 +226,11 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
     else:
         item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                      "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
-                     "fade_out_ms": clip.get("fadeOutMs", 0)})
+                     "fade_out_ms": clip.get("fadeOutMs", 0), "fade_in_curve": clip.get("fadeInCurve", "linear"),
+                     "fade_out_curve": clip.get("fadeOutCurve", "linear")})
+        for field, name in (("fadeInEndBeat", "fade_in_end_beat"), ("fadeOutStartBeat", "fade_out_start_beat")):
+            if field in clip:
+                item[name] = clip[field]
         if stack := clip.get("takeStack"):
             item["take_stack"] = {"count": len(stack["takes"]), "crossfade_ms": stack["crossfadeMs"]}
         if warp := clip.get("warp"):
@@ -1157,15 +1161,62 @@ def stop_take_audition() -> dict[str, Any]:
     return _result(_mutate("takes.audition_stop", {}), "Stopped take audition.")
 
 
+FadeCurve = Literal["linear", "equal_power", "smooth", "slow"]
+CrossfadeCurve = Literal["linear", "equal_power"]
+CrossfadeLength = Annotated[float, Field(strict=True, ge=0, le=86400000, allow_inf_nan=False,
+                                        description="Requested overlap in milliseconds. Omit to use the overlap or 20 ms at an adjacent cut. Zero restores a hard cut.")]
+CrossfadeRevision = Annotated[int, Field(strict=True, ge=0, description="Revision returned by preview_audio_crossfade.")]
+
+
 @_tool()
 def set_audio_clip(clip_id: Id, gain_db: Gain | None = None,
                    fade_in_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-in duration in milliseconds; 0 clears the fade.")] = None,
-                   fade_out_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-out duration in milliseconds; 0 clears the fade.")] = None) -> dict[str, Any]:
-    """Set clip gain and/or fades in one undoable edit. The combined fades must fit the clip."""
-    params = {key: value for key, value in (("gainDb", gain_db), ("fadeInMs", fade_in_ms), ("fadeOutMs", fade_out_ms)) if value is not None}
+                   fade_out_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-out duration in milliseconds; 0 clears the fade.")] = None,
+                   fade_in_curve: FadeCurve | None = None, fade_out_curve: FadeCurve | None = None,
+                   fade_in_end_beat: Beat | None = None, fade_out_start_beat: Beat | None = None) -> dict[str, Any]:
+    """Set clip gain and fade lengths or shapes in one undoable edit. Beat positions are absolute on the timeline. Choose one unit per edge."""
+    if (fade_in_ms is not None and fade_in_end_beat is not None) or (fade_out_ms is not None and fade_out_start_beat is not None):
+        raise ValueError("Choose either a duration or an absolute beat for each fade")
+    params = {key: value for key, value in (("gainDb", gain_db), ("fadeInMs", fade_in_ms), ("fadeOutMs", fade_out_ms),
+              ("fadeInCurve", fade_in_curve), ("fadeOutCurve", fade_out_curve), ("fadeInEndBeat", fade_in_end_beat),
+              ("fadeOutStartBeat", fade_out_start_beat)) if value is not None}
     if not params:
-        raise ValueError("Provide gain_db, fade_in_ms or fade_out_ms")
+        raise ValueError("Provide gain, a fade length or a fade curve")
     return _result(_mutate("clip.audio_set", {"clipId": clip_id, **params}), "Updated audio clip gain or fades.", clip_id=clip_id)
+
+
+def _crossfade_fields(left_clip_id: str, right_clip_id: str, length_ms: float | None, curve: CrossfadeCurve) -> dict[str, Any]:
+    if left_clip_id == right_clip_id:
+        raise ValueError("Choose two different audio clips on one track")
+    fields = {"leftClipId": left_clip_id, "rightClipId": right_clip_id, "curve": curve}
+    return fields if length_ms is None else {**fields, "lengthMs": length_ms}
+
+
+def _crossfade_result(response: dict[str, Any], summary: str) -> dict[str, Any]:
+    plan = response["result"]
+    return _result(response, summary, crossfade={
+        "left_clip_id": plan["leftClipId"], "right_clip_id": plan["rightClipId"],
+        "start_beat": plan["startBeat"], "end_beat": plan["endBeat"], "start_seconds": plan["startSeconds"],
+        "end_seconds": plan["endSeconds"], "length_ms": plan["lengthMs"], "requested_ms": plan["requestedMs"],
+        "curve": plan["curve"], "clamped": plan["clamped"],
+    })
+
+
+@_tool(annotations=READ_ONLY)
+def preview_audio_crossfade(left_clip_id: Id, right_clip_id: Id, length_ms: CrossfadeLength | None = None,
+                            curve: CrossfadeCurve = "equal_power") -> dict[str, Any]:
+    """Plan an overlap between consecutive audio clips on one track. Reports the achievable length and exact time range without editing."""
+    method = "clip.crossfade_preview"
+    response = _check(_send(method, _crossfade_fields(left_clip_id, right_clip_id, length_ms, curve)), method)
+    return _crossfade_result(response, "Planned the audio crossfade.")
+
+
+@_tool()
+def apply_audio_crossfade(left_clip_id: Id, right_clip_id: Id, revision: CrossfadeRevision,
+                          length_ms: CrossfadeLength | None = None, curve: CrossfadeCurve = "equal_power") -> dict[str, Any]:
+    """Apply the preview's settings at its exact revision, trimming both sides and setting both gain fades in one undo step."""
+    response = _mutate_at_revision("clip.crossfade", _crossfade_fields(left_clip_id, right_clip_id, length_ms, curve), revision)
+    return _crossfade_result(response, "Applied the audio crossfade.")
 
 
 @_tool()

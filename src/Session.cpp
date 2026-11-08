@@ -335,7 +335,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
-        || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview";
+        || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its

@@ -97,6 +97,11 @@ interface Clip {
   file?: string;                  // audio source path, empty for composite clips
   gainDb?: number;                // audio only
   fadeInMs?: number; fadeOutMs?: number;
+  fadeInCurve?: FadeCurve; fadeOutCurve?: FadeCurve;
+  fadeInEndBeat?: number; fadeOutStartBeat?: number; // absolute handle positions
+  fadeInRange?: { startBeat: number; endBeat: number };  // original curve on a sliced clip
+  fadeOutRange?: { startBeat: number; endBeat: number };
+  fadeInEditable?: false; fadeOutEditable?: false;     // a speed fade instead of a gain fade
   warp?: { version: string; anchorCount: number };  // present on enabled Warp clips
   looped?: boolean;                // MIDI only
   takeStack?: {
@@ -233,10 +238,12 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - ★`clip.resize` {clipId, startBeat, lengthBeats} — trims either edge. For audio clips adjust offset when the start edge moves so content stays put.
 - ★`clip.delete` {clipIds: string[]}
 - ★`clip.duplicate` {clipId, startBeat?, trackId?} → {clipId}; default startBeat = end of source
-- ★`clip.split` {clipId, beat} → {clipIds: [left, right]}
+- ★`clip.split` {clipId, beat} → {clipIds: [left, right]}. Splits inside a gain fade preserve the original curve across both pieces.
 - ★`clip.rename` {clipId, name}
 - ★`clip.mute` {clipId, enabled}
-- `clip.audio_set` {clipId, gainDb?, fadeInMs?, fadeOutMs?} — updates the supplied clip gain and fades in one transaction. Pass 0 to clear a fade. The combined fade lengths must fit the clip.
+- `clip.audio_set` {clipId, gainDb?, fadeInMs?, fadeOutMs?, fadeInEndBeat?, fadeOutStartBeat?, fadeInCurve?, fadeOutCurve?} updates clip gain and fades in one transaction. `FadeCurve` is `linear`, `equal_power`, `smooth` or `slow`. Choose a millisecond duration or an absolute timeline handle beat for each edge. Pass 0 milliseconds to clear that edge's fade.
+- `clip.crossfade_preview` {leftClipId, rightClipId, lengthMs?, curve?} previews two adjoining or overlapping audio clips on one arrangement track. The default uses the existing overlap or tries 20 ms at a cut. `curve` is `equal_power` by default or `linear` for equal gain. The plan reports the sorted IDs, `startBeat`, `endBeat`, `startSeconds`, `endSeconds`, `lengthMs`, `requestedMs`, `curve` and `clamped`. Request `lengthMs: 0` to preview collapsing the overlap at its midpoint.
+- `clip.crossfade` uses the same parameters as the preview. Apply against the preview's `expectedRevision` to update both edges and gain fades in one undo step. The two source positions remain aligned in the timeline. A preview can cap extension to the available source audio and adjacent fades or clips.
 - ★`midi.set_notes` {clipId, notes: Note[]} — replaces all notes in one transaction (UI commits a whole drag gesture this way). Validate like `midi.add`; notes may not start before 0; clamp nothing silently — reject invalid.
 - `midi.step_set` {clipId, pitch, startBeat, enabled, lengthBeats?, velocity?} — sets a MIDI step in a non-looped clip. Start is relative to the visible clip. Supply a duration when enabling. A matching note keeps its length and changes velocity only if provided. Disabling removes matching note onsets. Other notes, including the trimmed source range, are preserved.
 - `midi.toggle_note` (existing)

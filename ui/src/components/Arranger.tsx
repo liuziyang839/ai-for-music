@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AutomationParam, Clip, Track, TrackKind } from "../bridge/types";
+import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
+import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
@@ -14,6 +15,7 @@ import { openWarp } from "./Warp";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 import { harmonyBandHeight } from "./Harmony";
+import { crossfadePair, openCrossfade } from "./Crossfade";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -24,6 +26,7 @@ const PPB_MIN = 2, PPB_MAX = 400, TH_MIN = 36, TH_MAX = 220;
 type Drag =
   | { kind: "move"; ids: string[]; dBeat: number; dTrack: number; copy: boolean }
   | { kind: "resize"; id: string; start: number; length: number }
+  | { kind: "fade"; id: string; side: FadeSide; beat: number }
   | { kind: "range"; start: number; end: number }
   | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "draw"; trackIndex: number; start: number; length: number }
@@ -113,6 +116,22 @@ export function Arranger() {
 
   const x2b = (x: number) => x / view.current.ppb + view.current.scrollX;
   const b2x = (b: number) => (b - view.current.scrollX) * view.current.ppb;
+  const fadeBeat = (c: Clip, side: FadeSide) => {
+    const d = drag.current;
+    return d?.kind === "fade" && d.id === c.id && d.side === side ? d.beat : fadeBoundary(c, side);
+  };
+  const fadeHandles = (clip: Clip, row: Row) => {
+    if (clip.type !== "audio" || row.t.frozen) return [];
+    const left = b2x(clip.startBeat), right = b2x(clip.startBeat + clip.lengthBeats);
+    if (right - left < 22) return [];
+    const inner = (side: FadeSide) => Math.min(right - 6, Math.max(left + 6, b2x(fadeBeat(clip, side))));
+    const xIn = inner("in"), xOut = inner("out");
+    const top = rulerHeight + row.y - view.current.scrollY + 23;
+    return [
+      ...(clip.fadeInEditable === false ? [] : [{ side: "in" as const, x: xIn, y: top }]),
+      ...(clip.fadeOutEditable === false ? [] : [{ side: "out" as const, x: xOut, y: top + (Math.abs(xIn - xOut) < 12 ? 9 : 0) }]),
+    ];
+  };
   const rowAt = (y: number): { row: Row; inLane: boolean } | null => {
     const cy = y - rulerHeight + view.current.scrollY;
     for (const r of view.current.rows) if (cy >= r.y && cy < r.y + r.h) return { row: r, inLane: cy - r.y >= view.current.th };
@@ -253,6 +272,36 @@ export function Arranger() {
       const t = R[d.trackIndex].t;
       drawRegion({ id: "_", type: "midi", name: t.name, startBeat: d.start, lengthBeats: d.length, offsetBeats: 0, muted: false, notes: [] }, t, d.start, d.length, d.trackIndex, true, 0.8);
     }
+    if (!d || d.kind === "fade") for (const r of R) {
+      const top = rulerHeight + r.y - sy;
+      if (top > h || top + TH < rulerHeight) continue;
+      let left: Clip | undefined;
+      for (const clip of r.t.clips) {
+        if (clip.type !== "audio") continue;
+        const end = left && left.startBeat + left.lengthBeats;
+        if (left && end !== undefined && end > clip.startBeat && end < clip.startBeat + clip.lengthBeats
+          && left.startBeat < clip.startBeat && !left.muted && !clip.muted
+          && (left.fadeOutMs ?? 0) > 0 && (clip.fadeInMs ?? 0) > 0 && left.fadeOutCurve === clip.fadeInCurve
+          && Math.abs(fadeBeat(left, "out") - clip.startBeat) < 1e-6 && Math.abs(fadeBeat(clip, "in") - end) < 1e-6) {
+          const a = b2x(clip.startBeat), b = b2x(end);
+          if (b > 0 && a < w && b - a >= 1) {
+            ctx.fillStyle = rgba(T.inset, .24); ctx.fillRect(a, top + 17, b - a, TH - 20);
+            drawEnvelope(a, b, top + 19, top + TH - 3, "out", left.fadeOutCurve, T.text);
+            drawEnvelope(a, b, top + 19, top + TH - 3, "in", clip.fadeInCurve, T.accent);
+          }
+        }
+        left = clip;
+      }
+      if (st.tool === "pointer") for (const clip of r.t.clips) {
+        for (const handle of fadeHandles(clip, r)) {
+          if (handle.x < -5 || handle.x > w + 5) continue;
+          ctx.fillStyle = T.inset;
+          ctx.fillRect(handle.x - 4, handle.y - 4, 8, 8);
+          ctx.fillStyle = sel.has(clip.id) ? T.accent : T.text;
+          ctx.fillRect(handle.x - 3, handle.y - 3, 6, 6);
+        }
+      }
+    }
     // automation lanes
     for (const r of R) if (r.lane) drawLane(r);
     ctx.restore();
@@ -302,15 +351,15 @@ export function Arranger() {
             ctx.fillRect(x + px, y0, 1, Math.max(1, y1 - y0));
           }
         } else ctx.fillRect(x, mid, cw, 1);
-        const duration = c.lengthSeconds;
-        if (duration && duration > 0) {
-          const inWidth = cw * (c.fadeInMs ?? 0) / 1000 / duration;
-          const outWidth = cw * (c.fadeOutMs ?? 0) / 1000 / duration;
-          ctx.strokeStyle = T.regionInk;
-          ctx.beginPath();
-          if (inWidth > 0) { ctx.moveTo(x, y + ch); ctx.lineTo(x + inWidth, cy); }
-          if (outWidth > 0) { ctx.moveTo(x + cw - outWidth, cy); ctx.lineTo(x + cw, y + ch); }
-          ctx.stroke();
+        const fadeX = (beat: number) => x + cw * (beat - c.startBeat) / c.lengthBeats;
+        const clipEnd = c.startBeat + c.lengthBeats;
+        for (const side of ["in", "out"] as const) {
+          const incoming = side === "in";
+          const editing = d?.kind === "fade" && d.id === c.id && d.side === side;
+          const range = !editing && (incoming ? c.fadeInRange : c.fadeOutRange);
+          const first = range ? range.startBeat : incoming ? c.startBeat : fadeBeat(c, side);
+          const last = range ? range.endBeat : incoming ? fadeBeat(c, side) : clipEnd;
+          drawEnvelope(fadeX(first), fadeX(last), cy, y + ch, side, incoming ? c.fadeInCurve : c.fadeOutCurve, T.regionInk, x, x + cw);
         }
       }
       ctx.restore();
@@ -319,6 +368,21 @@ export function Arranger() {
         ctx.lineWidth = 1.5; ctx.strokeStyle = T.text; ctx.stroke();
       }
       ctx.globalAlpha = 1;
+    }
+
+    function drawEnvelope(start: number, end: number, top: number, bottom: number, side: FadeSide,
+                          curve: FadeCurve | undefined, color: string, clipStart = start, clipEnd = end) {
+      const first = Math.max(start, clipStart), last = Math.min(end, clipEnd);
+      if (last - first < 0.5) return;
+      const steps = Math.min(32, Math.max(1, Math.ceil((last - first) / 3)));
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const x = first + (i / steps) * (last - first);
+        const phase = (x - start) / (end - start);
+        const y = bottom - fadeGain(curve, side === "in" ? phase : 1 - phase) * (bottom - top);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.stroke();
     }
 
     function drawLane(r: Row) {
@@ -423,6 +487,18 @@ export function Arranger() {
       const c = t.clips[i];
       const x0 = b2x(c.startBeat), x1 = b2x(c.startBeat + c.lengthBeats);
       if (x >= x0 && x <= x1) return { clip: c, track: t, ti: at.row.i, edge: x - x0 < EDGE && x1 - x0 > EDGE * 3 ? "l" : x1 - x < EDGE ? "r" : null };
+    }
+    return null;
+  };
+
+  const hitFade = (x: number, y: number) => {
+    const at = rowAt(y);
+    if (!at || at.inLane || at.row.t.frozen) return null;
+    const track = at.row.t;
+    for (let i = track.clips.length - 1; i >= 0; i--) {
+      const clip = track.clips[i];
+      for (const handle of fadeHandles(clip, at.row))
+        if (Math.abs(x - handle.x) <= 5 && Math.abs(y - handle.y) <= 5) return { clip, track, side: handle.side };
     }
     return null;
   };
@@ -534,6 +610,31 @@ export function Arranger() {
     const at = rowAt(y);
     if (at?.inLane) { st.selectTrack(at.row.t.id); return laneEdit(e, at.row, x, y); }
     if (e.button === 2) return;
+
+    const handle = tool === "pointer" && e.button === 0 && !e.ctrlKey ? hitFade(x, y) : null;
+    if (handle) {
+      const { clip, track, side } = handle;
+      st.selectTrack(track.id);
+      st.selectClips([clip.id]);
+      const other = fadeBoundary(clip, side === "in" ? "out" : "in");
+      const min = side === "in" ? clip.startBeat : other;
+      const max = side === "in" ? other : clip.startBeat + clip.lengthBeats;
+      const anchor = fadeBoundary(clip, side);
+      const boundary = (dx: number, ev: PointerEvent) => Math.max(min, Math.min(max,
+        snapBeat(anchor + dx / view.current.ppb, ev.shiftKey ? snap : 0, session)));
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragPointer(e, (dx, _, ev) => {
+        if (Math.abs(dx) >= 2 || drag.current) drag.current = { kind: "fade", id: clip.id, side, beat: boundary(dx, ev) };
+      }, (dx, _, ev) => {
+        const beat = boundary(dx, ev);
+        if (Math.abs(dx) < 2 || Math.abs(beat - anchor) < 1e-8) { drag.current = null; return; }
+        drag.current = { kind: "fade", id: clip.id, side, beat };
+        const key = side === "in" ? "fadeInEndBeat" : "fadeOutStartBeat";
+        void cmd("clip.audio_set", { clipId: clip.id, [key]: beat }, session.revision).finally(() => { drag.current = null; });
+      }, () => { drag.current = null; });
+      return;
+    }
 
     const h = hit(x, y);
     const ti = rowIndexAt(y);
@@ -663,7 +764,7 @@ export function Arranger() {
   const onDoubleClick = (e: React.MouseEvent) => {
     const [x, y] = local(e);
     if (y < rulerHeight || tool !== "pointer") return;
-    if (rowAt(y)?.inLane) return;
+    if (rowAt(y)?.inLane || hitFade(x, y)) return;
     const h = hit(x, y);
     if (h) {
       if (h.clip.drumPatternId) openDrums(h.track.id, h.clip);
@@ -688,6 +789,7 @@ export function Arranger() {
     if (tool === "draw") return setCursor(h ? "grab" : "crosshair");
     if (tool === "split") return setCursor(h ? "col-resize" : "default");
     if (tool === "erase" || tool === "mute") return setCursor(h ? "pointer" : "default");
+    if (hitFade(x, y)) return setCursor("col-resize");
     setCursor(h?.edge ? "ew-resize" : h ? "grab" : "default");
   };
 
@@ -725,6 +827,7 @@ export function Arranger() {
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),
+          ...(crossfadePair(st.session, ids) ? [{ label: "交叉淡变…", icon: <I.Wave />, kbd: "X", action: () => openCrossfade(ids) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },
         ]),
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },

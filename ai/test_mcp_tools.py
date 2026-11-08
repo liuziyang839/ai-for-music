@@ -122,6 +122,15 @@ class ToolTests(unittest.TestCase):
             return copy.deepcopy(response)
         if method == "session.get":
             result = copy.deepcopy(self.state)
+        elif method in ("clip.crossfade_preview", "clip.crossfade"):
+            if method == "clip.crossfade":
+                if expected_revision != self.state["revision"]:
+                    return {"id": request_id, "ok": False, "revision": self.state["revision"],
+                            "error": "Project changed; read state again"}
+                self.state["revision"] += 1
+            result = {"leftClipId": params["leftClipId"], "rightClipId": params["rightClipId"], "curve": params["curve"],
+                      "startBeat": 1.9, "endBeat": 2.1, "startSeconds": .95, "endSeconds": 1.05,
+                      "lengthMs": 100, "requestedMs": params.get("lengthMs", 100), "clamped": False}
         elif method == "plugins.list":
             result = copy.deepcopy(self.plugins)
         elif method == "plugin.parameters":
@@ -239,9 +248,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_89_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_91_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 89)
+        self.assertEqual(len(tools), 91)
+        self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
+        self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
@@ -432,7 +443,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 89)
+                self.assertEqual(len(tools), 91)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -913,6 +924,36 @@ class ToolTests(unittest.TestCase):
         self.tool("set_midi_step", clip_id="c1", pitch=36, start_beat=0.5, enabled=False)
         self.assert_request("midi.step_set", {"clipId": "c1", "pitch": 36, "startBeat": 0.5, "enabled": False})
 
+    def test_crossfade_preview_is_read_only_and_apply_uses_the_reviewed_revision(self):
+        pair = {"left_clip_id": "a1", "right_clip_id": "a2", "length_ms": 100, "curve": "linear"}
+        wire = {"leftClipId": "a1", "rightClipId": "a2", "lengthMs": 100, "curve": "linear"}
+        preview = self.tool("preview_audio_crossfade", **pair)
+        self.assertEqual(self.calls("clip.crossfade_preview")[-1].args[1], wire)
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(preview["crossfade"]["start_seconds"], .95)
+        result = self.tool("apply_audio_crossfade", revision=preview["revision"], **pair)
+        self.assertEqual(result["crossfade"], preview["crossfade"])
+        self.assert_request("clip.crossfade", wire)
+        self.assertEqual(self.mutations()[-1].kwargs["expected_revision"], preview["revision"])
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("apply_audio_crossfade", revision=preview["revision"], **pair)
+        self.assertEqual(len(self.mutations()), 2)
+
+    def test_fade_handles_and_curves_have_typed_inputs(self):
+        self.tool("set_audio_clip", clip_id="a1", fade_in_end_beat=3.5, fade_out_curve="smooth")
+        self.assert_request("clip.audio_set", {"clipId": "a1", "fadeInEndBeat": 3.5, "fadeOutCurve": "smooth"})
+        for name, args in [
+            ("set_audio_clip", {"clip_id": "a1", "fade_in_ms": 10, "fade_in_end_beat": 3}),
+            ("set_audio_clip", {"clip_id": "a1", "fade_out_curve": "bogus"}),
+            ("preview_audio_crossfade", {"left_clip_id": "a1", "right_clip_id": "a1"}),
+            ("preview_audio_crossfade", {"left_clip_id": "a1", "right_clip_id": "a2", "length_ms": -1}),
+            ("apply_audio_crossfade", {"left_clip_id": "a1", "right_clip_id": "a2"}),
+        ]:
+            with self.subTest(name=name), self.assertRaises(ToolError):
+                self.tool(name, **args)
+        self.assertEqual(len(self.mutations()), 1)
+        self.assertEqual(self.calls("clip.crossfade_preview"), [])
+
     def test_new_clip_tools_validate_before_sending_mutations(self):
         for name, args in [
             ("set_audio_clip", {"clip_id": "a1"}),
@@ -1321,7 +1362,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 89)
+                self.assertEqual(len(tools.tools), 91)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
