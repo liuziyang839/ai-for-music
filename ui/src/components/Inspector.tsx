@@ -17,6 +17,7 @@ import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openPresetSave } from "./Presets";
 import { openTrackVersions } from "./TrackVersions";
+import { openTrackMacros } from "./TrackMacros";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -251,7 +252,9 @@ export function Inspector() {
                 ))}
               </div>
               {!t.frozen && <div className="freeze-actions">
-                {!isMixTrack(t.kind) && !t.drumRack && <button className="btn small" title="保存音源、插入效果、音量和声像"
+                <button className="btn small" title="用一个旋钮联动多个插件参数"
+                  onClick={() => openTrackMacros(t.id)}><I.Sliders size={12} />宏控{t.macroCount ? ` · ${t.macroCount}` : "…"}</button>
+                {!isMixTrack(t.kind) && !t.drumRack && <button className="btn small" title="保存音源、插入效果、宏控、音量和声像"
                   onClick={() => openPresetSave({ kind: "track", trackId: t.id, name: t.name })}><I.Save size={12} />存轨道音色…</button>}
                 {t.plugins.some((p) => p.type === "effect") && <button className="btn small"
                   onClick={() => openPresetSave({ kind: "effects", trackId: t.id, name: t.name + " FX" })}>存效果链…</button>}

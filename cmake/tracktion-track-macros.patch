@@ -1,0 +1,151 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -120,7 +120,8 @@
+         @param offset   the offset of the assignment 0 - 1
+         @param curve    the curve of the assignment 0 - 1 where 0.5 is a linear mapping
+     */
+-    ModifierAssignment::Ptr addModifier (ModifierSource&, float value = 1.0f, float offset = 0.0f, float curve = 0.5f);
++    ModifierAssignment::Ptr addModifier (ModifierSource&, float value = 1.0f, float offset = 0.0f, float curve = 0.5f,
++                                        bool absoluteMacro = false);
+ 
+     /** Removes an assignment. N.B. the passed in assignment is likely to be deleted after this call.
+         @returns true if the ModifierAssignment was removed
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -341,9 +341,10 @@
+ //==============================================================================
+ struct MacroSource : public AutomationModifierSource
+ {
+-    MacroSource (MacroParameter::Assignment::Ptr macroAssignment, MacroParameter& macroParameter)
++    MacroSource (MacroParameter::Assignment::Ptr macroAssignment, MacroParameter& macroParameter,
++                 const AutomatableParameter& targetParameter)
+         : AutomationModifierSource (macroAssignment),
+-          macro (&macroParameter)
++          macro (&macroParameter), target (targetParameter), absolute (bool (state["AFM_ABSOLUTE"]))
+     {
+         jassert (state.hasType (IDs::MACRO) && state.hasProperty (IDs::source));
+ 
+@@ -361,6 +362,9 @@
+     {
+         TRACKTION_ASSERT_MESSAGE_THREAD
+         auto macroValue = macro->getCurve().getValueAt (time, macro->getCurrentBaseValue());
++        if (absolute && (! macro->getEdit().getAutomationRecordManager().isReadingAutomation()
++                         || macro->getCurve().bypass.get() || ! macro->hasAutomationPoints()))
++            macroValue = macro->getCurrentExplicitValue();
+         const auto range = juce::Range<float>::between (assignment->inputStart.get(), assignment->inputEnd.get());
+         return AutomationScaleHelpers::mapValue (AutomationScaleHelpers::remapInputValue (macroValue, range),
+                                                  assignment->offset, assignment->value, assignment->curve);
+@@ -393,9 +397,29 @@
+         return currentValue.load (std::memory_order_acquire);
+     }
+ 
++    void processValueAt (TimePosition t, float& baseValue, float& modValue) override
++    {
++        apply (getValueAt (t), baseValue, modValue);
++    }
++
++    void processValue (float& baseValue, float& modValue) override
++    {
++        apply (getCurrentValue(), baseValue, modValue);
++    }
++
+     const MacroParameter::Ptr macro;
+ 
+ private:
++    void apply (float mapped, float base, float& mod) const
++    {
++        if (absolute)
++            mod = mapped - target.valueRange.convertTo0to1 (base);
++        else
++            mod += mapped;
++    }
++
++    const AutomatableParameter& target;
++    const bool absolute;
+     juce::CriticalSection streamPositionLock;
+     std::atomic<float> currentValue { 0.0f };
+ 
+@@ -810,7 +834,7 @@
+             if (v.isAChildOf (macro->state))
+                 return nullptr;
+ 
+-            as = new MacroSource (new MacroParameter::Assignment (v, *macro), *macro);
++            as = new MacroSource (new MacroParameter::Assignment (v, *macro), *macro, parameter);
+         }
+         else if (auto curveModifier = getAutomationCurveModifierForID (parameter.getEdit(), EditItemID::fromProperty (v, IDs::source)))
+         {
+@@ -896,7 +920,13 @@
+         parameter.setParameter (value, juce::dontSendNotification);
+     }
+ 
+-    void handleAsyncUpdate() override               { value.setValue (parameter.currentValue, nullptr); }
++    void handleAsyncUpdate() override
++    {
++        if (auto* macro = dynamic_cast<MacroParameter*> (&parameter); macro && (bool) macro->state["AFM_TRACK_MACRO"])
++            value.setValue (parameter.currentParameterValue.load(), nullptr);
++        else
++            value.setValue (parameter.currentValue, nullptr);
++    }
+     float getValue() override                       { return value; }
+     void setValue (float v) override                { value = v; }
+     float getDefault() override                     { return value.getDefault(); }
+@@ -1051,7 +1081,7 @@
+     inputEnd.referTo (state, IDs::end, um, 1.0f);
+ }
+ 
+-AutomatableParameter::ModifierAssignment::Ptr AutomatableParameter::addModifier (ModifierSource& source, float value, float offset, float curve)
++AutomatableParameter::ModifierAssignment::Ptr AutomatableParameter::addModifier (ModifierSource& source, float value, float offset, float curve, bool absoluteMacro)
+ {
+     if (auto existing = getAutomationSourceList().getSourceFor (source))
+         return existing->assignment;
+@@ -1074,6 +1104,8 @@
+ 
+         v = createValueTree (IDs::MACRO,
+                              IDs::source, macro->paramID);
++        if (absoluteMacro)
++            v.setProperty ("AFM_ABSOLUTE", true, nullptr);
+     }
+     else if (auto automationCurveModifier = dynamic_cast<AutomationCurveModifier*> (&source))
+     {
+--- a/modules/tracktion_engine/model/automation/tracktion_MacroParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_MacroParameter.cpp
+@@ -301,9 +301,11 @@
+ 
+ MacroParameterList& MacroParameterElement::getMacroParameterListForWriting()
+ {
++    auto* undo = &ownerEdit.getUndoManager();
+     if (macroParameterList == nullptr)
+-        macroParameterList = std::make_unique<MacroParameterList> (ownerEdit, parentStateForList.getOrCreateChildWithName (IDs::MACROPARAMETERS, &ownerEdit.getUndoManager()));
+-
++        macroParameterList = std::make_unique<MacroParameterList> (ownerEdit, parentStateForList.getOrCreateChildWithName (IDs::MACROPARAMETERS, undo));
++    else if (macroParameterList->state.getParent() != parentStateForList)
++        parentStateForList.addChild (macroParameterList->state, -1, undo);
+     return *macroParameterList;
+ }
+ 
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
+@@ -324,8 +324,22 @@
+         // It would be nice to be able to rely on the begin/end gestures to figure out if the user
+         // is actively changing the parameter but as this isn't mandated by the plguin APIs, we can't
+         // do this and we just have to disable control from the plugin UI when there are active Modifiers
+-        if (automatableEditElement.edit.isLoading() || hasActiveModifierAssignments())
++        if (automatableEditElement.edit.isLoading())
+             return;
++
++        if (hasActiveModifierAssignments())
++        {
++            // A hosted editor can change the processor directly while the
++            // host's effective value is unchanged. Keep absolute macros in
++            // charge even when the next automation block has the same value.
++            for (auto* assignment : getAssignments())
++                if (assignment->state.hasType (IDs::MACRO) && (bool) assignment->state["AFM_ABSOLUTE"])
++                {
++                    parameterChanged (getCurrentValue(), true);
++                    break;
++                }
++            return;
++        }
+ 
+         valueChangedByPlugin();
+     }

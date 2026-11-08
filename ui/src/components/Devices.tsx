@@ -12,8 +12,9 @@ import { pluginMenuItems } from "./Inspector";
 import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
+import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 
-interface Param { id: string; name: string; label?: string; normalized: number; text: string }
+interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string }
 const PAGE = 16;
 
 function Device({ p, trackId }: { p: Plugin; trackId: string }) {
@@ -71,11 +72,18 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
         {shown.map((x) => (
           <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
             onContextMenu={(e) => openMenu(e, [
-              { label: "在编曲区显示自动化", action: () => { const t = useStore.getState().session?.tracks.find((t2) => t2.id === trackId); if (t) toggleLane(t, `${p.id}:${x.id}`); } },
+              x.macroId
+                ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
+                : { label: "映射到新宏…", action: () => openTrackMacros(trackId, undefined,
+                  { instanceId: p.id, parameterId: x.id, device: p.name, name: x.name, value: x.normalized }) },
+              { label: "在编曲区显示自动化", action: () => {
+                const t = useStore.getState().session?.tracks.find((t2) => t2.id === trackId);
+                if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
+              } },
             ])}>
-            <Knob value={x.normalized} min={0} max={1} size={34} onCommit={(v) => set(x, v)} />
+            <Knob value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />
             <span className="pn">{x.name}</span>
-            <span className="pv">{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
+            <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
         ))}
         {p.ready && !p.error && !params.length && <div className="empty">点击“打开界面”进入插件窗口</div>}
@@ -98,6 +106,7 @@ export function Devices() {
   if (!t) return <div className="roll-empty">选择一条轨道查看它的设备链</div>;
   return (
     <div className="devices">
+      {!!t.macroCount && <TrackMacroStrip key={t.id} track={t} />}
       {t.plugins.map((p, i) => (
         <div key={p.id} style={{ display: "flex", gap: 6 }}>
           {i > 0 && <span className="chain-arrow">›</span>}
@@ -107,6 +116,8 @@ export function Devices() {
       <div className="device-add" onClick={(e) => openMenu(e, pluginMenuItems(t.id))} title="添加音源或效果器">
         <div style={{ textAlign: "center" }}><I.Plus size={18} /><div style={{ fontSize: 11, marginTop: 4 }}>添加设备</div></div>
       </div>
+      {!t.macroCount && !t.frozen && <button className="device-add" onClick={() => openTrackMacros(t.id)}
+        title="给常用参数建立宏控"><span><I.Sliders size={17} />宏控…</span></button>}
     </div>
   );
 }

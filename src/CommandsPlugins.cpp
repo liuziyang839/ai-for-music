@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackMacros.h"
 #include "DrumRack.h"
 
 namespace afm {
@@ -72,15 +73,20 @@ var Session::executePlugins(const String& method, const var& p) {
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
     if (method == "plugin.parameters") {
         Array<var> list;
-        for (auto* ap : plug->getAutomatableParameters())
-            list.add(object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
-                {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}}));
+        for (auto* ap : plug->getAutomatableParameters()) {
+            auto row = object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
+                {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}});
+            if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
+                row.getDynamicObject()->setProperty("macroId", macro);
+            list.add(row);
+        }
         return list;
     }
     if (method == "plugin.parameter_set") {
         require(!dynamic_cast<te::AuxSendPlugin*>(plug.get()), "Use routing.send_set to change a send");
         auto ap = plug->getAutomatableParameterByID(stringField(p, "parameterId"));
         require(ap != nullptr, "Parameter unavailable");
+        require(controllingMacro(*plug, ap->paramID).isEmpty(), "This parameter is controlled by a track macro");
         auto value = (float)numberField(p, "normalized", 0, 1);
         beginParameterEdit(*edit);
         if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug.get()); ext && ap != ext->dryGain && ap != ext->wetGain) {

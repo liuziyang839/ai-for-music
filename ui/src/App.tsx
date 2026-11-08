@@ -12,6 +12,7 @@ import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
 import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { TrackVersionsDialog } from "./components/TrackVersions";
+import { TrackMacrosDialog } from "./components/TrackMacros";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
@@ -194,6 +195,10 @@ function useShortcuts() {
         if (e.key === "Escape") st.set({ trackVersionsId: null });
         return;
       }
+      if (st.macroView) {
+        if (e.key === "Escape") st.set({ macroView: null });
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target.matches("input, textarea, select, [contenteditable=true]")) return;
       if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible")) return;
@@ -304,6 +309,7 @@ export function App() {
       <GrooveDialog />
       <MidiRecallDialog />
       <TrackVersionsDialog />
+      <TrackMacrosDialog />
     </div>
   );
 }

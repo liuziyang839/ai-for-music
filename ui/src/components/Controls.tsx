@@ -36,8 +36,8 @@ export function Fader({ db, onCommit, scale = true }: { db: number; onCommit: (d
   );
 }
 
-export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, title, color }: {
-  value: number; min: number; max: number; onCommit: (v: number) => void; onChange?: (v: number) => void; size?: number; bipolar?: boolean; title?: string; color?: string;
+export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, title, color, disabled }: {
+  value: number; min: number; max: number; onCommit: (v: number) => void; onChange?: (v: number) => void; size?: number; bipolar?: boolean; title?: string; color?: string; disabled?: boolean;
 }) {
   const [v, setLocal] = useLocalValue(value);
   const norm = (v - min) / (max - min);
@@ -55,6 +55,7 @@ export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, 
   };
   const start = bipolar ? 0 : a0;
   const down = (e: React.PointerEvent) => {
+    if (disabled || e.button !== 0) return;
     const n0 = norm;
     let last = v;
     dragPointer(e, (_dx, dy, ev) => {
@@ -67,7 +68,8 @@ export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, 
   const [hx, hy] = pt(ang, r - 6);
   const [ix, iy] = pt(ang, r - 12);
   return (
-    <div className="knob" style={{ width: size, height: size }} onPointerDown={down} title={title} onDoubleClick={() => onCommit(bipolar ? 0 : min)}>
+    <div className="knob" style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
+      title={title} onDoubleClick={() => { if (!disabled) onCommit(bipolar ? 0 : min); }}>
       <svg width={size} height={size}>
         <path d={arc(a0, a1)} stroke="var(--inset)" strokeWidth={3} fill="none" strokeLinecap="round" />
         {Math.abs(ang - start) > 0.5 && <path d={arc(Math.min(start, ang), Math.max(start, ang))} stroke={color ?? "var(--accent)"} strokeWidth={3} fill="none" strokeLinecap="round" />}

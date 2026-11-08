@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackMacros.h"
 
 namespace afm {
 using namespace juce;
@@ -301,6 +302,7 @@ var Session::executePresets(const String& method, const var& p) {
             }
             for (auto* slot : userPlugins(list))
                 if (auto* device = displayedPlugin(*slot); device && (kind == "track" || !device->isSynth())) addDevice(*device);
+            if (kind == "track" && !trackMacros(*owner).isEmpty()) payload.addChild(saveMacroBank(*owner), -1, nullptr);
             require(kind != "effects" || !devices.isEmpty(), "Add an effect before saving an effects chain");
         }
         metadata->setProperty("devices", devices);
@@ -331,8 +333,11 @@ var Session::executePresets(const String& method, const var& p) {
     require(header["id"].toString() == id, "Invalid preset ID");
     auto payload = ValueTree::readFromStream(input);
     auto& devices = *header["devices"].getArray();
-    require(payload.hasType("PRESET_SOUND") && payload.getNumChildren() == devices.size() && input.isExhausted(), "Invalid preset sound");
     const auto kind = header["kind"].toString();
+    auto bank = kind == "track" ? payload.getChild(devices.size()) : ValueTree();
+    require(payload.hasType("PRESET_SOUND") && input.isExhausted()
+        && (payload.getNumChildren() == devices.size()
+            || (payload.getNumChildren() == devices.size() + 1 && bank.hasType("AFM_MACRO_BANK"))), "Invalid preset sound");
     const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
     const bool currentInstance = p.hasProperty("instanceId");
     const bool replaceEffects = p.hasProperty("replaceEffects") && boolField(p, "replaceEffects");
@@ -362,6 +367,7 @@ var Session::executePresets(const String& method, const var& p) {
         versions = var(differences);
         beginParameterEdit(*edit);
         applySound(*instance, sound, true);
+        refreshMappedParameters(*instance);
         return result(owner ? owner->itemID.toString() : "master", {instance->itemID.toString()});
     }
 
@@ -379,6 +385,7 @@ var Session::executePresets(const String& method, const var& p) {
     if (kind == "track" && !newTrack)
         require(owner && !isMixerTrack(*owner) && isInstrumentTrack(*owner) == (trackKind == "instrument"),
             "Choose a track of the same type as the preset");
+    require(!bank.isValid() || !owner || trackMacros(*owner).isEmpty(), "Load this preset on a track without macros");
     auto* list = newTrack ? nullptr : owner ? &owner->pluginList : &edit->getMasterPluginList();
     Array<te::Plugin*> replaced;
     if (list) {
@@ -422,6 +429,7 @@ var Session::executePresets(const String& method, const var& p) {
         applySound(*instance, sound, false);
         prepared.add(instance);
     }
+    validateMacroBank(bank, prepared);
     if (newTrack) {
         auto args = object({{"name", header["name"]}, {"kind", trackKind}, {"instrument", false}});
         if (kind == "track") args.getDynamicObject()->setProperty("color", header["color"]);
@@ -462,6 +470,7 @@ var Session::executePresets(const String& method, const var& p) {
             if (!volume->volParam->hasAutomationPoints()) execute("track.gain", object({{"trackId", trackId}, {"db", header["gainDb"]}}));
             if (!volume->panParam->hasAutomationPoints()) execute("track.pan", object({{"trackId", trackId}, {"pan", header["pan"]}}));
         }
+        loadMacroBank(*owner, bank, prepared);
     }
     return result(trackId, instances);
 }

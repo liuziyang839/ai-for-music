@@ -5,7 +5,7 @@ import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters,
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -57,6 +57,9 @@ interface State {
   grooveView: GrooveView | null;
   midiRecallTrackId: string | null;
   trackVersionsId: string | null;
+  macroView: { trackId: string; macroId?: string; seed?: {
+    instanceId: string; parameterId: string; device: string; name: string; value: number;
+  } } | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
   drumTab: "pads" | "patterns";
@@ -107,6 +110,7 @@ export const useStore = create<State>((set, get) => ({
   grooveView: null,
   midiRecallTrackId: null,
   trackVersionsId: null,
+  macroView: null,
   crossfadeIds: null,
   drumPatternId: null,
   drumTab: "patterns",
@@ -139,11 +143,12 @@ export const useStore = create<State>((set, get) => ({
       editClipId: st.editClipId && (clipIds.has(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
       midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
       trackVersionsId: st.trackVersionsId && ids.has(st.trackVersionsId) ? st.trackVersionsId : null,
+      macroView: st.macroView && ids.has(st.macroView.trackId) ? st.macroView : null,
       ...(s.scenePlayback ? { transport: { ...st.transport, scenePlayback: s.scenePlayback } } : {}),
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, midiRecallTrackId: null, trackVersionsId: null, crossfadeIds: null,
+        songMapView: null, grooveView: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
         drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
@@ -180,6 +185,12 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop playback before changing macro mappings/i, "停止播放后可以编辑宏映射"],
+    [/Stop recording before editing macros/i, "停止录音后可以调整宏控"],
+    [/Unfreeze the track before editing macros/i, "解冻轨道后可以调整宏控"],
+    [/A track macro already has this name|A macro variation already has this name/i, "这个名称已经在使用"],
+    [/This parameter is controlled by a track macro|This parameter already has a controller mapping/i, "这个参数已由旋钮控制"],
+    [/Load this preset on a track without macros/i, "请选择新轨或一条没有宏控的轨道"],
     [/Stop recording before changing track versions/i, "请先停止录音，再编辑轨道版本"],
     [/A track version already has this name/i, "这条轨已使用这个版本名"],
     [/Track version not found|Clip not found in this track version/i, "找不到该版本或片段"],

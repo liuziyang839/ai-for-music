@@ -55,7 +55,8 @@ var frozenTrackSnapshot(te::AudioTrack&);
 juce::Array<te::Plugin*> pluginsToFreeze(te::AudioTrack&, bool sourceOnly);
 inline constexpr auto outputRouteProperty = "AFM_OUTPUT";
 inline constexpr auto staticSendProperty = "AFM_STATIC_SEND";
-void beginParameterEdit(te::Edit&);
+void beginParameterEdit(te::Edit&, std::function<void()> afterRefresh = {});
+void endParameterEdit(te::Edit&, std::function<void()> afterRefresh = {});
 void prepareTrackOutputs(te::Edit&);
 void syncTrackOutputs(te::Edit&);
 int nextReturnBus(te::Edit&);
@@ -71,7 +72,7 @@ juce::Array<var> instrumentOutputBuses(te::Plugin&, te::Plugin& slot);
 var instrumentOutputSource(te::AudioTrack&);
 bool activeInstrumentOutput(te::AudioTrack&);
 void removeInstrumentRack(te::RackInstance&);
-void duplicateInstrumentRacks(te::AudioTrack&);
+void duplicateInstrumentRacks(te::AudioTrack& original, te::AudioTrack& duplicate);
 inline bool isPluginReady(te::Plugin& plugin) {
     if (plugin.isInitialising()) return false;
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin))

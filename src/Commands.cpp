@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackVersions.h"
+#include "TrackMacros.h"
 
 namespace afm {
 using namespace juce;
@@ -63,6 +64,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("midi_takes.")) return executeMidiTakes(method, p);
     if (method == "midi.recall_preview" || method == "midi.recall_apply") return executeMidiRecall(method, p);
     if (method.startsWith("track_versions.")) return executeTrackVersions(method, p);
+    if (method.startsWith("macro.")) return executeTrackMacros(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
@@ -190,7 +192,7 @@ var Session::execute(const String& method, const var& p) {
                 require(receiver != nullptr, "Return track has no return input");
                 receiver->busNumber = bus;
             }
-            duplicateInstrumentRacks(*duplicate);
+            duplicateInstrumentRacks(*t, *duplicate);
             syncTrackOutputs(*edit);
             for (auto* slot : userPlugins(duplicate->pluginList))
                 if (auto* plugin = displayedPlugin(*slot)) queueNativeParameterRestore(*plugin);

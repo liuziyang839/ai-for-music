@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackMacros.h"
 #include <algorithm>
 
 namespace afm {
@@ -111,7 +112,7 @@ void removeInstrumentRack(te::RackInstance& primary) {
     primary.edit.getRackList().removeRackType(type);
 }
 
-void duplicateInstrumentRacks(te::AudioTrack& duplicate) {
+void duplicateInstrumentRacks(te::AudioTrack& original, te::AudioTrack& duplicate) {
     for (auto* plugin : duplicate.pluginList.getPlugins()) {
         auto* existing = managedInstrumentRack(*plugin);
         if (!existing) continue;
@@ -121,6 +122,7 @@ void duplicateInstrumentRacks(te::AudioTrack& duplicate) {
         }
         auto copy = duplicate.edit.getRackList().duplicateRack(*existing->type);
         require(copy != nullptr, "Could not duplicate the instrument instance");
+        remapRackMacroSources(original, duplicate, copy->getPlugins());
         auto state = te::RackInstance::create(*copy);
         const int index = duplicate.pluginList.indexOf(existing);
         const int inputs = existing->getNumInputChannels();

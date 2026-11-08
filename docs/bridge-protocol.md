@@ -298,6 +298,14 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `track_versions.copy_clips {trackId, versionId, clipIds}` copies selected inactive clips to the current version on that track at their previewed positions. Copies receive fresh IDs. Ordinary clip commands operate on the active arrangement. Track versions share track settings, plugins, track automation, routes and scene slots.
 - Use the preview revision for mutations. A batch uses one undo step. Recording guards version edits, and frozen tracks must be unfrozen to change arrangement contents. Inactive beat-based clips resolve against the current tempo map. Audio takes preserve absolute time as in the active arrangement.
 
+### Track macros
+
+- Read-only `macro.get {trackId}` lists the track's macros, their current and stored values, automation targets, mappings and variation IDs. All positions and endpoints use normalized values from 0 to 1. `plugin.parameters` includes `macroId` when a device parameter is mapped.
+- `macro.configure {trackId, macroId?, name?, value?, mappings?}` creates a macro when given a name and no ID. Supplying mappings replaces its assignments. Each entry is `{instanceId, parameterId, from, to, curve?}` with `linear`, `ease_in` or `ease_out`. Both endpoints may be supplied in reverse order. A target can belong to one macro. Use up to 16 macros per track and 32 mappings per macro.
+- `macro.set {trackId, macroId, value}` changes the knob's stored position. `automation.set` with the returned `automationParam` writes its timeline curve. Automation playback and export use the same mapping. `macro.remove {trackId, macroId}` removes the knob and restores independent parameter automation or keeps the last audible manual value.
+- `macro.capture_variation {trackId, name, variationId?}` saves stored positions. `macro.recall_variation {trackId, variationId}` restores them as one undoable edit. `macro.delete_variation {trackId, variationId}` deletes a snapshot. Use the read revision for mutations. Editing mappings requires a stopped transport.
+- Track presets saved with macros include positions, mappings and variations. Loading rebinds the targets to the new device instances. Track automation stays with the project.
+
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.

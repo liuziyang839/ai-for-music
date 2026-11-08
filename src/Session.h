@@ -60,6 +60,7 @@ private:
     var executeMidiRecall(const String&, const var&);
     std::shared_ptr<MidiRecall> midiRecall;
     var executeTrackVersions(const String&, const var&);
+    var executeTrackMacros(const String&, const var&);
     void stopMidiTakePreview();
     String midiCycleMode() const;
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);

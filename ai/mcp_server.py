@@ -30,7 +30,7 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackVersionCommand, TrackVersionId, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackMacroCommand, TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -39,7 +39,7 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackVersionCommand, TrackVersionId, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackMacroCommand, TrackVersionCommand, TrackVersionId, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
@@ -48,7 +48,7 @@ mcp = FastMCP(
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
         "get_grooves for captured timing and accents, preview_midi_recall for recent unrecorded MIDI input, "
-        "and get_track_versions for alternate arrangements that share the same instrument and mixer. "
+        "get_track_versions for alternate arrangements, and get_track_macros for linked plugin controls. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -274,6 +274,7 @@ def get_project() -> dict[str, Any]:
                        **({"drum_rack": {"instance_id": drum_rack["instanceId"], "pad_count": len(drum_rack["pads"])}}
                           if drum_rack else {}),
                        **({"track_versions": versions} if versions else {}),
+                       **({"macro_count": track["macroCount"]} if "macroCount" in track else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -1007,6 +1008,34 @@ def edit_track_versions(command: TrackVersionCommand, revision: TrackVersionRevi
     return _result(response, "Updated track versions.", **details)
 
 
+MacroRevision = Annotated[int, Field(strict=True, ge=0, description="Revision from get_track_macros.")]
+
+
+@_tool(annotations=READ_ONLY)
+def get_track_macros(track_id: TrackId) -> dict[str, Any]:
+    """Read a track's named knobs, automation targets, mapped plugin parameters and saved knob positions. Values are normalized to 0..1."""
+    data = _read("macro.get", {"trackId": track_id})
+    macros = [{"id": m["id"], "name": m["name"], "value": m["value"], "base": m["base"], "default": m["default"],
+               "automated": m["automated"], "automation_param": m["automationParam"],
+               "mappings": [{"instance_id": t["instanceId"], "parameter_id": t["parameterId"], "device": t["device"],
+                             "name": t["name"], "from_value": t["from"], "to_value": t["to"], "curve": t["curve"],
+                             "available": t["available"], "value_text": t["valueText"]} for t in m["mappings"]]}
+              for m in data["macros"]]
+    return {"track_id": track_id, "revision": data["revision"], "editable": data["editable"],
+            "macros": macros, "variations": data["variations"]}
+
+
+@_tool()
+def edit_track_macros(track_id: TrackId, command: TrackMacroCommand, revision: MacroRevision) -> dict[str, Any]:
+    """Configure or move a macro, remove it, or save and recall knob positions. From/to values may be inverted. Each target belongs to one macro on its track. Use an automation_param from get_track_macros for timeline automation."""
+    params = {"trackId": track_id, **command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)}
+    response = _mutate_at_revision(f"macro.{command.action}", params, revision)
+    data = response["result"]
+    fields = {"macroId": "macro_id", "variationId": "variation_id", "value": "value", "macros": "macros"}
+    details = {name: data[key] for key, name in fields.items() if isinstance(data, dict) and key in data}
+    return _result(response, "Updated track macro controls.", track_id=track_id, **details)
+
+
 @_tool()
 def freeze_track(
     track_id: TrackId,
@@ -1624,7 +1653,10 @@ def get_plugin_parameters(instance_id: Id,
     for parameter in _read("plugin.parameters", {"instanceId": instance_id}):
         haystack = " ".join(str(parameter.get(key, "")) for key in ("id", "name", "label"))
         if search is None or search.casefold() in haystack.casefold():
-            parameters.append({"parameter_id": parameter["id"], **{key: parameter[key] for key in ("name", "label", "text", "normalized") if key in parameter}})
+            item = {"parameter_id": parameter["id"], **{key: parameter[key] for key in ("name", "label", "text", "normalized") if key in parameter}}
+            if "macroId" in parameter:
+                item["macro_id"] = parameter["macroId"]
+            parameters.append(item)
     return {"instance_id": instance_id, "count": len(parameters), "parameters": parameters}
 
 
@@ -1635,10 +1667,12 @@ def set_plugin_parameters(instance_id: Id,
     ids = [value.parameter_id for value in values]
     if len(ids) != len(set(ids)):
         raise ValueError("Each parameter_id must appear only once in the batch")
-    available = {parameter["id"] for parameter in _read("plugin.parameters", {"instanceId": instance_id})}
-    missing = set(ids) - available
+    available = {parameter["id"]: parameter for parameter in _read("plugin.parameters", {"instanceId": instance_id})}
+    missing = set(ids) - available.keys()
     if missing:
         raise ValueError(f"Unknown parameter IDs: {', '.join(sorted(missing))}")
+    if mapped := [i for i in ids if available[i].get("macroId")]:
+        raise ValueError(f"Parameters controlled by a track macro: {', '.join(mapped)}")
     steps = [("plugin.parameter_set", {"instanceId": instance_id, "parameterId": value.parameter_id,
                                         "normalized": value.normalized}) for value in values]
     return _result(_steps(steps), f"Set {len(values)} plugin parameter(s).", instance_id=instance_id, parameter_ids=ids)

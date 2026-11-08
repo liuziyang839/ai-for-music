@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackMacros.h"
 #include <algorithm>
 #include <limits>
 
@@ -11,6 +12,8 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
         targets.push_back({"volume", "Volume", volume->volParam.get()});
         targets.push_back({"pan", "Pan", volume->panParam.get()});
     }
+    for (auto macro : trackMacros(track))
+        targets.push_back({"macro:" + macro->paramID, String::fromUTF8("宏控 · ") + macro->getParameterName(), macro});
     for (auto* plugin : track.pluginList) {
         if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin)) {
             if (auto* destination = sendDestination(*send))
@@ -68,6 +71,10 @@ var Session::executeAutomation(const String& method, const var& p) {
     }
     std::stable_sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     auto& parameter = *found->parameter;
+    auto* macro = dynamic_cast<te::MacroParameter*>(&parameter);
+    if (auto* plugin = parameter.getPlugin())
+        require(controllingMacro(*plugin, parameter.paramID).isEmpty(), "This parameter is controlled by a track macro");
+    if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), "Unfreeze the track before editing macros");
     auto& curve = parameter.getCurve();
     const auto current = parameter.getCurrentValue();
     auto* undo = &edit->getUndoManager();
@@ -76,7 +83,10 @@ var Session::executeAutomation(const String& method, const var& p) {
     curve.bypass.setValue(false, undo);
     for (const auto& [beat, value] : values)
         curve.addPoint(beatTime(*edit, beat), parameter.valueRange.convertFrom0to1(value), 0, undo);
-    if (values.empty()) {
+    if (values.empty() && macro) {
+        macro->value = current;
+        macro->updateFromAttachedValue();
+    } else if (values.empty()) {
         // External parameters have no attached CachedValue, so preserve their
         // explicit value with an action as well as the curve's ValueTree undo.
         const auto before = parameter.getCurrentExplicitValue();
@@ -95,6 +105,11 @@ var Session::executeAutomation(const String& method, const var& p) {
     }
     edit->getAutomationRecordManager().setReadingAutomation(true);
     parameter.updateStream();
+    if (macro && !edit->getTransport().isPlaying()) {
+        const auto cursor = edit->getTransport().getPosition();
+        macro->updateToFollowCurve(cursor);
+        for (auto* target : te::getAllParametersBeingModifiedBy(*edit, *macro)) target->updateToFollowCurve(cursor);
+    }
     return true;
 }
 }

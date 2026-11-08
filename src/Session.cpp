@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackMacros.h"
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include <cmath>
@@ -53,6 +54,7 @@ public:
             auto slider = std::make_unique<Slider>(Slider::LinearHorizontal, Slider::TextBoxRight);
             slider->setRange(0, 1, 0);
             slider->setValue(ap->getCurrentNormalisedValue(), dontSendNotification);
+            slider->setEnabled(controllingMacro(plugin, ap->paramID).isEmpty());
             slider->textFromValueFunction = [ap](double) { return ap->getCurrentValueAsString(); };
             slider->onDragStart = [this, ap] { plugin.edit.getUndoManager().beginNewTransaction("Plugin parameter"); ap->parameterChangeGestureBegin(); };
             auto* control = slider.get();
@@ -74,8 +76,10 @@ public:
     }
 private:
     void timerCallback() override {
-        for (size_t i = 0; i < sliders.size(); ++i) if (!sliders[i]->isMouseButtonDown())
+        for (size_t i = 0; i < sliders.size(); ++i) if (!sliders[i]->isMouseButtonDown()) {
             sliders[i]->setValue(parameters[i]->getCurrentNormalisedValue(), dontSendNotification);
+            sliders[i]->setEnabled(controllingMacro(plugin, parameters[i]->paramID).isEmpty());
+        }
     }
     te::Plugin& plugin;
     Component rows;
@@ -294,10 +298,12 @@ void Session::captureNativeParameterState() {
 }
 void Session::restoreNativeParameterState(te::Plugin* only) {
     for (auto plug : te::getAllPlugins(*edit, true))
-        if (!only || plug == only)
+        if (!only || plug == only) {
             if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
                 applyNativeParameters(*ext, ext->state.getChildWithName("AFM_NATIVE_PARAMETERS"));
             }
+            refreshMappedParameters(*plug);
+        }
 }
 void Session::queueNativeParameterRestore(te::Plugin& plugin) {
     if (!dynamic_cast<te::ExternalPlugin*>(&plugin)) return;
@@ -341,7 +347,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
-        || method == "midi.recall_preview" || method == "track_versions.get";
+        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -349,12 +355,14 @@ bool Session::isReadOnly(const String& method) {
 // undo/redo call, where it cannot add a new transaction and erase redo history.
 class ParameterRefreshAction final : public UndoableAction {
 public:
-    ParameterRefreshAction(te::Edit& e, bool onUndo) : edit(e), undoPhase(onUndo) {}
+    ParameterRefreshAction(te::Edit& e, bool onUndo, std::function<void()> after)
+        : edit(e), undoPhase(onUndo), afterRefresh(std::move(after)) {}
     bool perform() override { if (!undoPhase) refresh(); return true; }
     bool undo() override { if (undoPhase) refresh(); return true; }
 private:
     void refresh() {
-        for (auto p : te::getAllPlugins(edit, true)) {
+        const auto plugins = te::getAllPlugins(edit, true);
+        for (auto p : plugins) {
             // Automation updates the attached fader values too. Restore the
             // explicit mix when undo removes a curve, without creating actions
             // inside undo/redo or reflecting live automation in the snapshot.
@@ -368,13 +376,20 @@ private:
                 && p->state.hasProperty(staticSendProperty))
                 send->gainLevel.setValue((float)p->state[staticSendProperty], nullptr);
             for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
+            refreshMacroValues(*p);
         }
+        for (auto p : plugins) refreshMappedParameters(*p);
+        if (afterRefresh) afterRefresh();
     }
     te::Edit& edit;
     bool undoPhase;
+    std::function<void()> afterRefresh;
 };
-void beginParameterEdit(te::Edit& edit) {
-    edit.getUndoManager().perform(new ParameterRefreshAction(edit, true));
+void beginParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
+    edit.getUndoManager().perform(new ParameterRefreshAction(edit, true, std::move(afterRefresh)));
+}
+void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
+    edit.getUndoManager().perform(new ParameterRefreshAction(edit, false, std::move(afterRefresh)));
 }
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
@@ -382,7 +397,7 @@ static bool editsMusicalState(const String& method) {
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
-        || method.startsWith("track_versions.")
+        || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
         || method == "automation.set";
 }
 
@@ -454,7 +469,7 @@ var Session::request(const var& envelope, Source source) {
                 edit->getUndoManager().beginNewTransaction();
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
-                edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
+                endParameterEdit(*edit);
             if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot) ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.

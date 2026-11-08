@@ -1,4 +1,4 @@
-AI for Music exposes 106 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 108 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -269,6 +269,14 @@ tracks. Pass its `revision` to `edit_track_versions` with a typed action.
 switch. Use the related entries to switch a group or return each track to its
 source version. `copy_clips` uses the inactive `version_id` and selected
 `clip_ids` to bring material into the current version at the reviewed positions.
+
+Use `get_track_macros(track_id=...)` for named knobs and their mapped plugin
+parameters. `edit_track_macros` uses the returned revision. Configure a knob
+with `mappings` containing `instance_id`, `parameter_id`, `from_value`,
+`to_value` and optional `curve`. Use `set` with a `macro_id` and a normalized
+`value`. Use the discovered `automation_param` with `write_automation` to
+move the knob on the timeline. `capture_variation` and `recall_variation` save
+and restore whole banks of stored positions.
 `edit_midi_take` supports `choose`, `rename`, `audition` and `stop_audition`.
 For `choose` and `audition`, omit both bounds to use the available recording or
 pass both `start_beat` and `end_beat` in absolute project beats.

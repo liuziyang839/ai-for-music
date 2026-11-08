@@ -212,6 +212,58 @@ class CopyTrackVersionClips(InputModel):
 TrackVersionCommand = Annotated[CreateTrackVersions | SelectTrackVersions | RenameTrackVersions | CopyTrackVersionClips,
                                 Field(discriminator="action")]
 
+MacroValue = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+MacroName = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$")]
+MacroVariationId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class MacroMapping(InputModel):
+    instance_id: Annotated[Id, Field(serialization_alias="instanceId")]
+    parameter_id: Annotated[Id, Field(serialization_alias="parameterId")]
+    from_value: Annotated[MacroValue, Field(serialization_alias="from")]
+    to_value: Annotated[MacroValue, Field(serialization_alias="to")]
+    curve: Literal["linear", "ease_in", "ease_out"] = "linear"
+
+
+class ConfigureTrackMacro(InputModel):
+    action: Literal["configure"]
+    macro_id: Annotated[Id | None, Field(serialization_alias="macroId")] = None
+    name: MacroName | None = None
+    value: MacroValue | None = None
+    mappings: Annotated[list[MacroMapping] | None, Field(max_length=32)] = None
+
+    @model_validator(mode="after")
+    def require_name_for_creation(self):
+        if self.macro_id is None and self.name is None:
+            raise ValueError("Provide a name for a new track macro")
+        return self
+
+
+class SetTrackMacro(InputModel):
+    action: Literal["set"]
+    macro_id: Annotated[Id, Field(serialization_alias="macroId")]
+    value: MacroValue
+
+
+class RemoveTrackMacro(InputModel):
+    action: Literal["remove"]
+    macro_id: Annotated[Id, Field(serialization_alias="macroId")]
+
+
+class CaptureMacroVariation(InputModel):
+    action: Literal["capture_variation"]
+    name: MacroName
+    variation_id: Annotated[MacroVariationId | None, Field(serialization_alias="variationId")] = None
+
+
+class EditMacroVariation(InputModel):
+    action: Literal["recall_variation", "delete_variation"]
+    variation_id: Annotated[MacroVariationId, Field(serialization_alias="variationId")]
+
+
+TrackMacroCommand = Annotated[ConfigureTrackMacro | SetTrackMacro | RemoveTrackMacro | CaptureMacroVariation | EditMacroVariation,
+                              Field(discriminator="action")]
+
 
 TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,
                                  description="Tempo in quarter-note beats per minute, 20..300.")]

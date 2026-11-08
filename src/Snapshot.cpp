@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackVersions.h"
+#include "TrackMacros.h"
 #include "ClipFades.h"
 #include "Harmony.h"
 #include "DrumRack.h"
@@ -115,6 +116,8 @@ var Session::snapshot() {
         if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
         if (auto versions = trackVersionIndicator(*t); versions.isObject())
             trackState.getDynamicObject()->setProperty("trackVersions", versions);
+        if (const auto count = trackMacros(*t).size(); count > 0)
+            trackState.getDynamicObject()->setProperty("macroCount", count);
         tracks.add(trackState);
     }
     for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));
