@@ -20,7 +20,7 @@ The tools are:
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
 | Audio | `import_audio`, `set_audio_clip`, `preview_audio_crossfade`, `apply_audio_crossfade`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Audio Warp | `get_audio_warp`, `edit_audio_warp` |
-| Audio transients | `get_audio_transients`, `preview_transient_edit`, `apply_transient_edit` |
+| Audio transients and slice-to-pads | `get_audio_transients`, `preview_transient_edit`, `apply_transient_edit` |
 | Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Sound presets | `list_sound_presets`, `save_sound_preset`, `load_sound_preset`, `update_sound_preset` |
@@ -48,10 +48,17 @@ by the source audio. Pass the same settings and the preview's `revision` to
 Use `get_audio_transients` on a visible audio clip to find source attack times.
 It waits briefly for background analysis and returns the source version,
 timeline positions and relative strengths. Select the desired `source_seconds`
-and send a `command` with `mode: "slice"` or `mode: "quantize"` to
+and send a `command` with `mode: "slice"`, `mode: "quantize"` or `mode: "pads"` to
 `preview_transient_edit`. For grid correction specify `grid` in quarter-note
 beats and optional `strength` from 0 to 1. Apply the same command with the
 preview's `revision` and `source_version`. The operation is a single undo step.
+
+In pads mode, preview up to 31 cut points, with optional `first_note` (36 by
+default) and `mute_source` (true by default). The preview gives the MIDI mapping,
+timeline beats and sample frames. Apply while stopped, then poll
+`get_track_render(job_id)`. Success returns the new drum track, editable MIDI
+clip and managed WAV folder. Audition with `audition_drum_pad`. Use
+`cancel_track_render(job_id)` while the job is running.
 
 Example arguments for `transport`:
 

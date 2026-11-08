@@ -814,6 +814,12 @@ def _transient_plan(response: dict[str, Any]) -> dict[str, Any]:
         result["slice_count"] = native["sliceCount"]
         if "clipIds" in native:
             result["clip_ids"] = native["clipIds"]
+    elif native["mode"] == "pads":
+        result.update(slice_count=native["sliceCount"], sample_rate=native["sampleRate"], mute_source=native["muteSource"],
+                      pads=[{"note": pad["note"], "start_beat": pad["startBeat"], "end_beat": pad["endBeat"],
+                             "frames": pad["frames"]} for pad in native["pads"]])
+        if "jobId" in native:
+            result["job_id"] = native["jobId"]
     else:
         result.update(added=native["added"], moved=native["moved"], conflicts=native["conflicts"],
                       anchors=[{"source_seconds": a["sourceSeconds"], "target_beat": a["targetBeat"]} for a in native["anchors"]])
@@ -822,7 +828,7 @@ def _transient_plan(response: dict[str, Any]) -> dict[str, Any]:
 
 @_tool(annotations=READ_ONLY)
 def preview_transient_edit(clip_id: Id, command: TransientEdit, source_version: TransientSourceVersion | None = None) -> dict[str, Any]:
-    """Preview cuts or align selected source times to the project grid. Existing Warp anchors and the clip's visible boundaries are pinned. The plan gives the final position and status of every selected transient."""
+    """Preview timeline cuts, grid alignment, or a drum rack with one MIDI note per slice. In pads mode, each plan entry gives its note, project beats and sample frames. Slices follow the clip's Warp and fades."""
     method = "audio.transient_preview"
     params = {"clipId": clip_id, **command.model_dump(by_alias=True)}
     if source_version is not None:
@@ -832,7 +838,7 @@ def preview_transient_edit(clip_id: Id, command: TransientEdit, source_version: 
 
 @_tool()
 def apply_transient_edit(clip_id: Id, command: TransientEdit, revision: TransientRevision, source_version: TransientSourceVersion) -> dict[str, Any]:
-    """Apply a reviewed transient plan as one undoable edit. Use the same command and the revision and source version returned by preview_transient_edit."""
+    """Apply a reviewed transient plan as one undoable edit. Reuse the preview command, revision and source version. Pads mode requires stopped playback and returns a job_id to poll with get_track_render."""
     params = {"clipId": clip_id, "sourceVersion": source_version, **command.model_dump(by_alias=True)}
     return _transient_plan(_mutate_at_revision("audio.transient_apply", params, revision))
 
@@ -924,20 +930,20 @@ def bounce_track_to_audio(
 
 @_tool(annotations=READ_ONLY)
 def get_track_render(job_id: Id) -> dict[str, Any]:
-    """Check a freeze or bounce job and return the finished track, clip and managed WAV path."""
+    """Check a freeze, bounce, or slice-to-pads job and return the finished track, clip, and managed audio path."""
     job = _read("jobs.get", {"jobId": job_id})
     if job["kind"] != "track_render":
-        raise ValueError("Use a job ID from freeze_track or bounce_track_to_audio")
+        raise ValueError("Use a job ID from freeze_track, bounce_track_to_audio or apply_transient_edit in pads mode")
     result = job["result"]
     names = {"trackId": "track_id", "trackName": "track_name", "sourceTrackId": "source_track_id",
              "clipId": "clip_id", "sampleRate": "sample_rate", "startSeconds": "start_seconds",
-             "tailSeconds": "tail_seconds", "sourceMuted": "source_muted"}
+             "tailSeconds": "tail_seconds", "sourceMuted": "source_muted", "padCount": "pad_count", "sourceClipId": "source_clip_id"}
     return {"job_id": job_id, "running": job["running"], "result": {names.get(k, k): v for k, v in result.items()}}
 
 
 @_tool()
 def cancel_track_render(job_id: Id) -> dict[str, Any]:
-    """Cancel a running freeze or bounce before it changes the project."""
+    """Cancel a running freeze, bounce, or slice-to-pads job before it changes the project."""
     job = get_track_render(job_id)
     if not job["running"]:
         raise ValueError("This track render has already finished")

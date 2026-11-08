@@ -44,6 +44,10 @@ void Session::updateJob(Job& job) {
         if (!job.process.isRunning()) collectTrackRender(job, object({{"ok", false}, {"error", "Track render cancelled"}}));
         return;
     }
+    if (job.slicePads && job.slicePads->cancelled) {
+        if (!job.process.isRunning()) collectSlicePads(job, object({{"ok", false}, {"error", "Slice render cancelled"}}));
+        return;
+    }
     if (job.process.isRunning() && Time::getMillisecondCounterHiRes() - job.started > (job.kind == "scan" ? 90000 : 300000)) {
         job.process.kill();
         job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Worker timed out"}})));
@@ -57,6 +61,10 @@ void Session::updateJob(Job& job) {
     }
     if (job.trackRender) {
         collectTrackRender(job, result);
+        return;
+    }
+    if (job.slicePads) {
+        collectSlicePads(job, result);
         return;
     }
     if (job.kind == "scan") {

@@ -86,6 +86,9 @@ private:
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
     var executeTransients(const String&, const var&);
+    var startSlicePads(te::WaveAudioClip&, const var& plan);
+    void collectSlicePads(Job&, const var&);
+    void cleanSlicePadFiles(Job&);
     std::unique_ptr<TransientAnalysis> transientAnalysis;
     var executeHarmony(const String&, const var&);
     var executeDrumRack(const String&, const var&);
@@ -171,6 +174,13 @@ private:
         bool freeze = false, muteSource = false, cancelled = false;
         juce::ValueTree nativeChunks{"AFM_CHUNKS"};
     };
+    struct SlicePads {
+        juce::File project, source, stage, destination;
+        String sourceClipId, sourceVersion, name;
+        var plan;
+        juce::int64 revision = 0;
+        bool cancelled = false;
+    };
     struct Job {
         String id, kind;
         juce::ChildProcess process;
@@ -183,6 +193,7 @@ private:
         juce::Array<var> failed;
         std::unique_ptr<StemBatch> stems;
         std::unique_ptr<TrackRender> trackRender;
+        std::unique_ptr<SlicePads> slicePads;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

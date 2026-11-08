@@ -135,6 +135,7 @@ Session::~Session() {
         }
         if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
+        if (j->slicePads && !j->process.isRunning()) cleanSlicePadFiles(*j);
         if (j->kind == "render" && !j->process.isRunning()) j->snapshotFile.deleteFile();
     }
     if (edit) {
@@ -405,7 +406,8 @@ var Session::request(const var& envelope, Source source) {
         }
         for (auto& job : jobs) updateJob(*job);
         const bool readOnly = isReadOnly(method);
-        const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
+        const bool startsTrackRender = method == "track.freeze" || method == "track.bounce"
+            || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
         const bool chainStop = method == "chain.stop" || (chainPlayback
             && (method == "transport.stop" || method == "transport.toggle"));
         const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"

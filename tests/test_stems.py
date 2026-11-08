@@ -13,7 +13,7 @@ from test_routing import amplitude, sine
 from test_v3 import ROOT, native_host, stable
 
 
-def float_wav(path):
+def float_wav(path, channels=2):
     data = Path(path).read_bytes()
     assert data[:4] == b"RIFF" and data[8:12] == b"WAVE"
     fmt, samples = None, None
@@ -30,7 +30,7 @@ def float_wav(path):
         if chunk == b"data":
             samples = [sample[0] for sample in struct.iter_unpack("<f", payload)]
         offset += 8 + size + size % 2
-    assert fmt is not None and fmt[1] == 2 and fmt[5] == 32 and samples is not None
+    assert fmt is not None and fmt[1] == channels and fmt[5] == 32 and samples is not None
     return fmt[2], samples
 
 

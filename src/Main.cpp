@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "ControlServer.h"
+#include "SlicePads.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
 #include <cmath>
@@ -18,12 +19,14 @@ public:
             resultFile = File(args[4]);
             try {
                 worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false);
-                if (auto catalog = XmlDocument::parse(File(args[5])))
-                    worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
+                if (!rendersSlicePads()) {
+                    if (auto catalog = XmlDocument::parse(File(args[5])))
+                        worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
+                }
                 worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);
-                if (args.size() == 11 && args[8] != "master") isolateStem(args[7], args[8]);
+                if (args.size() == 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
             } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
@@ -93,6 +96,7 @@ private:
     std::unique_ptr<Session> worker;
     File resultFile;
     double started = 0;
+    bool rendersSlicePads() const { return args.size() == 11 && args[7] == "clip_pads"; }
     void finish(var result) {
         resultFile.replaceWithText(JSON::toString(result, false));
         setApplicationReturnValue((bool)result["ok"] ? 0 : 1); stopTimer(); quit();
@@ -177,13 +181,13 @@ private:
             params.audioFormat = &wav;
             params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
             params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
-            params.blockSizeForAudio = 512;
+            params.blockSizeForAudio = offlineRenderBlockSize;
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
             params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
                 te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
-            params.usePlugins = true;
+            params.usePlugins = !rendersSlicePads();
             params.useMasterPlugins = args.size() != 11 || args[8] == "master";
-            params.canRenderInMono = false;
+            params.canRenderInMono = rendersSlicePads();
             if (args.size() == 11) params.channelConfig = te::ChannelConfiguration::stereo();
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
             while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
@@ -202,6 +206,7 @@ private:
                     energy += v * v; peak = jmax(peak, std::abs(v)); ++samples;
                 }
             }
+            if (rendersSlicePads()) writeSlicePadFiles(*reader, destination.getParentDirectory(), args[8]);
             finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
                 {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));

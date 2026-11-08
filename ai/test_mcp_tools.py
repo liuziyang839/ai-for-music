@@ -147,16 +147,26 @@ class ToolTests(unittest.TestCase):
             result = {"status": "ready", "sourceVersion": "asset-1", "startSeconds": .25, "endSeconds": 2.0,
                       "limited": False, "markers": [{"sourceSeconds": .63, "beat": 1.26, "strength": .92, "editable": True}]}
         elif method in ("audio.transient_preview", "audio.transient_apply"):
+            pads = params["mode"] == "pads"
             if method == "audio.transient_apply":
                 if expected_revision != self.state["revision"]:
                     return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
-                self.state["revision"] += 1
-            slice_edit = params["mode"] == "slice"
+                if not pads:
+                    self.state["revision"] += 1
+            slice_edit = pads or params["mode"] == "slice"
             result = {"mode": params["mode"], "sourceVersion": "asset-1", "canApply": True,
                       "positions": [{"sourceSeconds": .63, "beforeBeat": 1.26, "targetBeat": 1.26 if slice_edit else 1.25,
                                      "status": "slice" if slice_edit else "aligned"}]}
             if slice_edit:
                 result["sliceCount"] = 2
+            if pads:
+                note = params["firstNote"]
+                result.update(sampleRate=48000, muteSource=params["muteSource"], pads=[
+                    {"note": note, "startBeat": 0, "endBeat": 1.26, "frames": 30240},
+                    {"note": note + 1, "startBeat": 1.26, "endBeat": 4, "frames": 65760}])
+                if method == "audio.transient_apply":
+                    result["jobId"] = "p1"
+            elif slice_edit:
                 if method == "audio.transient_apply":
                     result["clipIds"] = ["a1", "a2"]
             else:
@@ -1015,6 +1025,29 @@ class ToolTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ToolError):
                 self.tool(name, clip_id="a1", **kwargs)
         self.assertEqual(len(self.mutations()), 1)
+
+    def test_transient_pad_preview_and_async_apply_use_reviewed_mappings(self):
+        command = {"mode": "pads", "source_seconds": [.63], "first_note": 48, "mute_source": False}
+        preview = self.tool("preview_transient_edit", clip_id="a1", command=command)
+        self.assertEqual(preview["pads"], [{"note": 48, "start_beat": 0, "end_beat": 1.26, "frames": 30240},
+                                          {"note": 49, "start_beat": 1.26, "end_beat": 4, "frames": 65760}])
+        self.assertEqual(preview["sample_rate"], 48000)
+        self.assertFalse(preview["mute_source"])
+        result = self.tool("apply_transient_edit", clip_id="a1", source_version=preview["source_version"],
+                           revision=preview["revision"], command=command)
+        self.assertEqual(result, {**preview, "job_id": "p1"})
+        self.assert_request("audio.transient_apply", {"clipId": "a1", "sourceVersion": "asset-1", "mode": "pads",
+                                                     "sourceSeconds": [.63], "firstNote": 48, "muteSource": False})
+        self.jobs = [{"jobId": "p1", "kind": "track_render", "running": False,
+                      "result": {"ok": True, "operation": "slice_pads", "padCount": 2, "sourceClipId": "a1",
+                                 "trackId": "t2", "clipId": "c2", "sourceMuted": False}}]
+        job = self.tool("get_track_render", job_id="p1")
+        self.assertFalse(job["running"])
+        self.assertEqual(job["result"], {"ok": True, "operation": "slice_pads", "pad_count": 2, "source_clip_id": "a1",
+                                        "track_id": "t2", "clip_id": "c2", "source_muted": False})
+        for invalid in [{"first_note": 127}, {"first_note": 1.5}, {"source_seconds": [i / 10 for i in range(32)]}]:
+            with self.subTest(invalid=invalid), self.assertRaises(ToolError):
+                self.tool("preview_transient_edit", clip_id="a1", command={**command, **invalid})
 
     def test_new_clip_tools_validate_before_sending_mutations(self):
         for name, args in [

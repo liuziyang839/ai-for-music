@@ -10,6 +10,8 @@ void Session::saveAs(File folder) {
             require(job->collected, "Wait for stem export before copying this project");
         if (job->trackRender && job->trackRender->project == projectFolder)
             require(job->collected, "Wait for track rendering before copying this project");
+        if (job->slicePads && job->slicePads->project == projectFolder)
+            require(job->collected, "Wait for slice rendering before copying this project");
     }
     require(folder != projectFolder && !folder.isAChildOf(projectFolder), "Choose a different project folder outside the current project");
     require(!folder.exists() || (folder.isDirectory() && folder.getNumberOfChildFiles(File::findFilesAndDirectories) == 0),

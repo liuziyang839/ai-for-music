@@ -1,5 +1,7 @@
 #include "AudioTransients.h"
 #include "Commands.h"
+#include "DrumRack.h"
+#include "SlicePads.h"
 #include "Warp.h"
 
 namespace afm {
@@ -27,10 +29,7 @@ struct SourceWindow {
         return map.empty() ? timeBeat(clip.edit, position.getStartOfSource() + te::TimeDuration::fromSeconds(source))
                            : startBeat - offsetBeats + warpBeatAtSource(map, source);
     }
-    String version() const {
-        return String::toHexString(file.getFullPathName().hashCode64()) + ":" + String(file.getSize())
-            + ":" + String(file.getLastModificationTime().toMilliseconds());
-    }
+    String version() const { return transientSourceVersion(file); }
 };
 
 std::vector<double> readOnsets(const SourceWindow& source, const var& p) {
@@ -141,6 +140,40 @@ var planSlices(const SourceWindow& source, const std::vector<double>& points) {
     return object({{"mode", "slice"}, {"sourceVersion", source.version()}, {"positions", cuts},
         {"canApply", true}, {"sliceCount", cuts.size() + 1}});
 }
+
+var planPads(const SourceWindow& source, const std::vector<double>& points, const var& p) {
+    const auto count = (int)points.size() + 1;
+    require(source.info.numChannels == 1 || source.info.numChannels == 2, "Choose a mono or stereo clip for drum slices");
+    require(count <= drumPadLimit, "Use up to 32 pads; choose at most 31 cut points");
+    const int firstNote = p.hasProperty("firstNote") ? integerField(p, "firstNote", 0, 127) : 36;
+    require(firstNote + count <= 128, "The pad range must end at MIDI note 127 or lower");
+    const auto length = source.endBeat - source.startBeat;
+    require(source.startBeat >= 0 && source.startBeat <= 1000000 && length >= .0625 && length <= 4096,
+        "Choose a clip between 1/16 and 4096 beats for slice MIDI");
+    auto result = planSlices(source, points);
+    const auto& cuts = *result["positions"].getArray();
+    const auto frameAt = [&](double beat) { return std::llround(beatTime(source.clip.edit, beat).inSeconds() * slicePadSampleRate); };
+    auto previousBeat = source.startBeat;
+    auto previousFrame = frameAt(previousBeat);
+    require(frameAt(source.endBeat) - previousFrame <= drumRackMaxFrames, "Drum rack sample memory limit reached");
+    Array<var> pads;
+    for (int i = 0; i < count; ++i) {
+        const auto beat = i < cuts.size() ? (double)cuts[i]["targetBeat"] : source.endBeat;
+        const auto frame = frameAt(beat);
+        const auto frames = frame - previousFrame;
+        require(frames >= drumPadMinFrames && beat - previousBeat >= .001, "Leave more space between slice MIDI notes");
+        require(frames <= drumPadMaxSeconds * slicePadSampleRate, "Each drum pad can hold up to 30 seconds; add more cut points");
+        pads.add(object({{"note", firstNote + i}, {"startBeat", previousBeat}, {"endBeat", beat}, {"frames", (int)frames}}));
+        previousBeat = beat;
+        previousFrame = frame;
+    }
+    auto* data = result.getDynamicObject();
+    data->setProperty("mode", "pads");
+    data->setProperty("pads", pads);
+    data->setProperty("sampleRate", slicePadSampleRate);
+    data->setProperty("muteSource", !p.hasProperty("muteSource") || boolField(p, "muteSource"));
+    return result;
+}
 }
 
 var Session::executeTransients(const String& method, const var& p) {
@@ -185,8 +218,13 @@ var Session::executeTransients(const String& method, const var& p) {
         require(stringField(p, "sourceVersion") == source.version(), "Audio source changed; detect transients again");
     if (apply) require(!edit->getTransport().isRecording(), "Stop recording before editing transients");
     const auto mode = stringField(p, "mode");
-    require(mode == "slice" || mode == "quantize", "Choose slice or quantize");
+    require(mode == "slice" || mode == "quantize" || mode == "pads", "Choose slice, quantize or pads");
     const auto points = readOnsets(source, p);
+    if (mode == "pads") {
+        auto plan = planPads(source, points, p);
+        if (apply) plan.getDynamicObject()->setProperty("jobId", startSlicePads(source.clip, plan));
+        return plan;
+    }
     auto result = mode == "slice" ? planSlices(source, points) : planAlignment(source, points, p);
     if (!apply) return result;
     require((bool)result["canApply"], "The selected transients already have Warp anchors");

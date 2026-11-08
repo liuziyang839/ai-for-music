@@ -92,7 +92,7 @@ export interface TransientAnalysis {
   limited?: boolean;
 }
 
-export type TransientMode = "quantize" | "slice";
+export type TransientMode = "quantize" | "slice" | "pads";
 export interface TransientPosition {
   sourceSeconds: number;
   beforeBeat: number;
@@ -110,6 +110,8 @@ export interface TransientPlan {
   conflicts?: number;
   sliceCount?: number;
   clipIds?: string[];
+  pads?: { note: number; startBeat: number; endBeat: number; frames: number }[];
+  jobId?: string;
 }
 
 export interface TakeSection {

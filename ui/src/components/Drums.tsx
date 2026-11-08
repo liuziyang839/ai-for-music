@@ -22,7 +22,8 @@ export function Drums() {
   const editorClip = useStore((s) => s.editClipId);
   const preferred = useStore((s) => s.drumPatternId);
   const playing = useStore((s) => s.transport.playing);
-  const [tab, setTab] = useState<"pads" | "patterns">("patterns");
+  const tab = useStore((s) => s.drumTab);
+  const setTab = (drumTab: typeof tab) => useStore.setState({ drumTab });
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState<{ value: DrumPattern; revision: number; project: string }>();
   const [loadError, setLoadError] = useState("");
@@ -90,6 +91,8 @@ export function Drums() {
       <button className="btn small" disabled={locked} onClick={async () => { await newDrumTrack(); setTab("pads"); }}>
         <I.Plus size={12} />新建鼓轨
       </button>
+      {tab === "pads" && selected?.type === "midi" && <button className="btn small"
+        onClick={() => useStore.setState({ dock: "editor", editClipId: selected.id })}><I.Piano size={12} />编辑 MIDI</button>}
       {playing && <span className="label">停止播放后编辑</span>}
     </div>
     {tab === "pads" ? track?.drumRack ? <PadEditor key={track.id} track={track} session={session} locked={locked} />
@@ -112,10 +115,11 @@ export function Drums() {
 }
 
 function PadEditor({ track, session, locked }: { track: Track; session: Session; locked: boolean }) {
-  const [bank, setBank] = useState(32);
-  const [note, setNote] = useState(36);
-  const [busy, setBusy] = useState(false);
   const pads = track.drumRack?.pads ?? [];
+  const first = pads.find((pad) => !pad.missing)?.note ?? 36;
+  const [bank, setBank] = useState(() => Math.floor(first / 16) * 16);
+  const [note, setNote] = useState(first);
+  const [busy, setBusy] = useState(false);
   const selected = pads.find((pad) => pad.note === note);
   const disabled = locked || busy;
   const audition = (pitch: number) => cmd("drum.pad_audition", { trackId: track.id, note: pitch, velocity: 110 });

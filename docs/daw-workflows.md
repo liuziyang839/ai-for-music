@@ -142,17 +142,24 @@
 ### 音频起音、切片与网格校正
 
 - **Cubase Pro** 的 Hitpoints 允许用阈值和间隔筛掉误检，再从同一组标记建立切片或 Warp 标记。我们用灵敏度、最小间隔和单点选择处理软起音与密集连击，选择在切片和对齐之间共用。从检测点抽取律动模板和多轨共享参考点仍待接入。 [Hitpoints](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html) · [筛选起音](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_filters_r.html) · [由起音创建 Warp 标记](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_warp_markers_creating_t.html)
-- **FL Studio** 的 Slicex 可选择切片密度，还能把区域分配给触发音符，适合把一段鼓循环改编成新节奏。我们的灵敏度可连续调整，应用后片段留在原轨并共用原文件，可用现有的移动和复制操作重排。自动映射到鼓垫和切片触发 MIDI 待接入。 [Slicex 波形编辑器](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Slicex%20Editor.htm)
+- **FL Studio** 的 Slicex 可选择切片密度，还能把区域分配给触发音符。我们的灵敏度可连续调整，按起音切片时，各片段留在原轨并共用原文件，可用现有的移动和复制操作重排。 [Slicex 波形编辑器](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Slicex%20Editor.htm)
 - **Ableton Live** 把检测到的瞬态与实际 Warp 锚点分开，可把选定瞬态量化到网格。本项目也先显示可筛选的起音和位置预览，应用时把它们写成可再编辑的锚点。裁剪边缘和已有锚点会锁定，发生碰撞时尽量保留最靠近目标的击打。律动模板和素材速度的自动推断待扩展。 [Warp 与瞬态](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/)
-- **Logic Pro** 把按瞬态切片和 Flex 算法分开，便于对不同素材选择合适的处理。本项目也提供两条路径，切片保留原来每一段音频，对齐使用保音高 Warp。检测在后台运行，预览会显示当前工程位置。音频录次合成可以先转成单一片段。按打击乐、人声或整段音乐切换处理算法待接入。 [瞬态标记](https://support.apple.com/nl-nl/guide/logicpro/lgcp21586c87/mac) · [Flex Time 算法与切片](https://support.apple.com/guide/logicpro/flex-time-algorithms-and-parameters-lgcpa77a4a3f/10.7/mac/11.0)
+- **Logic Pro** 把按瞬态切片和 Flex 算法分开，便于对不同素材选择合适的处理。本项目的时间线切片保留原来每一段音频，对齐使用保音高 Warp。检测在后台运行，预览会显示当前工程位置。音频录次合成可以先转成单一片段。按打击乐、人声或整段音乐切换处理算法待接入。 [瞬态标记](https://support.apple.com/nl-nl/guide/logicpro/lgcp21586c87/mac) · [Flex Time 算法与切片](https://support.apple.com/guide/logicpro/flex-time-algorithms-and-parameters-lgcpa77a4a3f/10.7/mac/11.0)
+
+### 切片到鼓组与 MIDI
+
+- **Cubase Pro** 的采样器轨可从切片生成 MIDI 乐句。我们的起音预览直接给出各切片的 MIDI 音符与拍点，生成后可进入钢琴卷帘重排。 [Slicing Samples](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sampler_track/sampler_track_slicing_t.html)
+- **FL Studio** 的 Slicex 把切片区域映射到键盘，并通过钢琴卷帘播放。我们的采样映射从可选音符开始逐半音排列，生成后可试听、换采样、裁剪及调音。 [Slicex](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Slicex.htm)
+- **Ableton Live** 可将切片分配到新的 Drum Rack 和 MIDI 片段，并可保留 Warp 时序。我们用后台渲染保留当前 Warp、片段增益和淡变，让音符沿用切片落在工程里的拍点。当前每组最多 32 垫。 [Slice to New MIDI Track](https://www.ableton.com/en/live-manual/12/converting-audio-to-midi/#slice-to-new-midi-track)
+- **Logic Pro** 可从 Quick Sampler 的切片建立 Drum Machine Designer 轨和触发 MIDI。我们也在同一次可撤销编辑中生成新鼓轨和 MIDI，成功后打开鼓垫页。工程会管理每个切片的 WAV。 [Quick Sampler](https://support.apple.com/en-gb/102041)
 
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
-| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、互斥组、共享节奏、逐格力度与连打、独立变奏和行循环 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率和律动模板。继续覆盖不同音源的力度与门限响应 |
-| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格校正与切片、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、瞬态转鼓垫与律动模板、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
+| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、互斥组、共享节奏、逐格力度与连打、独立变奏和行循环 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率和律动模板。继续覆盖不同音源的力度与门限响应 |
+| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格校正与切片、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、提取律动模板、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |

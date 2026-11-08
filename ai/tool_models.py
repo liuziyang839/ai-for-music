@@ -254,6 +254,21 @@ class SliceTransients(TransientPoints):
     mode: Literal["slice"]
 
 
+class SliceToPads(TransientPoints):
+    mode: Literal["pads"]
+    source_seconds: Annotated[list[SourceSeconds], Field(min_length=1, max_length=31, serialization_alias="sourceSeconds")]
+    first_note: Annotated[int, Field(strict=True, ge=0, le=127, serialization_alias="firstNote",
+                                    description="MIDI note of the first pad. The remaining pads use consecutive notes.")] = 36
+    mute_source: Annotated[bool, Field(strict=True, serialization_alias="muteSource",
+                                      description="Mute the original clip after the new drum track is ready.")] = True
+
+    @model_validator(mode="after")
+    def pad_range(self) -> SliceToPads:
+        if self.first_note + len(self.source_seconds) > 127:
+            raise ValueError("The pad range must end at MIDI note 127 or lower")
+        return self
+
+
 class QuantizeTransients(TransientPoints):
     mode: Literal["quantize"]
     grid: Annotated[float, Field(strict=True, ge=.03125, le=4, allow_inf_nan=False,
@@ -262,7 +277,7 @@ class QuantizeTransients(TransientPoints):
                                       description="Fraction of the grid correction. Zero adds anchors in place.")] = 1
 
 
-TransientEdit = Annotated[SliceTransients | QuantizeTransients, Field(discriminator="mode")]
+TransientEdit = Annotated[SliceTransients | QuantizeTransients | SliceToPads, Field(discriminator="mode")]
 
 
 class TimelinePositions(InputModel):

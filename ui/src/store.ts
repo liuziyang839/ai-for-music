@@ -53,6 +53,7 @@ interface State {
   songMapView: SongMapView | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
+  drumTab: "pads" | "patterns";
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
   presetsOpen: boolean;
@@ -99,6 +100,7 @@ export const useStore = create<State>((set, get) => ({
   songMapView: null,
   crossfadeIds: null,
   drumPatternId: null,
+  drumTab: "patterns",
   instrumentOutputsId: null,
   trackRenderAction: null,
   presetsOpen: false,
@@ -129,7 +131,8 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, crossfadeIds: null, drumPatternId: null, warpPage: "anchors", showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
+        songMapView: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -172,6 +175,16 @@ export function translateError(e: string): string {
     [/Choose transients inside/i, "请选择片段内的起音"],
     [/The selected transients already/i, "这些起音已有 Warp 锚点"],
     [/Stop recording before editing transients/i, "请先停止录音"],
+    [/Stop playback before rendering drum slices/i, "请先停止播放，再生成鼓垫"],
+    [/Choose a mono or stereo clip for drum slices/i, "请选择单声道或立体声音频片段"],
+    [/Use up to 32 pads.*cut points/i, "最多生成 32 个鼓垫，请选择不超过 31 个切点"],
+    [/The pad range must end/i, "最后一个鼓垫须在 MIDI 音符 127 以内，请调低起始音符"],
+    [/Choose a clip between.*slice MIDI/i, "生成 MIDI 需要长度为 1/16 至 4096 拍的片段"],
+    [/Leave more space between slice MIDI/i, "切点间距太小，请减少切点"],
+    [/Each drum pad can hold up to 30 seconds/i, "每个鼓垫最多 30 秒，请增加切点或裁短片段"],
+    [/Drum rack sample memory limit/i, "采样总长度超出鼓组容量，请裁短片段"],
+    [/Project changed during the slice render/i, "生成期间工程已改动，请重新预览"],
+    [/Wait for slice rendering/i, "请等鼓垫生成完成，再复制工程"],
     [/Stop playback before (changing or auditioning drum pads|editing drum patterns)/i, "请停止播放后编辑鼓组"],
     [/Pattern placement would overlap|longer pattern would overlap/i, "所选位置已有片段，请换一个空白区间"],
     [/Choose an empty scene cell/i, "这个场景位置已有片段，请选一个空单元"],
@@ -304,7 +317,7 @@ export function findSceneCell(session: Session | null, clipId: string | null) {
 
 export function openDrums(trackId?: string, clip?: { id: string; drumPatternId?: string }, scene = false) {
   useStore.setState({
-    dock: "drums", dockOpen: true,
+    dock: "drums", dockOpen: true, drumTab: clip?.drumPatternId ? "patterns" : "pads",
     ...(trackId ? { selectedTrackId: trackId } : {}),
     ...(clip ? { editClipId: clip.id, selectedClipIds: scene ? [] : [clip.id], drumPatternId: clip.drumPatternId ?? null } : {}),
   });

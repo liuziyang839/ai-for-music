@@ -5,11 +5,8 @@
 namespace afm {
 using namespace juce;
 namespace {
-constexpr int maxPads = 32;
 constexpr int maxVoices = 64;
 constexpr int releaseFrames = 32;
-constexpr int maxRackFrames = 16 * 1024 * 1024;
-constexpr double maxSampleSeconds = 30.0;
 
 struct Sample {
     AudioBuffer<float> audio;
@@ -20,7 +17,7 @@ std::shared_ptr<const Sample> readSample(te::Engine& engine, const File& file) {
     std::unique_ptr<AudioFormatReader> reader(te::AudioFileUtils::createReaderFor(engine, file));
     require(reader && reader->numChannels >= 1 && reader->numChannels <= 2
         && reader->sampleRate >= 8000 && reader->sampleRate <= 192000
-        && reader->lengthInSamples >= 32 && reader->lengthInSamples <= reader->sampleRate * maxSampleSeconds,
+        && reader->lengthInSamples >= drumPadMinFrames && reader->lengthInSamples <= reader->sampleRate * drumPadMaxSeconds,
         "Choose a mono or stereo drum sample from 32 frames to 30 seconds long");
     auto sample = std::make_shared<Sample>();
     sample->rate = reader->sampleRate;
@@ -96,10 +93,10 @@ public:
                 auto sample = decoded && pad.file == loadedPath ? decoded
                     : old.sample && old.file == pad.file ? old.sample : readSample(engine, pad.file);
                 const auto count = sample->audio.getNumSamples();
-                if (count > maxRackFrames - frames) continue;
+                if (count > drumRackMaxFrames - frames) continue;
                 const auto first = roundToInt((double)node["startSeconds"] * sample->rate);
                 const auto last = roundToInt((double)node["endSeconds"] * sample->rate);
-                if (first < 0 || last > count || last - first < 32) continue;
+                if (first < 0 || last > count || last - first < drumPadMinFrames) continue;
                 frames += count;
                 pad.sample = std::move(sample);
                 pad.first = first;
@@ -257,7 +254,7 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
     auto sample = replacing ? readSample(rack.engine, source) : rack.pad(note).sample;
     require(sample || (!p.hasProperty("startSeconds") && !p.hasProperty("endSeconds")), "Replace the missing sample before trimming it");
     const auto frames = sample ? sample->audio.getNumSamples() : 0;
-    if (replacing) require(frames <= maxRackFrames - rack.otherFrames(note), "Drum rack sample memory limit reached");
+    if (replacing) require(frames <= drumRackMaxFrames - rack.otherFrames(note), "Drum rack sample memory limit reached");
     const auto duration = sample ? frames / sample->rate : 0.0;
     auto next = previous.isValid() ? previous.createCopy() : ValueTree(drumPadType);
     const auto set = [&](const Identifier& field, var value) { next.setProperty(field, value, nullptr); };
@@ -276,7 +273,8 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
         : replacing ? 0.0 : (double)previous["startSeconds"];
     const auto last = p.hasProperty("endSeconds") ? numberField(p, "endSeconds", 0, duration)
         : replacing ? duration : (double)previous["endSeconds"];
-    if (sample) require(roundToInt(last * sample->rate) - roundToInt(first * sample->rate) >= 32, "Leave at least 32 sample frames between trim points");
+    if (sample) require(roundToInt(last * sample->rate) - roundToInt(first * sample->rate) >= drumPadMinFrames,
+        "Leave at least 32 sample frames between trim points");
     set("startSeconds", first);
     set("endSeconds", last);
     auto destination = source;
@@ -359,7 +357,7 @@ var Session::executeDrumRack(const String& method, const var& p) {
     } else {
         require(method == "drum.pad_set", "Unknown drum pad command");
         const auto count = std::count_if(rack->state.begin(), rack->state.end(), [](const auto& pad) { return pad.hasType(drumPadType); });
-        require(previous.isValid() || count < maxPads, "Use up to 32 pads in one drum rack");
+        require(previous.isValid() || count < drumPadLimit, "Use up to 32 pads in one drum rack");
         setPad(*rack, projectFolder, note, p, previous);
     }
     return padsSnapshot(*rack);
