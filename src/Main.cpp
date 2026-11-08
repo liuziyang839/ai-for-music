@@ -183,8 +183,14 @@ private:
                 }
             }
             stopTimer();
+            // A plugin that isn't installed/licensed on this machine must not block the export:
+            // bypass it in this throwaway render snapshot (as live playback does) and report it.
+            StringArray missingPlugins;
             for (auto p : te::getAllPlugins(*worker->edit, true))
-                if (auto* ext = dynamic_cast<te::ExternalPlugin*>(p)) require(ext->getAudioPluginInstance() != nullptr, "External plugin failed to load: " + ext->getLoadError());
+                if (auto* ext = dynamic_cast<te::ExternalPlugin*>(p); ext && ext->getAudioPluginInstance() == nullptr) {
+                    missingPlugins.addIfNotAlreadyThere(ext->getName());
+                    ext->setEnabled(false);
+                }
             worker->restoreNativeParameterState();
             WavAudioFormat wav;
             te::Renderer::Parameters params(*worker->edit);
@@ -221,9 +227,12 @@ private:
                 }
             }
             if (rendersSlicePads()) writeSlicePadFiles(*reader, destination.getParentDirectory(), args[8]);
+            Array<var> missing;
+            for (const auto& name : missingPlugins) missing.add(name);
             finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
-                {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))}}));
+                {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
+                {"missingPlugins", missing}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }
 };

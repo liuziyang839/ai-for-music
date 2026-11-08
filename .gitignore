@@ -10,3 +10,4 @@ Projects/
 /Presets/
 __pycache__/
 *.log
+dist/

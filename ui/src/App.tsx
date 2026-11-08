@@ -116,6 +116,11 @@ function HintBar() {
         }}>
         {last.kind === "stems" ? `已导出 ${last.result.files.length} 个 WAV · 打开位置` : `已导出 ${String(last.result.path).split(/[\\/]/).pop()}`}
       </button>}
+      {!running.length && last?.result?.ok && last.result.missingPlugins?.length > 0 && (
+        <span className="item audio-status warn" title={`这台电脑上没有安装或未激活：${last.result.missingPlugins.join("、")}。导出时这些插件被跳过（直通），对应音源轨没有声音。`}>
+          ⚠ 跳过了 {last.result.missingPlugins.length} 个缺失插件
+        </span>
+      )}
       {!running.length && last?.result && !last.result.ok && <span className="item" role="status" title={last.result.error}>
         {lastSlice ? last.result.cancelled ? "鼓垫生成已取消" : "鼓垫生成失败 · " + translateError(last.result.error)
           : lastTrackRender ? last.result.cancelled ? "轨道渲染已取消" : "轨道渲染失败 · " + translateError(last.result.error)
