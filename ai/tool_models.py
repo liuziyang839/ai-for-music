@@ -283,6 +283,36 @@ TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | RemoveTemp
 
 MarkerId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Marker ID from get_project.")]
 MarkerName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$", description="One-line marker label.")]
+ChainId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Playback order ID from get_project.")]
+
+
+class ChainStep(InputModel):
+    marker_id: MarkerId
+    repeats: Annotated[int, Field(strict=True, ge=1, le=32)] = 1
+
+
+class SaveChain(InputModel):
+    action: Literal["save"]
+    name: MarkerName
+    steps: Annotated[list[ChainStep], Field(min_length=1, max_length=64)]
+    chain_id: ChainId | None = None
+    revision: Annotated[int | None, Field(strict=True, ge=0, description="Use the revision read with the order when replacing it.")] = None
+
+    @model_validator(mode="after")
+    def validate_order(self) -> SaveChain:
+        if sum(step.repeats for step in self.steps) > 256:
+            raise ValueError("A playback order can have at most 256 occurrences")
+        if self.chain_id is not None and self.revision is None:
+            raise ValueError("Pass the revision from get_project or get_arrangement_chain to replace an existing order")
+        return self
+
+
+class RemoveChain(InputModel):
+    action: Literal["remove"]
+    chain_id: ChainId
+
+
+ChainCommand = Annotated[SaveChain | RemoveChain, Field(discriminator="action")]
 
 
 class CreateMarker(InputModel):

@@ -1,4 +1,4 @@
-AI for Music exposes 67 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 71 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -11,6 +11,7 @@ The tools are:
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
 | Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
+| Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -52,6 +53,14 @@ one undo step and returns the resulting marker.
 ```json
 {"marker_id": "<range marker ID>", "operation": "copy", "before_beat": 64, "preview": true}
 ```
+
+Use `edit_arrangement_chain` with `action: "save"` to save named alternatives
+with ordered `marker_id` and `repeats` steps. Read the expanded timing and
+revision with `get_arrangement_chain`. To replace an existing order, pass its
+`chain_id` and the revision used to plan the edit. `audition_arrangement_chain`
+can start at a zero-based occurrence or stop. Pass `chain_id` to
+`render_and_analyze` or `export_stems`, or use `save_arrangement_project` for a
+separate editable copy with its own audio assets.
 
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.

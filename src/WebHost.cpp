@@ -131,15 +131,17 @@ void WebHost::pushState() {
     // diff quiet during playback so the UI only re-renders on real changes.
     if (auto* o = state.getDynamicObject()) {
         o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); o->removeProperty("meter"); o->removeProperty("currentBpm");
+        o->removeProperty("chainPlayback");
     }
     auto json = JSON::toString(state, true);
     if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }
 }
 void WebHost::timerCallback() {
-    const bool playing = session.edit->getTransport().isPlaying();
+    auto transport = session.transportSnapshot();
+    const bool playing = transport["playing"];
     auto levels = meters.sample(session, playing);
     if (loaded) {
-        browser->emitEventIfBrowserIsVisible("afm_transport", session.transportSnapshot());
+        browser->emitEventIfBrowserIsVisible("afm_transport", transport);
         if (playing || wasPlaying) browser->emitEventIfBrowserIsVisible("afm_meters", levels);
         if (++ticks % 6 == 0) pushState();
     }

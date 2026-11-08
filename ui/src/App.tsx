@@ -159,7 +159,7 @@ function useShortcuts() {
         return;
       }
       if (st.showStemExport || st.instrumentOutputsId || st.trackRenderAction || st.songMapView) {
-        if (e.key === "Escape") st.set({ showStemExport: false, stemMarkerId: null, instrumentOutputsId: null, trackRenderAction: null, songMapView: null });
+        if (e.key === "Escape") st.set({ showStemExport: false, stemMarkerId: null, stemChainId: null, instrumentOutputsId: null, trackRenderAction: null, songMapView: null });
         return;
       }
       const target = e.target as HTMLElement;

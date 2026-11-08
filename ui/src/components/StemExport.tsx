@@ -1,36 +1,41 @@
 import { useEffect, useState } from "react";
-import type { Session, StemMode } from "../bridge/types";
+import type { PlaybackPlan, Session, StemMode } from "../bridge/types";
 import { formatBBT, formatTime, isMixTrack, trackKindNames } from "../lib/music";
-import { backend, cmd, useStore } from "../store";
+import { backend, cmd, translateError, useStore } from "../store";
 import * as I from "./Icons";
 
-export function openStemExport(markerId?: string) {
-  useStore.getState().set({ showStemExport: true, stemMarkerId: markerId ?? null });
+export function openStemExport(markerId?: string, chainId?: string) {
+  useStore.getState().set({ showStemExport: true, stemMarkerId: markerId ?? null, stemChainId: chainId ?? null });
 }
 
 export function StemExport() {
   const show = useStore((s) => s.showStemExport);
   const session = useStore((s) => s.session);
   const markerId = useStore((s) => s.stemMarkerId);
-  return show && session ? <ExportDialog key={`${session.projectPath}:${markerId ?? ""}`} session={session} markerId={markerId} /> : null;
+  const chainId = useStore((s) => s.stemChainId);
+  return show && session ? <ExportDialog key={`${session.projectPath}:${markerId ?? ""}:${chainId ?? ""}`}
+    session={session} markerId={markerId} chainId={chainId} /> : null;
 }
 
-function ExportDialog({ session, markerId }: { session: Session; markerId: string | null }) {
+function ExportDialog({ session, markerId, chainId }: { session: Session; markerId: string | null; chainId: string | null }) {
   const [mode, setMode] = useState<StemMode>("mix_stems");
-  const [range, setRange] = useState(markerId ? `marker:${markerId}` : "song");
+  const [range, setRange] = useState(chainId ? `chain:${chainId}` : markerId ? `marker:${markerId}` : "song");
   const [sampleRate, setSampleRate] = useState(48000);
   const [bitDepth, setBitDepth] = useState(32);
   const [tailSeconds, setTailSeconds] = useState(0);
   const [includeMix, setIncludeMix] = useState(true);
   const [excluded, setExcluded] = useState(new Set<string>());
   const [submitting, setSubmitting] = useState(false);
-  const close = () => useStore.getState().set({ showStemExport: false, stemMarkerId: null });
+  const close = () => useStore.getState().set({ showStemExport: false, stemMarkerId: null, stemChainId: null });
   const canUseLoop = session.loop.endBeat > session.loop.startBeat;
   const useLoop = range === "loop" && canUseLoop;
   const markers = (session.markers ?? []).filter((m) => m.endBeat !== null);
   const rangeMarkerId = range.startsWith("marker:") ? range.slice("marker:".length) : null;
+  const rangeChainId = range.startsWith("chain:") ? range.slice("chain:".length) : null;
   const marker = markers.find((m) => m.id === rangeMarkerId);
   const missingMarker = !!rangeMarkerId && !marker;
+  const chain = session.chains?.find((order) => order.id === rangeChainId);
+  const missingChain = !!rangeChainId && !chain;
   const candidates = session.tracks.filter((t) => {
     if (t.kind === "instrument_output" && !t.instrumentOutput?.enabled) return false;
     return mode === "mix_stems" ? !t.outputId || t.outputId === "master" : !isMixTrack(t.kind) || t.kind === "instrument_output";
@@ -40,8 +45,11 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
   const endBeat = marker?.endBeat ?? (useLoop ? session.loop.endBeat : Math.max(1, session.lengthBeats));
   const tail = useLoop || marker ? 0 : tailSeconds;
   const [rangeSeconds, setRangeSeconds] = useState<number | null>(null);
+  const [chainPreview, setChainPreview] = useState<{ id: string; revision: number; seconds?: number; error?: string } | null>(null);
+  const matchingPreview = chainPreview?.id === rangeChainId && chainPreview?.revision === session.revision ? chainPreview : null;
   const tempoKey = JSON.stringify(session.tempoMap ?? []);
   useEffect(() => {
+    if (rangeChainId) return;
     let live = true;
     setRangeSeconds(null);
     void backend.request<{ seconds: number }[]>("tempo.convert", { beats: [startBeat, endBeat] }).then((response) => {
@@ -49,14 +57,27 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
         setRangeSeconds(response.result[1].seconds - response.result[0].seconds);
     });
     return () => { live = false; };
-  }, [startBeat, endBeat, tempoKey]);
+  }, [startBeat, endBeat, tempoKey, rangeChainId]);
+  const chainRevision = rangeChainId ? session.revision : null;
+  useEffect(() => {
+    if (!rangeChainId || missingChain) return;
+    let live = true;
+    void backend.request<PlaybackPlan>("chain.preview", { chainId: rangeChainId }).then((r) => {
+      if (live) setChainPreview({ id: rangeChainId, revision: r.revision, seconds: r.result?.seconds,
+        error: r.ok ? undefined : translateError(r.error ?? "无法读取播放顺序") });
+    });
+    return () => { live = false; };
+  }, [rangeChainId, missingChain, chainRevision]);
+  const duration = rangeChainId ? matchingPreview?.seconds ?? null : rangeSeconds;
+  const blocked = missingMarker || (rangeChainId !== null && (missingChain || duration === null));
   const busy = submitting || session.jobs.some((job) => job.running);
 
   async function start() {
-    if (busy || missingMarker || trackIds.length === 0) return;
+    if (busy || blocked || trackIds.length === 0) return;
     setSubmitting(true);
-    const bounds = rangeMarkerId ? { markerId: rangeMarkerId } : { startBeat, endBeat };
-    const result = await cmd("render.stems", { mode, trackIds, ...bounds, sampleRate, bitDepth, tailSeconds: tail, includeMix });
+    const bounds = rangeChainId ? { chainId: rangeChainId } : rangeMarkerId ? { markerId: rangeMarkerId } : { startBeat, endBeat };
+    const result = await cmd("render.stems", { mode, trackIds, ...bounds, sampleRate, bitDepth, tailSeconds: tail, includeMix },
+      rangeChainId ? session.revision : undefined);
     setSubmitting(false);
     if (result) close();
   }
@@ -84,10 +105,12 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
           <div className="stem-settings">
             <div className="stem-field">
               <label className="label" htmlFor="stem-range">范围</label>
-              <select id="stem-range" className="input" value={rangeMarkerId ? range : useLoop ? "loop" : "song"} onChange={(e) => setRange(e.target.value)}>
+              <select id="stem-range" className="input" value={rangeMarkerId || rangeChainId ? range : useLoop ? "loop" : "song"} onChange={(e) => setRange(e.target.value)}>
                 <option value="song">整首</option><option value="loop" disabled={!canUseLoop}>循环标记之间</option>
                 {missingMarker && <option value={range} disabled>原段落范围已移除</option>}
                 {markers.map((m) => <option key={m.id} value={`marker:${m.id}`}>段落 · {m.name}</option>)}
+                {missingChain && <option value={range} disabled>播放顺序已移除</option>}
+                {session.chains?.map((order) => <option key={order.id} value={`chain:${order.id}`}>播放顺序 · {order.name}</option>)}
               </select>
             </div>
             <div className="stem-field">
@@ -132,10 +155,11 @@ function ExportDialog({ session, markerId }: { session: Session; markerId: strin
           <label className="stem-reference"><input type="checkbox" checked={includeMix} onChange={(e) => setIncludeMix(e.target.checked)} />同时导出主混音参考</label>
         </div>
         <div className="stem-footer">
-          <span title={missingMarker ? undefined : `${formatBBT(startBeat, session)} 至 ${formatBBT(endBeat, session)}`}>
-            {missingMarker ? "请重新选择导出范围" : `${trackIds.length + Number(includeMix)} 个等长 WAV${rangeSeconds === null ? "" : ` · 约 ${formatTime(rangeSeconds + tail)}`}`}
+          <span title={chain?.name ?? (missingMarker ? undefined : `${formatBBT(startBeat, session)} 至 ${formatBBT(endBeat, session)}`)}>
+            {missingMarker || missingChain ? "请重新选择导出范围" : rangeChainId && duration === null ? matchingPreview?.error ?? "正在核对播放顺序…"
+              : `${trackIds.length + Number(includeMix)} 个等长 WAV${duration === null ? "" : ` · 约 ${formatTime(duration + tail)}`}`}
           </span>
-          <button className="btn primary" onClick={start} disabled={busy || missingMarker || !trackIds.length}
+          <button className="btn primary" onClick={start} disabled={busy || blocked || !trackIds.length}
             title={busy ? "等待当前扫描或导出任务完成" : "导出到工程的 Exports 文件夹"}>导出</button>
         </div>
       </div>

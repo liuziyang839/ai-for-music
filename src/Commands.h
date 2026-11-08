@@ -139,6 +139,7 @@ var songMarker(const te::Edit&, const String& id);
 var exportMarkerRange(const te::Edit&, const var& params);
 juce::Array<var> timeSignatureMap(const te::Edit&);
 juce::Array<var> tempoMap(const te::Edit&);
+juce::Array<var> arrangementChains(const te::Edit&);
 double offsetBars(const te::Edit&, double beat, int bars);
 inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());

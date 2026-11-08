@@ -171,6 +171,51 @@ export interface SongMarker {
   endBeat: number | null;
 }
 
+export interface PlaybackStep {
+  markerId: string;
+  repeats: number;
+}
+
+export interface PlaybackOrder {
+  id: string;
+  name: string;
+  steps: PlaybackStep[];
+}
+
+export interface PlaybackOccurrence {
+  markerId: string;
+  name: string;
+  step: number;
+  repeat: number;
+  sourceStartBeat: number;
+  sourceEndBeat: number;
+  startBeat: number;
+  endBeat: number;
+  startSeconds: number;
+  endSeconds: number;
+}
+
+export interface PlaybackPlan {
+  chainId: string;
+  name: string;
+  occurrences: PlaybackOccurrence[];
+  seconds: number;
+  endBeat: number;
+  clipCount: number;
+  automationLanes: number;
+  markerCount: number;
+}
+
+export interface ChainPlayback {
+  chainId: string;
+  name: string;
+  occurrence: number;
+  markerId: string;
+  positionSeconds: number;
+  positionBeat: number;
+  seconds: number;
+}
+
 export interface TimeSignatureChange {
   beat: number;
   bar: number;
@@ -197,6 +242,8 @@ export interface Session {
   timeSig: { numerator: number; denominator: number };
   timeSignatureMap?: TimeSignatureChange[];
   markers?: SongMarker[];
+  chains?: PlaybackOrder[];
+  chainPlayback?: ChainPlayback | null;
   loop: { enabled: boolean; startBeat: number; endBeat: number };
   punch: PunchSettings;
   metronome: boolean;
@@ -226,6 +273,7 @@ export interface Transport {
   playing: boolean;
   recording: boolean;
   punchPhase?: PunchPhase;
+  chainPlayback?: ChainPlayback | null;
   positionBeats: number;
   positionSeconds: number;
   bpm: number;

@@ -89,6 +89,7 @@ python tests/test_takes.py
 python tests/test_punch.py
 python tests/test_song_map.py
 python tests/test_warp.py
+python tests/test_chains.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_presets.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"

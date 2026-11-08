@@ -250,6 +250,8 @@ function Menus() {
 export function TopBar() {
   const s = useStore((st) => st.session);
   const playing = useStore((st) => st.transport.playing);
+  const chainId = useStore((st) => st.transport.chainPlayback?.chainId);
+  const chainName = useStore((st) => st.transport.chainPlayback?.name);
   const tool = useStore((st) => st.tool);
   const set = useStore((st) => st.set);
   const ui = useStore((st) => ({ browser: st.browserOpen, inspector: st.inspectorOpen, mixer: st.dockOpen && st.dock === "mixer", editor: st.dockOpen && st.dock === "editor" }));
@@ -290,6 +292,8 @@ export function TopBar() {
           <Tempo />
           <TimeSig />
         </div>
+        {chainId && <button className="btn small on order-playing" title={`试听「${chainName}」`}
+          onClick={() => openSongMap({ page: "chains", chainId })}>试听方案</button>}
       </div>
 
       <div className="top-right">

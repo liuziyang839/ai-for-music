@@ -13,8 +13,9 @@ var Meters::Subscription::read(bool playing) {
     return Array<var>{left, right};
 }
 var Meters::sample(Session& session, bool playing) {
+    auto& edit = session.monitoredEdit();
     std::map<String, te::LevelMeasurer*> current;
-    for (auto* track : te::getAudioTracks(*session.edit))
+    for (auto* track : te::getAudioTracks(edit))
         if (auto* plugin = track->getLevelMeterPlugin()) current.emplace(track->itemID.toString(), &plugin->measurer);
     for (auto it = tracks.begin(); it != tracks.end();) {
         auto found = current.find(it->first);
@@ -23,7 +24,7 @@ var Meters::sample(Session& session, bool playing) {
     }
     for (const auto& [id, measurer] : current)
         if (tracks.find(id) == tracks.end()) tracks.emplace(id, std::make_unique<Subscription>(*measurer));
-    auto* context = session.edit->getCurrentPlaybackContext();
+    auto* context = edit.getCurrentPlaybackContext();
     auto* measurer = context ? &context->masterLevels : nullptr;
     if (master && master->measurer.get() != measurer) master.reset();
     if (!master && measurer) master = std::make_unique<Subscription>(*measurer);

@@ -26,4 +26,12 @@ std::vector<MeterPoint> readMeterPoints(const te::TempoSequence&);
 te::tempo::Sequence makeTempoSequence(const std::vector<TempoPoint>&, const std::vector<MeterPoint>&);
 void replaceTempoPoints(te::Edit&, const std::vector<TempoPoint>&);
 void replaceMeterPoints(te::Edit&, const std::vector<MeterPoint>&);
+
+struct ChainOccurrence {
+    String markerId, name;
+    double sourceStart, sourceEnd;
+    int step, repeat;
+};
+
+var compileChainTimeline(te::Edit&, const std::vector<ChainOccurrence>&, bool apply);
 }

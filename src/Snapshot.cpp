@@ -29,7 +29,9 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
 var Session::transportSnapshot() const {
     auto& transport = edit->getTransport();
     auto position = transport.getPosition();
-    return object({{"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
+    auto audition = chainPlaybackSnapshot();
+    return object({{"playing", transport.isPlaying() || audition.isObject()}, {"recording", transport.isRecording()},
+        {"chainPlayback", audition},
         {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"meter", meterSnapshot(*edit, position)},
@@ -40,6 +42,10 @@ var Session::snapshot() {
     auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
     Array<var> tracks, jobList;
     double length = 0;
+    const auto markers = songMarkers(*edit);
+    if ((bool)edit->state["AFM_MARKERS_EXTEND_LENGTH"])
+        for (const auto& marker : markers)
+            if (!marker["endBeat"].isVoid()) length = std::max(length, (double)marker["endBeat"]);
     static const uint32 palette[] = {0xffe8913a, 0xff5a7fe0, 0xff8cc84b, 0xff3fa9d8, 0xffd86cb4, 0xffe5c443, 0xff9b6ee0, 0xff3fbf9a};
     int trackIndex = 0;
     for (auto* t : te::getAudioTracks(*edit)) {
@@ -104,11 +110,11 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"presetLibraryRevision", presetLibraryRevision},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
-        {"timeSignatureMap", timeSignatureMap(*edit)}, {"tempoMap", tempoMap(*edit)}, {"markers", songMarkers(*edit)},
+        {"timeSignatureMap", timeSignatureMap(*edit)}, {"tempoMap", tempoMap(*edit)}, {"markers", markers},
         {"currentBpm", edit->tempoSequence.getBpmAt(transport.getPosition())},
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
-        {"punch", punchSnapshot()},
+        {"punch", punchSnapshot()}, {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},

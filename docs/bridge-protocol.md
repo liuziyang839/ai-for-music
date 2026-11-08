@@ -161,6 +161,15 @@ Track IDs may be the literal `"master"` where noted.
 - `tempo.remove` {beat} removes a later point. `tempo.replace` {points: [{beat, bpm, transition?, endBpm?}]} replaces up to 512 points in one transaction. Keep an opening point at beat zero and at least one MIDI tick between points.
 - `step` holds a point's BPM until the next point. `linear` changes BPM linearly over the intervening quarter-note beats. Optional `endBpm` sets the speed reached just before switching to the next point's BPM. Pass `null` to follow the next point again. The last point holds its BPM. Legacy curve shapes read as `custom` and remain editable by omitting the transition.
 - Read-only `tempo.convert` accepts {beats: number[]} or {seconds: number[]} and returns [{beat, seconds, bpm}] in the input order. Use 1–64 positions.
+
+### Saved playback orders
+
+- `session.get` includes `chains`, an array of {id, name, steps}, where a step is {markerId, repeats}. `chainPlayback` is null outside audition. During audition it contains {chainId, name, occurrence, markerId, positionSeconds, positionBeat, seconds}; it also streams via `afm_transport`. Audition positions use the compiled timeline.
+- `chain.save` {chainId?, name, steps} creates or replaces an order in one undoable edit. Supply 1–64 steps referencing range markers, with 1–32 repeats per step and at most 256 occurrences. `chain.remove` {chainId} is undoable. A deleted or point-only marker is reported when planning a saved order.
+- Read-only `chain.preview` {chainId} returns {chainId, name, occurrences, endBeat, seconds, clipCount, automationLanes, markerCount}. Occurrences report {markerId, name, step, repeat, sourceStartBeat, sourceEndBeat, startBeat, endBeat, startSeconds, endSeconds}. Step, repeat and occurrence indexes are zero-based.
+- `chain.play` {chainId, occurrence?} starts the compiled timeline from one occurrence and `chain.stop` {} ends audition. Global transport stop also stops audition. Audition uses an isolated playback graph and leaves the source cursor and revision intact.
+- `chain.flatten` {chainId, path?} writes a separate editable project and returns {path, plan}. Pick an empty folder or omit the path to create one under Projects. The source project remains open. Unfreeze source tracks before flattening.
+- `render.start` and `render.stems` accept `chainId` as the complete range, with optional `tailSeconds`. Omit other range selectors. A stem manifest includes the compiled `playbackOrder`.
 - `session.get` adds `tempoMap: [{beat, seconds, bpm, transition, endBpm?}]` and `currentBpm`. The existing `bpm` remains the opening tempo. The fast `afm_transport` event's `bpm` follows the playhead. Musical edits follow the beat grid, with source-speed audio and absolute take comp timing. Tempo edits require stopped recording and unfrozen tracks.
 
 ### Tracks

@@ -75,9 +75,12 @@ void Session::updateJob(Job& job) {
 }
 void Session::timerCallback() {
     updatePunch();
+    if (chainPlayback && !chainPlayback->edit->getTransport().isPlaying()) stopChainPlayback();
     if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();
-    enableMidiInputs();
-    restoreInputAssignments();
+    if (!chainPlayback) {
+        enableMidiInputs();
+        restoreInputAssignments();
+    }
     for (auto it = pendingNativeRestores.begin(); it != pendingNativeRestores.end();) {
         te::ExternalPlugin* external = nullptr;
         for (auto* plugin : te::getAllPlugins(*edit, true)) if (plugin->itemID.toString() == *it)
@@ -118,8 +121,17 @@ var Session::startJob(const String& method, const var& p) {
         else { job->result = object({{"ok", true}, {"added", 0}, {"failed", Array<var>{}}}); job->collected = true; }
     } else {
         double start = 0, seconds;
-        const auto marker = exportMarkerRange(*edit, p);
-        if (marker.isObject() || p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
+        var marker, chain;
+        if (p.hasProperty("chainId")) {
+            require(!p.hasProperty("markerId") && !p.hasProperty("startBeat") && !p.hasProperty("endBeat")
+                && !p.hasProperty("seconds"), "Choose a playback order or a render range");
+            chain = chainPlan(stringField(p, "chainId"));
+            seconds = (double)chain["seconds"] + (p.hasProperty("tailSeconds") ? numberField(p, "tailSeconds", 0, 30) : 0);
+            require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+        } else {
+            marker = exportMarkerRange(*edit, p);
+        }
+        if (!chain.isObject() && (marker.isObject() || p.hasProperty("startBeat") || p.hasProperty("endBeat"))) {
             const auto& range = marker.isObject() ? marker : p;
             auto startBeat = numberField(range, "startBeat", 0, 1000000);
             auto endBeat = numberField(range, "endBeat", 0, 1000000);
@@ -127,17 +139,25 @@ var Session::startJob(const String& method, const var& p) {
             start = beatTime(*edit, startBeat).inSeconds();
             seconds = beatTime(*edit, endBeat).inSeconds() - start;
             require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
-        } else seconds = numberField(p, "seconds", 0.1, 600);
+        } else if (!chain.isObject()) seconds = numberField(p, "seconds", 0.1, 600);
         auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
-        const auto label = marker.isObject() ? File::createLegalFileName(marker["name"].toString()).trim().substring(0, 60) : String();
+        const auto label = File::createLegalFileName((chain.isObject() ? chain : marker)["name"].toString()).trim().substring(0, 60);
         auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + ".wav");
         job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
-        captureNativeParameterState();
-        require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");
-        StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
-            "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
-            job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9)};
-        require(job->process.start(args, 0), "Could not start worker process");
+        try {
+            if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
+            else {
+                captureNativeParameterState();
+                require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");
+            }
+            StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
+                "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
+                job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9)};
+            require(job->process.start(args, 0), "Could not start worker process");
+        } catch (...) {
+            job->snapshotFile.deleteFile();
+            throw;
+        }
     }
     auto id = job->id;
     if (jobs.size() >= 10) jobs.erase(jobs.begin());

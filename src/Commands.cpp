@@ -46,6 +46,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("warp.")) return executeWarp(method, p);
     if (method.startsWith("tempo.")) return executeTempo(method, p);
     if (method.startsWith("section.")) return executeArrangement(method, p);
+    if (method.startsWith("chain.")) return executeChain(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
@@ -60,6 +61,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "project.save_as") { saveAs(File(stringField(p, "path"))); return object({{"path", projectFolder.getFullPathName()}}); }
     auto& transport = edit->getTransport();
     if (method == "transport.play" || method == "transport.stop" || method == "transport.toggle") {
+        if (chainPlayback && method != "transport.play") { stopChainPlayback(); return true; }
         stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);

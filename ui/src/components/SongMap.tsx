@@ -7,6 +7,7 @@ import { arrangerApi, backend, cmd, translateError, transportRef, useStore, type
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
+import { PlaybackOrders } from "./PlaybackOrders";
 
 export const MARKER_BAND = 20;
 export const SIGNATURE_BAND = 18;
@@ -62,6 +63,7 @@ function markerMenu(event: MouseEvent, marker: SongMarker) {
       action: () => openSongMap({ page: "section", markerId: marker.id, operation: "move" }) },
     { label: "插入段落副本…", disabled: locked,
       action: () => openSongMap({ page: "section", markerId: marker.id, operation: "copy" }) },
+    { label: "以此段新建播放顺序…", action: () => openSongMap({ page: "chains", markerId: marker.id }) },
   );
   items.push({ sep: true }, { label: "编辑标记…", disabled: locked,
     action: () => openSongMap({ page: "markers", draft: { markerId: marker.id } }) },
@@ -528,7 +530,7 @@ export function SongMapDialog() {
   if (!view || !session) return null;
   const section = view.page === "section" ? session.markers?.find((marker) => marker.id === view.markerId) : undefined;
   return <div className="modal-back" onPointerDown={close}>
-    <div className="modal map-dialog" role="dialog" aria-modal="true" aria-labelledby="song-map-title" onPointerDown={(e) => e.stopPropagation()}>
+    <div className={`modal map-dialog${view.page === "chains" ? " order-dialog" : ""}`} role="dialog" aria-modal="true" aria-labelledby="song-map-title" onPointerDown={(e) => e.stopPropagation()}>
       <div className="phead"><I.Flag size={15} /><span className="title" id="song-map-title">歌曲结构</span>
         <button className="btn flat icon small" title="关闭歌曲结构" onClick={close}><I.X size={13} /></button>
       </div>
@@ -536,10 +538,13 @@ export function SongMapDialog() {
         <button className={`btn small ${view.page === "markers" || view.page === "section" ? "on" : ""}`} onClick={() => openSongMap({ page: "markers" })}>段落标记</button>
         <button className={`btn small ${view.page === "meter" ? "on" : ""}`} onClick={() => openSongMap({ page: "meter" })}>拍号图</button>
         <button className={`btn small ${view.page === "tempo" ? "on" : ""}`} onClick={() => openSongMap({ page: "tempo" })}>速度图</button>
+        <button className={`btn small ${view.page === "chains" ? "on" : ""}`} onClick={() => openSongMap({ page: "chains" })}>播放顺序</button>
       </div>
       {view.page === "markers" ? <MarkersPage key={JSON.stringify(view)} session={session} initial={view.draft} />
         : view.page === "meter" ? <MeterPage key={JSON.stringify(view)} session={session} initial={view.beat} />
         : view.page === "tempo" ? <TempoPage key={JSON.stringify(view)} session={session} initial={view.beat} />
+        : view.page === "chains" ? <PlaybackOrders key={`${session.projectPath}:${view.chainId ?? ""}:${view.markerId ?? ""}`}
+          session={session} initialChainId={view.chainId} initialMarkerId={view.markerId} />
         : view.page === "section" && section && section.endBeat !== null
           ? <SectionForm key={JSON.stringify(view)} session={session} marker={section} operation={view.operation} />
           : <p className="empty">该范围段落已被移除。</p>}

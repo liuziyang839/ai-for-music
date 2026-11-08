@@ -103,7 +103,13 @@
 - **Logic Pro** 的 Arrangement Marker 让移动和复制发生在歌曲结构层。整段的素材、定位标记和自动化会一起移动，也可临时解除内容关联。我们保留普通标记编辑，并在同一标记的菜单加入明确的整段命令。移动合上旧位置的空缺，插入副本把后续内容顺延。 [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0)
 - **Ableton Live** 把跨所有轨道的 Cut、Paste 和 Duplicate Time 与普通片段编辑分开，拍号也随时间选区一起移动。它还允许把自动化锁在原时间。我们把范围标记作为跨轨选择，给渐变、自动化和拍号分别保留切口状态。后续可加逐轨的自动化锁定，让只想移动素材的场景更易控制。 [Time Commands](https://www.ableton.com/en/live-manual/12/arrangement-view/) · [Locking Envelopes](https://www.ableton.com/en/live-manual/12/automation/#2692-locking-envelopes-in-automation-lanes)
 - **FL Studio** 的 Playlist 区分单纯插入空白与先切开穿过边界的片段再插入。后者适合在持续的人声、鼓循环和自动化中间插一段音乐。我们把切分纳入整段操作，预览会告诉用户涉及多少片段，副本中的录次可以独立选择并复用原音频。 [Playlist Editing](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
-- **Cubase Pro** 的 Arranger Chain 可以先用段落顺序和重复次数试听，确认后再展开成当前或新工程。我们的预览先显示实际落点和切分数量，应用可一次撤销。还需要加入独立的播放顺序列表和试听，以便保留多套编排，并能把选定的顺序另存为工程。 [Arranger Editor](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_track_arranger_editor_controls_r.html?contentId=bLqDx8mt6hwMuBoF~3oimQ) · [Flatten Options](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_editor_flattening_options_r.html)
+
+### 播放顺序与可编辑的歌曲版本
+
+- **Cubase Pro** 的 Arranger Chain 让乐手在同一工程保存不同的段落顺序和重复次数，并把试听满意的顺序展开到线性工程。我们让播放顺序引用同一份范围标记，预览逐遍列出顺序和实际时间。可从任一遍开始试听，也可以另存一份含原始音频的工程。 [Arranger Editor](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_track_arranger_editor_controls_r.html?contentId=bLqDx8mt6hwMuBoF~3oimQ) · [Flatten Options](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_editor_flattening_options_r.html)
+- **FL Studio** 的 Playlist Arrangements 可在同一项目保留多个命名的编曲版本，共享音源、Mixer 和素材，适合做短版、加长版或 DJ 版。我们的方案先共用原工程的素材和混音，确认版本后可独立导出，或把它另存成能继续剪辑的工程。逐片段独立排列可在另存出的时间线上完成。 [Playlist Arrangements](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Ableton Live** 的 Session View 用场景一起启动多条轨道，量化启动时点适合即兴试组合，还能把触发表演记录到 Arrangement。我们先接上每段跨所有轨道的播放与从任意段落起播，按计划保留段内速度、拍号和混音自动化。逐轨场景、量化触发和现场操作的录制仍待接入。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
+- **Logic Pro** 的 Arrangement Marker 用命名区块组织整首歌，Live Loops 的场景与单元表演也可以落到 Tracks 区继续剪辑。我们将组织段落和试听顺序放在同一处，应用同一套切分规则，剪切后仍可编辑录次、Warp 和 MIDI。当前从保存的顺序生成工程，现场触发记录是后续的独立工作流。 [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0) · [Record a Live Loops performance](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
 ## 融合与验收顺序
 
@@ -113,7 +119,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、保音高 Warp、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 瞬态检测、按素材选择 Warp 算法、任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、段落循环和导出、整段移动和复制、混合拍号和小节吸附、速度点与线性渐变 | 补编排序列试听、和弦轨和场景网格。将按拍触发的演奏录回时间线，并验证音频与 MIDI 保持同步 |
+| 创作视图 | 线性时间线、定位点、整段移动和复制、命名播放顺序、从段落试听、混音和分轨导出、另存可编辑版本、混合拍号和速度渐变 | 补和弦轨和场景网格。将按拍触发的演奏录回时间线，并验证音频与 MIDI 保持同步 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

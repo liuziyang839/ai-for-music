@@ -61,6 +61,8 @@ export const METHOD_NAMES: Record<string, string> = {
   "tempo.set": "保存速度点", "tempo.remove": "删除速度点", "tempo.replace": "替换速度图",
   "timesig.set": "保存拍号", "timesig.remove": "删除拍号", "section.apply": "重排段落",
   "warp.enable": "启用 Warp", "warp.set": "编辑 Warp 锚点", "warp.disable": "关闭 Warp",
+  "chain.save": "保存播放顺序", "chain.remove": "删除播放顺序", "chain.play": "试听播放顺序",
+  "chain.stop": "停止试听", "chain.flatten": "另存播放顺序工程",
   "marker.set": "保存标记", "marker.remove": "删除标记", "marker.jump": "跳到标记", "marker.loop": "循环段落",
   "transport.loop": "循环", "transport.metronome": "节拍器",
   "edit.undo": "撤销", "edit.redo": "重做", "project.save": "保存", "project.new": "新建工程", "project.open": "打开工程", "project.save_as": "另存为",

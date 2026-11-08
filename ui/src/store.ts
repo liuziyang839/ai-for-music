@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, Session, Transport } from "./bridge/typ
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -17,6 +17,7 @@ export type PresetAction = { kind: "device"; instanceId: string; name: string }
 export type MarkerDraft = { markerId: string } | { startBeat: number; endBeat: number | null };
 export type SectionOperation = "move" | "copy";
 export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter" | "tempo"; beat?: number }
+  | { page: "chains"; chainId?: string; markerId?: string }
   | { page: "section"; markerId: string; operation: SectionOperation };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
@@ -45,6 +46,7 @@ interface State {
   showSettings: boolean;
   showStemExport: boolean;
   stemMarkerId: string | null;
+  stemChainId: string | null;
   songMapView: SongMapView | null;
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
@@ -85,6 +87,7 @@ export const useStore = create<State>((set, get) => ({
   showSettings: false,
   showStemExport: false,
   stemMarkerId: null,
+  stemChainId: null,
   songMapView: null,
   instrumentOutputsId: null,
   trackRenderAction: null,
@@ -113,7 +116,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, showStemExport: false, stemMarkerId: null } : {}),
+        songMapView: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -209,6 +212,12 @@ export function translateError(e: string): string {
     [/A section cut crosses a curved automation/i, "切口落在旧式曲线自动化中，请在自动化点处切分"],
     [/A section cut crosses a legacy tempo curve|would change the duration of a tempo curve/i, "这个切口会改变旧式速度曲线，请换一个切点"],
     [/A section cut crosses a clip speed fade/i, "切口落在音频变速淡变中，请调整切点"],
+    [/Playback order not found/i, "找不到这个播放顺序"],
+    [/Playback order name already exists/i, "这个方案名称已被使用"],
+    [/Stop playback and recording before auditioning/i, "先停止工程播放或录音，再试听方案"],
+    [/Playback order entries need a range/i, "播放顺序需要有起点和终点的范围段落"],
+    [/Unfreeze tracks before saving a playback order/i, "请先解冻轨道，再另存为可编辑工程"],
+    [/Playback order destination must be empty|destination is no longer empty/i, "请选择空文件夹来存放方案工程"],
     [/Warp needs an individual audio clip/i, "Warp 适用于单个音频片段。录次合成可先转为音频轨"],
     [/Warp needs a forward audio clip/i, "这个片段已有倒放、循环或变速变调处理"],
     [/Stop recording before changing Warp/i, "请先停止录音，再编辑 Warp"],
@@ -242,7 +251,10 @@ backend.on("afm_transport", (t) => {
   transportRef.current = t;
   const crossedSignature = session?.timeSignatureMap?.some((signature) =>
     (cur.positionBeats >= signature.beat) !== (t.positionBeats >= signature.beat));
-  if (cur.playing !== t.playing || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
+  const chainChanged = cur.chainPlayback?.chainId !== t.chainPlayback?.chainId
+    || cur.chainPlayback?.occurrence !== t.chainPlayback?.occurrence
+    || Math.floor((cur.chainPlayback?.positionSeconds ?? -1) * 5) !== Math.floor((t.chainPlayback?.positionSeconds ?? -1) * 5);
+  if (cur.playing !== t.playing || chainChanged || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
       || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 });

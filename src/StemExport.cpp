@@ -17,14 +17,23 @@ var Session::startStemExport(const var& p) {
     auto& batch = *job->stems;
     batch.mode = p.hasProperty("mode") ? stringField(p, "mode") : "mix_stems";
     require(batch.mode == "mix_stems" || batch.mode == "tracks", "Unknown stem export mode");
-    batch.rangeMarker = exportMarkerRange(*edit, p);
-    const auto& range = batch.rangeMarker.isObject() ? batch.rangeMarker : p;
-    batch.startBeat = numberField(range, "startBeat", 0, 1000000);
-    batch.endBeat = numberField(range, "endBeat", 0, 1000000);
+    var chain;
+    if (p.hasProperty("chainId")) {
+        require(!p.hasProperty("markerId") && !p.hasProperty("startBeat") && !p.hasProperty("endBeat"),
+            "Choose a playback order or a render range");
+        chain = chainPlan(stringField(p, "chainId"));
+        batch.playbackOrder = chain;
+        batch.endBeat = chain["endBeat"];
+    } else {
+        batch.rangeMarker = exportMarkerRange(*edit, p);
+        const auto& range = batch.rangeMarker.isObject() ? batch.rangeMarker : p;
+        batch.startBeat = numberField(range, "startBeat", 0, 1000000);
+        batch.endBeat = numberField(range, "endBeat", 0, 1000000);
+    }
     require(batch.endBeat > batch.startBeat, "Render end must be after start");
     if (p.hasProperty("tailSeconds")) batch.tailSeconds = numberField(p, "tailSeconds", 0, 30);
     batch.startSeconds = beatTime(*edit, batch.startBeat).inSeconds();
-    const auto end = beatTime(*edit, batch.endBeat);
+    const auto end = chain.isObject() ? te::TimePosition::fromSeconds((double)chain["seconds"]) : beatTime(*edit, batch.endBeat);
     batch.seconds = end.inSeconds() - batch.startSeconds + batch.tailSeconds;
     require(batch.seconds >= 0.1 && batch.seconds <= 1800, "Stem export duration must be 0.1..1800 seconds");
     if (p.hasProperty("sampleRate")) batch.sampleRate = integerField(p, "sampleRate", 44100, 96000);
@@ -51,7 +60,7 @@ var Session::startStemExport(const var& p) {
     int order = 0;
     for (auto* t : te::getAudioTracks(*edit)) {
         ++order;
-        if (batch.tailSeconds > 0) for (auto* clip : t->getClips())
+        if (batch.tailSeconds > 0 && !chain.isObject()) for (auto* clip : t->getClips())
             require(clip->getPosition().getEnd().inSeconds() <= end.inSeconds() + 1e-6,
                 "Export tails are available when the range ends at or after the last clip");
         const auto id = t->itemID.toString();
@@ -70,15 +79,18 @@ var Session::startStemExport(const var& p) {
         * (int64)batch.targets.size() + 1024 * 1024;
     const auto free = exports.getBytesFreeOnVolume();
     require(free < 0 || free >= requiredBytes, "Not enough free space for this stem export");
-    const auto label = batch.rangeMarker.isObject() ? File::createLegalFileName(batch.rangeMarker["name"].toString()).trim().substring(0, 60) : String();
+    const auto label = File::createLegalFileName((chain.isObject() ? chain : batch.rangeMarker)["name"].toString()).trim().substring(0, 60);
     batch.destination = exports.getNonexistentChildFile("Stems-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8), "", false);
     batch.stage = exports.getChildFile(".afm-partial-" + job->id);
     job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
     require(!batch.stage.exists() && batch.stage.createDirectory().wasOk(), "Could not prepare temporary stem output");
     try {
-        captureNativeParameterState();
-        require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save export snapshot");
+        if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
+        else {
+            captureNativeParameterState();
+            require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save export snapshot");
+        }
         require(startStemWorker(*job), "Could not start stem worker");
     } catch (...) {
         cleanStemFiles(*job);
@@ -143,6 +155,7 @@ void Session::collectStem(Job& job, const var& result) {
         {"startSeconds", batch.startSeconds}, {"sampleRate", batch.sampleRate}, {"bitDepth", batch.bitDepth},
         {"floatingPoint", batch.bitDepth == 32}, {"channels", 2}, {"frames", batch.frames}, {"files", batch.files}});
     if (batch.rangeMarker.isObject()) manifest.getDynamicObject()->setProperty("marker", batch.rangeMarker);
+    if (batch.playbackOrder.isObject()) manifest.getDynamicObject()->setProperty("playbackOrder", batch.playbackOrder);
     if (!batch.stage.getChildFile("stems.json").replaceWithText(JSON::toString(manifest, false))) {
         fail("Could not write the stem manifest");
         return;

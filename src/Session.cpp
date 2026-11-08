@@ -123,6 +123,7 @@ Session::Session(File folder, bool devices, bool initialiseProject)
 }
 Session::~Session() {
     stopTimer();
+    stopChainPlayback(false);
     stopTakePreview();
     for (auto& j : jobs) {
         if (j->process.isRunning()) {
@@ -131,6 +132,7 @@ Session::~Session() {
         }
         if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
+        if (j->kind == "render" && !j->process.isRunning()) j->snapshotFile.deleteFile();
     }
     if (edit) {
         edit->getTransport().stop(false, false);
@@ -326,7 +328,8 @@ te::Plugin* Session::plugin(const String& id) const {
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
-        || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get";
+        || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
+        || method == "chain.preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -395,13 +398,18 @@ var Session::request(const var& envelope, Source source) {
         for (auto& job : jobs) updateJob(*job);
         const bool readOnly = isReadOnly(method);
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
-        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop";
+        const bool chainStop = method == "chain.stop" || (chainPlayback
+            && (method == "transport.stop" || method == "transport.toggle"));
+        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop" || chainStop;
+        const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
             }
+            if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save")
+                stopChainPlayback();
             transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly;
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
@@ -411,7 +419,7 @@ var Session::request(const var& envelope, Source source) {
         }
         auto result = execute(method, envelope["params"]);
         if (!readOnly) {
-            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender) {
+            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
                 // Serialising the render snapshot flushes temporary plugin state
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();
@@ -419,7 +427,7 @@ var Session::request(const var& envelope, Source source) {
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 edit->getUndoManager().perform(new ParameterRefreshAction(*edit, false));
-            if (!startsTrackRender && !isAudition && !libraryOnly) ++revision;
+            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot) ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

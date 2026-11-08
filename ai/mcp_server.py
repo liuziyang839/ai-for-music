@@ -24,12 +24,12 @@ from pydantic import Field
 
 if __package__:
     from .client import HostClient
-    from .tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
+    from .tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 else:
     from client import HostClient
-    from tool_models import (AutomationPoints, Beat, BuiltinType, ClipLength, Color, EnablePlugin, Gain, HostPath,
+    from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 
@@ -255,6 +255,8 @@ def get_project() -> dict[str, Any]:
             "current_meter": {"bar": meter["bar"], "beat_in_bar": meter["beatInBar"], "bar_start_beat": meter["barStartBeat"],
                               "numerator": meter["numerator"], "denominator": meter["denominator"]} if meter else None,
             "markers": [_marker_summary(marker) for marker in state.get("markers", [])],
+            "arrangement_chains": [_chain_summary(chain) for chain in state.get("chains", [])],
+            "chain_playback": _chain_playback(state.get("chainPlayback")),
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
@@ -350,6 +352,80 @@ def arrange_section(
         details["marker"] = _marker_summary(plan["marker"])
     return _result(response, "Previewed the section edit." if preview else f"Section {operation} applied.",
                    preview=preview, operation=operation, **details)
+
+
+def _chain_summary(chain: dict[str, Any]) -> dict[str, Any]:
+    return {"chain_id": chain["id"], "name": chain["name"],
+            "steps": [{"marker_id": step["markerId"], "repeats": step["repeats"]} for step in chain["steps"]]}
+
+
+def _chain_playback(state: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not state:
+        return None
+    return {"chain_id": state["chainId"], "name": state["name"], "occurrence": state["occurrence"],
+            "marker_id": state["markerId"], "position_seconds": state["positionSeconds"],
+            "position_beat": state["positionBeat"], "seconds": state["seconds"]}
+
+
+def _chain_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    return {"chain_id": plan["chainId"], "name": plan["name"], "length_beats": plan["endBeat"], "seconds": plan["seconds"],
+            "clip_count": plan["clipCount"], "automation_lanes": plan["automationLanes"], "marker_count": plan["markerCount"],
+            "occurrences": [{"marker_id": entry["markerId"], "name": entry["name"], "step": entry["step"], "repeat": entry["repeat"],
+                             "source_start_beat": entry["sourceStartBeat"], "source_end_beat": entry["sourceEndBeat"],
+                             "start_beat": entry["startBeat"], "end_beat": entry["endBeat"],
+                             "start_seconds": entry["startSeconds"], "end_seconds": entry["endSeconds"]}
+                            for entry in plan["occurrences"]]}
+
+
+@_tool(annotations=READ_ONLY)
+def get_arrangement_chain(chain_id: ChainId) -> dict[str, Any]:
+    """Validate a saved playback order and return its expanded occurrences, beats and elapsed time. The occurrence index is zero-based."""
+    response = _check(_send("chain.preview", {"chainId": chain_id}), "chain.preview")
+    return {"revision": response["revision"], **_chain_plan(response["result"])}
+
+
+@_tool()
+def edit_arrangement_chain(command: ChainCommand) -> dict[str, Any]:
+    """Save a named alternate playback order using existing range markers, replace its ordered steps, or remove it. Changes are undoable."""
+    if command.action == "remove":
+        response = _mutate("chain.remove", {"chainId": command.chain_id})
+        return _result(response, "Removed playback order.", chain_id=command.chain_id)
+    fields: dict[str, Any] = {"name": command.name, "steps": [
+        {"markerId": step.marker_id, "repeats": step.repeats} for step in command.steps]}
+    if command.chain_id is not None:
+        fields["chainId"] = command.chain_id
+    if command.revision is not None:
+        with _mutation_lock:
+            response = _check(_send("chain.save", fields, revision=command.revision), "chain.save")
+    else:
+        response = _mutate("chain.save", fields)
+    return _result(response, "Saved playback order.", **_chain_summary(response["result"]))
+
+
+@_tool()
+def audition_arrangement_chain(
+    action: Literal["play", "stop"],
+    chain_id: ChainId | None = None,
+    occurrence: Annotated[int | None, Field(strict=True, ge=0, le=255, description="Zero-based occurrence from get_arrangement_chain.")] = None,
+) -> dict[str, Any]:
+    """Audition the playback order through the live mix, starting at an occurrence, or stop audition. The source arrangement and cursor are preserved."""
+    if action == "stop":
+        if chain_id is not None or occurrence is not None:
+            raise ValueError("Stop applies to the active audition")
+        return _result(_mutate("chain.stop", {}), "Stopped playback order audition.")
+    if chain_id is None:
+        raise ValueError("Supply a chain_id to audition")
+    params = {"chainId": chain_id, **({"occurrence": occurrence} if occurrence is not None else {})}
+    response = _mutate("chain.play", params)
+    return _result(response, "Auditioning playback order.", playback=_chain_playback(response["result"]))
+
+
+@_tool()
+def save_arrangement_project(chain_id: ChainId, path: HostPath | None = None) -> dict[str, Any]:
+    """Save a playback order as a new, editable project folder with its audio assets. Choose an empty folder or omit path to use Projects. The current project stays open."""
+    params = {"chainId": chain_id, **({"path": path} if path is not None else {})}
+    response = _mutate("chain.flatten", params)
+    return _result(response, "Saved a separate arrangement project.", plan=_chain_plan(response["result"]["plan"]))
 
 
 def _warp_summary(response: dict[str, Any]) -> dict[str, Any]:
@@ -1002,15 +1078,20 @@ def export_stems(
     tail_seconds: TailSeconds = 0,
     include_mix: Annotated[bool, Field(strict=True)] = True,
     marker_id: Annotated[MarkerId | None, Field(description="Export the bounds of this range marker. Omit start_beat and end_beat.")] = None,
+    chain_id: Annotated[ChainId | None, Field(description="Export this saved playback order. Omit marker and beat bounds.")] = None,
 ) -> dict[str, Any]:
     """Start an aligned WAV batch from a frozen project snapshot. Returns a job ID. Poll get_stem_export for progress and output paths."""
+    if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
+        raise ValueError("Choose chain_id or a render range")
     if marker_id is not None and (start_beat is not None or end_beat is not None):
         raise ValueError("Choose a range marker_id or explicit beat bounds")
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
         fields = {"mode": mode, "sampleRate": sample_rate,
                   "bitDepth": bit_depth, "tailSeconds": tail_seconds, "includeMix": include_mix}
-        if marker_id is None:
+        if chain_id is not None:
+            fields["chainId"] = chain_id
+        elif marker_id is None:
             start = start_beat if start_beat is not None else 0
             end = end_beat if end_beat is not None else max(1, state["lengthBeats"])
             if end <= start:
@@ -1043,13 +1124,20 @@ def cancel_stem_export(job_id: Id) -> dict[str, Any]:
 
 @_tool()
 async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None,
-                             marker_id: MarkerId | None = None) -> dict[str, Any]:
-    """Render a beat range or named range marker. Poll for up to 5 minutes and return WAV path, peak/RMS dBFS. Silence is '-inf'."""
+                             marker_id: MarkerId | None = None, chain_id: ChainId | None = None,
+                             tail_seconds: TailSeconds = 0) -> dict[str, Any]:
+    """Render a beat range, named marker, or saved playback order. Optional tail_seconds applies to playback orders. Returns WAV path and peak/RMS dBFS."""
+    if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
+        raise ValueError("Choose chain_id or a render range")
+    if chain_id is None and tail_seconds:
+        raise ValueError("tail_seconds needs a playback order")
     if marker_id is not None and (start_beat is not None or end_beat is not None):
         raise ValueError("Choose a range marker_id or explicit beat bounds")
     rendered_range: dict[str, float] = {}
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        if chain_id is not None:
+            return {"chainId": chain_id, "tailSeconds": tail_seconds}
         if marker_id is not None:
             marker = next((m for m in state.get("markers", []) if m["id"] == marker_id), None)
             if marker is None or marker["endBeat"] is None:
@@ -1067,7 +1155,8 @@ async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | No
     job_id = response["result"]["jobId"]
     rendered = await _wait_job(job_id)
     return _result(response, "Rendered and analyzed audio.", job_id=job_id, path=rendered["path"],
-                   peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]), **rendered_range)
+                   peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]),
+                   **({"chain_id": chain_id} if chain_id is not None else rendered_range))
 
 
 @_tool()

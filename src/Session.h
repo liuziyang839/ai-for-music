@@ -25,6 +25,7 @@ public:
     static bool isReadOnly(const String& method);
     var snapshot();
     var transportSnapshot() const;
+    te::Edit& monitoredEdit() const;
     juce::Array<te::InputDevice*> availableInputs() const;
     std::function<void(const var&)> onActivity;
     bool aiEndpoint = false;
@@ -76,6 +77,12 @@ private:
     var executeSongMap(const String&, const var&);
     var executeTempo(const String&, const var&);
     var executeArrangement(const String&, const var&);
+    var executeChain(const String&, const var&);
+    var chainPlan(const String&);
+    std::unique_ptr<te::Edit> makeChainEdit(const String&, const juce::File&, te::Edit::EditRole, var& plan);
+    void writeChainSnapshot(const String&, const juce::File&);
+    var chainPlaybackSnapshot() const;
+    void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
@@ -109,7 +116,7 @@ private:
     struct StemBatch {
         juce::File stage, destination;
         String mode;
-        var rangeMarker;
+        var rangeMarker, playbackOrder;
         double startBeat = 0, endBeat = 0, tailSeconds = 0, startSeconds = 0, seconds = 0;
         int sampleRate = 48000, bitDepth = 32;
         juce::int64 frames = 0;
@@ -169,6 +176,12 @@ private:
     juce::AudioSourcePlayer takePreviewPlayer;
     std::unique_ptr<juce::AudioFormatReaderSource> takePreviewSource;
     var takePreviewState;
+    struct ChainPlayback {
+        std::unique_ptr<te::Edit> edit;
+        var plan;
+        bool sourceContextWasActive;
+    };
+    std::optional<ChainPlayback> chainPlayback;
     bool inputRestorePending = false;
     juce::int64 presetLibraryRevision = 0;
     std::deque<std::pair<String, std::pair<String, var>>> responses;

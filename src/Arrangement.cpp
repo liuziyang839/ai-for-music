@@ -83,6 +83,8 @@ std::vector<TempoPoint> arrangeTempos(const std::vector<TempoPoint>& points, con
             && result.back().curve == 1.0f && result.back().bpm == segment.bpm) continue;
         result.push_back(segment);
     }
+    if (std::isfinite(pieces.back().last) && result.back().endBpm)
+        result.push_back({pieces.back().mapBeat(pieces.back().last), *result.back().endBpm, 1.0f, {}});
     for (size_t i = 0; i + 1 < result.size(); ++i)
         if (result[i].endBpm && std::abs(*result[i].endBpm - result[i + 1].bpm) < timelineEpsilon)
             result[i].endBpm.reset();
@@ -223,7 +225,7 @@ struct ClipEdit {
 };
 
 std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece>& pieces,
-                                  const te::tempo::Sequence& timeline) {
+                                  const te::tempo::Sequence& timeline, bool selectOnly = false) {
     std::vector<ClipEdit> edits;
     for (auto* track : te::getClipTracks(edit)) for (auto* clip : track->getClips()) {
         const auto position = clip->getPosition();
@@ -269,9 +271,9 @@ std::vector<ClipEdit> arrangeClips(const te::Edit& edit, const std::vector<Piece
             change.parts.push_back({&piece, {{start, end}, offset}, trimmed, fadeShift});
         }
         const auto& parts = change.parts;
-        if (!parts.empty() && (parts.size() > 1 || parts.front().trimmed || parts.front().piece->copy
+        if (selectOnly || (!parts.empty() && (parts.size() > 1 || parts.front().trimmed || parts.front().piece->copy
             || std::abs((parts.front().position.getStart() - position.getStart()).inSeconds()) > timeEpsilon
-            || std::abs((parts.front().position.offset - position.offset).inSeconds()) > timeEpsilon))
+            || std::abs((parts.front().position.offset - position.offset).inSeconds()) > timeEpsilon)))
             edits.push_back(std::move(change));
     }
     return edits;
@@ -377,6 +379,128 @@ std::vector<AutomationEdit> arrangeAutomation(const te::Edit& edit, const std::v
         }
     return changes;
 }
+
+void mapPieceTimes(const te::Edit& edit, std::vector<Piece>& pieces, const te::tempo::Sequence& timeline) {
+    const auto limit = te::Edit::getMaximumEditEnd().inSeconds();
+    for (auto& piece : pieces) {
+        piece.fromSeconds = beatTime(edit, piece.first).inSeconds();
+        piece.toSeconds = timeline.toTime(te::BeatPosition::fromBeats(piece.destination)).inSeconds();
+        require(piece.fromSeconds < limit && piece.toSeconds < limit, "Section edit exceeds the project time limit");
+        if (std::isfinite(piece.last)) {
+            piece.endSeconds = beatTime(edit, piece.last).inSeconds();
+            piece.destinationEndSeconds = timeline.toTime(te::BeatPosition::fromBeats(piece.mapBeat(piece.last))).inSeconds();
+            require(std::abs((piece.endSeconds - piece.fromSeconds) - (piece.destinationEndSeconds - piece.toSeconds)) <= 1.0e-6,
+                "This section edit would change the duration of a tempo curve");
+        }
+    }
+}
+
+void placeContent(te::Edit& edit, const std::vector<ClipEdit>& clipEdits, const std::vector<AutomationEdit>& automationEdits,
+                  const std::vector<TempoPoint>& tempos, const std::vector<MeterPoint>& meters) {
+    auto* undo = &edit.getUndoManager();
+    struct Placement { te::Clip* clip; const ClipPart& part; const ClipEdit& change; };
+    std::vector<Placement> placements;
+    for (const auto& change : clipEdits) {
+        if (change.parts.empty()) {
+            change.original->removeFromParent();
+            continue;
+        }
+        auto* owner = change.original->getParent();
+        const auto first = std::min_element(change.parts.begin(), change.parts.end(), [](const auto& a, const auto& b) {
+            if (a.piece->copy != b.piece->copy) return !a.piece->copy;
+            return a.piece->first < b.piece->first;
+        });
+        for (const auto& part : change.parts) {
+            auto* clip = &part == &*first ? change.original.get()
+                : te::insertClipCopy(*owner, te::ClipCopy::fromClip(*change.original).withNewItemID(edit));
+            require(clip != nullptr, "Could not create a section clip");
+            placements.push_back({clip, part, change});
+        }
+    }
+    if (tempos != readTempoPoints(edit.tempoSequence)) replaceTempoPoints(edit, tempos);
+    if (meters != readMeterPoints(edit.tempoSequence)) replaceMeterPoints(edit, meters);
+    edit.tempoSequence.updateTempoData();
+    for (const auto& [clip, part, change] : placements) {
+        clip->setPosition(part.position);
+        if (part.trimmed) if (auto* audio = dynamic_cast<te::AudioClipBase*>(clip))
+            setFades(*audio, change.in, change.out, part.fadeShift);
+    }
+
+    const te::ParameterChangeHandler::Disabler disabler(edit.getParameterChangeHandler());
+    for (const auto& change : automationEdits) {
+        auto& curve = change.parameter->getCurve();
+        const bool beats = curve.timeBase == te::AutomationCurve::TimeBase::beats;
+        curve.state.removeAllChildren(undo);
+        for (const auto& point : change.points)
+            curve.state.addChild(te::AutomationCurve::AutomationPoint(
+                automationPosition(beats, point.at), point.value, point.curve).toValueTree(), -1, undo);
+        change.parameter->updateStream();
+    }
+}
+}
+
+var compileChainTimeline(te::Edit& edit, const std::vector<ChainOccurrence>& occurrences, bool apply) {
+    require(!occurrences.empty(), "Add at least one range to the playback order");
+    std::vector<Piece> pieces;
+    double beat = 0.0;
+    for (const auto& occurrence : occurrences) {
+        pieces.push_back({occurrence.sourceStart, occurrence.sourceEnd, beat, false});
+        beat += occurrence.sourceEnd - occurrence.sourceStart;
+    }
+    const auto tempos = arrangeTempos(readTempoPoints(edit.tempoSequence), pieces);
+    const auto meters = arrangeMeters(readMeterPoints(edit.tempoSequence), pieces);
+    const auto timeline = makeTempoSequence(tempos, meters);
+    mapPieceTimes(edit, pieces, timeline);
+    const auto seconds = pieces.back().destinationEndSeconds;
+    require(seconds >= 0.1 && seconds < te::Edit::getMaximumEditEnd().inSeconds(), "Playback order duration exceeds the project limits");
+
+    Array<var> schedule;
+    const auto sourceMarkers = edit.state.getChildWithName(markerListType);
+    ValueTree targetMarkers(markerListType);
+    int markerCount = 0;
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        const auto& piece = pieces[i];
+        const auto& occurrence = occurrences[i];
+        schedule.add(object({{"markerId", occurrence.markerId}, {"name", occurrence.name},
+            {"step", occurrence.step}, {"repeat", occurrence.repeat}, {"sourceStartBeat", piece.first},
+            {"sourceEndBeat", piece.last}, {"startBeat", piece.destination}, {"endBeat", piece.mapBeat(piece.last)},
+            {"startSeconds", piece.toSeconds}, {"endSeconds", piece.destinationEndSeconds}}));
+        for (const auto& marker : sourceMarkers) if (marker.hasType(markerType)) {
+            const double from = marker["startBeat"];
+            const auto isRange = marker.hasProperty("endBeat");
+            const double start = isRange ? std::max(from, piece.first) : from;
+            const double end = isRange ? std::min((double)marker["endBeat"], piece.last) : infinity;
+            if (isRange ? end <= start + timelineEpsilon : !piece.contains(from)) continue;
+            require(++markerCount <= maxTimelinePoints, "Playback order would exceed the marker limit");
+            if (!apply) continue;
+            auto copy = marker.createCopy();
+            copy.setProperty("id", Uuid().toString(), nullptr);
+            copy.setProperty("startBeat", piece.mapBeat(start), nullptr);
+            if (isRange) copy.setProperty("endBeat", piece.mapBeat(end), nullptr);
+            targetMarkers.appendChild(copy, nullptr);
+        }
+    }
+
+    const auto clips = arrangeClips(edit, pieces, timeline, true);
+    const auto automation = arrangeAutomation(edit, pieces);
+    size_t clipCount = 0;
+    for (const auto& clip : clips) clipCount += clip.parts.size();
+    require(clipCount <= 32768, "Playback order would exceed the clip limit");
+    if (apply) {
+        placeContent(edit, clips, automation, tempos, meters);
+        if (sourceMarkers.isValid()) edit.state.removeChild(sourceMarkers, nullptr);
+        edit.state.appendChild(targetMarkers, nullptr);
+        if (auto punch = edit.state.getChildWithName("AFM_PUNCH"); punch.isValid())
+            edit.state.removeChild(punch, nullptr);
+        auto& transport = edit.getTransport();
+        transport.looping = false;
+        transport.setLoopRange({});
+        transport.startPosition = te::TimePosition();
+        transport.setPosition({});
+        settleClipOrder(edit);
+    }
+    return object({{"occurrences", schedule}, {"endBeat", beat}, {"seconds", seconds},
+        {"clipCount", (int)clipCount}, {"automationLanes", (int)automation.size()}, {"markerCount", markerCount}});
 }
 
 var Session::executeArrangement(const String& method, const var& p) {
@@ -405,17 +529,7 @@ var Session::executeArrangement(const String& method, const var& p) {
     const auto timeline = makeTempoSequence(tempos, meters);
     const auto newTime = [&](double beat) { return timeline.toTime(te::BeatPosition::fromBeats(beat)); };
     const auto limit = te::Edit::getMaximumEditEnd();
-    for (auto& piece : pieces) {
-        piece.fromSeconds = beatTime(*edit, piece.first).inSeconds();
-        piece.toSeconds = newTime(piece.destination).inSeconds();
-        require(piece.fromSeconds < limit.inSeconds() && piece.toSeconds < limit.inSeconds(), "Section edit exceeds the project time limit");
-        if (std::isfinite(piece.last)) {
-            piece.endSeconds = beatTime(*edit, piece.last).inSeconds();
-            piece.destinationEndSeconds = newTime(piece.mapBeat(piece.last)).inSeconds();
-            require(std::abs((piece.endSeconds - piece.fromSeconds) - (piece.destinationEndSeconds - piece.toSeconds)) <= 1.0e-6,
-                "This section edit would change the duration of a tempo curve");
-        }
-    }
+    mapPieceTimes(*edit, pieces, timeline);
     require(newTime(std::max(tempos.back().beat, meters.back().beat)) < limit, "Section edit exceeds the project time limit");
 
     auto list = edit->state.getChildWithName(markerListType);
@@ -455,42 +569,7 @@ var Session::executeArrangement(const String& method, const var& p) {
 
     stopTakePreview();
     auto* undo = &edit->getUndoManager();
-    struct Placement { te::Clip* clip; const ClipPart& part; const ClipEdit& change; };
-    std::vector<Placement> placements;
-    for (const auto& change : clipEdits) {
-        auto* owner = change.original->getParent();
-        const auto first = std::min_element(change.parts.begin(), change.parts.end(), [](const auto& a, const auto& b) {
-            if (a.piece->copy != b.piece->copy) return !a.piece->copy;
-            return a.piece->first < b.piece->first;
-        });
-        for (const auto& part : change.parts) {
-            auto* clip = &part == &*first ? change.original.get()
-                : te::insertClipCopy(*owner, te::ClipCopy::fromClip(*change.original).withNewItemID(*edit));
-            require(clip != nullptr, "Could not create a section clip");
-            placements.push_back({clip, part, change});
-        }
-    }
-    if (tempos != oldTempos) replaceTempoPoints(*edit, tempos);
-    if (meters != oldMeters) replaceMeterPoints(*edit, meters);
-    tempo.updateTempoData();
-    for (const auto& [clip, part, change] : placements) {
-        clip->setPosition(part.position);
-        if (part.trimmed) if (auto* audio = dynamic_cast<te::AudioClipBase*>(clip))
-            setFades(*audio, change.in, change.out, part.fadeShift);
-    }
-
-    {
-        const te::ParameterChangeHandler::Disabler disabler(edit->getParameterChangeHandler());
-        for (const auto& change : automationEdits) {
-            auto& curve = change.parameter->getCurve();
-            const bool beats = curve.timeBase == te::AutomationCurve::TimeBase::beats;
-            curve.state.removeAllChildren(undo);
-            for (const auto& point : change.points)
-                curve.state.addChild(te::AutomationCurve::AutomationPoint(
-                    automationPosition(beats, point.at), point.value, point.curve).toValueTree(), -1, undo);
-            change.parameter->updateStream();
-        }
-    }
+    placeContent(*edit, clipEdits, automationEdits, tempos, meters);
     auto resultId = id;
     for (const auto& change : markerEdits) {
         auto state = change.create ? change.state.createCopy() : change.state;
