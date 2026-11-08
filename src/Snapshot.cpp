@@ -1,5 +1,7 @@
 #include "Commands.h"
 #include "Harmony.h"
+#include "DrumRack.h"
+#include "DrumPattern.h"
 #include "Warp.h"
 
 namespace afm {
@@ -21,6 +23,7 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
         plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
             {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
             {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true},
+            {"drumRack", isDrumRack(*p)},
             {"presetKey", presetDeviceKey(*p)},
             {"sidechainChannels", sidechainChannels(*p)}, {"sidechainSourceId", p->getSidechainSourceID().isValid()
                 ? var(p->getSidechainSourceID().toString()) : var()}, {"outputBuses", instrumentOutputBuses(*p, *slot)}}));
@@ -52,6 +55,8 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
         if (auto part = harmonyPartSnapshot(c); part.isObject())
             item.getDynamicObject()->setProperty("harmonyPart", part);
+        if (c.state.hasProperty(drumPatternProperty))
+            item.getDynamicObject()->setProperty("drumPatternId", c.state[drumPatternProperty]);
     } else {
         item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
         if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
@@ -95,14 +100,16 @@ var Session::snapshot() {
         const auto* destination = t->getOutput().getDestinationTrack();
         const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
             : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
-        tracks.add(object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
+        auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
             {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
             {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
             {"instrumentOutput", instrumentOutputSource(*t)},
             {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
             {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
             {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
-            {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}}));
+            {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}});
+        if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
+        tracks.add(trackState);
     }
     for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));
     auto& transport = edit->getTransport();
@@ -126,6 +133,7 @@ var Session::snapshot() {
         {"punch", punchSnapshot()}, {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
         {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
         {"harmony", harmonySnapshot(*edit)},
+        {"drumPatterns", drumPatternsSnapshot(*edit)},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},

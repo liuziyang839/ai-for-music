@@ -3,6 +3,7 @@ import type { Clip } from "../bridge/types";
 import { barAt, formatBBT, noteName } from "../lib/music";
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { createClipAt, useSelectedTrack } from "./Arranger";
+import { Drums } from "./Drums";
 
 const STEPS_PER_PAGE = 16;
 const DEFAULT_PITCHES = [36, 38, 42, 46, 49, 51];
@@ -17,6 +18,7 @@ export function Steps() {
   const clip = selection.length === 1
     ? session?.tracks.flatMap((t) => t.clips).find((c) => c.id === selection[0] && c.type === "midi")
     : cell?.clip.type === "midi" ? cell.clip : undefined;
+  if (clip?.drumPatternId || (!clip && track?.drumRack)) return <Drums />;
   if (!clip) return (
     <div className="roll-empty">
       <div>选择一个 MIDI 片段，用步进格输入节奏或旋律。

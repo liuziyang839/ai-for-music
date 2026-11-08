@@ -1,6 +1,6 @@
 import type { Plugin, Session } from "./bridge/types";
 import { trackColors } from "./lib/music";
-import { backend, cmd, useStore } from "./store";
+import { backend, cmd, openDrums, useStore } from "./store";
 
 export interface PluginChoice {
   id?: string;
@@ -19,6 +19,11 @@ export function openPluginEditor(p: Plugin) {
   if (!p.hasEditor || !p.ready || p.error) return;
   if (!backend.native) {
     useStore.getState().toast("在桌面程序中可以打开插件窗口");
+    return;
+  }
+  if (p.drumRack) {
+    const track = useStore.getState().session?.tracks.find((t) => t.drumRack?.instanceId === p.id);
+    if (track) openDrums(track.id);
     return;
   }
   return cmd("plugin.editor", { instanceId: p.id });
@@ -47,7 +52,7 @@ export async function addPlugin(choice: PluginChoice, targetId: string | null) {
   if (result.trackId === "master") state.set({ dock: "mixer", dockOpen: true });
   else {
     state.selectTrack(result.trackId);
-    state.set({ dock: "devices", dockOpen: true });
+    state.set({ dock: choice.builtin === "drum_rack" ? "drums" : "devices", dockOpen: true });
   }
   if (choice.builtin || !backend.native) return;
 

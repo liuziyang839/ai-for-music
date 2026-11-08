@@ -8,6 +8,7 @@ import { openPresetBrowser, PresetPanel } from "./Presets";
 
 export const BUILTINS: { type: string; name: string; desc: string; instrument: boolean }[] = [
   { type: "4osc", name: "4OSC 合成器", desc: "合成器", instrument: true },
+  { type: "drum_rack", name: "鼓组采样器", desc: "鼓垫", instrument: true },
   { type: "eq", name: "均衡器", desc: "EQ", instrument: false },
   { type: "compressor", name: "压缩器", desc: "动态", instrument: false },
   { type: "reverb", name: "混响", desc: "空间", instrument: false },

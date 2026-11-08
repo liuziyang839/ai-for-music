@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "DrumRack.h"
 #include <cmath>
 
 namespace afm {
@@ -109,6 +110,7 @@ class HostUI final : public te::UIBehaviour {
 
 Session::Session(File folder, bool devices, bool initialiseProject)
     : engine("AIForMusic", std::make_unique<HostUI>(), std::make_unique<DeviceBehaviour>(devices)), root(folder) {
+    registerDrumRack(engine);
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
     root.getChildFile(".runtime").createDirectory();
@@ -188,6 +190,7 @@ void Session::openProject(File manifest) {
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
 void Session::prepareEdit() {
+    pendingDrumAudition.reset();
     sceneCapture.reset();
     returnSceneTracks();
     clearPunchPostRoll();
@@ -331,7 +334,8 @@ bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
-        || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview";
+        || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
+        || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -405,7 +409,7 @@ var Session::request(const var& envelope, Source source) {
         const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"
             || method == "scene.capture_begin" || method == "scene.capture_end" || method == "scene.capture_discard";
         const bool isAudition = method == "takes.audition" || method == "takes.audition_stop"
-            || method == "harmony.audition" || chainStop || sceneLive;
+            || method == "harmony.audition" || method == "drum.pad_audition" || chainStop || sceneLive;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {

@@ -10,9 +10,9 @@
 
 ## FL Studio
 
-- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成一排可以点亮的格子，Playlist 可以重复摆放 Pattern。我们先将步进做成已有 MIDI 片段的另一种编辑视图，切回钢琴卷帘可以立即看到同一批音符。待补跨轨共享 Pattern、鼓采样器、连打、逐格力度和偏移，以及重复实例与独立复制的明确区别。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成可以点亮的格子，Playlist 可以反复摆放同一个 Pattern。本项目的鼓组编辑器也支持共享节奏、连打、逐格力度与偏移，并提供独立变奏与普通 MIDI 两种复制方式。一个节奏实例使用一条乐器轨，跨多个通道同时编写的 Pattern 仍待实现。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
 - **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度、量化、和弦印章和随时间线变化的调内音提示。多轨参考音符、把选定音符转成琶音、切片、律动模板和可预览的批量处理待接入。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
-- **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，采样试听和全局可视化路由仍需补齐。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
+- **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，鼓垫可试听采样，全局可视化路由仍待实现。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
 
 ## Ableton Live
 
@@ -26,7 +26,7 @@
 - **插件插入与音色库。** 插入插件会打开窗口，也可单击插槽重新打开。Library 的 Patch 能保存通道的乐器、效果、路由和控制映射。我们的 VST3 原厂界面负责选择工厂音色，宿主音色库负责搜索和复用调好的单个设备、效果链或整轨音色，并显示缺失插件。整轨预设的目标工程路由和宏映射有待扩展。 [插件窗口](https://support.apple.com/en-nz/guide/logicpro/lgcpbc21a1fd/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
 - **发送的取样位置。** Logic 区分推子前、推子后声像前、推子及声像后。我们提供推子前和推子及声像后两种常用位置。需要把发送跟随音量而与声像分离的工作流仍待补充。 [Logic 发送信号流](https://support.apple.com/en-mo/guide/logicpro/lgcp8ea0091c/10.7/mac/11.0)
 - **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。我们的音频录次已可在下方编辑器划选，合成片段保留在原轨。文件夹、可汇总混音的轨道组和 Flex Pitch 类音高编辑仍待补。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
-- **Step Sequencer 与 Live Loops。** 步进用于编辑 Pattern，网格演奏可写回 Tracks 区域。我们的步进同时编辑编曲或场景里的 MIDI，场景演奏也能落到线性轨道。跨轨共享 Pattern、每行长度和逐格时值仍待补齐。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
+- **Step Sequencer 与 Live Loops。** 步进用于编辑 Pattern，网格演奏可写回 Tracks 区域。我们的普通步进可编辑编曲或场景 MIDI。鼓组节奏加入独立行长度、逐格时值及场景引用，捕捉后可写回普通片段。逐行倒放与旋转、逐步自动化仍待接入。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
 ## 分轨交付
 
@@ -125,12 +125,19 @@
 - **Ableton Live** 把 Chord、Scale 和 Arpeggiator 放在可重排的实时 MIDI 效果链，便于演奏时换和声、音域或节奏。本项目的声部生成器可选铺底、贝斯或上行琶音，预览后写入时间线，能经原轨设备播放、编排和导出。实时 MIDI 效果链与演奏时控制待实现。 [MIDI Effect Reference](https://www.ableton.com/en/live-manual/12/live-midi-effect-reference/)
 - **Logic Pro** 区分全局与区域和弦，支持按调号改写的和弦进行组，也可分析区域中的和弦。本项目先保存全曲和弦与调号，让段落复制和播放顺序沿用这些信息。场景副本保存当时的音符。区域覆盖、可移调进行模板和素材分析待实现。 [全局与区域和弦](https://support.apple.com/en-gb/guide/logicpro/lgcp87927044/mac) · [和弦进行组](https://support.apple.com/en-ca/guide/logicpro/lgcp9161bbc3/mac) · [和弦分析](https://support.apple.com/en-ie/guide/logicpro/lgcp4993e80c/mac)
 
+### 采样鼓垫与可复用节奏
+
+- **Cubase Pro** 在下方编辑区把鼓行、格子和参数控制分开，适合快速细调一击的力度或偏移。本项目保留格子上的力度和连打提示，点亮格子即可调整这些属性。概率、随机力度和自动分布步进仍待接入。 [Pattern Editor](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/pattern_editor/pattern_editor_r.html)
+- **FL Studio** 将 Pattern 数据与 Playlist 上的实例分开，适合做一处编辑并复用整首歌的主节奏。本项目使用共享节奏库，编曲片段和场景单元可引用同一个节奏，也能只把某个实例另存为变奏。编辑前 AI 可以预览准确的 MIDI，应用时使用同一工程版本。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Ableton Live** 用鼓垫把采样映射到 MIDI 音符，同组鼓垫可互相截断。本项目采用相同的演奏关系，支持原轨试听、替换采样、非破坏性裁剪、声像和移调。工程保存采样副本。逐垫效果链、多个采样层和逐垫独立输出仍待实现。 [Drum Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
+- **Logic Pro** 的行循环长度和单步参数使短镲型、底鼓和切分可以各自变化。本项目按每行长度循环生成原生 MIDI，支持三连音分辨率、摇摆、连打和发音比例。现场捕捉会把演奏写成独立片段。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
-| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
+| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、互斥组、共享节奏、逐格力度与连打、独立变奏和行循环 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率和律动模板。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、保音高 Warp、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 瞬态检测、按素材选择 Warp 算法、任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |

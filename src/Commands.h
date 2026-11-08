@@ -147,7 +147,7 @@ inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());
 }
 juce::Array<var> visibleNotes(te::MidiClip&);
-void replaceMidiNotes(te::MidiClip&, const juce::Array<var>&);
+void replaceMidiNotes(te::MidiClip&, const juce::Array<var>&, bool resetOffset = true);
 var describeClip(te::Clip&);
 void settleClipOrder(te::Edit&);
 bool isInstrumentTrack(te::AudioTrack&);

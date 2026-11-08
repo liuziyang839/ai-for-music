@@ -1,0 +1,318 @@
+#include "DrumPattern.h"
+#include "Timeline.h"
+
+namespace afm {
+using namespace juce;
+namespace {
+const Identifier libraryType("AFM_DRUM_PATTERNS"), patternType("AFM_DRUM_PATTERN"), laneType("LANE"), stepType("STEP");
+constexpr int maxPatterns = 128, maxSteps = 128, maxLanes = 32, maxNotes = 10000;
+
+struct Step {
+    int index = 0, velocity = 100, repeats = 1;
+    double offset = 0, gate = 0.8;
+    bool operator==(const Step&) const = default;
+};
+struct Lane {
+    int note = 0, cycle = 0;
+    std::vector<Step> steps;
+    bool operator==(const Lane&) const = default;
+};
+struct Pattern {
+    String id, name;
+    int count = 16;
+    double grid = 0.25, swing = 0;
+    std::vector<Lane> lanes;
+    double length() const { return grid * count; }
+};
+
+ValueTree patternState(const te::Edit& edit, const String& id) {
+    auto state = edit.state.getChildWithName(libraryType).getChildWithProperty("id", id);
+    require(state.hasType(patternType), "Drum pattern not found");
+    return state;
+}
+
+Pattern readPattern(ValueTree state, bool full = true) {
+    Pattern p{state["id"].toString(), state["name"].toString(), (int)state["stepCount"], (double)state["stepBeats"], (double)state["swing"]};
+    if (!full) return p;
+    for (const auto& row : state) {
+        Lane lane{(int)row["note"], (int)row["cycle"]};
+        for (const auto& hit : row)
+            lane.steps.push_back({(int)hit["index"], (int)hit["velocity"], (int)hit["repeats"], (double)hit["offset"], (double)hit["gate"]});
+        p.lanes.push_back(std::move(lane));
+    }
+    return p;
+}
+
+ValueTree storePattern(const Pattern& p) {
+    auto state = te::createValueTree(patternType, "id", p.id, "name", p.name, "stepCount", p.count, "stepBeats", p.grid, "swing", p.swing);
+    for (const auto& row : p.lanes) {
+        auto lane = te::createValueTree(laneType, "note", row.note, "cycle", row.cycle);
+        for (const auto& hit : row.steps)
+            lane.appendChild(te::createValueTree(stepType, "index", hit.index, "velocity", hit.velocity,
+                "repeats", hit.repeats, "offset", hit.offset, "gate", hit.gate), nullptr);
+        state.appendChild(lane, nullptr);
+    }
+    return state;
+}
+
+String patternName(const var& p) {
+    auto name = stringField(p, "name").trim();
+    require(name.isNotEmpty() && name.length() <= 100 && !name.containsAnyOf("\r\n\t"), "Use a drum pattern name of 1 to 100 characters on one line");
+    return name;
+}
+
+Pattern draftPattern(const var& params, Pattern p) {
+    if (p.id.isEmpty() || params.hasProperty("name")) p.name = patternName(params);
+    if (params.hasProperty("stepCount")) p.count = integerField(params, "stepCount", 1, maxSteps);
+    if (params.hasProperty("stepBeats")) p.grid = numberField(params, "stepBeats", 0.125, 1.0);
+    if (params.hasProperty("swing")) p.swing = numberField(params, "swing", 0, 0.4);
+    if (params.hasProperty("lanes")) {
+        const auto* rows = params["lanes"].getArray();
+        require(rows && rows->size() <= maxLanes, "Use up to 32 drum lanes");
+        p.lanes.clear();
+        std::set<int> usedNotes;
+        for (const auto& row : *rows) {
+            Lane lane;
+            lane.note = integerField(row, "note", 0, 127);
+            lane.cycle = row.hasProperty("cycle") ? integerField(row, "cycle", 0, p.count) : 0;
+            require(usedNotes.insert(lane.note).second, "Drum lane notes must be unique");
+            const auto* hits = row["steps"].getArray();
+            require(hits && hits->size() <= p.count, "Invalid drum steps array");
+            std::set<int> indices;
+            for (const auto& item : *hits) {
+                Step hit;
+                hit.index = integerField(item, "index", 0, p.count - 1);
+                require(indices.insert(hit.index).second, "Drum steps in a lane must be unique");
+                if (item.hasProperty("velocity")) hit.velocity = integerField(item, "velocity", 1, 127);
+                if (item.hasProperty("repeats")) hit.repeats = integerField(item, "repeats", 1, 8);
+                if (item.hasProperty("offset")) hit.offset = numberField(item, "offset", -0.25, 0.25);
+                if (item.hasProperty("gate")) hit.gate = numberField(item, "gate", 0.1, 1.0);
+                lane.steps.push_back(hit);
+            }
+            std::sort(lane.steps.begin(), lane.steps.end(), [](const auto& a, const auto& b) { return a.index < b.index; });
+            p.lanes.push_back(std::move(lane));
+        }
+    }
+    for (const auto& lane : p.lanes) {
+        const auto cycle = lane.cycle == 0 ? p.count : lane.cycle;
+        require(cycle <= p.count && (lane.steps.empty() || lane.steps.back().index < cycle),
+            "Remove steps beyond the new lane length before shortening it");
+    }
+    return p;
+}
+
+var describe(const Pattern& p, bool full, int references = 0) {
+    auto data = object({{"id", p.id}, {"name", p.name}, {"stepCount", p.count}, {"stepBeats", p.grid}, {"swing", p.swing},
+        {"lengthBeats", p.length()}, {"references", references}});
+    if (full) {
+        Array<var> rows;
+        for (const auto& row : p.lanes) {
+            Array<var> hits;
+            for (const auto& hit : row.steps)
+                hits.add(object({{"index", hit.index}, {"velocity", hit.velocity}, {"repeats", hit.repeats}, {"offset", hit.offset}, {"gate", hit.gate}}));
+            rows.add(object({{"note", row.note}, {"cycle", row.cycle}, {"steps", hits}}));
+        }
+        data.getDynamicObject()->setProperty("lanes", rows);
+    }
+    return data;
+}
+
+Array<var> compile(const Pattern& p) {
+    struct Hit { int pitch, velocity; double at, length; };
+    struct Cell { const Step* step; int index; double at; };
+    std::vector<Hit> hits;
+    const auto beat = [&](int index) { return (index + (index % 2 == 1 ? p.swing : 0.0)) * p.grid; };
+    for (const auto& lane : p.lanes) {
+        std::vector<Cell> cells;
+        const auto cycle = lane.cycle == 0 ? p.count : lane.cycle;
+        require(cycle > 0, "Invalid drum lane length");
+        for (int base = 0; base < p.count; base += cycle)
+            for (const auto& step : lane.steps) if (const auto index = base + step.index; index < p.count)
+                cells.push_back({&step, index, std::max(0.0, beat(index) + step.offset * p.grid)});
+        for (size_t i = 0; i < cells.size(); ++i) {
+            const auto& [step, index, at] = cells[i];
+            auto end = std::min(p.length(), beat(index + 1));
+            if (i + 1 < cells.size()) end = std::min(end, cells[i + 1].at);
+            const auto spacing = (end - at) / step->repeats;
+            require(hits.size() + (size_t)step->repeats <= maxNotes, "Pattern would exceed the MIDI note limit");
+            const auto length = std::max(0.001, spacing * step->gate);
+            for (int repeat = 0; repeat < step->repeats; ++repeat)
+                hits.push_back({lane.note, step->velocity, at + spacing * repeat, length});
+        }
+    }
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) {
+        return a.at == b.at ? a.pitch < b.pitch : a.at < b.at;
+    });
+    Array<var> notes;
+    for (const auto& hit : hits)
+        notes.add(object({{"pitch", hit.pitch}, {"startBeat", hit.at}, {"lengthBeats", hit.length}, {"velocity", hit.velocity}}));
+    return notes;
+}
+
+template <typename Visit>
+void visitLinks(te::Edit& edit, Visit visit) {
+    for (auto* track : te::getAudioTracks(edit)) {
+        for (auto* clip : track->getClips())
+            if (clip->state.hasProperty(drumPatternProperty)) visit(clip->state, dynamic_cast<te::MidiClip*>(clip), *track);
+        for (auto* slot : track->getClipSlotList().getClipSlots())
+            if (auto* clip = slot->getClip(); clip && clip->state.hasProperty(drumPatternProperty))
+                visit(clip->state, dynamic_cast<te::MidiClip*>(clip), *track);
+        for (const auto& clip : frozenSource(*track))
+            if (clip.hasProperty(drumPatternProperty)) visit(clip, nullptr, *track);
+    }
+}
+
+bool overlaps(const te::Clip& clip, double start, double end) {
+    return clip.getStartBeat().inBeats() < end - timelineEpsilon && clip.getEndBeat().inBeats() > start + timelineEpsilon;
+}
+
+struct Update {
+    te::MidiClip* clip;
+    std::optional<te::ClipPosition> position;
+};
+
+std::vector<Update> planUpdates(te::Edit& edit, const Pattern& old, const Pattern& next) {
+    std::vector<Update> updates;
+    if (old.count == next.count && old.grid == next.grid && old.swing == next.swing && old.lanes == next.lanes) return updates;
+    visitLinks(edit, [&](const ValueTree& state, te::MidiClip* clip, te::AudioTrack& track) {
+        if (state[drumPatternProperty].toString() != old.id) return;
+        require(clip && !isFrozenTrack(track), "Unfreeze tracks that use this pattern before changing its steps");
+        std::optional<te::ClipPosition> position;
+        if (std::abs(clipLength(*clip) - old.length()) < 1e-6 && std::abs(clip->getOffsetInBeats().inBeats()) < 1e-6
+            && std::abs(old.length() - next.length()) > timelineEpsilon) {
+            const auto start = clip->getStartBeat().inBeats(), end = start + next.length();
+            const auto stop = beatTime(edit, end);
+            require(stop <= te::Edit::getMaximumEditEnd(), "Pattern length exceeds the project time limits");
+            if (clip->getClipSlot() == nullptr && next.length() > old.length())
+                for (auto* other : track.getClips())
+                    require(other == clip || !overlaps(*other, start + old.length(), end), "The longer pattern would overlap another timeline clip");
+            position = te::ClipPosition{{clip->getPosition().getStart(), stop}, {}};
+        }
+        updates.push_back({clip, position});
+    });
+    return updates;
+}
+}
+
+Array<var> drumPatternsSnapshot(te::Edit& edit) {
+    Array<var> result;
+    auto library = edit.state.getChildWithName(libraryType);
+    if (!library.isValid() || library.getNumChildren() == 0) return result;
+    std::map<String, int> counts;
+    visitLinks(edit, [&](const ValueTree& state, te::MidiClip*, te::AudioTrack&) { ++counts[state[drumPatternProperty].toString()]; });
+    for (const auto& state : library) if (state.hasType(patternType)) {
+        const auto p = readPattern(state, false);
+        result.add(describe(p, false, counts[p.id]));
+    }
+    return result;
+}
+
+var Session::executeDrumPattern(const String& method, const var& p) {
+    const auto id = p.hasProperty("patternId") ? stringField(p, "patternId") : String();
+    const auto current = id.isNotEmpty() ? patternState(*edit, id) : ValueTree();
+    const auto saved = current.isValid() ? readPattern(current) : Pattern{};
+    if (method == "drum.pattern_get") {
+        if (!current.isValid()) return drumPatternsSnapshot(*edit);
+        int count = 0;
+        visitLinks(*edit, [&](const ValueTree& clip, te::MidiClip*, te::AudioTrack&) { count += clip[drumPatternProperty].toString() == id; });
+        return describe(saved, true, count);
+    }
+    if (method == "drum.pattern_preview") {
+        const auto next = draftPattern(p, saved);
+        return object({{"pattern", describe(next, true)}, {"notes", compile(next)}});
+    }
+    require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback before editing drum patterns");
+    auto* undo = &edit->getUndoManager();
+    if (method == "drum.pattern_save") {
+        auto next = draftPattern(p, saved);
+        const auto notes = compile(next);
+        const auto updates = current.isValid() ? planUpdates(*edit, saved, next) : std::vector<Update>{};
+        auto library = edit->state.getOrCreateChildWithName(libraryType, undo);
+        const int index = library.indexOf(current);
+        if (!current.isValid()) {
+            require(library.getNumChildren() < maxPatterns, "Drum pattern library is full");
+            next.id = Uuid().toString();
+        }
+        auto state = storePattern(next);
+        if (!current.isEquivalentTo(state)) {
+            if (current.isValid()) library.removeChild(current, undo);
+            library.addChild(state, index, undo);
+            for (const auto& update : updates) {
+                if (update.position) update.clip->setPosition(*update.position);
+                replaceMidiNotes(*update.clip, notes, false);
+            }
+            if (!updates.empty()) edit->restartPlayback();
+        }
+        return executeDrumPattern("drum.pattern_get", object({{"patternId", next.id}}));
+    }
+
+    if (method == "drum.pattern_detach" || (method == "drum.pattern_clone" && p.hasProperty("clipId"))) {
+        const auto clipId = stringField(p, "clipId");
+        auto* target = sceneClip(clipId);
+        if (!target) target = clip(clipId);
+        auto* owner = dynamic_cast<te::AudioTrack*>(target->getTrack());
+        if (owner) requireEditableClips(*owner);
+        const auto source = target->state[drumPatternProperty].toString();
+        require(source.isNotEmpty() && (id.isEmpty() || source == id), "Choose a clip linked to this drum pattern");
+        if (method == "drum.pattern_detach") {
+            target->state.removeProperty(drumPatternProperty, undo);
+            return object({{"clipId", clipId}});
+        }
+        auto copy = readPattern(patternState(*edit, source));
+        auto library = edit->state.getChildWithName(libraryType);
+        require(library.getNumChildren() < maxPatterns, "Drum pattern library is full");
+        copy.id = Uuid().toString();
+        copy.name = p.hasProperty("name") ? patternName(p) : copy.name.substring(0, 91) + " (Copy)";
+        library.addChild(storePattern(copy), -1, undo);
+        target->state.setProperty(drumPatternProperty, copy.id, undo);
+        target->setName(copy.name);
+        return describe(copy, true, 1);
+    }
+    require(current.isValid(), "Choose a drum pattern");
+    auto library = edit->state.getChildWithName(libraryType);
+    if (method == "drum.pattern_clone") {
+        require(library.getNumChildren() < maxPatterns, "Drum pattern library is full");
+        auto copy = saved;
+        copy.id = Uuid().toString();
+        copy.name = p.hasProperty("name") ? patternName(p) : copy.name.substring(0, 91) + " (Copy)";
+        library.addChild(storePattern(copy), -1, undo);
+        return describe(copy, true);
+    }
+    if (method == "drum.pattern_remove") {
+        visitLinks(*edit, [&](const ValueTree& clip, te::MidiClip*, te::AudioTrack&) {
+            require(clip[drumPatternProperty].toString() != id, "Detach or remove every placement before deleting this pattern");
+        });
+        library.removeChild(current, undo);
+        return true;
+    }
+
+    require(method == "drum.pattern_place", "Unknown drum pattern command");
+    const auto trackId = stringField(p, "trackId");
+    auto* target = track(trackId);
+    require(!isMixerTrack(*target) && isInstrumentTrack(*target), "Choose an instrument track for the drum pattern");
+    requireEditableClips(*target);
+    const auto notes = compile(saved);
+    const auto channel = p.hasProperty("midiChannel") ? integerField(p, "midiChannel", 1, 16) : 1;
+    const auto linked = !p.hasProperty("linked") || boolField(p, "linked");
+    te::MidiClip* clip = nullptr;
+    if (p.hasProperty("sceneId")) {
+        require(!p.hasProperty("startBeat"), "Choose a scene or a timeline position");
+        auto result = executeScenes("scene.cell_set", object({{"sceneId", stringField(p, "sceneId")}, {"trackId", trackId},
+            {"name", saved.name}, {"lengthBeats", saved.length()}, {"requireEmpty", true},
+            {"loop", !p.hasProperty("loop") || boolField(p, "loop")}}));
+        clip = dynamic_cast<te::MidiClip*>(sceneClip(result["clipId"].toString()));
+    } else {
+        const auto start = numberField(p, "startBeat", 0, 1000000), end = start + saved.length();
+        require(beatTime(*edit, end) <= te::Edit::getMaximumEditEnd(), "Pattern placement exceeds the project time limits");
+        for (auto* existing : target->getClips())
+            require(!overlaps(*existing, start, end), "Pattern placement would overlap an existing clip");
+        clip = target->insertMIDIClip(saved.name, {beatTime(*edit, start), beatTime(*edit, end)}, nullptr).get();
+    }
+    require(clip != nullptr, "Could not place the drum pattern");
+    clip->setUsesProxy(false);
+    clip->setMidiChannel(te::MidiChannel(channel));
+    replaceMidiNotes(*clip, notes);
+    if (linked) clip->state.setProperty(drumPatternProperty, id, undo);
+    return object({{"clipId", clip->itemID.toString()}, {"patternId", id}, {"linked", linked}, {"noteCount", notes.size()}});
+}
+}

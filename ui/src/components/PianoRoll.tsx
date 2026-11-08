@@ -18,7 +18,7 @@ export const SCALES: Record<string, [string, number[]]> = {
   blues: ["布鲁斯", [0, 3, 5, 6, 7, 10]],
 };
 const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-import { cmd, findSceneCell, transportRef, useStore } from "../store";
+import { cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { openHarmony } from "./Harmony";
@@ -80,7 +80,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
-  const linked = !!clip.harmonyPart;
+  const linked = !!clip.harmonyPart || !!clip.drumPatternId;
   const [stamp, setStamp] = useState("off");
   const harmonyGuide = useStore((s) => s.harmonyGuide);
   const harmony = session?.harmony;
@@ -606,7 +606,10 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
       <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
       <span className="label">{notes.length} 音符</span>
-      {linked ? <>
+      {clip.drumPatternId ? <>
+        <button className="btn on small" onClick={() => openDrums(track.id, clip, scene)} title="编辑这段引用的共享节奏">节奏引用</button>
+        <button className="btn small" onClick={() => cmd("drum.pattern_detach", { clipId: clip.id })} title="保留音符，改为普通 MIDI">解除</button>
+      </> : linked ? <>
         <button className="btn on small" onClick={() => openHarmony({ tab: "parts", clipId: clip.id })} title="编辑联动声部设置">和弦联动</button>
         <button className="btn small" onClick={() => cmd("harmony.detach", { clipId: clip.id })} title="保留当前音符并解除联动">解除</button>
       </> : <select className="input roll-stamp" aria-label="和弦印章" title="选好类型后点击空白钢琴卷帘印入和弦" value={stamp}

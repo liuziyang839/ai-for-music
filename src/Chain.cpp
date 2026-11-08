@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "DrumRack.h"
 #include <filesystem>
 
 namespace afm {
@@ -52,7 +53,7 @@ var planFor(te::Edit& target, const ValueTree& chain, const std::vector<ChainOcc
 }
 
 void visitMedia(ValueTree state, const std::function<void(ValueTree)>& visit) {
-    if ((te::Clip::isClipState(state) || state.hasType("AFM_TAKE") || state.hasType(te::IDs::TAKE))
+    if ((te::Clip::isClipState(state) || state.hasType("AFM_TAKE") || state.hasType(te::IDs::TAKE) || state.hasType(drumPadType))
         && state[te::IDs::source].toString().isNotEmpty())
         visit(state);
     for (const auto& child : state) visitMedia(child, visit);

@@ -5,9 +5,9 @@ import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } fro
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition"]);
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -50,6 +50,7 @@ interface State {
   stemMarkerId: string | null;
   stemChainId: string | null;
   songMapView: SongMapView | null;
+  drumPatternId: string | null;
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
   presetsOpen: boolean;
@@ -93,6 +94,7 @@ export const useStore = create<State>((set, get) => ({
   stemMarkerId: null,
   stemChainId: null,
   songMapView: null,
+  drumPatternId: null,
   instrumentOutputsId: null,
   trackRenderAction: null,
   presetsOpen: false,
@@ -123,7 +125,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
+        songMapView: null, drumPatternId: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -158,6 +160,13 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop playback before (changing or auditioning drum pads|editing drum patterns)/i, "请停止播放后编辑鼓组"],
+    [/Pattern placement would overlap|longer pattern would overlap/i, "所选位置已有片段，请换一个空白区间"],
+    [/Choose an empty scene cell/i, "这个场景位置已有片段，请选一个空单元"],
+    [/Detach the drum pattern before editing/i, "请先解除节奏引用，再编辑 MIDI 音符"],
+    [/Unfreeze tracks that use this pattern/i, "请先解冻使用这个节奏的轨道"],
+    [/Remove steps beyond the new lane length/i, "请先移除新长度以外的步进"],
+    [/Choose a mono or stereo drum sample/i, "请选择 30 秒以内的单声道或立体声采样"],
     [/Stop playback before editing harmony/i, "停止播放后可以编辑或试听和弦"],
     [/Harmony chords cannot overlap/i, "同一时段只能有一个和弦，请调整起止位置"],
     [/Harmony part would overlap/i, "这条轨道在所选区间已有片段，请改用空白乐器轨或范围"],
@@ -269,6 +278,14 @@ export function findSceneCell(session: Session | null, clipId: string | null) {
     const cell = row.cells.find(({ clip }) => clip.id === clipId);
     if (cell) return cell;
   }
+}
+
+export function openDrums(trackId?: string, clip?: { id: string; drumPatternId?: string }, scene = false) {
+  useStore.setState({
+    dock: "drums", dockOpen: true,
+    ...(trackId ? { selectedTrackId: trackId } : {}),
+    ...(clip ? { editClipId: clip.id, selectedClipIds: scene ? [] : [clip.id], drumPatternId: clip.drumPatternId ?? null } : {}),
+  });
 }
 
 // Wire engine events into the store.

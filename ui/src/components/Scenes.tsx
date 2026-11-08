@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEvent } from "react";
 import type { Clip, Scene, SceneCell, SceneQuantize, Track } from "../bridge/types";
 import { barAt, isMixTrack, trackColors } from "../lib/music";
-import { backend, cmd, transportRef, useStore } from "../store";
+import { backend, cmd, openDrums, transportRef, useStore } from "../store";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
@@ -13,6 +13,7 @@ function options(e: MouseEvent, items: MenuItem[]) {
 }
 
 function openCell(trackId: string, clip: Clip, dock: "editor" | "steps" | "scenes") {
+  if (clip.drumPatternId) return openDrums(trackId, clip, true);
   useStore.setState({ selectedTrackId: trackId, selectedClipIds: [], editClipId: clip.id, dock, dockOpen: true,
     ...(clip.type === "audio" ? { inspectorOpen: true } : {}) });
 }

@@ -82,6 +82,7 @@ void Session::timerCallback() {
         enableMidiInputs();
         restoreInputAssignments();
     }
+    playPendingDrumAudition();
     for (auto it = pendingNativeRestores.begin(); it != pendingNativeRestores.end();) {
         te::ExternalPlugin* external = nullptr;
         for (auto* plugin : te::getAllPlugins(*edit, true)) if (plugin->itemID.toString() == *it)

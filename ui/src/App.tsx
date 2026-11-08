@@ -7,6 +7,7 @@ import { MenuHost } from "./components/Menu";
 import { Mixer } from "./components/Mixer";
 import { PianoRoll } from "./components/PianoRoll";
 import { Devices } from "./components/Devices";
+import { Drums } from "./components/Drums";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
@@ -48,12 +49,13 @@ function Dock() {
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
           <button className={"btn" + (dock === "scenes" ? " on" : "")} onClick={() => set({ dock: "scenes" })} title="场景网格 (F10)"><I.Grid size={13} />场景</button>
+          <button className={"btn" + (dock === "drums" ? " on" : "")} onClick={() => set({ dock: "drums" })} title="鼓垫、采样和共享节奏"><I.Midi size={13} />鼓组</button>
         </div>
         <div ref={setToolbar} className="dock-toolbar" />
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> :
+        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> :
           dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );

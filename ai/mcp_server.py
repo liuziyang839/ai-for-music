@@ -28,21 +28,23 @@ if __package__:
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
-                              HarmonyOctave, MidiVelocity, PitchClass)
+                              HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
+                              DrumPatternDraft, DrumPatternId, DrumPlacement)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
-                              HarmonyOctave, MidiVelocity, PitchClass)
+                              HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
+                              DrumPatternDraft, DrumPatternId, DrumPlacement)
 
 mcp = FastMCP(
     "AI for Music",
     instructions=(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
-        "get_plugin_parameters. Use get_scene_grid for quantized audio and MIDI scenes, and get_harmony for the chord track. "
+        "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, and get_drum_patterns for shared rhythm. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -219,6 +221,8 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
         item["midi_channel"] = clip.get("midiChannel", 1)
         if part := clip.get("harmonyPart"):
             item["harmony_part"] = _harmony_part(part)
+        if pattern_id := clip.get("drumPatternId"):
+            item["drum_pattern_id"] = pattern_id
     else:
         item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                      "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
@@ -241,6 +245,7 @@ def get_project() -> dict[str, Any]:
             clips.append(_clip_summary(clip))
         output = track.get("instrumentOutput")
         frozen = track.get("frozen")
+        drum_rack = track.get("drumRack")
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
@@ -255,6 +260,8 @@ def get_project() -> dict[str, Any]:
                                   "pre_fader": send["preFader"], "enabled": send["enabled"]}
                                  for send in track.get("sends", [])],
                        "automation": track.get("automation", []),
+                       **({"drum_rack": {"instance_id": drum_rack["instanceId"], "pad_count": len(drum_rack["pads"])}}
+                          if drum_rack else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -272,6 +279,7 @@ def get_project() -> dict[str, Any]:
             "chain_playback": _chain_playback(state.get("chainPlayback")),
             "scenes": [_scene_summary(row) for row in state.get("scenes", [])],
             "harmony": _harmony_map(state.get("harmony", {"chords": [], "keys": []})),
+            "drum_patterns": [_drum_pattern(pattern) for pattern in state.get("drumPatterns", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
@@ -526,7 +534,7 @@ def _harmony_fields(model) -> dict[str, Any]:
     return {_HARMONY_WIRE_NAMES.get(key, key): value for key, value in model.model_dump(exclude_none=True).items()}
 
 
-def _harmony_apply(method: str, params: dict[str, Any], revision: int | None) -> dict[str, Any]:
+def _mutate_at_revision(method: str, params: dict[str, Any], revision: int | None) -> dict[str, Any]:
     if revision is None:
         return _mutate(method, params)
     with _mutation_lock:
@@ -568,7 +576,7 @@ def edit_harmony(revision: HarmonyRevision,
         params["chords"] = [_harmony_fields(chord) for chord in chords]
     if keys is not None:
         params["keys"] = [_harmony_fields(key) for key in keys]
-    response = _harmony_apply("harmony.replace", params, revision)
+    response = _mutate_at_revision("harmony.replace", params, revision)
     return _result(response, "Updated harmony lanes.", **_harmony_map(response["result"]))
 
 
@@ -591,7 +599,7 @@ def generate_harmony_part(track_id: TrackId, part: HarmonyPartInput, linked: boo
     params = {**_harmony_fields(part), "trackId": track_id, "linked": linked, "midiChannel": midi_channel}
     if name is not None:
         params["name"] = name
-    response = _harmony_apply("harmony.generate", params, revision)
+    response = _mutate_at_revision("harmony.generate", params, revision)
     return _result(response, "Created harmony part.", note_count=response["result"]["noteCount"], linked=response["result"]["linked"])
 
 
@@ -602,11 +610,11 @@ def edit_harmony_part(clip_id: Id, action: Literal["configure", "detach"],
     if action == "detach":
         if settings is not None:
             raise ValueError("Detach keeps the current notes and takes no settings")
-        return _result(_harmony_apply("harmony.detach", {"clipId": clip_id}, revision), "Detached harmony part.", clip_id=clip_id)
+        return _result(_mutate_at_revision("harmony.detach", {"clipId": clip_id}, revision), "Detached harmony part.", clip_id=clip_id)
     fields = _harmony_fields(settings) if settings is not None else {}
     if not fields:
         raise ValueError("Provide at least one harmony part setting")
-    response = _harmony_apply("harmony.part_set", {"clipId": clip_id, **fields}, revision)
+    response = _mutate_at_revision("harmony.part_set", {"clipId": clip_id, **fields}, revision)
     return _result(response, "Regenerated harmony part.", note_count=response["result"]["noteCount"])
 
 
@@ -631,6 +639,86 @@ def stamp_chord(clip_id: Id, start_beat: Beat, length_beats: Annotated[float, Fi
         params.update({"quality": quality, "inversion": inversion, **({"bass": bass} if bass is not None else {})})
     response = _mutate("harmony.stamp", params)
     return _result(response, "Stamped chord.", note_count=response["result"]["noteCount"])
+
+
+DrumRevision = Annotated[int, Field(strict=True, ge=0, description="Apply against this exact project revision, such as the revision from the preview.")]
+
+
+def _drum_rack(rack: dict[str, Any]) -> dict[str, Any]:
+    keys = {"gainDb": "gain_db", "startSeconds": "start_seconds", "endSeconds": "end_seconds"}
+    return {"instance_id": rack["instanceId"],
+            "pads": [{keys.get(key, key): value for key, value in pad.items()} for pad in rack["pads"]]}
+
+
+def _drum_pattern(pattern: dict[str, Any]) -> dict[str, Any]:
+    keys = {"stepCount": "step_count", "stepBeats": "step_beats", "lengthBeats": "length_beats"}
+    return {keys.get(key, key): value for key, value in pattern.items()}
+
+
+@_tool(annotations=READ_ONLY)
+def get_drum_rack(track_id: TrackId) -> dict[str, Any]:
+    """Read the drum rack's MIDI pad map, sample paths and trim, choke, tuning, gain and pan settings."""
+    response = _check(_send("drum.rack_get", {"trackId": track_id}), "drum.rack_get")
+    return {"revision": response["revision"], **_drum_rack(response["result"])}
+
+
+@_tool()
+def edit_drum_pad(track_id: TrackId, note: DrumNote, command: DrumPadCommand, revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Load a local one-shot sample into a pad, change pad settings, or remove it. Use add_plugin with drum_rack to create a rack."""
+    fields = command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)
+    if command.action == "set" and not fields:
+        raise ValueError("Provide a sample path or pad settings")
+    method = "drum.pad_set" if command.action == "set" else "drum.pad_remove"
+    response = _mutate_at_revision(method, {"trackId": track_id, "note": note, **fields}, revision)
+    return _result(response, "Updated drum rack.", **_drum_rack(response["result"]))
+
+
+@_tool()
+def audition_drum_pad(track_id: TrackId, note: DrumNote, velocity: MidiVelocity = 100) -> dict[str, Any]:
+    """Play a loaded pad through the track's device chain while stopped. This audition preserves undo history."""
+    response = _mutate("drum.pad_audition", {"trackId": track_id, "note": note, "velocity": velocity})
+    return _result(response, "Auditioned drum pad.", note=response["result"]["note"])
+
+
+@_tool(annotations=READ_ONLY)
+def get_drum_patterns(pattern_id: DrumPatternId | None = None) -> dict[str, Any]:
+    """List shared patterns and placement counts. Pass an ID to read its lanes and individual steps."""
+    params = {"patternId": pattern_id} if pattern_id is not None else {}
+    response = _check(_send("drum.pattern_get", params), "drum.pattern_get")
+    result = response["result"]
+    return {"revision": response["revision"], **({"pattern": _drum_pattern(result)} if pattern_id is not None
+                                                else {"patterns": [_drum_pattern(pattern) for pattern in result]})}
+
+
+@_tool(annotations=READ_ONLY)
+def preview_drum_pattern(pattern: DrumPatternDraft) -> dict[str, Any]:
+    """Compile a proposed pattern without editing it. Notes are relative quarter-note beats, after swing, lane cycles, offsets and repeats."""
+    response = _check(_send("drum.pattern_preview", pattern.model_dump(by_alias=True, exclude_none=True)), "drum.pattern_preview")
+    result = response["result"]
+    return {"revision": response["revision"], "pattern": _drum_pattern(result["pattern"]), "notes": [
+        {"pitch": note["pitch"], "start_beat": note["startBeat"], "length_beats": note["lengthBeats"],
+         "velocity": note["velocity"]} for note in result["notes"]]}
+
+
+@_tool()
+def edit_drum_pattern(command: DrumPatternCommand, revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Save a draft and update its placements, clone it, detach one clip, or remove an unused pattern. A clone can replace one placement."""
+    method = "drum.pattern_" + command.action
+    params = command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)
+    response = _mutate_at_revision(method, params, revision)
+    details = {"pattern": _drum_pattern(response["result"])} if command.action in ("save", "clone") else {}
+    return _result(response, "Updated drum pattern.", **details)
+
+
+@_tool()
+def place_drum_pattern(pattern_id: DrumPatternId, track_id: TrackId, destination: DrumPlacement,
+                       linked: bool = True, midi_channel: MidiChannel = 1, revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Place a shared or independent MIDI pattern in a vacant timeline interval or scene cell on an instrument track."""
+    params = {"patternId": pattern_id, "trackId": track_id, "linked": linked, "midiChannel": midi_channel,
+              **destination.model_dump(by_alias=True, exclude={"kind"})}
+    response = _mutate_at_revision("drum.pattern_place", params, revision)
+    return _result(response, "Placed drum pattern.", pattern_id=pattern_id, linked=response["result"]["linked"],
+                   note_count=response["result"]["noteCount"])
 
 
 def _warp_summary(response: dict[str, Any]) -> dict[str, Any]:

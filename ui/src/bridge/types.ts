@@ -10,6 +10,7 @@ export interface Note {
 
 export interface Clip {
   harmonyPart?: HarmonyPart;
+  drumPatternId?: string;
   id: string;
   type: "midi" | "audio";
   name: string;
@@ -85,6 +86,7 @@ export interface Plugin {
   ready: boolean;
   error: string;
   hasEditor: boolean;
+  drumRack?: boolean;
   presetKey?: string;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
@@ -125,6 +127,7 @@ export interface Track {
   pan: number;
   clips: Clip[];
   plugins: Plugin[];
+  drumRack?: DrumRack;
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
   canFreeze?: boolean;
@@ -234,6 +237,7 @@ export interface TempoPoint {
 
 export interface Session {
   harmony?: HarmonyMap;
+  drumPatterns?: DrumPatternSummary[];
   scenes?: Scene[];
   scenePlayback?: ScenePlayback;
   revision: number;
@@ -279,6 +283,36 @@ export interface ChordVoicing {
   inversion: number;
   bass: number | null;
 }
+
+export interface DrumPad {
+  note: number;
+  name: string;
+  file: string;
+  missing: boolean;
+  seconds: number;
+  gainDb: number;
+  pan: number;
+  tune: number;
+  choke: number;
+  startSeconds: number;
+  endSeconds: number;
+  muted: boolean;
+  gated: boolean;
+}
+
+export interface DrumRack { instanceId: string; pads: DrumPad[] }
+export interface DrumStep { index: number; velocity: number; repeats: number; offset: number; gate: number }
+export interface DrumLane { note: number; cycle: number; steps: DrumStep[] }
+export interface DrumPatternSummary {
+  id: string;
+  name: string;
+  stepCount: number;
+  stepBeats: number;
+  swing: number;
+  lengthBeats: number;
+  references: number;
+}
+export interface DrumPattern extends DrumPatternSummary { lanes: DrumLane[] }
 export interface HarmonyChordInput extends ChordVoicing { id?: string; startBeat: number; endBeat: number }
 export interface HarmonyChord extends HarmonyChordInput { id: string; symbol: string; pitchClasses: number[] }
 export interface HarmonyKey { beat: number; root: number; scale: string; pitchClasses: number[] }

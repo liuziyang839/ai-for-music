@@ -102,6 +102,11 @@ class ToolTests(unittest.TestCase):
                                    "root": 10, "quality": "major7", "inversion": 1, "bass": 5, "pitchClasses": [5, 9, 10, 2]}],
                         "keys": [{"beat": 4, "root": 10, "scale": "major", "pitchClasses": [10, 0, 2, 3, 5, 7, 9]}]}
         self.harmony_part = {"style": "arp", "octave": 4, "velocity": 91, "stepBeats": 0.5, "gate": 0.75}
+        self.drum_rack = {"instanceId": "rack1", "pads": [{"note": 42, "name": "Hat", "gainDb": -6, "choke": 1,
+                                                           "startSeconds": 0.03, "endSeconds": 0.12, "missing": False}]}
+        self.drum_pattern = {"id": "45" * 16, "name": "Beat", "stepCount": 16, "stepBeats": 0.25, "lengthBeats": 4,
+                             "swing": 0, "references": 1, "lanes": [{"note": 42, "cycle": 3, "steps": [
+                                 {"index": 1, "velocity": 90, "repeats": 2, "offset": 0, "gate": 0.8}]}]}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -147,6 +152,12 @@ class ToolTests(unittest.TestCase):
         elif method == "harmony.preview":
             result = {"startBeat": 4, "endBeat": 8, "part": self.harmony_part,
                       "notes": [{"pitch": 65, "startBeat": 0, "lengthBeats": 0.375, "velocity": 91}]}
+        elif method == "drum.rack_get":
+            result = self.drum_rack
+        elif method == "drum.pattern_get":
+            result = self.drum_pattern if params else [{k: v for k, v in self.drum_pattern.items() if k != "lanes"}]
+        elif method == "drum.pattern_preview":
+            result = {"pattern": self.drum_pattern, "notes": [{"pitch": 42, "startBeat": 0.25, "lengthBeats": 0.1, "velocity": 90}]}
         elif method == "preset.list":
             result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
@@ -160,7 +171,7 @@ class ToolTests(unittest.TestCase):
             if method == "chain.save" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
-            if method.startswith(("scene.", "harmony.")) and expected_revision != self.state["revision"]:
+            if method.startswith(("scene.", "harmony.", "drum.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
             self.assertEqual(expected_revision, self.state["revision"])
@@ -185,6 +196,11 @@ class ToolTests(unittest.TestCase):
                       "harmony.replace": self.harmony, "harmony.generate": {"clipId": "c2", "noteCount": 8, "linked": params.get("linked")},
                       "harmony.part_set": {"clipId": "c2", "noteCount": 1}, "harmony.stamp": {"clipId": "c1", "noteCount": 4},
                       "harmony.audition": {"pitches": [65, 69, 70, 74]},
+                      "drum.pad_set": self.drum_rack, "drum.pad_remove": {**self.drum_rack, "pads": []},
+                      "drum.pad_audition": {"note": params.get("note")},
+                      "drum.pattern_save": self.drum_pattern, "drum.pattern_clone": {**self.drum_pattern, "id": "67" * 16},
+                      "drum.pattern_place": {"clipId": "drum-clip", "noteCount": 10, "linked": params.get("linked")},
+                      "drum.pattern_detach": {"clipId": params.get("clipId")},
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
@@ -197,7 +213,7 @@ class ToolTests(unittest.TestCase):
             if method == "routing.instrument_outputs_set":
                 result = {"instanceId": params["instanceId"], "outputBuses": [
                     {"index": 1, "name": "Aux", "channels": 2, "enabled": 1 in params["busIndices"], "trackId": "out1"}]}
-            if method != "harmony.audition":
+            if method not in ("harmony.audition", "drum.pad_audition"):
                 self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
         self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
@@ -223,9 +239,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_82_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_89_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 82)
+        self.assertEqual(len(tools), 89)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
@@ -233,6 +249,9 @@ class ToolTests(unittest.TestCase):
         self.assertTrue(tools["get_scene_grid"].annotations.readOnlyHint)
         self.assertTrue(tools["get_harmony"].annotations.readOnlyHint)
         self.assertTrue(tools["preview_harmony_part"].annotations.readOnlyHint)
+        for name in ("get_drum_rack", "get_drum_patterns", "preview_drum_pattern"):
+            self.assertTrue(tools[name].annotations.readOnlyHint)
+        self.assertEqual(tools["place_drum_pattern"].inputSchema["properties"]["destination"]["discriminator"]["propertyName"], "kind")
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -413,7 +432,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 82)
+                self.assertEqual(len(tools), 89)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -623,6 +642,66 @@ class ToolTests(unittest.TestCase):
                                                 "bass": 5, "octave": 4, "velocity": 92})
         self.tool("stamp_chord", clip_id="c1", start_beat=0.5, length_beats=1, pitch=70)
         self.assert_request("harmony.stamp", {"clipId": "c1", "startBeat": 0.5, "lengthBeats": 1, "pitch": 70, "velocity": 100})
+
+    def test_drum_rack_discovery_load_remove_and_non_editing_audition(self):
+        rack = self.tool("get_drum_rack", track_id="t1")
+        self.assertEqual(rack["instance_id"], "rack1")
+        self.assertEqual(rack["pads"][0]["start_seconds"], 0.03)
+        self.assertEqual(self.mutations(), [])
+        before = len(self.calls())
+        for command in ({"action": "set"}, {"action": "set", "path": "relative.wav"},
+                        {"action": "set", "start_seconds": 0.3, "end_seconds": 0.2}):
+            with self.assertRaises(ToolError):
+                self.tool("edit_drum_pad", track_id="t1", note=42, command=command)
+        self.assertEqual(len(self.calls()), before)
+        loaded = self.tool("edit_drum_pad", track_id="t1", note=42, revision=rack["revision"],
+                           command={"action": "set", "path": "D:/Samples/闭镲.wav", "gain_db": -6, "choke": 1, "gated": False})
+        self.assert_request("drum.pad_set", {"trackId": "t1", "note": 42, "path": "D:/Samples/闭镲.wav",
+                                             "gainDb": -6, "choke": 1, "gated": False})
+        heard = self.tool("audition_drum_pad", track_id="t1", note=42)
+        self.assertEqual((heard["note"], heard["revision"]), (42, loaded["revision"]))
+        self.assert_request("drum.pad_audition", {"trackId": "t1", "note": 42, "velocity": 100})
+        self.assertEqual(self.tool("edit_drum_pad", track_id="t1", note=42, command={"action": "remove"})["pads"], [])
+
+    def test_drum_pattern_preview_edits_placement_and_stale_revision(self):
+        pattern_id = self.drum_pattern["id"]
+        loaded = self.tool("get_drum_patterns", pattern_id=pattern_id)
+        self.assertEqual(loaded["pattern"]["lanes"][0]["cycle"], 3)
+        self.state["drumPatterns"] = [{k: v for k, v in self.drum_pattern.items() if k != "lanes"}]
+        self.state["tracks"][0]["drumRack"] = self.drum_rack
+        self.state["tracks"][0]["clips"][0]["drumPatternId"] = pattern_id
+        project = self.tool("get_project")
+        self.assertEqual(project["drum_patterns"][0]["step_beats"], 0.25)
+        self.assertEqual(project["tracks"][0]["drum_rack"]["pad_count"], 1)
+        self.assertEqual(project["tracks"][0]["clips"][0]["drum_pattern_id"], pattern_id)
+        draft = {"name": "Beat", "step_count": 16, "step_beats": 0.25, "lanes": self.drum_pattern["lanes"]}
+        preview = self.tool("preview_drum_pattern", pattern=draft)
+        self.assertEqual(self.calls("drum.pattern_preview")[-1].args[1], {"name": "Beat", "stepCount": 16, "stepBeats": 0.25,
+                                                                         "lanes": draft["lanes"]})
+        self.assertEqual(preview["notes"], [{"pitch": 42, "start_beat": 0.25, "length_beats": 0.1, "velocity": 90}])
+        self.assertEqual(self.mutations(), [])
+        invalid = {"action": "save", "name": "Bad", "lanes": [{"note": 42, "cycle": 2, "steps": [{"index": 3}]}]}
+        with self.assertRaises(ToolError):
+            self.tool("edit_drum_pattern", command=invalid)
+        self.assertEqual(self.mutations(), [])
+        saved = self.tool("edit_drum_pattern", revision=preview["revision"], command={"action": "save", **draft})
+        self.assertEqual(saved["pattern"]["id"], pattern_id)
+        placement = {"pattern_id": pattern_id, "track_id": "t1", "destination": {"kind": "timeline", "start_beat": 0}}
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("place_drum_pattern", revision=preview["revision"], **placement)
+        self.assertEqual(len(self.calls("drum.pattern_place")), 1)
+        placed = self.tool("place_drum_pattern", revision=saved["revision"], **placement)
+        self.assertEqual((placed["clip_id"], placed["note_count"], placed["linked"]), ("drum-clip", 10, True))
+        self.assert_request("drum.pattern_place", {"patternId": pattern_id, "trackId": "t1", "startBeat": 0, "linked": True, "midiChannel": 1})
+        scene_id = "99" * 16
+        self.tool("place_drum_pattern", pattern_id=pattern_id, track_id="t1", linked=False, midi_channel=10,
+                  destination={"kind": "scene", "scene_id": scene_id, "loop": False})
+        self.assert_request("drum.pattern_place", {"patternId": pattern_id, "trackId": "t1", "sceneId": scene_id,
+                                                   "loop": False, "linked": False, "midiChannel": 10})
+        self.tool("edit_drum_pattern", command={"action": "clone", "pattern_id": pattern_id, "clip_id": "drum-clip"})
+        self.assert_request("drum.pattern_clone", {"patternId": pattern_id, "clipId": "drum-clip"})
+        self.tool("edit_drum_pattern", command={"action": "detach", "clip_id": "drum-clip"})
+        self.assert_request("drum.pattern_detach", {"clipId": "drum-clip"})
 
     def test_playback_order_mix_and_stems_reject_conflicting_ranges(self):
         chain_id = self.chain["id"]
@@ -892,7 +971,7 @@ class ToolTests(unittest.TestCase):
     def test_external_and_all_builtin_plugin_types(self):
         self.assertEqual(self.tool("add_plugin", track_id="master", plugin_id="eq")["instance_id"], "p2")
         self.assert_request("plugin.load", {"trackId": "master", "pluginId": "eq"})
-        for kind in ["4osc", "eq", "reverb", "delay", "compressor", "chorus"]:
+        for kind in ["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack"]:
             with self.subTest(kind=kind):
                 self.tool("add_plugin", track_id="t1", builtin_type=kind)
                 self.assert_request("plugin.builtin", {"trackId": "t1", "type": kind})
@@ -1242,7 +1321,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 82)
+                self.assertEqual(len(tools.tools), 89)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

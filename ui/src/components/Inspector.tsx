@@ -226,7 +226,7 @@ export function Inspector() {
                 ))}
               </div>
               {!t.frozen && <div className="freeze-actions">
-                {!isMixTrack(t.kind) && <button className="btn small" title="保存音源、插入效果、音量和声像"
+                {!isMixTrack(t.kind) && !t.drumRack && <button className="btn small" title="保存音源、插入效果、音量和声像"
                   onClick={() => openPresetSave({ kind: "track", trackId: t.id, name: t.name })}><I.Save size={12} />存轨道音色…</button>}
                 {t.plugins.some((p) => p.type === "effect") && <button className="btn small"
                   onClick={() => openPresetSave({ kind: "effects", trackId: t.id, name: t.name + " FX" })}>存效果链…</button>}

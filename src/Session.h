@@ -85,6 +85,16 @@ private:
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
     var executeHarmony(const String&, const var&);
+    var executeDrumRack(const String&, const var&);
+    var executeDrumPattern(const String&, const var&);
+    void playPendingDrumAudition();
+    struct DrumAudition {
+        te::EditItemID trackId;
+        int note, velocity;
+        int64_t afterSample;
+        double expires;
+    };
+    std::optional<DrumAudition> pendingDrumAudition;
     var executeScenes(const String&, const var&);
     var sceneLibrarySnapshot() const;
     var scenePlaybackSnapshot() const;

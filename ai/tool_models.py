@@ -21,7 +21,7 @@ Gain = Annotated[float, Field(ge=-100, le=12, allow_inf_nan=False,
 Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
                              description="Stereo pan, -1 fully left, 0 center, +1 fully right.")]
 Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
-BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus"]
+BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 
 
@@ -417,6 +417,121 @@ class HarmonyPartInput(HarmonySettings):
         if not 0.001 - 1e-8 <= self.end_beat - self.start_beat <= 4096 + 1e-8:
             raise ValueError("Harmony part length must be 0.001 to 4096 quarter-note beats")
         return self
+
+
+DrumNote = Annotated[int, Field(strict=True, ge=0, le=127, description="MIDI note for a pad, such as 36 for kick or 42 for closed hi-hat.")]
+DrumName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$")]
+DrumPatternId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Pattern ID returned by get_drum_patterns.")]
+DrumStepCount = Annotated[int, Field(strict=True, ge=1, le=128)]
+
+
+class SetDrumPad(InputModel):
+    action: Literal["set"]
+    path: HostPath | None = None
+    name: DrumName | None = None
+    gain_db: Annotated[float | None, Field(ge=-60, le=12, allow_inf_nan=False, serialization_alias="gainDb")] = None
+    pan: Pan | None = None
+    tune: Annotated[float | None, Field(ge=-24, le=24, allow_inf_nan=False, description="Pitch shift in semitones.")] = None
+    choke: Annotated[int | None, Field(strict=True, ge=0, le=16, description="Pads in the same group cut each other off. Zero disables choking.")] = None
+    start_seconds: Annotated[float | None, Field(ge=0, le=30, allow_inf_nan=False, serialization_alias="startSeconds")] = None
+    end_seconds: Annotated[float | None, Field(ge=0, le=30, allow_inf_nan=False, serialization_alias="endSeconds")] = None
+    muted: Annotated[bool | None, Field(strict=True)] = None
+    gated: Annotated[bool | None, Field(strict=True, description="Stop the sample at note-off when true.")] = None
+
+    @model_validator(mode="after")
+    def ordered_trim(self) -> SetDrumPad:
+        if self.start_seconds is not None and self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("Drum sample end must follow its start")
+        return self
+
+
+class RemoveDrumPad(InputModel):
+    action: Literal["remove"]
+
+
+DrumPadCommand = Annotated[SetDrumPad | RemoveDrumPad, Field(discriminator="action")]
+
+
+class DrumStepInput(InputModel):
+    index: Annotated[int, Field(strict=True, ge=0, le=127, description="Zero-based step within its lane.")]
+    velocity: MidiVelocity = 100
+    repeats: Annotated[int, Field(strict=True, ge=1, le=8)] = 1
+    offset: Annotated[float, Field(ge=-0.25, le=0.25, allow_inf_nan=False, description="Advance or delay as a fraction of one step.")] = 0
+    gate: Annotated[float, Field(ge=0.1, le=1, allow_inf_nan=False)] = 0.8
+
+
+class DrumLaneInput(InputModel):
+    note: DrumNote
+    cycle: Annotated[int, Field(strict=True, ge=0, le=128, description="Number of steps in this lane's repeat, or zero to use the pattern length.")] = 0
+    steps: Annotated[list[DrumStepInput], Field(max_length=128)]
+
+    @model_validator(mode="after")
+    def unique_steps(self) -> DrumLaneInput:
+        if len({step.index for step in self.steps}) != len(self.steps):
+            raise ValueError("Step indices must be unique within a drum lane")
+        if self.cycle and any(step.index >= self.cycle for step in self.steps):
+            raise ValueError("Steps must be inside the lane's cycle")
+        return self
+
+
+class DrumPatternDraft(InputModel):
+    pattern_id: Annotated[DrumPatternId | None, Field(serialization_alias="patternId")] = None
+    name: DrumName | None = None
+    step_count: Annotated[DrumStepCount | None, Field(serialization_alias="stepCount")] = None
+    step_beats: Annotated[float | None, Field(ge=0.125, le=1, allow_inf_nan=False, serialization_alias="stepBeats")] = None
+    swing: Annotated[float | None, Field(ge=0, le=0.4, allow_inf_nan=False, description="Delay each odd-indexed step by this fraction of a step.")] = None
+    lanes: Annotated[list[DrumLaneInput] | None, Field(max_length=32)] = None
+
+    @model_validator(mode="after")
+    def validate_draft(self) -> DrumPatternDraft:
+        if self.pattern_id is None and self.name is None:
+            raise ValueError("Provide a name for a new drum pattern")
+        if self.lanes is not None:
+            if len({lane.note for lane in self.lanes}) != len(self.lanes):
+                raise ValueError("Drum lane notes must be unique")
+            if self.step_count is not None and any(
+                lane.cycle > self.step_count or any(step.index >= self.step_count for step in lane.steps) for lane in self.lanes
+            ):
+                raise ValueError("Drum lanes and steps must fit the pattern")
+        return self
+
+
+class SaveDrumPattern(DrumPatternDraft):
+    action: Literal["save"]
+
+
+class CloneDrumPattern(InputModel):
+    action: Literal["clone"]
+    pattern_id: Annotated[DrumPatternId, Field(serialization_alias="patternId")]
+    name: DrumName | None = None
+    clip_id: Annotated[Id | None, Field(serialization_alias="clipId", description="Optional linked placement to switch to the independent clone.")] = None
+
+
+class RemoveDrumPattern(InputModel):
+    action: Literal["remove"]
+    pattern_id: Annotated[DrumPatternId, Field(serialization_alias="patternId")]
+
+
+class DetachDrumPattern(InputModel):
+    action: Literal["detach"]
+    clip_id: Annotated[Id, Field(serialization_alias="clipId")]
+
+
+DrumPatternCommand = Annotated[SaveDrumPattern | CloneDrumPattern | RemoveDrumPattern | DetachDrumPattern, Field(discriminator="action")]
+
+
+class PlaceDrumTimeline(InputModel):
+    kind: Literal["timeline"]
+    start_beat: Annotated[Beat, Field(serialization_alias="startBeat")]
+
+
+class PlaceDrumScene(InputModel):
+    kind: Literal["scene"]
+    scene_id: Annotated[SceneId, Field(serialization_alias="sceneId")]
+    loop: Annotated[bool, Field(strict=True)] = True
+
+
+DrumPlacement = Annotated[PlaceDrumTimeline | PlaceDrumScene, Field(discriminator="kind")]
 
 
 class CreateMarker(InputModel):

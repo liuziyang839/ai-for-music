@@ -1,4 +1,5 @@
 #include "Harmony.h"
+#include "DrumPattern.h"
 #include <string_view>
 
 namespace afm {
@@ -415,6 +416,7 @@ var Session::executeHarmony(const String& method, const var& p) {
     }
     require(method == "harmony.stamp", "Unknown harmony command");
     require(!link.isValid(), "Detach the harmony part before editing its notes");
+    require(!clip->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     require(!clip->isLooping(), "Stamp chords into a non-looped MIDI clip");
     const auto length = clipLength(*clip);
     const auto at = numberField(p, "startBeat", 0, length);

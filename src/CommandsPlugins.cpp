@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "DrumRack.h"
 
 namespace afm {
 using namespace juce;
@@ -36,6 +37,7 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == "delay") xmlType = te::DelayPlugin::xmlTypeName;
             else if (type == "compressor") xmlType = te::CompressorPlugin::xmlTypeName;
             else if (type == "chorus") xmlType = te::ChorusPlugin::xmlTypeName;
+            else if (type == drumRackType) xmlType = drumRackType;
             require(xmlType != nullptr, "Unknown built-in plugin type");
             instance = edit->getPluginCache().createNewPlugin(xmlType, {});
         } else {
@@ -45,6 +47,11 @@ var Session::executePlugins(const String& method, const var& p) {
                     instance = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, d);
         }
         require(instance != nullptr, "Plugin unavailable; scan it first");
+        if (isDrumRack(*instance) && !newTrack) {
+            require(destination && !isMixerTrack(*destination), "Choose a track for the drum rack");
+            for (auto* slot : userPlugins(*list))
+                require(!displayedPlugin(*slot)->isSynth(), "Choose a track without an instrument for the drum rack");
+        }
         if (newTrack) {
             auto args = object({{"name", p.hasProperty("name") ? stringField(p, "name") : instance->getName()},
                 {"kind", instance->isSynth() ? "instrument" : "audio"}, {"instrument", false}});
@@ -122,6 +129,7 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
+        require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
         if (auto* owner = dynamic_cast<te::AudioTrack*>(plug->getOwnerTrack()))
             require(!isFreezing(*owner), "Wait for the track freeze before opening this plugin");
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get()))

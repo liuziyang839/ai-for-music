@@ -4,7 +4,7 @@ import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
-import { arrangerApi, backend, cmd, getMeters, transportRef, useStore, type Snap } from "../store";
+import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
 import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
@@ -666,7 +666,8 @@ export function Arranger() {
     if (rowAt(y)?.inLane) return;
     const h = hit(x, y);
     if (h) {
-      if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
+      if (h.clip.drumPatternId) openDrums(h.track.id, h.clip);
+      else if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
       else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
       else openWarp(h.clip.id, h.track.id);
       return;
@@ -716,8 +717,10 @@ export function Arranger() {
       }
       openMenu(e, [
         ...(h.clip.type === "midi" ? [
-          { label: "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: "双击", action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
-          { label: "在步进格中编辑", icon: <I.Midi />, action: () => set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
+          { label: h.clip.drumPatternId ? "查看 MIDI 音符" : "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: h.clip.drumPatternId ? undefined : "双击",
+            action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
+          { label: h.clip.drumPatternId ? "编辑共享节奏" : "在步进格中编辑", icon: <I.Midi />, kbd: h.clip.drumPatternId ? "双击" : undefined,
+            action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),

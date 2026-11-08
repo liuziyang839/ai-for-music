@@ -1,4 +1,4 @@
-AI for Music exposes 82 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 89 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -14,6 +14,7 @@ The tools are:
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
 | Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
 | Harmony | `get_harmony`, `edit_harmony`, `preview_harmony_part`, `generate_harmony_part`, `edit_harmony_part`, `audition_chord`, `stamp_chord` |
+| Drum rack and patterns | `get_drum_rack`, `edit_drum_pad`, `audition_drum_pad`, `get_drum_patterns`, `preview_drum_pattern`, `edit_drum_pattern`, `place_drum_pattern` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -101,6 +102,36 @@ to `generate_harmony_part`. Generated MIDI follows chord edits by default.
 `edit_harmony_part` can configure the pattern or detach it for manual edits.
 `audition_chord` sounds a voicing through an instrument track. `stamp_chord`
 adds regular MIDI notes at a clip-local beat.
+
+Use `add_plugin` with `builtin_type: "drum_rack"` and a `new_track_name`.
+Use `edit_drum_pad` with the new track ID, a MIDI note and a command such
+as `{"action": "set", "path": "D:/Samples/Kick.wav"}`. The sampler copies
+the file into the project. Read settings with `get_drum_rack` and test
+the sound with `audition_drum_pad`.
+
+Supply a named draft to `preview_drum_pattern`. The following arguments
+preview a one-bar rhythm with an independently repeating hi-hat row.
+
+```json
+{
+  "pattern": {
+    "name": "Groove",
+    "step_count": 16,
+    "step_beats": 0.25,
+    "swing": 0.12,
+    "lanes": [
+      {"note": 36, "steps": [{"index": 0}, {"index": 8, "velocity": 90}]},
+      {"note": 42, "cycle": 3, "steps": [{"index": 1, "repeats": 2, "velocity": 72}]}
+    ]
+  }
+}
+```
+
+Save the same draft as an `edit_drum_pattern` command with `action: "save"`
+and the preview revision. Use the returned pattern ID in `place_drum_pattern`
+with a destination such as `{"kind": "timeline", "start_beat": 0}` or
+`{"kind": "scene", "scene_id": "<scene ID>"}`. Use `clone` with a clip ID to
+make that placement unique, or `detach` to edit its individual notes.
 
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.

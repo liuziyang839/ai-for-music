@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "DrumPattern.h"
 #include "Harmony.h"
 #include "Warp.h"
 
@@ -305,6 +306,7 @@ var Session::writeSceneCapture(const var& p) {
             }
             auto state = cell.state.createCopy();
             state.removeProperty(sceneLoop, nullptr);
+            state.removeProperty(drumPatternProperty, nullptr);
             if (state.getChildWithName(te::IDs::AFM_WARP).isValid()) {
                 trimFade(state, fadeIn, true, sourceTime(cycle) - sourceTime(first), range.getLength().inSeconds());
                 trimFade(state, fadeOut, false, sourceTime(cycle + cell.length) - sourceTime(end), range.getLength().inSeconds());
@@ -418,6 +420,7 @@ var Session::executeScenes(const String& method, const var& p) {
     auto* slot = only->getClipSlotList().getClipSlots()[row.getIndex()];
     require(slot != nullptr, "Scene cell is unavailable");
     te::Clip* existing = slot->getClip();
+    if (p.hasProperty("requireEmpty") && boolField(p, "requireEmpty")) require(!existing, "Choose an empty scene cell");
     const auto loop = p.hasProperty("loop") ? boolField(p, "loop") : existing ? (bool)existing->state[sceneLoop] : true;
     const auto name = p.hasProperty("name") ? sceneName(p) : String();
     const bool hasSource = p.hasProperty("clipId"), createMidi = p.hasProperty("lengthBeats");

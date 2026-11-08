@@ -1,5 +1,7 @@
 #include "Commands.h"
+#include "DrumPattern.h"
 #include "Harmony.h"
+#include "Timeline.h"
 #include "Warp.h"
 
 namespace afm {
@@ -62,10 +64,10 @@ static const Array<var>& validatedNotes(const var& p, double length) {
     }
     return *notes;
 }
-void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes) {
+void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset) {
     auto* undo = &c.edit.getUndoManager();
     c.getSequence().removeAllNotes(undo);
-    c.setOffset({});
+    if (resetOffset) c.setOffset({});
     for (const auto& n : notes)
         c.getSequence().addNote((int)n["pitch"], te::BeatPosition::fromBeats((double)n["startBeat"]),
             te::BeatDuration::fromBeats((double)n["lengthBeats"]), (int)n["velocity"], 0, undo);
@@ -156,6 +158,15 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.resize") {
         auto newStart = numberField(p, "startBeat", 0, 1000000);
         auto newLength = numberField(p, "lengthBeats", 0.001, 1000000);
+        if (c->state.hasProperty(drumPatternProperty)) {
+            const auto offset = c->getOffsetInBeats().inBeats() + newStart - start;
+            require(offset >= -timelineEpsilon, "Cannot extend a linked pattern before its source begins");
+            const auto time = beatTime(*edit, newStart), end = beatTime(*edit, newStart + newLength);
+            require(end <= te::Edit::getMaximumEditEnd() && end - time >= te::Clip::minimumLength,
+                "Pattern clip trim exceeds the project time limits");
+            c->setPosition({{time, end}, te::TimeDuration::fromSeconds(std::max(0.0, offset) / edit->tempoSequence.getBeatsPerSecondAt(time))});
+            return true;
+        }
         if (auto harmony = planLinkedHarmony(*c, newStart, newStart + newLength)) {
             c->setPosition({{beatTime(*edit, newStart), beatTime(*edit, newStart + newLength)}, {}});
             replaceHarmonyNotes(*static_cast<te::MidiClip*>(c), *harmony);
@@ -243,6 +254,7 @@ var Session::executeClips(const String& method, const var& p) {
         return true;
     }
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
+    require(!mc->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     if (method == "midi.set_notes") { replaceMidiNotes(*mc, validatedNotes(p, length)); return true; }
     if (method == "midi.step_set") {
         require(!mc->isLooping(), "Edit a non-looped MIDI clip in the step grid");

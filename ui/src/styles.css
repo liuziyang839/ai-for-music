@@ -337,6 +337,30 @@ select.input { padding: 0 4px; }
 .step-cell.on { background: var(--accent); border-color: var(--accent); }
 .step-cell:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .step-hint { margin-top: 8px; color: var(--text-3); font-size: 11px; }
+.drums { height: 100%; overflow: auto; padding: 8px 10px; }
+.drum-toolbar, .drum-fields { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 7px; }
+.drum-toolbar select { max-width: 230px; }
+.drum-fields { padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--seam); border-radius: 4px; }
+.drum-fields label, .drum-toolbar label { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 11px; }
+.drum-fields input[type="number"] { width: 65px; }
+.drum-fields input.drum-name { width: 125px; }
+.drum-fields input[type="checkbox"] { accent-color: var(--accent); }
+.drum-empty { padding: 18px 6px; color: var(--text-2); }
+.drum-pads { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 4px; margin-bottom: 7px; }
+.drum-pad { display: grid; gap: 2px; min-width: 0; text-align: left; padding: 4px 6px; background: var(--panel-3); border: 1px solid var(--seam); border-radius: 4px; color: var(--text-2); cursor: pointer; }
+.drum-pad.loaded { background: var(--accent-soft); color: var(--text); }
+.drum-pad.selected { border-color: var(--accent); }
+.drum-pad span, .drum-pad small { font: 9px var(--mono); color: var(--text-3); }
+.drum-pad strong { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-grid-scroll { overflow-x: auto; margin-bottom: 6px; }
+.drum-grid .drum-row-name { justify-content: space-between; overflow: hidden; text-overflow: ellipsis; }
+.drum-cell { min-width: 0; padding: 0; font: 10px var(--mono); color: var(--panel); }
+.drum-cell.repeated { opacity: .65; }
+.drum-cell.selected { outline: 1px solid var(--accent); outline-offset: -1px; }
+.drum-cell.on.selected { outline: 1px solid var(--text); }
+.drum-details { margin-bottom: 6px; }
+.drum-details summary { padding: 4px 2px; color: var(--text-2); cursor: pointer; font-size: 11px; }
+.drum-placement { margin-top: 4px; }
 .clip-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: var(--r); background: var(--inset); font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 .clip-tag i { width: 8px; height: 8px; border-radius: 2px; display: block; }
 
