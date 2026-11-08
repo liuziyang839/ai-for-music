@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AudioDevices.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
@@ -163,7 +164,10 @@ var Session::snapshot() {
     for (auto* input : availableInputs()) inputs.add(object({{"id", input->getDeviceID()}, {"name", input->getName()},
         {"type", input->isMidi() ? "midi" : "audio"}}));
     return object({{"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
-        {"audioDevice", audioDevice ? audioDevice->getName() : String()}, {"sampleRate", audioDevice ? audioDevice->getCurrentSampleRate() : 0.0},
+        {"audioDevice", audioDevice ? audioDevice->getName() : String()},
+        {"audioDeviceType", audioDevice ? audioDevice->getTypeName() : String()},
+        {"audioOutputIsVirtual", isVirtualAudioOutput(engine.getDeviceManager().deviceManager.getAudioDeviceSetup().outputDeviceName)},
+        {"sampleRate", audioDevice ? audioDevice->getCurrentSampleRate() : 0.0},
         {"bufferSize", audioDevice ? audioDevice->getCurrentBufferSizeSamples() : 0}, {"aiEndpoint", aiEndpoint},
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"presetLibraryRevision", presetLibraryRevision},

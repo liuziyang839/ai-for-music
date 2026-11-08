@@ -4,6 +4,7 @@
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include "Articulations.h"
+#include "AudioDevices.h"
 #include <cmath>
 
 namespace afm {
@@ -34,6 +35,29 @@ public:
     }
 private:
     bool audio;
+};
+
+class SettingsStorage final : public te::PropertyStorage {
+public:
+    explicit SettingsStorage(File directory) : PropertyStorage("AIForMusic"), folder(directory) {
+        if (folder == File()) {
+            const auto overridePath = SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim();
+            if (overridePath.isNotEmpty()) folder = File::getCurrentWorkingDirectory().getChildFile(overridePath);
+        }
+        // Never hand a test/hosted device saved by an older build to the GUI engine.
+        if (auto xml = getXmlProperty(te::SettingID::audio_device_setup);
+            xml && (xml->getStringAttribute("deviceType") == "Hosted Device"
+                || xml->getStringAttribute("audioOutputDeviceName") == "Hosted Device"))
+            removeProperty(te::SettingID::audio_device_setup);
+    }
+    File getAppPrefsFolder() override {
+        if (folder == File()) return PropertyStorage::getAppPrefsFolder();
+        require(folder.createDirectory().wasOk(), "Cannot create settings directory: " + folder.getFullPathName());
+        return folder;
+    }
+    void flushSettingsToDisk() override { getPropertiesFile().saveIfNeeded(); }
+private:
+    File folder;
 };
 class EditorWindow final : public DocumentWindow {
 public:
@@ -123,8 +147,42 @@ class HostUI final : public te::UIBehaviour {
     }
 };
 
-Session::Session(File folder, bool devices, bool initialiseProject)
-    : engine("AIForMusic", std::make_unique<HostUI>(), std::make_unique<DeviceBehaviour>(devices)), root(folder) {
+Session::Session(File folder, bool devices, bool initialiseProject, File settingsDirectory)
+    : engine(std::make_unique<SettingsStorage>(settingsDirectory), std::make_unique<HostUI>(),
+             std::make_unique<DeviceBehaviour>(devices)), root(folder) {
+    audioDevicesInitialised = devices;
+    if (devices) {
+        auto& manager = engine.getDeviceManager().deviceManager;
+        auto* device = manager.getCurrentAudioDevice();
+        if (!device || !device->isOpen() || device->getActiveOutputChannels().isZero()
+            || manager.getCurrentAudioDeviceType() == "Hosted Device") {
+            engine.getPropertyStorage().removeProperty(te::SettingID::audio_device_setup);
+            manager.closeAudioDevice();
+            // Prefer WASAPI shared when recovering an unavailable or obsolete saved setup.
+            XmlElement defaults("DEVICESETUP");
+#if JUCE_WINDOWS
+            defaults.setAttribute("deviceType", "Windows Audio");
+#endif
+            for (auto* type : manager.getAvailableDeviceTypes()) {
+                if (type->getTypeName() != defaults.getStringAttribute("deviceType")) continue;
+                type->scanForDevices();
+                defaults.setAttribute("audioOutputDeviceName", type->getDeviceNames(false)[type->getDefaultDeviceIndex(false)]);
+                defaults.setAttribute("audioInputDeviceName", type->getDeviceNames(true)[type->getDefaultDeviceIndex(true)]);
+            }
+            manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
+                te::DeviceManager::defaultNumChannelsToOpen, &defaults, true);
+        }
+        refreshAudioDevices();
+        if (auto* opened = manager.getCurrentAudioDevice(); opened && opened->isOpen()) {
+            auto actual = audioSetupXml(manager);
+            // JUCE can retain the failed saved XML after its automatic default-device
+            // fallback. Pin the successful setup there too, before later change events save it.
+            manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
+                te::DeviceManager::defaultNumChannelsToOpen, actual.get(), false);
+            engine.getPropertyStorage().setXmlProperty(te::SettingID::audio_device_setup, *actual);
+            engine.getPropertyStorage().flushSettingsToDisk();
+        }
+    }
     registerDrumRack(engine);
     registerRackMidiZone(engine);
     if (!initialiseProject) return;
@@ -141,6 +199,7 @@ Session::Session(File folder, bool devices, bool initialiseProject)
 }
 Session::~Session() {
     stopTimer();
+    audioTestTone.reset();
     stopChainPlayback(false);
     stopTakePreview();
     for (auto& j : jobs) {
@@ -355,7 +414,7 @@ te::Plugin* Session::plugin(const String& id) const {
 }
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
-        || method == "jobs.get" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
+        || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
@@ -455,7 +514,8 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        if (!readOnly) {
+        const bool engineOnly = method == "audio.set" || method == "audio.test_tone";
+        if (!readOnly && !engineOnly) {
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
@@ -478,7 +538,7 @@ var Session::request(const var& envelope, Source source) {
             }
         }
         auto result = execute(method, envelope["params"]);
-        if (!readOnly) {
+        if (!readOnly && !engineOnly) {
             if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
                 // Serialising the render snapshot flushes temporary plugin state
                 // into the edit tree. Drop those writes and keep the redo branch.
@@ -501,7 +561,7 @@ var Session::request(const var& envelope, Source source) {
             edit->getUndoManager().undoCurrentTransactionOnly();
             edit->getUndoManager().beginNewTransaction();
         }
-        return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String(e.what())}}));
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String::fromUTF8(e.what())}}));
     }
 }
 }

@@ -299,7 +299,8 @@ SOUNDS = {
 class App:
     def __init__(self, workspace: Path):
         exe = ROOT / "app" / "AIForMusic.exe"
-        self.proc = subprocess.Popen([str(exe), "--workspace", str(workspace), "--headless"])
+        self.proc = subprocess.Popen([str(exe), "--workspace", str(workspace), "--headless",
+                                      "--settings-dir", str(workspace / ".runtime/settings")])
         endpoint = workspace / ".runtime" / "session.json"
         for _ in range(200):
             if self.proc.poll() is not None:

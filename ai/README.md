@@ -1,4 +1,4 @@
-AI for Music exposes 111 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 118 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -9,6 +9,7 @@ The tools are:
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
+| Audio devices | `get_audio_devices`, `set_audio_device`, `play_test_tone` |
 | Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_midi_cycle`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
@@ -29,6 +30,15 @@ The tools are:
 | Recording | `get_inputs`, `set_track_input`, `arm_track`, `record` |
 | Audio takes | `get_audio_takes`, `add_audio_take`, `choose_audio_take`, `rename_audio_take`, `set_take_crossfade`, `audition_audio_take`, `stop_take_audition` |
 | Project / history | `edit_history` (`undo` / `redo`), `save_project` |
+
+Use `get_audio_devices` to inspect backends, output/input names, latency and whether
+the current output appears virtual. `set_audio_device` accepts optional
+`device_type`, `output`, `input`, `sample_rate` and `buffer_size`; `input=""` disables
+capture. Selection persists in engine preferences and restores the prior device
+if opening fails. `play_test_tone(seconds=1, frequency=440)` starts a soft sine on
+the current output independently of the edit and transport. These operations do
+not change the project revision or undo history. Native tests pass an isolated
+`--settings-dir`; `AFM_SETTINGS_DIR` is also supported, with the flag taking precedence.
 
 Every musical position and duration is in **quarter-note beats**. A sixteenth note
 is `0.25` beats, regardless of the time signature. Clip positions are absolute;

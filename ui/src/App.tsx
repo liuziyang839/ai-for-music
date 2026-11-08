@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addTrack, Arranger, duplicateClips, importAudio } from "./components/Arranger";
+import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
 import { Browser } from "./components/Browser";
 import * as I from "./components/Icons";
 import { Inspector } from "./components/Inspector";
@@ -15,6 +15,8 @@ import { TrackVersionsDialog } from "./components/TrackVersions";
 import { TrackMacrosDialog } from "./components/TrackMacros";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
+import { AddTrackDialog, openAddTrack } from "./components/AddTrack";
+import { AudioSettings, looksVirtual, openAudioSettings } from "./components/AudioSettings";
 import { openStemExport, StemExport } from "./components/StemExport";
 import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
@@ -119,7 +121,11 @@ function HintBar() {
           : lastTrackRender ? last.result.cancelled ? "轨道渲染已取消" : "轨道渲染失败 · " + translateError(last.result.error)
           : last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
       </span>}
-      <span className="item">{s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}</span>
+      <button className={"btn flat small item audio-status" + (s?.audioDevice && looksVirtual(s.audioDevice) ? " warn" : "")}
+        title="音频设置：选择输出设备、采样率和缓冲区" onClick={openAudioSettings}>
+        {s?.audioDevice && looksVirtual(s.audioDevice) ? "⚠ 输出到虚拟设备，可能没声音 · " : ""}
+        {s?.audioDevice || "无音频设备"}{s && s.sampleRate > 0 ? ` · ${(s.sampleRate / 1000).toFixed(1)} kHz · ${s.bufferSize}` : ""}
+      </button>
       {s?.recordingNotice && <span className="item" role="status" title={s.recordingNotice}>
         {s.recordingNotice.startsWith("Punch recording kept muted") ? "补录已保留为静音片段" : "录音文件已保留，部分录次尚未整理"}
       </span>}
@@ -232,7 +238,7 @@ function useShortcuts() {
       if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
       if (ctrl && k === "m") return go(addMarkerAtPlayhead);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
-      if (ctrl && k === "t") return go(() => addTrack(e.shiftKey ? "audio" : "instrument"));
+      if (ctrl && k === "t") return go(() => openAddTrack(e.shiftKey ? "audio" : "instrument"));
       if (ctrl && k === "d" && st.selectedClipIds.length) return go(() => duplicateClips(st.selectedClipIds));
       if (ctrl && k === "a" && s) return go(() => st.selectClips(s.tracks.flatMap((t) => t.clips.map((c) => c.id))));
       if (ctrl || e.altKey) return;
@@ -300,6 +306,8 @@ export function App() {
       <Toasts />
       <Help />
       <Settings />
+      <AddTrackDialog />
+      <AudioSettings />
       <StemExport />
       <InstrumentOutputs />
       <TrackRenderDialog />

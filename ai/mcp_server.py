@@ -69,6 +69,12 @@ TakeId = Annotated[int, Field(strict=True, ge=1, le=1024, description="Take ID f
 PresetId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Preset ID from list_sound_presets.")]
 PresetName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$", description="One-line preset name.")]
 PresetKind = Literal["device", "effects", "track"]
+AudioDeviceName = Annotated[str, Field(strict=True, min_length=1, max_length=1024)]
+AudioInputName = Annotated[str, Field(strict=True, max_length=1024, description="Device name; empty string disables audio capture.")]
+AudioSampleRate = Annotated[float, Field(strict=True, ge=8000, le=768000, allow_inf_nan=False)]
+AudioBufferSize = Annotated[int, Field(strict=True, ge=1, le=1048576)]
+ToneSeconds = Annotated[float, Field(strict=True, ge=0.2, le=3, allow_inf_nan=False)]
+ToneFrequency = Annotated[float, Field(strict=True, ge=20, le=20000, allow_inf_nan=False)]
 
 
 def _tool(*, annotations: ToolAnnotations | None = None):
@@ -252,6 +258,30 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
 
 
 @_tool(annotations=READ_ONLY)
+def get_audio_devices() -> dict[str, Any]:
+    """List all native audio backends and input/output names, current setup, latency, system default and virtual-output detection. Does not change the project."""
+    return _read("audio.devices")
+
+
+@_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def set_audio_device(device_type: AudioDeviceName | None = None, output: AudioDeviceName | None = None,
+                     input: AudioInputName | None = None, sample_rate: AudioSampleRate | None = None,
+                     buffer_size: AudioBufferSize | None = None) -> dict[str, Any]:
+    """Select a backend/output/input by names from get_audio_devices, or change sample rate/buffer size. Saves engine preferences outside project undo; restores the working device on failure."""
+    params = {key: value for key, value in {"type": device_type, "output": output, "input": input,
+              "sampleRate": sample_rate, "bufferSize": buffer_size}.items() if value is not None}
+    if not params:
+        raise ValueError("Supply at least one audio device setting")
+    return _read("audio.set", params)
+
+
+@_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def play_test_tone(seconds: ToneSeconds = 1.0, frequency: ToneFrequency = 440.0) -> dict[str, Any]:
+    """Play a soft -18 dBFS sine with fades through the current audio output, independent of project playback. Returns once playback is started; does not affect revision or undo."""
+    return _read("audio.test_tone", {"seconds": seconds, "frequency": frequency})
+
+
+@_tool(annotations=READ_ONLY)
 def get_project() -> dict[str, Any]:
     """Compact project overview: mix, clip ranges (no notes), plugin chains and recent jobs. All times are quarter-note beats."""
     state, revision = _snapshot()
@@ -289,6 +319,8 @@ def get_project() -> dict[str, Any]:
     punch = state.get("punch")
     meter = state.get("meter")
     return {"revision": revision, "name": state["projectName"], "path": state["projectPath"],
+            "audio_device": state.get("audioDevice", ""), "audio_device_type": state.get("audioDeviceType", ""),
+            "audio_output_is_virtual": state.get("audioOutputIsVirtual", False),
             "bpm": state["bpm"], "current_bpm": state.get("currentBpm", state["bpm"]),
             "tempo_map": [{("end_bpm" if key == "endBpm" else key): value for key, value in point.items()}
                           for point in state.get("tempoMap", [])], "time_signature": state["timeSig"],

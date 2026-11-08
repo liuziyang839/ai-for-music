@@ -840,3 +840,62 @@ kbd { font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; background: 
   .top-right { gap: 2px; }
   .top-right .mcp { padding-inline: 6px; }
 }
+
+/* ---------- add track dialog ---------- */
+.modal.addtrack { width: min(860px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 40px)); }
+.addtrack-body { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; }
+.addtrack-kinds { display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--panel-2); border-right: 1px solid var(--seam); overflow: auto; }
+.addtrack-kind { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 9px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--text-2); cursor: pointer; }
+.addtrack-kind:hover { background: var(--hover); color: var(--text); }
+.addtrack-kind.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.addtrack-kind .ico { width: 28px; height: 28px; flex: none; border-radius: 6px; display: grid; place-items: center; background: var(--inset); color: var(--text-3); }
+.addtrack-kind.on .ico { background: var(--accent); color: var(--accent-text); }
+.addtrack-kind b { display: block; font-weight: 600; font-size: 12.5px; }
+.addtrack-kind small { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.4; color: var(--text-3); }
+.addtrack-form { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 14px; overflow: auto; min-height: 0; }
+.addtrack-section { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.addtrack-row-head { display: flex; align-items: center; gap: 8px; }
+.addtrack-row-head .label { flex: 1; }
+.addtrack-search { position: relative; width: 200px; }
+.addtrack-search svg { position: absolute; left: 8px; top: 6px; color: var(--text-3); }
+.addtrack-search .input { width: 100%; padding-left: 24px; height: 24px; }
+.addtrack-list { height: 210px; overflow: auto; background: var(--inset); border-radius: 5px; padding: 4px; }
+.addtrack-group { padding: 6px 8px 3px; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
+.addtrack-item { width: 100%; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; text-align: left; }
+.addtrack-item svg { color: var(--accent); flex: none; }
+.addtrack-item:hover { background: var(--hover); }
+.addtrack-item.on { background: var(--accent); color: var(--accent-text); }
+.addtrack-item.on svg, .addtrack-item.on .m { color: var(--accent-text); }
+.addtrack-item .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addtrack-item .m { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+.addtrack-empty { display: flex; align-items: center; gap: 8px; padding: 8px; color: var(--text-3); font-size: 11.5px; }
+.addtrack-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.addtrack-grid label, .addtrack-colors { display: grid; gap: 4px; color: var(--text-2); font-size: 11.5px; }
+.addtrack-grid .input { width: 100%; height: 26px; }
+.addtrack-count { display: grid; grid-template-columns: 26px 1fr 26px; gap: 4px; align-items: center; }
+.addtrack-count .input { text-align: center; }
+.addtrack-colors { grid-column: 1 / -1; }
+.addtrack-colors .swatches { grid-template-columns: repeat(11, 22px); }
+.addtrack-colors .swatch { border: 0; width: 22px; height: 22px; padding: 0; font: 700 10px var(--font); color: #111; }
+.addtrack-check { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+.addtrack-check input { accent-color: var(--accent); }
+.addtrack-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--seam); }
+.addtrack-foot .label { flex: 1; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 11.5px; }
+@media (max-width: 760px) { .addtrack-body { grid-template-columns: 1fr; } .addtrack-kinds { flex-direction: row; overflow-x: auto; } .addtrack-kind small { display: none; } }
+
+/* ---------- audio settings ---------- */
+.modal.audio-settings { width: min(640px, calc(100vw - 32px)); }
+.audio-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.audio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.audio-grid label { display: grid; gap: 4px; color: var(--text-2); font-size: 11.5px; }
+.audio-grid label:nth-child(2) { grid-column: 1 / -1; }
+.audio-grid .input { width: 100%; height: 26px; }
+.audio-latency { display: grid; gap: 4px; align-content: end; color: var(--text-2); font-size: 11.5px; }
+.audio-alert { display: grid; gap: 6px; padding: 10px 12px; border-radius: 5px; font-size: 12px; line-height: 1.5; }
+.audio-alert.warn { background: color-mix(in srgb, var(--solo) 16%, var(--panel)); border-left: 3px solid var(--solo); }
+.audio-alert.error { background: color-mix(in srgb, var(--rec) 14%, var(--panel)); border-left: 3px solid var(--rec); }
+.audio-alert .btn { justify-self: start; }
+.audio-test { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--inset); border-radius: 5px; color: var(--text-2); font-size: 11.5px; }
+.audio-note { margin: 0; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+.hintbar .audio-status { height: 20px; color: var(--text-3); font-size: 11px; }
+.hintbar .audio-status.warn { color: var(--solo); }

@@ -14,11 +14,21 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        File settingsDirectory;
+        for (int i = 0; i < args.size(); ++i) if (args[i] == "--settings-dir") {
+            if (i + 1 >= args.size() || args[i + 1].startsWith("--")) {
+                setApplicationReturnValue(1); quit(); return;
+            }
+            settingsDirectory = File::getCurrentWorkingDirectory().getChildFile(args[i + 1]);
+            args.remove(i + 1); args.remove(i); --i;
+        }
         if (args.size() == 3 && args[0] == "--scan") { scan(); quit(); return; }
         if ((args.size() == 6 || args.size() == 7 || args.size() == 11) && args[0] == "--render") {
             resultFile = File(args[4]);
             try {
-                worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false);
+                // Offline child processes never read or write the user's engine preferences.
+                worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false,
+                    settingsDirectory == File() ? resultFile.getSiblingFile(resultFile.getFileNameWithoutExtension() + ".settings") : settingsDirectory);
                 if (!rendersSlicePads()) {
                     if (auto catalog = XmlDocument::parse(File(args[5])))
                         worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
@@ -38,7 +48,11 @@ public:
         if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
         try {
             const bool testInputs = args.contains("--test-inputs");
-            session = std::make_unique<Session>(workspace, !args.contains("--headless") && !testInputs);
+            if (testInputs && settingsDirectory == File()
+                && SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim().isEmpty())
+                settingsDirectory = workspace.getChildFile(".runtime/test-settings");
+            session = std::make_unique<Session>(workspace,
+                (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
             if (testInputs) testDevices = std::make_unique<RecordingTestDevice>(*session);
             server = std::make_unique<ControlServer>(*session);
             if (!args.contains("--headless")) {

@@ -405,3 +405,91 @@ Commands (each mutating one is a single undo transaction):
 
 ### Tracks
 - `track.duplicate {trackId}` → `{trackId}` new track inserted below with copies of plugins (including state), clips, notes, automation, mix settings; name gets " 2" suffix.
+
+## Audio hardware and isolated settings
+
+These commands configure the engine, independently of the project. None changes
+the project revision or creates an undo transaction. `audio.devices` is read-only
+and emits no activity. `audio.set` and `audio.test_tone` emit normal activity but
+do not require `expectedRevision` on either bridge. Request IDs still deduplicate
+retries, including test tones.
+
+`audio.devices {}` returns this exact result shape (the ordinary bridge envelope
+still wraps it in `result`):
+
+```ts
+{
+  types: Array<{
+    name: string;
+    outputs: string[];
+    inputs: string[];
+  }>;
+  current: {
+    type: string;
+    output: string;
+    input: string;
+    sampleRate: number;
+    bufferSize: number;
+    availableSampleRates: number[];
+    availableBufferSizes: number[];
+    outputLatencyMs: number;
+    inputLatencyMs: number;
+    systemDefaultOutput: string;
+    isVirtual: boolean;
+  };
+  error?: string;
+}
+```
+
+Windows includes every compiled JUCE backend: `Windows Audio` (WASAPI shared),
+`Windows Audio (Exclusive Mode)`, `Windows Audio (Low Latency Mode)` and
+`DirectSound`. ASIO remains disabled. `systemDefaultOutput` is the friendly name
+of the default Windows render endpoint reported by WASAPI shared; it is an empty
+string if unavailable. Device names use the native strings unchanged, including
+Unicode. `isVirtual` checks the output name for virtual/虚拟, UU, VB-Audio,
+CABLE, Voicemeeter, remote and Hosted Device. It is a heuristic.
+
+If no device is open, rates/buffer/latencies are zero, supported-value lists are
+empty, output/input may be empty, and `error` explains how to select an output.
+
+`audio.set {type?, output?, input?, sampleRate?, bufferSize?}` returns the new
+`current` object directly. Supply at least one field, using names from
+`audio.devices`. `input: ""` disables capture; output must name an available
+device. Omitted values retain the current setup. When changing backend, omitted
+names use that backend's defaults. When changing devices/backends, omitted rate
+and buffer size use the new device's defaults. Requested rate/buffer values must
+be supported exactly; JUCE rounding is treated as a failure. Failures return
+`ok: false` and a clear error, restoring the preceding working setup. Stop
+recording before selecting hardware. Hosted Device cannot be selected here.
+
+The command uses Tracktion's own JUCE AudioDeviceManager, flushes pending wave
+input/output rebuilds, validates the default wave output, refreshes track outputs
+and restores available input assignments before returning. Master routes follow
+the new default wave output. The actual setup is saved synchronously to
+Tracktion/JUCE engine preferences, outside project undo.
+
+`audio.test_tone {seconds?, frequency?}` starts a sine mixed into the CURRENT
+device's output by a temporary JUCE audio callback. Duration is 0.2–3 seconds
+(default 1), frequency 20–20000 Hz (default 440, below Nyquist), peak level
+−18 dBFS, with 20 ms fades. The callback detaches when finished or the device
+changes. The result is `{played: true, device: string}` once playback starts;
+it does not wait for the tone to finish. An unavailable output returns a clear
+error. The edit, master fader, mute states and transport do not control this tone.
+
+`session.get` adds `audioDeviceType: string` and `audioOutputIsVirtual: boolean`
+beside `audioDevice`. These are cheap, stable fields; snapshots do not scan
+devices, query system defaults or include changing latency/CPU diagnostics.
+
+Pass `--settings-dir <directory>` or set `AFM_SETTINGS_DIR` to store ALL engine
+preferences/cache in that directory, including `Settings.xml`. The flag takes
+precedence. Ordinary launches keep `%APPDATA%/AIForMusic`. Startup discards
+legacy Hosted Device preferences and recovers unavailable saved hardware to the
+system default. `--headless` leaves hardware off at startup; `audio.set` can enable
+it later, and `--audio-devices` enables it at startup for headless device diagnostics.
+Hosted tests always pass a private
+settings directory (with a workspace-local fallback for `--test-inputs`). Offline
+render children automatically use a private `<result-name>.settings` directory
+beside their result file, including when launched from the GUI.
+
+MCP exposes `get_audio_devices`, `set_audio_device` (`device_type`, `output`,
+`input`, `sample_rate`, `buffer_size`) and `play_test_tone` (`seconds`, `frequency`).

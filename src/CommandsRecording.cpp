@@ -1,8 +1,153 @@
 #include "Commands.h"
 #include "ParallelRacks.h"
+#include "AudioDevices.h"
 
 namespace afm {
 using namespace juce;
+
+void Session::refreshAudioDevices() {
+    auto& manager = engine.getDeviceManager();
+    manager.deviceManager.dispatchPendingMessages();
+    manager.rescanWaveDeviceList();
+    manager.dispatchPendingUpdates();
+    if (manager.getNumWaveOutDevices() > 0
+        && (!manager.getDefaultWaveOutDevice() || !manager.getDefaultWaveOutDevice()->isEnabled())) {
+        auto* output = manager.getWaveOutDevice(0);
+        if (!output->isEnabled()) manager.setDeviceEnabled(*output, true);
+        manager.dispatchPendingUpdates();
+        manager.checkDefaultDevicesAreValid();
+    }
+    if (edit) {
+        // Routing uses the stable default-output alias; refresh its cached WaveOutputDevice too.
+        syncTrackOutputs(*edit);
+        for (auto* track : te::getAudioTracks(*edit)) track->getOutput().updateOutput();
+        enableMidiInputs();
+        inputRestorePending = true;
+        restoreInputAssignments();
+        edit->restartPlayback();
+        edit->dispatchPendingUpdatesSynchronously();
+    }
+}
+
+var Session::executeAudioDevice(const String& method, const var& p) {
+    auto& tracktion = engine.getDeviceManager();
+    auto& manager = tracktion.deviceManager;
+    if (method == "audio.devices") {
+        Array<var> types;
+        for (auto* type : manager.getAvailableDeviceTypes()) {
+            type->scanForDevices();
+            Array<var> outputs, inputs;
+            for (const auto& name : type->getDeviceNames(false)) outputs.add(name);
+            for (const auto& name : type->getDeviceNames(true)) inputs.add(name);
+            types.add(object({{"name", type->getTypeName()}, {"outputs", outputs}, {"inputs", inputs}}));
+        }
+        auto result = object({{"types", types}, {"current", currentAudioDevice(manager)}});
+        auto* device = manager.getCurrentAudioDevice();
+        if (!device || !device->isOpen() || !device->isPlaying() || device->getActiveOutputChannels().isZero())
+            result.getDynamicObject()->setProperty("error", "No audio output is open; select an available device with audio.set");
+        return result;
+    }
+    if (method == "audio.test_tone") {
+        const double seconds = p.hasProperty("seconds") ? numberField(p, "seconds", 0.2, 3.0) : 1.0;
+        const double frequency = p.hasProperty("frequency") ? numberField(p, "frequency", 20.0, 20000.0) : 440.0;
+        auto* device = manager.getCurrentAudioDevice();
+        require(device && device->isOpen() && device->isPlaying() && !device->getActiveOutputChannels().isZero(),
+            "No audio output is open; select an available device with audio.set before playing a test tone");
+        require(frequency < device->getCurrentSampleRate() / 2, "Test tone frequency must be below the Nyquist frequency");
+        audioTestTone.reset();
+        audioTestTone = std::make_unique<AudioTestTone>(manager, seconds, frequency);
+        return object({{"played", true}, {"device", manager.getAudioDeviceSetup().outputDeviceName}});
+    }
+    require(!edit || !edit->getTransport().isRecording(), "Stop recording before changing the audio device");
+    require(!tracktion.isHostedAudioDeviceInterfaceInUse(), "Audio device selection is unavailable in hosted test-input mode");
+    require(p.hasProperty("type") || p.hasProperty("output") || p.hasProperty("input")
+        || p.hasProperty("sampleRate") || p.hasProperty("bufferSize"), "Supply at least one audio device setting");
+    const auto before = manager.getAudioDeviceSetup();
+    const String typeName = p.hasProperty("type") ? stringField(p, "type") : manager.getCurrentAudioDeviceType();
+    AudioIODeviceType* selected = nullptr;
+    for (auto* type : manager.getAvailableDeviceTypes()) if (type->getTypeName() == typeName) selected = type;
+    require(selected != nullptr, "Unknown audio device type: " + typeName);
+    require(typeName != "Hosted Device", "Hosted Device is reserved for isolated recording tests");
+    selected->scanForDevices();
+    const bool changeType = typeName != manager.getCurrentAudioDeviceType();
+    auto setup = before;
+    if (changeType) {
+        setup.outputDeviceName = selected->getDeviceNames(false)[selected->getDefaultDeviceIndex(false)];
+        setup.inputDeviceName = selected->getDeviceNames(true)[selected->getDefaultDeviceIndex(true)];
+    }
+    if (p.hasProperty("output")) setup.outputDeviceName = stringField(p, "output");
+    if (p.hasProperty("input")) {
+        require(p["input"].isString(), "input must be a device name or an empty string to disable capture");
+        setup.inputDeviceName = p["input"].toString();
+    }
+    require(setup.outputDeviceName.isNotEmpty() && selected->getDeviceNames(false).contains(setup.outputDeviceName),
+        "Audio output device not found for " + typeName + ": " + setup.outputDeviceName);
+    require(setup.inputDeviceName.isEmpty() || selected->getDeviceNames(true).contains(setup.inputDeviceName),
+        "Audio input device not found for " + typeName + ": " + setup.inputDeviceName);
+    const bool changeOutput = changeType || setup.outputDeviceName != before.outputDeviceName;
+    const bool changeInput = changeType || setup.inputDeviceName != before.inputDeviceName;
+    if (changeOutput || changeInput) { setup.sampleRate = 0; setup.bufferSize = 0; }
+    if (changeOutput) setup.useDefaultOutputChannels = true;
+    if (changeInput) setup.useDefaultInputChannels = true;
+    if (p.hasProperty("sampleRate")) setup.sampleRate = numberField(p, "sampleRate", 8000, 768000);
+    if (p.hasProperty("bufferSize")) setup.bufferSize = integerField(p, "bufferSize", 1, 1048576);
+    auto previous = audioSetupXml(manager);
+    const bool hadDevice = manager.getCurrentAudioDevice() && manager.getCurrentAudioDevice()->isOpen();
+    audioTestTone.reset();
+    String error;
+    if (changeType) {
+        auto candidate = std::make_unique<XmlElement>(*previous);
+        candidate->setAttribute("deviceType", typeName);
+        candidate->setAttribute("audioOutputDeviceName", setup.outputDeviceName);
+        candidate->setAttribute("audioInputDeviceName", setup.inputDeviceName);
+        candidate->setAttribute("audioDeviceRate", setup.sampleRate);
+        candidate->setAttribute("audioDeviceBufferSize", setup.bufferSize);
+        candidate->removeAttribute("audioDeviceInChans");
+        candidate->removeAttribute("audioDeviceOutChans");
+        manager.closeAudioDevice(); // Different backends can expose identical device names.
+        error = manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
+            te::DeviceManager::defaultNumChannelsToOpen, candidate.get(), false);
+    } else {
+        error = manager.setAudioDeviceSetup(setup, true);
+    }
+    auto* device = manager.getCurrentAudioDevice();
+    if (error.isEmpty() && (!device || !device->isOpen() || !device->isPlaying()
+        || device->getActiveOutputChannels().isZero())) error = "Device did not start an audio output";
+    if (error.isEmpty() && p.hasProperty("sampleRate") && std::abs(device->getCurrentSampleRate() - setup.sampleRate) > 0.01)
+        error = "Requested sampleRate is not supported by this device";
+    if (error.isEmpty() && p.hasProperty("bufferSize") && device->getCurrentBufferSizeSamples() != setup.bufferSize)
+        error = "Requested bufferSize is not supported by this device";
+    if (error.isNotEmpty()) {
+        manager.closeAudioDevice();
+        const auto restoreError = hadDevice ? manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
+            te::DeviceManager::defaultNumChannelsToOpen, previous.get(), false) : String();
+        refreshAudioDevices();
+        if (hadDevice) {
+            tracktion.saveSettings();
+            engine.getPropertyStorage().flushSettingsToDisk();
+        } else {
+            engine.getPropertyStorage().removeProperty(te::SettingID::audio_device_setup);
+        }
+        throw std::runtime_error(("Could not open audio device '" + setup.outputDeviceName + "' (" + typeName + "): "
+            + error + (!hadDevice ? "; no previous audio output was open" : restoreError.isEmpty()
+                ? "; previous setup restored" : "; restoring previous setup failed: " + restoreError)).toStdString());
+    }
+    if (!audioDevicesInitialised) {
+        // A headless process may select hardware later through the bridge. Register
+        // Tracktion's callback as well, so project playback works alongside the tone.
+        auto actual = audioSetupXml(manager);
+        engine.getPropertyStorage().setXmlProperty(te::SettingID::audio_device_setup, *actual);
+        tracktion.initialise();
+        audioDevicesInitialised = true;
+    }
+    refreshAudioDevices();
+    // Save the actual setup even if JUCE returned early for an unchanged selection.
+    auto actual = audioSetupXml(manager);
+    engine.getPropertyStorage().setXmlProperty(te::SettingID::audio_device_setup, *actual);
+    require(engine.getPropertyStorage().getPropertiesFile().saveIfNeeded(), "Audio device opened but settings could not be saved");
+    return currentAudioDevice(manager);
+}
+
 namespace {
 const Identifier punchType("AFM_PUNCH");
 constexpr double minPunchSeconds = 0.02;

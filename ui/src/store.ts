@@ -50,6 +50,8 @@ interface State {
   tool: Tool;
   showHelp: boolean;
   showSettings: boolean;
+  addTrackKind: "instrument" | "audio" | "group" | "return" | null;
+  showAudio: boolean;
   showStemExport: boolean;
   stemMarkerId: string | null;
   stemChainId: string | null;
@@ -103,6 +105,8 @@ export const useStore = create<State>((set, get) => ({
   tool: "pointer",
   showHelp: false,
   showSettings: false,
+  addTrackKind: null,
+  showAudio: false,
   showStemExport: false,
   stemMarkerId: null,
   stemChainId: null,

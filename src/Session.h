@@ -16,10 +16,12 @@ var object(std::initializer_list<std::pair<juce::Identifier, var>> fields);
 void require(bool condition, const String& message);
 class TransientAnalysis;
 class MidiRecall;
+class AudioTestTone;
 
 class Session : private juce::Timer, private te::TransportControl::Listener {
 public:
-    explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true);
+    explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true,
+                     juce::File settingsDirectory = {});
     ~Session();
     var execute(const String& method, const var& params);
     enum class Source { ui, ai };
@@ -49,6 +51,10 @@ public:
     juce::int64 revision = 0;
 private:
     struct Job;
+    var executeAudioDevice(const String&, const var&);
+    void refreshAudioDevices();
+    bool audioDevicesInitialised = false;
+    std::unique_ptr<AudioTestTone> audioTestTone;
     var executeClips(const String&, const var&);
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);

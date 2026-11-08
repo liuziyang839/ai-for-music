@@ -62,7 +62,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",
   "midi_takes.choose": "选择 MIDI 录次", "midi_takes.rename": "MIDI 录次名称", "transport.midi_cycle": "MIDI 循环录音方式",
-  "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
+  "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备", "track.input": "轨道输入", "audio.set": "音频设备", "audio.test_tone": "测试音",
   "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "routing.sidechain_set": "设置侧链",
   "routing.instrument_outputs_set": "设置音源多输出", "midi.channel_set": "设置 MIDI 通道",

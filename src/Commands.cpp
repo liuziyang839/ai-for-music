@@ -42,6 +42,8 @@ void Session::saveAs(File folder) {
 
 var Session::execute(const String& method, const var& p) {
     if (method == "session.get") return snapshot();
+    if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone")
+        return executeAudioDevice(method, p);
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "render.stems") return startStemExport(p);
     if (method == "jobs.cancel") return cancelExport(stringField(p, "jobId"));

@@ -4,6 +4,7 @@ import { barAt, formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
+import { openAudioSettings } from "./AudioSettings";
 import { openGroove } from "./Groove";
 import { openMidiRecall } from "./MidiRecall";
 import { openMenu, type MenuItem } from "./Menu";
@@ -258,6 +259,7 @@ function Menus() {
       { sep: true },
       { label: mark(st.follow) + "播放时跟随", action: () => set({ follow: !st.follow }) },
       { sep: true },
+      { label: "音频设置…", icon: <I.Wave />, action: openAudioSettings },
       { label: "外观与配色…", icon: <I.Palette />, action: () => set({ showSettings: true }) },
     ];
   };

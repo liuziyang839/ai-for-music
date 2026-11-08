@@ -9,6 +9,7 @@ import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore
 import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
+import { openAddTrack } from "./AddTrack";
 import { openGroove } from "./Groove";
 import { openMidiRecall } from "./MidiRecall";
 import { openTrackVersions } from "./TrackVersions";
@@ -898,8 +899,8 @@ export function Arranger() {
   return (
     <div className="arranger">
       <div className="arr-toolbar">
-        <button className="btn small" onClick={() => addTrack("instrument")} title="新建乐器轨 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
-        <button className="btn small" onClick={() => addTrack("audio")} title="新建音频轨 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
+        <button className="btn small" onClick={() => openAddTrack("instrument")} title="添加乐器轨：选择音源和设置 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
+        <button className="btn small" onClick={() => openAddTrack("audio")} title="添加音频轨：选择输入和设置 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
         <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
         <span className="vsep" />
         <span className="label">网格</span>
@@ -1081,10 +1082,10 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
 
 // ---------- shared actions ----------
 export const trackCreationItems: MenuItem[] = [
-  { label: "新建乐器轨", icon: <I.Piano />, kbd: "Ctrl+T", action: () => addTrack("instrument") },
-  { label: "新建音频轨", icon: <I.Wave />, kbd: "Ctrl+Shift+T", action: () => addTrack("audio") },
-  { label: "新建分组轨", icon: <I.Folder />, action: () => addTrack("group") },
-  { label: "新建返回轨", icon: <I.Chain />, action: () => addTrack("return") },
+  { label: "新建乐器轨…", icon: <I.Piano />, kbd: "Ctrl+T", action: () => openAddTrack("instrument") },
+  { label: "新建音频轨…", icon: <I.Wave />, kbd: "Ctrl+Shift+T", action: () => openAddTrack("audio") },
+  { label: "新建分组轨…", icon: <I.Folder />, action: () => openAddTrack("group") },
+  { label: "新建返回轨…", icon: <I.Chain />, action: () => openAddTrack("return") },
 ];
 
 export async function addTrack(kind: TrackKind) {

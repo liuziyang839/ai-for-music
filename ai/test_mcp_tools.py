@@ -128,6 +128,17 @@ class ToolTests(unittest.TestCase):
             return copy.deepcopy(response)
         if method == "session.get":
             result = copy.deepcopy(self.state)
+        elif method == "audio.devices":
+            result = {"types": [{"name": "Windows Audio", "outputs": ["Speakers"], "inputs": ["Mic"]}],
+                      "current": {"type": "Windows Audio", "output": "Speakers", "input": "Mic", "sampleRate": 48000,
+                                  "bufferSize": 480, "availableSampleRates": [48000], "availableBufferSizes": [480],
+                                  "outputLatencyMs": 10, "inputLatencyMs": 10, "systemDefaultOutput": "Speakers", "isVirtual": False}}
+        elif method == "audio.set":
+            result = {"type": params.get("type", "Windows Audio"), "output": params.get("output", "Speakers"),
+                      "input": params.get("input", "Mic"), "sampleRate": params.get("sampleRate", 48000),
+                      "bufferSize": params.get("bufferSize", 480)}
+        elif method == "audio.test_tone":
+            result = {"played": True, "device": "Speakers"}
         elif method in ("clip.crossfade_preview", "clip.crossfade"):
             if method == "clip.crossfade":
                 if expected_revision != self.state["revision"]:
@@ -354,9 +365,12 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_115_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_118_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 115)
+        self.assertEqual(len(tools), 118)
+        self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
+        self.assertFalse(tools["set_audio_device"].annotations.readOnlyHint)
+        self.assertFalse(tools["play_test_tone"].annotations.readOnlyHint)
         self.assertTrue(tools["get_clip_articulations"].annotations.readOnlyHint)
         self.assertTrue(tools["get_track_articulations"].annotations.readOnlyHint)
         self.assertIn("revision", tools["set_clip_articulation"].inputSchema["required"])
@@ -410,6 +424,63 @@ class ToolTests(unittest.TestCase):
         self.assertIn("quarter-note beats", note_schema["start_beat"]["description"])
         self.assertEqual(asyncio.run(server.mcp.list_resources()), [])
         self.assertEqual(asyncio.run(server.mcp.list_prompts()), [])
+
+    def test_audio_device_discovery_does_not_request_or_change_revision(self):
+        result = self.tool("get_audio_devices")
+        self.assertEqual(result["types"][0]["outputs"], ["Speakers"])
+        self.assertFalse(result["current"]["isVirtual"])
+        self.assertEqual(result["current"]["systemDefaultOutput"], "Speakers")
+        self.assertEqual(self.calls()[0].args, ("audio.devices", {}))
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(self.state["revision"], 7)
+
+    def test_audio_device_selection_maps_optional_fields_and_keeps_empty_input(self):
+        result = self.tool("set_audio_device", device_type="Windows Audio", output="Speakers", input="",
+                           sample_rate=48000, buffer_size=480)
+        self.assertEqual(result["input"], "")
+        self.assertEqual(self.calls()[0].args, ("audio.set", {"type": "Windows Audio", "output": "Speakers",
+                                                             "input": "", "sampleRate": 48000, "bufferSize": 480}))
+        self.tool("set_audio_device", output="Another output")
+        self.assertEqual(self.calls()[-1].args, ("audio.set", {"output": "Another output"}))
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(self.state["revision"], 7)
+
+    def test_audio_device_and_tone_validation_never_reaches_host(self):
+        for tool, arguments in [
+            ("set_audio_device", {}), ("set_audio_device", {"output": ""}),
+            ("set_audio_device", {"device_type": ""}), ("set_audio_device", {"input": 42}),
+            ("set_audio_device", {"sample_rate": float("nan")}), ("set_audio_device", {"sample_rate": True}),
+            ("set_audio_device", {"buffer_size": 1.5}), ("set_audio_device", {"buffer_size": 0}),
+            ("play_test_tone", {"seconds": .1}), ("play_test_tone", {"seconds": 3.1}),
+            ("play_test_tone", {"frequency": float("inf")}), ("play_test_tone", {"frequency": 0}),
+        ]:
+            with self.subTest(tool=tool, arguments=arguments), self.assertRaises((ToolError, ValueError)):
+                self.tool(tool, **arguments)
+        self.assertEqual(self.calls(), [])
+
+    def test_audio_test_tone_defaults_and_parameters_are_outside_project_history(self):
+        self.assertEqual(self.tool("play_test_tone"), {"played": True, "device": "Speakers"})
+        self.assertEqual(self.calls()[-1].args, ("audio.test_tone", {"seconds": 1.0, "frequency": 440.0}))
+        self.tool("play_test_tone", seconds=.2, frequency=880)
+        self.assertEqual(self.calls()[-1].args, ("audio.test_tone", {"seconds": .2, "frequency": 880}))
+        self.assertEqual(self.mutations(), [])
+        self.assertEqual(self.state["revision"], 7)
+
+    def test_audio_device_native_open_error_is_reported_once(self):
+        self.mock_host.request.side_effect = lambda *args, **kwargs: {
+            "ok": False, "revision": 7, "error": "Could not open audio device; previous setup restored"}
+        with self.assertRaisesRegex(ToolError, "previous setup restored"):
+            self.tool("set_audio_device", output="Busy device")
+        self.assertEqual(len(self.calls("audio.set")), 1)
+        self.assertEqual(self.mutations(), [])
+
+    def test_audio_test_tone_lost_reply_reuses_request_identity(self):
+        self.drop_replies.add("audio.test_tone")
+        self.assertTrue(self.tool("play_test_tone")["played"])
+        calls = self.calls("audio.test_tone")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(self.state["revision"], 7)
 
     def test_compact_project_and_separate_notes(self):
         result = self.tool("get_project")
@@ -573,7 +644,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 115)
+                self.assertEqual(len(tools), 118)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1731,7 +1802,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 115)
+                self.assertEqual(len(tools.tools), 118)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

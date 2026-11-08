@@ -64,7 +64,8 @@ def main():
     endpoint = workspace / ".runtime" / "session.json"
     report = {"applicationSha256": hashlib.sha256(options.exe.read_bytes()).hexdigest(),
               "platform": platform.platform(), "workspace": str(workspace), "checks": [], "renders": []}
-    child = subprocess.Popen([str(options.exe), "--headless", "--workspace", str(workspace)], cwd=ROOT,
+    child = subprocess.Popen([str(options.exe), "--headless", "--workspace", str(workspace),
+                              "--settings-dir", str(workspace / ".runtime/settings")], cwd=ROOT,
                              creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45

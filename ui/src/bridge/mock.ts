@@ -70,7 +70,7 @@ function initialSession(): Session {
     timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
     punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, midiMode: "replace", phase: "idle" },
     metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
-    positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "Speakers (Realtek) · WASAPI",
+    positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "扬声器 (UU远程虚拟音频设备)",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
     master: { gainDb: 0, pan: 0, plugins: [plugin("Pro-L 2", "effect", false, "FabFilter")] },
     tracks: [
@@ -355,7 +355,21 @@ export function createMockBackend(): Backend {
     return { instanceId: inst.id, name: inst.name, trackId };
   };
 
+  const audio = {
+    type: "Windows Audio", output: "扬声器 (UU远程虚拟音频设备)", input: "", sampleRate: 48000, bufferSize: 480,
+  };
+  const AUDIO_TYPES = [
+    { name: "Windows Audio", outputs: ["扬声器 (UU远程虚拟音频设备)", "UGREEN (NVIDIA High Definition Audio)", "Realtek Digital Output (Realtek(R) Audio)"], inputs: ["麦克风 (Realtek(R) Audio)"] },
+    { name: "Windows Audio (Exclusive Mode)", outputs: ["UGREEN (NVIDIA High Definition Audio)", "Realtek Digital Output (Realtek(R) Audio)"], inputs: ["麦克风 (Realtek(R) Audio)"] },
+    { name: "DirectSound", outputs: ["Primary Sound Driver", "UGREEN (NVIDIA High Definition Audio)"], inputs: ["Primary Sound Capture Driver"] },
+  ];
   const read: Record<string, Handler> = {
+    "audio.devices": () => ({
+      types: AUDIO_TYPES,
+      current: { ...audio, availableSampleRates: [44100, 48000, 96000], availableBufferSizes: [128, 256, 480, 512, 1024],
+        outputLatencyMs: audio.bufferSize / audio.sampleRate * 1000 + 3, inputLatencyMs: audio.bufferSize / audio.sampleRate * 1000 + 2,
+        systemDefaultOutput: "扬声器 (UU远程虚拟音频设备)", isVirtual: /虚拟|virtual/i.test(audio.output) },
+    }),
     "section.preview": (p) => arrangeSection(p, false),
     "clip.crossfade_preview": (p) => crossfade(p, false),
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
@@ -699,6 +713,16 @@ export function createMockBackend(): Backend {
       if (s.recording && s.punch.enabled) position = rollBeat(s.punch.startBeat, -s.punch.preRollBars);
     },
     "plugin.editor": () => true,
+    "audio.set": (p) => {
+      if (p.type) { const t = AUDIO_TYPES.find((x) => x.name === p.type); if (!t) throw new Error("Unknown device type"); audio.type = t.name; if (!t.outputs.includes(audio.output)) audio.output = t.outputs[0]; }
+      if (p.output !== undefined) audio.output = p.output;
+      if (p.input !== undefined) audio.input = p.input;
+      if (p.sampleRate) audio.sampleRate = p.sampleRate;
+      if (p.bufferSize) audio.bufferSize = p.bufferSize;
+      s.audioDevice = audio.output; s.sampleRate = audio.sampleRate; s.bufferSize = audio.bufferSize;
+      return { ...audio };
+    },
+    "audio.test_tone": () => ({ played: true, device: audio.output }),
     "plugins.scan": () => ({ jobId: uid() }),
     "plugins.scan_folder": () => ({ jobId: uid() }),
     "render.start": () => {
@@ -731,7 +755,7 @@ export function createMockBackend(): Backend {
       return true;
     },
   };
-  const noUndo = new Set(["project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
+  const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();

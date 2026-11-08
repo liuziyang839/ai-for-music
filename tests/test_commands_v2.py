@@ -48,7 +48,8 @@ def main():
     checks = []
     undo_count = 0
     methods = set()
-    child = subprocess.Popen([str(options.exe), "--headless", "--workspace", str(workspace)], cwd=ROOT,
+    child = subprocess.Popen([str(options.exe), "--headless", "--workspace", str(workspace),
+                              "--settings-dir", str(workspace / ".runtime/settings")], cwd=ROOT,
                              creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45

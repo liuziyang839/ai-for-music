@@ -62,7 +62,7 @@ def harmonic_ratio(values, rate, frequency=440):
 
 
 @contextmanager
-def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=False):
+def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=False, audio_devices=False, settings_dir=None):
     workspace = ROOT / ".runtime" / ("v3-inputs-" if inputs else "v3-")
     workspace = workspace.with_name(workspace.name + uuid.uuid4().hex[:8])
     workspace.mkdir(parents=True)
@@ -74,7 +74,10 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
             (endpoint.parent / "test-midi.json").write_text(json.dumps(midi_script), encoding="utf-8")
         if capture_midi_output:
             (endpoint.parent / "test-midi-output").touch()
-    args = [str(exe.resolve()), "--headless", "--workspace", str(workspace)]
+    args = [str(exe.resolve()), "--headless", "--workspace", str(workspace),
+            "--settings-dir", str(settings_dir or workspace / ".runtime/settings")]
+    if audio_devices:
+        args.append("--audio-devices")
     if inputs:
         args.append("--test-inputs")
     child = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
