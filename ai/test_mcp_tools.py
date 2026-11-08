@@ -107,6 +107,8 @@ class ToolTests(unittest.TestCase):
         self.drum_pattern = {"id": "45" * 16, "name": "Beat", "stepCount": 16, "stepBeats": 0.25, "lengthBeats": 4,
                              "swing": 0, "references": 1, "lanes": [{"note": 42, "cycle": 3, "steps": [
                                  {"index": 1, "velocity": 90, "repeats": 2, "offset": 0, "gate": 0.8}]}]}
+        self.groove = {"id": "67" * 16, "name": "Pocket", "sourceType": "audio", "grid": .25, "stepCount": 8, "filled": 1,
+                       "cells": [{"index": 5, "offset": .01, "velocity": 117}]}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -172,6 +174,25 @@ class ToolTests(unittest.TestCase):
             else:
                 result.update(added=1, moved=1, conflicts=0,
                               anchors=[{"sourceSeconds": 0, "targetBeat": 0}, {"sourceSeconds": .63, "targetBeat": 1.25}])
+                if params["mode"] == "groove":
+                    result["grooveId"] = params["grooveId"]
+        elif method.startswith("groove."):
+            if method in ("groove.capture", "groove.midi_apply", "groove.rename", "groove.remove"):
+                if expected_revision != self.state["revision"]:
+                    return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
+                self.state["revision"] += 1
+            if method == "groove.get":
+                result = self.groove if "grooveId" in params else [{k: v for k, v in self.groove.items() if k != "cells"}]
+            elif method in ("groove.capture_preview", "groove.capture"):
+                result = {**self.groove, "name": params["name"], "id": self.groove["id"] if method == "groove.capture" else ""}
+            elif method in ("groove.midi_preview", "groove.midi_apply"):
+                result = {"grooveId": self.groove["id"], "changed": 1, "canApply": True,
+                          "clips": [{"clipId": "c1", "name": "Bass", "lengthBeats": 4, "moved": 1, "accented": 1, "changed": 1,
+                                     "blocked": 0, "positions": [{"index": 2, "pitch": 64, "beforeBeat": 1.25, "targetBeat": 1.26,
+                                                                 "lengthBeats": .2, "beforeVelocity": 90, "velocity": 96,
+                                                                 "status": "moved"}]}]}
+            else:
+                result = True
         elif method == "audio.peaks":
             result = {"channels": 1, "peaks": [-0.3, 0.5] * params["points"]}
         elif method == "tempo.convert":
@@ -277,9 +298,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_94_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_100_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 94)
+        self.assertEqual(len(tools), 100)
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
         self.assertTrue(tools["get_audio_transients"].annotations.readOnlyHint)
@@ -287,6 +308,11 @@ class ToolTests(unittest.TestCase):
         transient_schema = tools["apply_transient_edit"].inputSchema
         self.assertIn("source_version", transient_schema["required"])
         self.assertEqual(transient_schema["properties"]["command"]["discriminator"]["propertyName"], "mode")
+        self.assertIn("groove", transient_schema["properties"]["command"]["discriminator"]["mapping"])
+        for name in ("get_grooves", "preview_groove_capture", "preview_midi_groove"):
+            self.assertTrue(tools[name].annotations.readOnlyHint)
+        for name in ("save_groove", "apply_midi_groove"):
+            self.assertIn("revision", tools[name].inputSchema["required"])
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
@@ -477,7 +503,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 94)
+                self.assertEqual(len(tools), 100)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1049,6 +1075,50 @@ class ToolTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ToolError):
                 self.tool("preview_transient_edit", clip_id="a1", command={**command, **invalid})
 
+    def test_audio_groove_capture_and_alignment_preserve_the_reviewed_source(self):
+        source = {"clip_id": "a1", "name": "Pocket", "grid": .25, "step_count": 8,
+                  "audio": {"source_version": "asset-1", "hits": [{"source_seconds": .63, "strength": .92}, {"source_seconds": .9}]}}
+        preview = self.tool("preview_groove_capture", source=source)
+        self.assertEqual(self.mutations(), [])
+        wire = {"clipId": "a1", "name": "Pocket", "grid": .25, "stepCount": 8,
+                "audio": {"sourceVersion": "asset-1", "hits": [{"sourceSeconds": .63, "strength": .92}, {"sourceSeconds": .9}]}}
+        self.assertEqual(self.calls("groove.capture_preview")[-1].args[1], wire)
+        saved = self.tool("save_groove", source=source, revision=preview["revision"])
+        self.assert_request("groove.capture", wire)
+        groove_id = saved["groove"]["id"]
+        self.assertEqual(self.tool("get_grooves", groove_id=groove_id)["groove"]["cells"],
+                         [{"index": 5, "offset_beats": .01, "reference_velocity": 117}])
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("save_groove", source=source, revision=preview["revision"])
+        command = {"mode": "groove", "source_seconds": [.63], "groove_id": groove_id, "timing": .8, "phase": "bar"}
+        proposed = self.tool("preview_transient_edit", clip_id="a1", command=command, source_version="asset-1")
+        self.assertEqual(proposed["groove_id"], groove_id)
+        applied = self.tool("apply_transient_edit", clip_id="a1", command=command, revision=proposed["revision"], source_version="asset-1")
+        self.assertEqual(applied["anchors"], proposed["anchors"])
+        self.assert_request("audio.transient_apply", {"clipId": "a1", "sourceVersion": "asset-1", "mode": "groove", "sourceSeconds": [.63],
+                                                     "grooveId": groove_id, "phase": "bar", "capture": 1, "timing": .8})
+
+    def test_midi_groove_can_select_notes_in_a_batch_and_rejects_stale_or_ambiguous_targets(self):
+        groove_id = self.groove["id"]
+        target = {"clip_id": "c1", "note_indices": [2]}
+        command = {"groove_id": groove_id, "targets": [target, {"clip_id": "c2"}], "timing": .65, "velocity": .5, "capture": .8}
+        preview = self.tool("preview_midi_groove", command=command)
+        self.assertEqual(preview["clips"][0]["positions"][0],
+                         {"index": 2, "pitch": 64, "before_beat": 1.25, "target_beat": 1.26, "length_beats": .2,
+                          "before_velocity": 90, "velocity": 96, "status": "moved"})
+        self.assertEqual(self.mutations(), [])
+        result = self.tool("apply_midi_groove", command=command, revision=preview["revision"])
+        self.assertEqual(result["clips"], preview["clips"])
+        self.assert_request("groove.midi_apply", {"grooveId": groove_id, "targets": [{"clipId": "c1", "noteIndices": [2]}, {"clipId": "c2"}],
+                                                 "timing": .65, "velocity": .5, "capture": .8, "phase": "clip"})
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("apply_midi_groove", command=command, revision=preview["revision"])
+        before = len(self.calls("groove.midi_preview"))
+        for invalid in [{"targets": [target, target]}, {"targets": [{"clip_id": "c1", "note_indices": [0, 0]}]}, {"capture": 1.5}]:
+            with self.subTest(invalid=invalid), self.assertRaises(ToolError):
+                self.tool("preview_midi_groove", command={**command, **invalid})
+        self.assertEqual(len(self.calls("groove.midi_preview")), before)
+
     def test_new_clip_tools_validate_before_sending_mutations(self):
         for name, args in [
             ("set_audio_clip", {"clip_id": "a1"}),
@@ -1457,7 +1527,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 94)
+                self.assertEqual(len(tools.tools), 100)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

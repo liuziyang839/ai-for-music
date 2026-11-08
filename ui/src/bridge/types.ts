@@ -92,12 +92,12 @@ export interface TransientAnalysis {
   limited?: boolean;
 }
 
-export type TransientMode = "quantize" | "slice" | "pads";
+export type TransientMode = "quantize" | "slice" | "pads" | "groove";
 export interface TransientPosition {
   sourceSeconds: number;
   beforeBeat: number;
   targetBeat: number;
-  status: "aligned" | "pinned" | "conflict" | "existing_anchor" | "near_anchor" | "slice";
+  status: "aligned" | "pinned" | "conflict" | "existing_anchor" | "near_anchor" | "slice" | "skipped";
 }
 
 export interface TransientPlan {
@@ -112,6 +112,61 @@ export interface TransientPlan {
   clipIds?: string[];
   pads?: { note: number; startBeat: number; endBeat: number; frames: number }[];
   jobId?: string;
+  grooveId?: string;
+}
+
+export interface GrooveSummary {
+  id: string;
+  name: string;
+  sourceType: "midi" | "audio";
+  grid: number;
+  stepCount: number;
+  filled: number;
+}
+
+export interface GrooveTemplate extends GrooveSummary {
+  cells: { index: number; offset: number; velocity: number | null }[];
+}
+
+export interface GrooveTarget {
+  clipId: string;
+  noteIndices?: number[];
+}
+
+export interface GrooveAudioCapture {
+  sourceVersion: string;
+  hits: { sourceSeconds: number; strength?: number }[];
+}
+
+export type GroovePhase = "clip" | "bar";
+
+export interface GrooveNoteChange {
+  index: number;
+  pitch: number;
+  beforeBeat: number;
+  targetBeat: number;
+  lengthBeats: number;
+  beforeVelocity: number;
+  velocity: number;
+  status: "unmatched" | "matched" | "edge" | "collision" | "moved";
+}
+
+export interface GrooveClipPreview {
+  clipId: string;
+  name: string;
+  lengthBeats: number;
+  positions: GrooveNoteChange[];
+  moved: number;
+  accented: number;
+  changed: number;
+  blocked: number;
+}
+
+export interface GroovePreview {
+  grooveId: string;
+  clips: GrooveClipPreview[];
+  changed: number;
+  canApply: boolean;
 }
 
 export interface TakeSection {
@@ -302,6 +357,7 @@ export interface TempoPoint {
 export interface Session {
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
+  grooves?: GrooveSummary[];
   scenes?: Scene[];
   scenePlayback?: ScenePlayback;
   revision: number;

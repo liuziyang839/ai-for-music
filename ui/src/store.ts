@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
-import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
+import type { Activity, Backend, GrooveAudioCapture, GrooveTarget, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -20,6 +20,9 @@ export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "me
   | { page: "chains"; chainId?: string; markerId?: string }
   | { page: "harmony"; tab?: "chords" | "keys" | "parts"; beat?: number; chordId?: string; clipId?: string }
   | { page: "section"; markerId: string; operation: SectionOperation };
+export type GrooveView = { mode: "library"; grooveId?: string }
+  | { mode: "capture"; source: GrooveTarget; audio?: GrooveAudioCapture; selectionRevision?: number }
+  | { mode: "apply"; targets: GrooveTarget[]; selectionRevision?: number };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
 
@@ -51,6 +54,7 @@ interface State {
   stemMarkerId: string | null;
   stemChainId: string | null;
   songMapView: SongMapView | null;
+  grooveView: GrooveView | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
   drumTab: "pads" | "patterns";
@@ -98,6 +102,7 @@ export const useStore = create<State>((set, get) => ({
   stemMarkerId: null,
   stemChainId: null,
   songMapView: null,
+  grooveView: null,
   crossfadeIds: null,
   drumPatternId: null,
   drumTab: "patterns",
@@ -131,7 +136,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        songMapView: null, grooveView: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
@@ -185,6 +190,16 @@ export function translateError(e: string): string {
     [/Drum rack sample memory limit/i, "采样总长度超出鼓组容量，请裁短片段"],
     [/Project changed during the slice render/i, "生成期间工程已改动，请重新预览"],
     [/Wait for slice rendering/i, "请等鼓垫生成完成，再复制工程"],
+    [/Groove template not found/i, "找不到这个律动模板"],
+    [/Use a groove name/i, "请输入 1 至 100 个字符的模板名称"],
+    [/A groove with this name/i, "已有同名律动，请换个名字"],
+    [/No source hits fall/i, "律动周期内没有可用的音符或起音"],
+    [/Choose a non-looped MIDI clip for groove/i, "请选用展开的 MIDI 片段"],
+    [/Use up to 64 groove templates/i, "每个工程可保存 64 个律动模板"],
+    [/Choose 1 to 32 MIDI clips/i, "一次可应用到 1 至 32 个 MIDI 片段"],
+    [/Choose up to 10000 MIDI notes/i, "一次最多调整 10000 个音符"],
+    [/Stop recording before editing grooves/i, "请停止录音后编辑律动"],
+    [/No (MIDI notes|audio onsets) would change with this groove/i, "当前设置下没有可移动的音符或起音"],
     [/Stop playback before (changing or auditioning drum pads|editing drum patterns)/i, "请停止播放后编辑鼓组"],
     [/Pattern placement would overlap|longer pattern would overlap/i, "所选位置已有片段，请换一个空白区间"],
     [/Choose an empty scene cell/i, "这个场景位置已有片段，请选一个空单元"],

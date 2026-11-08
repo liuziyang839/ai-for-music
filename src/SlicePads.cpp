@@ -1,6 +1,7 @@
 #include "SlicePads.h"
 #include "Commands.h"
 #include "DrumRack.h"
+#include "TransientEdits.h"
 #include <filesystem>
 
 namespace afm {
@@ -30,11 +31,6 @@ void writeClipSnapshot(te::WaveAudioClip& clip, const File& source, const File& 
     auto xml = state.createXml();
     require(xml && xml->writeTo(file), "Could not save the slice render snapshot");
 }
-}
-
-String transientSourceVersion(const File& file) {
-    return String::toHexString(file.getFullPathName().hashCode64()) + ":" + String(file.getSize())
-        + ":" + String(file.getLastModificationTime().toMilliseconds());
 }
 
 void writeSlicePadFiles(AudioFormatReader& audio, const File& folder, const String& frameCounts) {

@@ -86,6 +86,7 @@ private:
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
     var executeTransients(const String&, const var&);
+    var executeGroove(const String&, const var&);
     var startSlicePads(te::WaveAudioClip&, const var& plan);
     void collectSlicePads(Job&, const var&);
     void cleanSlicePadFiles(Job&);

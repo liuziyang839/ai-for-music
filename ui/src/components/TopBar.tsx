@@ -4,6 +4,7 @@ import { barAt, formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
+import { openGroove } from "./Groove";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
@@ -218,6 +219,7 @@ function Menus() {
       { label: "复制所选片段", kbd: "Ctrl+D", disabled: !st.selectedClipIds.length, action: () => duplicateClips(st.selectedClipIds) },
       { label: "删除所选片段", kbd: "Del", disabled: !st.selectedClipIds.length, action: () => cmd("clip.delete", { clipIds: st.selectedClipIds }) },
       { label: "全选片段", kbd: "Ctrl+A", action: () => st.selectClips(st.session?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []) },
+      { label: "工程律动库…", icon: <I.Note />, action: () => openGroove() },
       { sep: true },
       ...trackCreationItems,
     ];

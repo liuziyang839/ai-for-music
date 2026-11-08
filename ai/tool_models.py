@@ -238,6 +238,85 @@ WarpCommand = Annotated[EnableWarp | SetWarpAnchors | DisableWarp, Field(discrim
 SourceSeconds = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False,
                                        description="Seconds from the beginning of the original audio file.")]
 
+GrooveId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Template ID returned by get_grooves or save_groove.")]
+GrooveName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$")]
+GrooveAmount = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
+class GrooveTiming(InputModel):
+    timing: GrooveAmount = 1
+    capture: Annotated[GrooveAmount, Field(description="Eligible distance to the base grid as a fraction of a half step.")] = 1
+    phase: Annotated[Literal["clip", "bar"], Field(description="Start the repeating template at the clip start or the containing bar start.")] = "clip"
+
+
+class GrooveTarget(InputModel):
+    clip_id: Annotated[Id, Field(serialization_alias="clipId")]
+    note_indices: Annotated[list[Annotated[int, Field(strict=True, ge=0, lt=10000)]] | None,
+                            Field(min_length=1, max_length=10000, serialization_alias="noteIndices",
+                                  description="Optional zero-based indices in get_clip_notes order.")] = None
+
+    @field_validator("note_indices")
+    @classmethod
+    def distinct_indices(cls, indices: list[int] | None) -> list[int] | None:
+        if indices is not None and len(set(indices)) != len(indices):
+            raise ValueError("Use each MIDI note index once")
+        return indices
+
+
+class GrooveHit(InputModel):
+    source_seconds: Annotated[SourceSeconds, Field(serialization_alias="sourceSeconds")]
+    strength: Annotated[GrooveAmount | None, Field(description="Relative strength from get_audio_transients, or omit for timing only.")] = None
+
+
+class GrooveAudio(InputModel):
+    source_version: Annotated[str, Field(min_length=1, serialization_alias="sourceVersion")]
+    hits: Annotated[list[GrooveHit], Field(min_length=1, max_length=512)]
+
+    @model_validator(mode="after")
+    def distinct_hits(self) -> GrooveAudio:
+        if len({hit.source_seconds for hit in self.hits}) != len(self.hits):
+            raise ValueError("Use each audio hit once")
+        return self
+
+
+class GrooveCapture(GrooveTarget):
+    name: GrooveName
+    grid: Annotated[float, Field(strict=True, ge=.03125, le=4, allow_inf_nan=False, description="Base grid in quarter-note beats.")]
+    step_count: Annotated[int | None, Field(strict=True, ge=1, le=256, serialization_alias="stepCount")] = None
+    audio: GrooveAudio | None = None
+
+    @model_validator(mode="after")
+    def capture_one_source(self) -> GrooveCapture:
+        if self.audio is not None and self.note_indices is not None:
+            raise ValueError("Use audio hits or MIDI note indices")
+        return self
+
+
+class MidiGroove(GrooveTiming):
+    groove_id: Annotated[GrooveId, Field(serialization_alias="grooveId")]
+    targets: Annotated[list[GrooveTarget], Field(min_length=1, max_length=32)]
+    velocity: Annotated[GrooveAmount, Field(description="Amount of the template's relative accent to add to each target velocity.")] = 0
+
+    @model_validator(mode="after")
+    def distinct_targets(self) -> MidiGroove:
+        if len({target.clip_id for target in self.targets}) != len(self.targets):
+            raise ValueError("Use each groove target once")
+        return self
+
+
+class RenameGroove(InputModel):
+    action: Literal["rename"]
+    groove_id: Annotated[GrooveId, Field(serialization_alias="grooveId")]
+    name: GrooveName
+
+
+class RemoveGroove(InputModel):
+    action: Literal["remove"]
+    groove_id: Annotated[GrooveId, Field(serialization_alias="grooveId")]
+
+
+GrooveCommand = Annotated[RenameGroove | RemoveGroove, Field(discriminator="action")]
+
 
 class TransientPoints(InputModel):
     source_seconds: Annotated[list[SourceSeconds], Field(min_length=1, max_length=256, serialization_alias="sourceSeconds")]
@@ -277,7 +356,12 @@ class QuantizeTransients(TransientPoints):
                                       description="Fraction of the grid correction. Zero adds anchors in place.")] = 1
 
 
-TransientEdit = Annotated[SliceTransients | QuantizeTransients | SliceToPads, Field(discriminator="mode")]
+class GrooveTransients(TransientPoints, GrooveTiming):
+    mode: Literal["groove"]
+    groove_id: Annotated[GrooveId, Field(serialization_alias="grooveId")]
+
+
+TransientEdit = Annotated[SliceTransients | QuantizeTransients | SliceToPads | GrooveTransients, Field(discriminator="mode")]
 
 
 class TimelinePositions(InputModel):

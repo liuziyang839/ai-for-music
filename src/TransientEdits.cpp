@@ -1,8 +1,9 @@
 #include "AudioTransients.h"
 #include "Commands.h"
 #include "DrumRack.h"
+#include "Groove.h"
 #include "SlicePads.h"
-#include "Warp.h"
+#include "TransientEdits.h"
 
 namespace afm {
 using namespace juce;
@@ -11,28 +12,41 @@ constexpr auto sliceMargin = te::TimeDuration::fromSeconds(.001001);
 constexpr auto detectedEdgeMargin = te::TimeDuration::fromSeconds(.008);
 constexpr double timeEpsilon = 1e-7;
 
-struct SourceWindow {
-    te::WaveAudioClip& clip;
-    File file = clip.getCurrentSourceFile();
-    te::AudioFileInfo info = te::AudioFile(clip.edit.engine, file).getInfo();
-    te::ClipPosition position = clip.getPosition();
-    WarpMap map = readWarp(warpState(clip));
-    double startBeat = timeBeat(clip.edit, position.getStart());
-    double endBeat = timeBeat(clip.edit, position.getEnd());
-    double duration = info.getLengthInSeconds();
-    double offsetBeats = map.empty() ? 0.0 : clip.getOffsetInBeats().inBeats();
+te::WaveAudioClip& eligibleSource(te::Clip& clip) {
+    const auto reason = warpEligibility(clip);
+    require(reason.isEmpty(), reason);
+    return static_cast<te::WaveAudioClip&>(clip);
+}
+}
 
-    double first() const { return map.empty() ? position.offset.inSeconds() : warpSourceAtBeat(map, offsetBeats); }
-    double last() const { return map.empty() ? (position.offset + position.getLength()).inSeconds()
-                                             : warpSourceAtBeat(map, offsetBeats + endBeat - startBeat); }
-    double toBeat(double source) const {
-        return map.empty() ? timeBeat(clip.edit, position.getStartOfSource() + te::TimeDuration::fromSeconds(source))
-                           : startBeat - offsetBeats + warpBeatAtSource(map, source);
-    }
-    String version() const { return transientSourceVersion(file); }
-};
+TransientSource::TransientSource(te::Clip& input)
+    : clip(eligibleSource(input)), startBeat(timeBeat(clip.edit, position.getStart())),
+      endBeat(timeBeat(clip.edit, position.getEnd())), duration(info.getLengthInSeconds()),
+      offsetBeats(map.empty() ? 0.0 : clip.getOffsetInBeats().inBeats()) {
+    require(file.existsAsFile() && duration > 0 && info.sampleRate >= 1000 && info.sampleRate <= 384000,
+        "Audio source is unavailable");
+    require(map.empty() || map.size() >= 2, "Warp map is unavailable");
+    require(std::clamp(last(), 0.0, duration) > std::clamp(first(), 0.0, duration), "Audio clip has no visible source audio");
+}
 
-std::vector<double> readOnsets(const SourceWindow& source, const var& p) {
+double TransientSource::first() const {
+    return map.empty() ? position.offset.inSeconds() : warpSourceAtBeat(map, offsetBeats);
+}
+double TransientSource::last() const {
+    return map.empty() ? (position.offset + position.getLength()).inSeconds() : warpSourceAtBeat(map, offsetBeats + endBeat - startBeat);
+}
+double TransientSource::toBeat(double source) const {
+    return map.empty() ? timeBeat(clip.edit, position.getStartOfSource() + te::TimeDuration::fromSeconds(source))
+                       : startBeat - offsetBeats + warpBeatAtSource(map, source);
+}
+String transientSourceVersion(const File& file) {
+    return String::toHexString(file.getFullPathName().hashCode64()) + ":" + String(file.getSize())
+        + ":" + String(file.getLastModificationTime().toMilliseconds());
+}
+String TransientSource::version() const { return transientSourceVersion(file); }
+
+namespace {
+std::vector<double> readOnsets(const TransientSource& source, const var& p) {
     auto* items = p["sourceSeconds"].getArray();
     require(items && !items->isEmpty() && items->size() <= maxWarpAnchors,
         "Choose 1 to 256 transient markers");
@@ -66,13 +80,13 @@ double gridBeat(const te::Edit& edit, double beat, double grid) {
 }
 
 struct Correction {
-    double sourceSeconds, before, desired;
+    double sourceSeconds, anchorSeconds, before, desired;
     String status;
 };
 
-var planAlignment(const SourceWindow& source, const std::vector<double>& points, const var& p) {
-    const auto grid = numberField(p, "grid", .03125, 4);
-    const auto strength = p.hasProperty("strength") ? numberField(p, "strength", 0, 1) : 1.0;
+var planAlignment(const TransientSource& source, const std::vector<double>& points, const String& mode,
+                  const std::function<std::optional<double>(double)>& desiredBeat) {
+    const bool groove = mode == "groove";
     require(source.first() >= -timeEpsilon && source.last() <= source.duration + timeEpsilon,
         "Trim the clip to its source before quantizing transients");
     const auto span = source.last() - source.first();
@@ -92,12 +106,19 @@ var planAlignment(const SourceWindow& source, const std::vector<double>& points,
     int added = 0, moved = 0, conflicts = 0;
     for (const auto seconds : points) {
         const auto before = source.toBeat(seconds);
-        const auto target = before + (gridBeat(source.clip.edit, before, grid) - before) * strength;
+        const auto target = desiredBeat(before);
+        auto anchorSeconds = seconds;
         String state = "near_anchor";
         const auto existing = std::find_if(anchors.begin(), anchors.end(), [&](const auto& a) { return std::abs(seconds - a.sourceSeconds) * rate < 0.5; });
-        if (existing != anchors.end()) state = "existing_anchor";
-        else if (putAnchor(anchors, {seconds, before - origin}, rate)) { ++added; state = "pinned"; }
-        corrections.push_back({seconds, before, target, state});
+        if (existing != anchors.end()) {
+            anchorSeconds = existing->sourceSeconds;
+            const bool interior = anchorSeconds > source.first() + timeEpsilon && anchorSeconds < source.last() - timeEpsilon;
+            state = groove && interior && target ? "pinned" : "existing_anchor";
+        } else if (putAnchor(anchors, {seconds, before - origin}, rate)) {
+            ++added;
+            state = target ? "pinned" : "skipped";
+        }
+        corrections.push_back({seconds, anchorSeconds, before, target.value_or(before), state});
     }
     // Prefer the transient closest to its grid line when two hits compete for
     // the same position. Keep an unsafe move pinned at its original beat.
@@ -108,8 +129,8 @@ var planAlignment(const SourceWindow& source, const std::vector<double>& points,
     });
     for (auto* c : candidates) {
         if (std::abs(c->desired - c->before) < timeEpsilon) continue;
-        auto it = std::find_if(anchors.begin(), anchors.end(), [&](const auto& a) { return a.sourceSeconds == c->sourceSeconds; });
-        const WarpAnchor target{c->sourceSeconds, c->desired - origin};
+        auto it = std::find_if(anchors.begin(), anchors.end(), [&](const auto& a) { return a.sourceSeconds == c->anchorSeconds; });
+        const WarpAnchor target{c->anchorSeconds, c->desired - origin};
         if (warpSegmentFits(*std::prev(it), target, rate) && warpSegmentFits(target, *std::next(it), rate)) {
             *it = target;
             c->status = "aligned";
@@ -121,11 +142,11 @@ var planAlignment(const SourceWindow& source, const std::vector<double>& points,
         result.add(object({{"sourceSeconds", c.sourceSeconds}, {"beforeBeat", c.before},
             {"targetBeat", origin + warpBeatAtSource(anchors, c.sourceSeconds)}, {"status", c.status}}));
     for (const auto& a : anchors) serialized.add(object({{"sourceSeconds", a.sourceSeconds}, {"targetBeat", a.targetBeat}}));
-    return object({{"mode", "quantize"}, {"sourceVersion", source.version()}, {"positions", result}, {"anchors", serialized},
-        {"canApply", added > 0}, {"added", added}, {"moved", moved}, {"conflicts", conflicts}, {"sourceBpm", beatsPerSecond * 60}});
+    return object({{"mode", mode}, {"sourceVersion", source.version()}, {"positions", result}, {"anchors", serialized},
+        {"canApply", groove ? moved > 0 : added > 0}, {"added", added}, {"moved", moved}, {"conflicts", conflicts}, {"sourceBpm", beatsPerSecond * 60}});
 }
 
-var planSlices(const SourceWindow& source, const std::vector<double>& points) {
+var planSlices(const TransientSource& source, const std::vector<double>& points) {
     require(!source.clip.isGrouped(), "Ungroup the clip before slicing at transients");
     auto previous = source.position.getStart();
     Array<var> cuts;
@@ -141,7 +162,7 @@ var planSlices(const SourceWindow& source, const std::vector<double>& points) {
         {"canApply", true}, {"sliceCount", cuts.size() + 1}});
 }
 
-var planPads(const SourceWindow& source, const std::vector<double>& points, const var& p) {
+var planPads(const TransientSource& source, const std::vector<double>& points, const var& p) {
     const auto count = (int)points.size() + 1;
     require(source.info.numChannels == 1 || source.info.numChannels == 2, "Choose a mono or stereo clip for drum slices");
     require(count <= drumPadLimit, "Use up to 32 pads; choose at most 31 cut points");
@@ -178,15 +199,8 @@ var planPads(const SourceWindow& source, const std::vector<double>& points, cons
 
 var Session::executeTransients(const String& method, const var& p) {
     const auto id = stringField(p, "clipId");
-    auto* target = clip(id);
-    const auto reason = warpEligibility(*target);
-    require(reason.isEmpty(), reason);
-    SourceWindow source{*static_cast<te::WaveAudioClip*>(target)};
-    require(source.file.existsAsFile() && source.duration > 0 && source.info.sampleRate >= 1000 && source.info.sampleRate <= 384000,
-        "Audio source is unavailable");
-    require(source.map.empty() || source.map.size() >= 2, "Warp map is unavailable");
+    TransientSource source(*clip(id));
     const auto first = std::clamp(source.first(), 0.0, source.duration), last = std::clamp(source.last(), first, source.duration);
-    require(last > first, "Audio clip has no visible source audio");
     if (method == "audio.transients") {
         const auto from = p.hasProperty("startSeconds") ? numberField(p, "startSeconds", first, last) : first;
         const auto to = p.hasProperty("endSeconds") ? numberField(p, "endSeconds", from, last) : last;
@@ -218,16 +232,36 @@ var Session::executeTransients(const String& method, const var& p) {
         require(stringField(p, "sourceVersion") == source.version(), "Audio source changed; detect transients again");
     if (apply) require(!edit->getTransport().isRecording(), "Stop recording before editing transients");
     const auto mode = stringField(p, "mode");
-    require(mode == "slice" || mode == "quantize" || mode == "pads", "Choose slice, quantize or pads");
+    require(mode == "slice" || mode == "quantize" || mode == "pads" || mode == "groove", "Choose slice, quantize, pads or groove");
     const auto points = readOnsets(source, p);
     if (mode == "pads") {
         auto plan = planPads(source, points, p);
         if (apply) plan.getDynamicObject()->setProperty("jobId", startSlicePads(source.clip, plan));
         return plan;
     }
-    auto result = mode == "slice" ? planSlices(source, points) : planAlignment(source, points, p);
+    var result;
+    if (mode == "slice") result = planSlices(source, points);
+    else if (mode == "groove") {
+        const auto grooveId = stringField(p, "grooveId");
+        const auto groove = readGroove(*edit, grooveId);
+        const auto settings = grooveSettings(p);
+        const auto origin = settings.origin(*edit, source.startBeat);
+        result = planAlignment(source, points, mode, [&](double beat) -> std::optional<double> {
+            if (auto target = groove.match(beat, origin, settings.capture))
+                return beat + (target->beat - beat) * settings.timing;
+            return std::nullopt;
+        });
+        result.getDynamicObject()->setProperty("grooveId", grooveId);
+    } else {
+        const auto grid = numberField(p, "grid", .03125, 4);
+        const auto strength = p.hasProperty("strength") ? numberField(p, "strength", 0, 1) : 1.0;
+        result = planAlignment(source, points, mode, [&](double beat) {
+            return beat + (gridBeat(*edit, beat, grid) - beat) * strength;
+        });
+    }
     if (!apply) return result;
-    require((bool)result["canApply"], "The selected transients already have Warp anchors");
+    require((bool)result["canApply"], mode == "groove" ? "No audio onsets would change with this groove"
+        : "The selected transients already have Warp anchors");
     if (mode == "slice") {
         Array<var> ids;
         ids.add(id);

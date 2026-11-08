@@ -3,6 +3,7 @@
 #include "Harmony.h"
 #include "DrumRack.h"
 #include "DrumPattern.h"
+#include "Groove.h"
 #include "Warp.h"
 
 namespace afm {
@@ -134,6 +135,7 @@ var Session::snapshot() {
         {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
         {"harmony", harmonySnapshot(*edit)},
         {"drumPatterns", drumPatternsSnapshot(*edit)},
+        {"grooves", grooveSummaries(*edit)},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},

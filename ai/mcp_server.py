@@ -29,7 +29,8 @@ if __package__:
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
-                              DrumPatternDraft, DrumPatternId, DrumPlacement, SourceSeconds, TransientEdit)
+                              DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
+                              MidiGroove, SourceSeconds, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -37,14 +38,16 @@ else:
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
-                              DrumPatternDraft, DrumPatternId, DrumPlacement, SourceSeconds, TransientEdit)
+                              DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
+                              MidiGroove, SourceSeconds, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
     instructions=(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
-        "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, and get_drum_patterns for shared rhythm. "
+        "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
+        "and get_grooves for captured timing and accents. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -284,6 +287,7 @@ def get_project() -> dict[str, Any]:
             "scenes": [_scene_summary(row) for row in state.get("scenes", [])],
             "harmony": _harmony_map(state.get("harmony", {"chords": [], "keys": []})),
             "drum_patterns": [_drum_pattern(pattern) for pattern in state.get("drumPatterns", [])],
+            "grooves": [_groove_template(groove) for groove in state.get("grooves", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
@@ -771,6 +775,73 @@ def edit_audio_warp(clip_id: Id, command: WarpCommand) -> dict[str, Any]:
 
 TransientSourceVersion = Annotated[str, Field(min_length=1, description="Source version returned by get_audio_transients or preview_transient_edit.")]
 TransientRevision = Annotated[int, Field(strict=True, ge=0, description="Revision returned by preview_transient_edit.")]
+GrooveRevision = Annotated[int, Field(strict=True, ge=0, description="Revision returned by the groove preview.")]
+
+
+def _groove_template(native: dict[str, Any]) -> dict[str, Any]:
+    result = {"id": native["id"], "name": native["name"], "source_type": native["sourceType"],
+              "grid": native["grid"], "step_count": native["stepCount"], "filled": native["filled"]}
+    if "cells" in native:
+        result["cells"] = [{"index": cell["index"], "offset_beats": cell["offset"], "reference_velocity": cell["velocity"]}
+                           for cell in native["cells"]]
+    return result
+
+
+@_tool(annotations=READ_ONLY)
+def get_grooves(groove_id: GrooveId | None = None) -> dict[str, Any]:
+    """List project groove templates, or read the timing offsets and reference velocities of one template."""
+    method = "groove.get"
+    response = _check(_send(method, {"grooveId": groove_id} if groove_id else {}), method)
+    native = response["result"]
+    return {"revision": response["revision"], **({"groove": _groove_template(native)} if groove_id
+            else {"grooves": [_groove_template(item) for item in native]})}
+
+
+@_tool(annotations=READ_ONLY)
+def preview_groove_capture(source: GrooveCapture) -> dict[str, Any]:
+    """Preview a repeating groove from visible MIDI notes or audio hits from get_audio_transients. The cycle starts at the source clip start."""
+    method = "groove.capture_preview"
+    response = _check(_send(method, source.model_dump(by_alias=True, exclude_none=True)), method)
+    return {"revision": response["revision"], "groove": _groove_template(response["result"])}
+
+
+@_tool()
+def save_groove(source: GrooveCapture, revision: GrooveRevision) -> dict[str, Any]:
+    """Save a reviewed groove to the project. Reuse the same source and the revision from preview_groove_capture."""
+    response = _mutate_at_revision("groove.capture", source.model_dump(by_alias=True, exclude_none=True), revision)
+    return {"revision": response["revision"], "groove": _groove_template(response["result"])}
+
+
+@_tool()
+def edit_groove(command: GrooveCommand, revision: GrooveRevision | None = None) -> dict[str, Any]:
+    """Rename or remove a saved groove. Clips that already used the template keep their committed edits."""
+    response = _mutate_at_revision("groove." + command.action,
+                                   command.model_dump(by_alias=True, exclude={"action"}), revision)
+    return _result(response, "Updated project groove template.", groove_id=command.groove_id)
+
+
+def _midi_groove_plan(response: dict[str, Any]) -> dict[str, Any]:
+    native = response["result"]
+    names = {"beforeBeat": "before_beat", "targetBeat": "target_beat", "lengthBeats": "length_beats",
+             "beforeVelocity": "before_velocity", "clipId": "clip_id"}
+    clips = [{**{names.get(k, k): v for k, v in clip.items() if k != "positions"},
+              "positions": [{names.get(k, k): v for k, v in note.items()} for note in clip["positions"]]}
+             for clip in native["clips"]]
+    return {"revision": response["revision"], "groove_id": native["grooveId"], "can_apply": native["canApply"],
+            "changed": native["changed"], "clips": clips}
+
+
+@_tool(annotations=READ_ONLY)
+def preview_midi_groove(command: MidiGroove) -> dict[str, Any]:
+    """Preview timing and velocity changes for up to 32 MIDI clips. Omit note_indices to target all visible note onsets."""
+    method = "groove.midi_preview"
+    return _midi_groove_plan(_check(_send(method, command.model_dump(by_alias=True, exclude_none=True)), method))
+
+
+@_tool()
+def apply_midi_groove(command: MidiGroove, revision: GrooveRevision) -> dict[str, Any]:
+    """Apply the reviewed changes in one undoable edit. Use the command and revision from preview_midi_groove."""
+    return _midi_groove_plan(_mutate_at_revision("groove.midi_apply", command.model_dump(by_alias=True, exclude_none=True), revision))
 
 
 @_tool(annotations=READ_ONLY)
@@ -823,12 +894,14 @@ def _transient_plan(response: dict[str, Any]) -> dict[str, Any]:
     else:
         result.update(added=native["added"], moved=native["moved"], conflicts=native["conflicts"],
                       anchors=[{"source_seconds": a["sourceSeconds"], "target_beat": a["targetBeat"]} for a in native["anchors"]])
+        if native["mode"] == "groove":
+            result["groove_id"] = native["grooveId"]
     return result
 
 
 @_tool(annotations=READ_ONLY)
 def preview_transient_edit(clip_id: Id, command: TransientEdit, source_version: TransientSourceVersion | None = None) -> dict[str, Any]:
-    """Preview timeline cuts, grid alignment, or a drum rack with one MIDI note per slice. In pads mode, each plan entry gives its note, project beats and sample frames. Slices follow the clip's Warp and fades."""
+    """Preview timeline cuts, grid or groove alignment, or a drum rack with one MIDI note per slice. Use get_grooves for groove mode. Pads entries give the MIDI note, beats, and sample frames."""
     method = "audio.transient_preview"
     params = {"clipId": clip_id, **command.model_dump(by_alias=True)}
     if source_version is not None:

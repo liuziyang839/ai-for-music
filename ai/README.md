@@ -1,4 +1,4 @@
-AI for Music exposes 94 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 100 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -21,6 +21,7 @@ The tools are:
 | Audio | `import_audio`, `set_audio_clip`, `preview_audio_crossfade`, `apply_audio_crossfade`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Audio Warp | `get_audio_warp`, `edit_audio_warp` |
 | Audio transients and slice-to-pads | `get_audio_transients`, `preview_transient_edit`, `apply_transient_edit` |
+| Project grooves | `get_grooves`, `preview_groove_capture`, `save_groove`, `edit_groove`, `preview_midi_groove`, `apply_midi_groove` |
 | Freeze and bounce | `freeze_track`, `unfreeze_track`, `bounce_track_to_audio`, `get_track_render`, `cancel_track_render` |
 | Plugins | `list_available_plugins`, `scan_plugins`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state` |
 | Sound presets | `list_sound_presets`, `save_sound_preset`, `load_sound_preset`, `update_sound_preset` |
@@ -59,6 +60,19 @@ timeline beats and sample frames. Apply while stopped, then poll
 `get_track_render(job_id)`. Success returns the new drum track, editable MIDI
 clip and managed WAV folder. Audition with `audition_drum_pad`. Use
 `cancel_track_render(job_id)` while the job is running.
+
+Use `preview_groove_capture` with a MIDI clip ID, name and base grid. Optional
+`note_indices` refer to the order returned by `get_clip_notes`. For audio,
+pass `audio.source_version` and `audio.hits` from `get_audio_transients`.
+Each hit has `source_seconds` and may include its measured `strength`.
+Save the reviewed source with `save_groove` and the preview revision.
+
+For MIDI, give `preview_midi_groove` a template ID and one or more targets.
+Choose timing, velocity, capture range and clip or bar phase. Use the same
+command and the returned revision with `apply_midi_groove` for one undoable
+edit. To apply the template to audio, pass `mode: "groove"` and `groove_id`
+to the transient preview and apply tools. The reviewed source version and
+project revision are required for the audio apply.
 
 Example arguments for `transport`:
 

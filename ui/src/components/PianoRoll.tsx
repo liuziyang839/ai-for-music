@@ -22,6 +22,7 @@ import { cmd, findSceneCell, openDrums, transportRef, useStore } from "../store"
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { openHarmony } from "./Harmony";
+import { openGroove } from "./Groove";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -544,7 +545,8 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   // keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (useStore.getState().songMapView || (e.target as HTMLElement).tagName === "INPUT") return;
+      const state = useStore.getState();
+      if (state.songMapView || state.grooveView || (e.target as HTMLElement).tagName === "INPUT") return;
       const sel = v.current.selected;
       const ns = v.current.notes;
       const selNotes = ns.filter((n) => sel.has(key(n)));
@@ -586,6 +588,17 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
     const target = sel.size ? (n: Note) => sel.has(key(n)) : () => true;
     const out = ns.map((n) => (target(n) ? { ...n, startBeat: localSnap(n.startBeat, g) } : n));
     commit(out, out.filter(target));
+  };
+
+  const grooveMenu = (e: React.MouseEvent) => {
+    const indices = notes.flatMap((note, i) => selected.has(key(note)) ? [i] : []);
+    const target = { clipId: clip.id, ...(indices.length ? { noteIndices: indices } : {}) };
+    const rect = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: rect.left, clientY: rect.bottom }, [
+      { header: indices.length ? `所选 ${indices.length} 个音符` : "片段内全部音符" },
+      { label: "提取律动…", action: () => openGroove({ mode: "capture", source: target }) },
+      { label: "应用律动…", disabled: linked, action: () => openGroove({ mode: "apply", targets: [target] }) },
+    ]);
   };
 
   const velMenu = (e: React.MouseEvent) => openMenu(e, [
@@ -642,7 +655,8 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
     <div className="roll">
       {bar}
       <div className="roll-ruler">
-        <div className="pad" />
+        <div className="pad"><button className="btn flat small roll-groove" disabled={!notes.length}
+          onClick={grooveMenu} title="提取或应用所选音符的律动">律动</button></div>
         <div className="area" onPointerDown={onRulerDown} onWheel={onWheel}><canvas ref={rulerCanvas} /></div>
       </div>
       <div className="roll-main">

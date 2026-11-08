@@ -9,6 +9,7 @@ import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore
 import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
+import { openGroove } from "./Groove";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
@@ -808,6 +809,8 @@ export function Arranger() {
     if (h) {
       st.selectTrack(h.track.id);
       const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];
+      const midiTargets = st.session?.tracks.flatMap((track) => track.clips.filter((clip) => clip.type === "midi" && ids.includes(clip.id))
+        .map((clip) => ({ clipId: clip.id }))) ?? [];
       if (!st.selectedClipIds.includes(h.clip.id)) st.selectClips(ids);
       if (h.track.frozen) {
         openMenu(e, [
@@ -823,6 +826,8 @@ export function Arranger() {
             action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
           { label: h.clip.drumPatternId ? "编辑共享节奏" : "在步进格中编辑", icon: <I.Midi />, kbd: h.clip.drumPatternId ? "双击" : undefined,
             action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
+          { label: "从 MIDI 提取律动…", icon: <I.Note />, action: () => openGroove({ mode: "capture", source: { clipId: h.clip.id } }) },
+          { label: "对所选 MIDI 应用律动…", icon: <I.Magnet />, action: () => openGroove({ mode: "apply", targets: midiTargets }) },
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),

@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { AudioWarp, Clip, Session, TransientAnalysis, TransientMarker, TransientMode, TransientPlan, TransientPosition } from "../bridge/types";
+import type { AudioWarp, Clip, GroovePhase, Session, TransientAnalysis, TransientMarker, TransientMode, TransientPlan, TransientPosition } from "../bridge/types";
 import { barsBetween, formatBBT, noteName } from "../lib/music";
 import { backend, cmd, openDrums, translateError, useStore } from "../store";
+import { openGroove } from "./Groove";
 
 const noMarkers: TransientMarker[] = [];
 const divisions = [["1/4", 1], ["1/8", .5], ["1/16", .25], ["1/32", .125], ["1/8 三连音", 1 / 3], ["1/16 三连音", 1 / 6]] as const;
 const statusName: Record<TransientPosition["status"], string> = {
   aligned: "对齐", pinned: "在原位设锚点", conflict: "冲突 · 保持原位", existing_anchor: "已有锚点",
-  near_anchor: "靠近锚点", slice: "切片位置",
+  near_anchor: "靠近锚点", slice: "切片位置", skipped: "模板在这格没有参考点",
 };
 
 type Received<T> = { key: string; revision: number; data?: T; error?: string };
@@ -36,6 +37,9 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
   const [strength, setStrength] = useState(100);
   const [firstNote, setFirstNote] = useState("36");
   const [muteSource, setMuteSource] = useState(true);
+  const [grooveId, setGrooveId] = useState("");
+  const [groovePhase, setGroovePhase] = useState<GroovePhase>("clip");
+  const [grooveTiming, setGrooveTiming] = useState(100);
   const [hidden, setHidden] = useState(new Set<number>());
   const [manual, setManual] = useState<number[]>([]);
   const [reload, setReload] = useState(0);
@@ -60,12 +64,17 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
   const marks = [...detected, ...manual.filter((s) => s > first && s < end && detected.every((m) => Math.abs(m.sourceSeconds - s) >= .001))
     .map((sourceSeconds) => ({ sourceSeconds, strength: 1, editable: true } as TransientMarker))].sort((a, b) => a.sourceSeconds - b.sourceSeconds);
   const selected = marks.filter((marker) => marker.editable && !hidden.has(marker.sourceSeconds));
+  const captureMarks = marks.filter((marker) => !hidden.has(marker.sourceSeconds));
+  const grooves = session.grooves ?? [];
+  const groove = grooves.find((item) => item.id === grooveId) ?? grooves[0];
   const maxCuts = mode === "pads" ? 31 : 256;
   const validNote = firstNote.trim() !== "" && Number.isInteger(Number(firstNote)) && Number(firstNote) >= 0 && Number(firstNote) <= 127;
-  const ready = detection?.status === "ready" && selected.length > 0 && selected.length <= maxCuts && (mode !== "pads" || validNote);
+  const ready = detection?.status === "ready" && selected.length > 0 && selected.length <= maxCuts
+    && (mode !== "pads" || validNote) && (mode !== "groove" || !!groove);
   const payload = { clipId: clip.id, sourceVersion: detection?.sourceVersion, mode,
     sourceSeconds: selected.map((m) => m.sourceSeconds), ...(mode === "quantize" ? { grid, strength: strength / 100 } : {}),
-    ...(mode === "pads" ? { firstNote: Number(firstNote), muteSource } : {}) };
+    ...(mode === "pads" ? { firstNote: Number(firstNote), muteSource } : {}),
+    ...(mode === "groove" ? { grooveId: groove?.id, phase: groovePhase, timing: grooveTiming / 100 } : {}) };
   const payloadKey = JSON.stringify(payload);
   const previewKey = `${session.revision}:${payloadKey}`;
   const currentPreview = preview?.key === previewKey && preview.revision === session.revision ? preview : undefined;
@@ -127,6 +136,14 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
     if (next.has(seconds)) next.delete(seconds); else next.add(seconds);
     return next;
   });
+  const capture = () => {
+    if (detection?.status !== "ready" || !captureMarks.length) return;
+    const strengths = new Map(detected.map((marker) => [marker.sourceSeconds, marker.strength]));
+    openGroove({ mode: "capture", source: { clipId: clip.id }, audio: {
+      sourceVersion: detection.sourceVersion,
+      hits: captureMarks.map(({ sourceSeconds }) => ({ sourceSeconds, strength: strengths.get(sourceSeconds) })),
+    } });
+  };
 
   async function apply() {
     if (!ready || !plan?.canApply || busy || session.recording || (mode === "pads" && playing)) return;
@@ -140,7 +157,8 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
       }
       const state = useStore.getState();
       if (result.clipIds?.length) state.selectClips(result.clipIds, result.clipIds[0]);
-      state.toast(mode === "slice" ? `已切成 ${result.sliceCount} 段` : `已添加 ${result.added} 个 Warp 锚点`);
+      state.toast(mode === "slice" ? `已切成 ${result.sliceCount} 段` : mode === "groove"
+        ? `已按律动移动 ${result.moved} 个起音` : `已添加 ${result.added} 个 Warp 锚点`);
       onApplied();
     } finally { setApplying(false); }
   }
@@ -153,14 +171,15 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
         disabled={busy} onChange={(e) => setGap(e.target.value)} /></label>
       <button className="btn small" onClick={() => { setReload((n) => n + 1); setHidden(new Set()); setManual([]); }} disabled={busy}>重新检测</button>
       <button className="btn small" disabled={busy || !marks.length} onClick={() => setHidden(new Set())}>全选</button>
-      <button className="btn small" disabled={busy || !selected.length} onClick={() => setHidden(new Set(marks.map((m) => m.sourceSeconds)))}>清空</button>
+      <button className="btn small" disabled={busy || !(mode === "groove" ? captureMarks : selected).length}
+        onClick={() => setHidden(new Set(marks.map((m) => m.sourceSeconds)))}>清空</button>
     </div>
     {long && <div className="warp-controls transient-controls">
       <label className="warp-field">源起点 (秒)<input className="input" type="number" step="any" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} /></label>
       <label className="warp-field">源终点 (秒)<input className="input" type="number" step="any" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} /></label>
       <span className="label">每次分析最多 600 秒</span>
     </div>}
-    <div className="warp-lanes transient-lanes">
+    <div className={"warp-lanes transient-lanes" + (mode === "groove" ? " groove-lanes" : "")}>
       <div className="warp-label"><strong>源音频起音</strong><span>{detected.length} 个检测结果</span></div>
       <div className="warp-wave transient-wave" aria-label="起音波形，单击标记可排除，双击空处补点" onDoubleClick={(e) => {
         if (e.target !== e.currentTarget || busy || !valid || detection?.status !== "ready") return;
@@ -172,12 +191,12 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
         {valid && renderWave([first, end])}
         {valid && marks.map((m, i) => {
           const position = labels.get(m.sourceSeconds);
-          const active = m.editable && !hidden.has(m.sourceSeconds);
+          const active = (m.editable || mode === "groove") && !hidden.has(m.sourceSeconds);
           const status = position ? ` · ${statusName[position.status]} · ${formatBBT(position.targetBeat, session)}` : "";
           return <button key={m.sourceSeconds} className={`transient-marker ${active ? " picked" : ""} ${position?.status ?? ""}`}
             style={{ left: `clamp(6px, ${100 * (m.sourceSeconds - first) / (end - first)}%, calc(100% - 6px))` }}
             title={`${m.sourceSeconds.toFixed(3)} 秒${status}`} aria-label={`起音 ${i + 1}，${m.sourceSeconds.toFixed(3)} 秒${status}`}
-            aria-pressed={active} disabled={!m.editable || busy} onClick={() => toggle(m.sourceSeconds)}
+            aria-pressed={active} disabled={(!m.editable && mode !== "groove") || busy} onClick={() => toggle(m.sourceSeconds)}
             onDoubleClick={(e) => { e.stopPropagation(); const beat = position?.beforeBeat ?? m.beat;
               if (beat !== undefined && !session.recording) void cmd("transport.seek", { beat }); }} />;
         })}
@@ -188,7 +207,7 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
     <div className="warp-controls transient-controls">
       <label className="warp-field">操作<select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as TransientMode)}>
         <option value="quantize">对齐网格</option><option value="slice">按起音切片</option>
-        <option value="pads">切到鼓垫</option></select></label>
+        <option value="pads">切到鼓垫</option><option value="groove">律动</option></select></label>
       {mode === "quantize" && <>
         <label className="warp-field">网格<select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
           {divisions.map(([label, value]) => <option value={value} key={value}>{label}</option>)}
@@ -197,7 +216,16 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
           aria-label="起音对齐力度" disabled={busy} onChange={(e) => setStrength(Number(e.target.value))} />{strength}%</label>
       </>}
       <button className="btn primary small" disabled={!ready || !plan?.canApply || busy || session.recording || (mode === "pads" && playing)}
-        onClick={() => void apply()}>{mode === "pads" ? "生成鼓垫与 MIDI" : mode === "slice" ? "应用切片" : "应用对齐"}</button>
+        onClick={() => void apply()}>{mode === "pads" ? "生成鼓垫与 MIDI" : mode === "slice" ? "应用切片"
+          : mode === "groove" ? "应用律动" : "应用对齐"}</button>
+      {mode === "groove" && <>
+        <button className="btn small" disabled={busy || detection?.status !== "ready" || !captureMarks.length || captureMarks.length > 512}
+          onClick={capture}>保存律动…</button>
+        {grooves.length > 0 && <label className="warp-field">模板<select className="input groove-choice" value={groove?.id ?? ""} disabled={busy}
+          onChange={(e) => setGrooveId(e.target.value)}>
+          {grooves.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>}
+      </>}
       {mode === "pads" && <>
         <label className="warp-field">起始音符<input className="input pad-first-note" type="number" min={0} max={127} value={firstNote}
           aria-label="起始 MIDI 音符"
@@ -206,15 +234,24 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
           onChange={(e) => setMuteSource(e.target.checked)} />静音原片段</label>
       </>}
     </div>
+    {mode === "groove" && groove && <div className="warp-controls transient-controls transient-groove-settings">
+      <label className="warp-field">时序 <input className="input" type="range" min={0} max={100} value={grooveTiming}
+        aria-label="音频律动时序" disabled={busy} onChange={(e) => setGrooveTiming(Number(e.target.value))} />{grooveTiming}%</label>
+      <label className="warp-field">起算点<select className="input" value={groovePhase} disabled={busy}
+        onChange={(e) => setGroovePhase(e.target.value as GroovePhase)}><option value="clip">片段起点</option>
+        <option value="bar">所在小节起点</option></select></label>
+    </div>}
     <div className="transient-message" aria-live="polite">
       {!valid ? "请输入有效分析范围及 12–500 ms 间隔" : currentScan?.error ? currentScan.error : detection?.status !== "ready"
         ? detection?.progress ? `正在检测起音 · ${detection.progress}%` : "正在检测起音…"
+        : mode === "groove" && !groove ? "从选中的起音保存一个律动"
         : selected.length > maxCuts ? `已选 ${selected.length} 个 · 请减少到 ${maxCuts} 个以内`
         : !selected.length ? "可单击标记恢复选择，双击波形空处补点" : currentPreview?.error ? currentPreview.error
         : mode === "pads" && !validNote ? "请输入 0 至 127 的起始 MIDI 音符"
         : jobId ? "正在生成鼓垫采样与 MIDI…"
         : !plan || (mode === "pads" && !pads.length) ? "正在预览…" : mode === "slice" ? `已选 ${selected.length} 个起音 · 将切成 ${plan.sliceCount} 段`
         : mode === "pads" ? `${pads.length} 个鼓垫 · ${noteName(pads[0].note)}–${noteName(pads[pads.length - 1].note)} · 保留片段 Warp 和淡变${playing ? " · 停止播放后生成" : ""}`
+        : mode === "groove" ? `${plan.moved} 个起音将移位${plan.conflicts ? ` · ${plan.conflicts} 个冲突保留原位` : ""}`
         : `已选 ${selected.length} 个 · ${plan.added} 个新锚点 · ${plan.moved} 个对齐${plan.conflicts ? ` · ${plan.conflicts} 个冲突` : ""}`}
       {detection?.limited && " · 仅显示最明显的 512 个"}
     </div>
