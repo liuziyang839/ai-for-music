@@ -144,6 +144,8 @@ python tests/test_multiout.py
 
 `test_clip_fades.py` 用两路独立的音频测量等增益和等功率曲线，核对接缝两端、拆分曲线、源文件、撤销和保存重开。它也验证 Warp 片段在速度渐变中的重叠，以及余量不足和过期预览。发布验证在 `.runtime/fades-verification.json` 和 `.runtime/fades-desktop.json`。
 
+`test_transients.py` 覆盖后台起音检测、反相立体声、44.1 kHz 裁剪音频、灵敏度、最小间隔和原素材版本。它测量对齐后导出的音头和音高，并比较带淡变素材切片前后的样本。测试还覆盖固定锚点、冲突、过期预览、撤销和重开。发布报告在 `.runtime/transients-verification.json` 和 `.runtime/transients-desktop.json`。
+
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
 ## 目前的产品边界

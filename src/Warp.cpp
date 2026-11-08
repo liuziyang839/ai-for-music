@@ -31,12 +31,20 @@ te::TimeDuration warpOffsetAt(const te::Edit& edit, te::TimePosition start, doub
 }
 
 namespace {
-constexpr int maxAnchors = 256;
 constexpr double epsilon = 1e-7;
 constexpr double minSourceBpm = 10.0, maxSourceBpm = 600.0;
 constexpr double maxBeat = 1000000.0;
+}
 
-String eligibility(const te::Clip& clip) {
+bool warpSegmentFits(WarpAnchor from, WarpAnchor to, double sampleRate) {
+    const auto seconds = to.sourceSeconds - from.sourceSeconds;
+    const auto beats = to.targetBeat - from.targetBeat;
+    if (seconds * sampleRate < 1 - epsilon || beats < 0.001 - epsilon) return false;
+    const auto bpm = 60 * beats / seconds;
+    return bpm >= minSourceBpm - epsilon && bpm <= maxSourceBpm + epsilon;
+}
+
+String warpEligibility(const te::Clip& clip) {
     const auto* wave = dynamic_cast<const te::WaveAudioClip*>(&clip);
     if (!wave || takeStack(clip).isValid() || wave->hasAnyTakes())
         return "Warp needs an individual audio clip. Bounce the take comp first.";
@@ -52,6 +60,7 @@ String eligibility(const te::Clip& clip) {
     return {};
 }
 
+namespace {
 var describeWarp(const te::Clip& clip) {
     const auto state = warpState(clip);
     const auto anchors = readWarp(state);
@@ -60,7 +69,7 @@ var describeWarp(const te::Clip& clip) {
     const auto offset = state.isValid() ? clip.getOffsetInBeats().inBeats() : 0.0;
     const auto* wave = dynamic_cast<const te::WaveAudioClip*>(&clip);
     const auto duration = wave ? te::AudioFile(clip.edit.engine, clip.getCurrentSourceFile()).getLength() : 0.0;
-    auto reason = eligibility(clip);
+    auto reason = warpEligibility(clip);
     if (reason.isEmpty() && duration <= 0) reason = "Audio source is unavailable";
     Array<var> result;
     for (const auto& anchor : anchors)
@@ -79,9 +88,7 @@ void validateWarp(const WarpMap& anchors, double sampleRate) {
         const auto beats = anchors[i].targetBeat - anchors[i - 1].targetBeat;
         require(seconds * sampleRate >= 1 - epsilon && beats >= 0.001 - epsilon,
             "Warp anchors must advance in both source time and target beats");
-        const auto bpm = 60 * beats / seconds;
-        require(bpm >= minSourceBpm - epsilon && bpm <= maxSourceBpm + epsilon,
-            "Warp segment tempo must be between 10 and 600 BPM");
+        require(warpSegmentFits(anchors[i - 1], anchors[i], sampleRate), "Warp segment tempo must be between 10 and 600 BPM");
     }
 }
 
@@ -127,7 +134,7 @@ var Session::executeWarp(const String& method, const var& p) {
     require(dynamic_cast<te::AudioClipBase*>(c) != nullptr, "Audio clip required");
     if (method == "warp.get") return describeWarp(*c);
     require(!edit->getTransport().isRecording(), "Stop recording before changing Warp");
-    const auto reason = eligibility(*c);
+    const auto reason = warpEligibility(*c);
     require(reason.isEmpty(), reason);
     auto& wave = *static_cast<te::WaveAudioClip*>(c);
     const auto state = warpState(wave);
@@ -163,7 +170,7 @@ var Session::executeWarp(const String& method, const var& p) {
     } else if (method == "warp.set") {
         require(old.size() >= 2, "Enable Warp before editing anchors");
         const auto* items = p["anchors"].getArray();
-        require(items && items->size() >= 2 && items->size() <= maxAnchors, "Use 2 to 256 Warp anchors");
+        require(items && items->size() >= 2 && items->size() <= maxWarpAnchors, "Use 2 to 256 Warp anchors");
         for (const auto& item : *items)
             anchors.push_back({numberField(item, "sourceSeconds", 0, duration + epsilon),
                 numberField(item, "targetBeat", 0, maxBeat)});

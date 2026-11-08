@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } fro
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -36,6 +36,7 @@ interface State {
   dock: DockTab;
   dockOpen: boolean;
   dockHeight: number;
+  warpPage: "anchors" | "transients";
   sceneQuantize: SceneQuantize;
   browserOpen: boolean;
   inspectorOpen: boolean;
@@ -81,6 +82,7 @@ export const useStore = create<State>((set, get) => ({
   dock: "editor",
   dockOpen: true,
   dockHeight: 300,
+  warpPage: "anchors",
   sceneQuantize: "bar",
   browserOpen: true,
   inspectorOpen: true,
@@ -127,7 +129,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, crossfadeIds: null, drumPatternId: null, showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
+        songMapView: null, crossfadeIds: null, drumPatternId: null, warpPage: "anchors", showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
@@ -162,6 +164,14 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Audio source changed.*transient/i, "源文件已变更，请重新检测起音"],
+    [/Leave at least 1 ms/i, "切片与相邻切点或片段边缘之间至少需要 1 ms"],
+    [/Choose fewer transients|Choose 1 to 256 transient/i, "请选择更少的起音，Warp 锚点最多 256 个"],
+    [/Trim the clip to its source/i, "请把片段边缘裁到有效音频范围内，再做起音对齐"],
+    [/The clip edge is too close/i, "裁剪边缘离已有 Warp 锚点太近"],
+    [/Choose transients inside/i, "请选择片段内的起音"],
+    [/The selected transients already/i, "这些起音已有 Warp 锚点"],
+    [/Stop recording before editing transients/i, "请先停止录音"],
     [/Stop playback before (changing or auditioning drum pads|editing drum patterns)/i, "请停止播放后编辑鼓组"],
     [/Pattern placement would overlap|longer pattern would overlap/i, "所选位置已有片段，请换一个空白区间"],
     [/Choose an empty scene cell/i, "这个场景位置已有片段，请选一个空单元"],

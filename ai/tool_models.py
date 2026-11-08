@@ -235,6 +235,36 @@ class DisableWarp(InputModel):
 WarpCommand = Annotated[EnableWarp | SetWarpAnchors | DisableWarp, Field(discriminator="action")]
 
 
+SourceSeconds = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False,
+                                       description="Seconds from the beginning of the original audio file.")]
+
+
+class TransientPoints(InputModel):
+    source_seconds: Annotated[list[SourceSeconds], Field(min_length=1, max_length=256, serialization_alias="sourceSeconds")]
+
+    @field_validator("source_seconds")
+    @classmethod
+    def distinct_points(cls, points: list[float]) -> list[float]:
+        if len(set(points)) != len(points):
+            raise ValueError("Use each transient once")
+        return points
+
+
+class SliceTransients(TransientPoints):
+    mode: Literal["slice"]
+
+
+class QuantizeTransients(TransientPoints):
+    mode: Literal["quantize"]
+    grid: Annotated[float, Field(strict=True, ge=.03125, le=4, allow_inf_nan=False,
+                                  description="Grid spacing in quarter-note beats. A sixteenth note is 0.25.")]
+    strength: Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False,
+                                      description="Fraction of the grid correction. Zero adds anchors in place.")] = 1
+
+
+TransientEdit = Annotated[SliceTransients | QuantizeTransients, Field(discriminator="mode")]
+
+
 class TimelinePositions(InputModel):
     beats: Annotated[list[Beat], Field(min_length=1, max_length=64)] | None = None
     seconds: Annotated[list[TimelineSeconds], Field(min_length=1, max_length=64)] | None = None

@@ -75,6 +75,43 @@ export interface AudioWarp {
   anchors: WarpAnchor[];
 }
 
+export interface TransientMarker {
+  sourceSeconds: number;
+  strength: number;
+  beat?: number;
+  editable: boolean;
+}
+
+export interface TransientAnalysis {
+  status: "queued" | "analyzing" | "ready";
+  sourceVersion: string;
+  startSeconds: number;
+  endSeconds: number;
+  progress?: number;
+  markers?: TransientMarker[];
+  limited?: boolean;
+}
+
+export type TransientMode = "quantize" | "slice";
+export interface TransientPosition {
+  sourceSeconds: number;
+  beforeBeat: number;
+  targetBeat: number;
+  status: "aligned" | "pinned" | "conflict" | "existing_anchor" | "near_anchor" | "slice";
+}
+
+export interface TransientPlan {
+  mode: TransientMode;
+  sourceVersion: string;
+  positions: TransientPosition[];
+  canApply: boolean;
+  added?: number;
+  moved?: number;
+  conflicts?: number;
+  sliceCount?: number;
+  clipIds?: string[];
+}
+
 export interface TakeSection {
   takeId: number;
   startBeat: number;

@@ -826,6 +826,7 @@ export function Arranger() {
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
+          ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
           ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),
           ...(crossfadePair(st.session, ids) ? [{ label: "交叉淡变…", icon: <I.Wave />, kbd: "X", action: () => openCrossfade(ids) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },

@@ -43,6 +43,8 @@ var Session::execute(const String& method, const var& p) {
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method == "audio.transients" || method == "audio.transient_preview" || method == "audio.transient_apply")
+        return executeTransients(method, p);
     if (method.startsWith("warp.")) return executeWarp(method, p);
     if (method.startsWith("tempo.")) return executeTempo(method, p);
     if (method.startsWith("section.")) return executeArrangement(method, p);

@@ -143,6 +143,25 @@ class ToolTests(unittest.TestCase):
             result = self.take_stack
         elif method == "warp.get":
             result = self.warp
+        elif method == "audio.transients":
+            result = {"status": "ready", "sourceVersion": "asset-1", "startSeconds": .25, "endSeconds": 2.0,
+                      "limited": False, "markers": [{"sourceSeconds": .63, "beat": 1.26, "strength": .92, "editable": True}]}
+        elif method in ("audio.transient_preview", "audio.transient_apply"):
+            if method == "audio.transient_apply":
+                if expected_revision != self.state["revision"]:
+                    return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
+                self.state["revision"] += 1
+            slice_edit = params["mode"] == "slice"
+            result = {"mode": params["mode"], "sourceVersion": "asset-1", "canApply": True,
+                      "positions": [{"sourceSeconds": .63, "beforeBeat": 1.26, "targetBeat": 1.26 if slice_edit else 1.25,
+                                     "status": "slice" if slice_edit else "aligned"}]}
+            if slice_edit:
+                result["sliceCount"] = 2
+                if method == "audio.transient_apply":
+                    result["clipIds"] = ["a1", "a2"]
+            else:
+                result.update(added=1, moved=1, conflicts=0,
+                              anchors=[{"sourceSeconds": 0, "targetBeat": 0}, {"sourceSeconds": .63, "targetBeat": 1.25}])
         elif method == "audio.peaks":
             result = {"channels": 1, "peaks": [-0.3, 0.5] * params["points"]}
         elif method == "tempo.convert":
@@ -248,11 +267,16 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_91_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_94_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 91)
+        self.assertEqual(len(tools), 94)
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
+        self.assertTrue(tools["get_audio_transients"].annotations.readOnlyHint)
+        self.assertTrue(tools["preview_transient_edit"].annotations.readOnlyHint)
+        transient_schema = tools["apply_transient_edit"].inputSchema
+        self.assertIn("source_version", transient_schema["required"])
+        self.assertEqual(transient_schema["properties"]["command"]["discriminator"]["propertyName"], "mode")
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
@@ -443,7 +467,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 91)
+                self.assertEqual(len(tools), 94)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -954,6 +978,44 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(len(self.mutations()), 1)
         self.assertEqual(self.calls("clip.crossfade_preview"), [])
 
+    def test_transient_analysis_and_alignment_share_the_reviewed_plan(self):
+        analysis = self.tool("get_audio_transients", clip_id="a1", sensitivity=.75, minimum_gap_ms=85,
+                             start_seconds=.25, end_seconds=2)
+        self.assertEqual(self.calls("audio.transients")[-1].args[1],
+                         {"clipId": "a1", "sensitivity": .75, "minimumGapMs": 85, "startSeconds": .25, "endSeconds": 2})
+        self.assertEqual(analysis["markers"][0], {"source_seconds": .63, "beat": 1.26, "strength": .92, "editable": True})
+        command = {"mode": "quantize", "grid": .25, "source_seconds": [.63]}
+        preview = self.tool("preview_transient_edit", clip_id="a1", source_version=analysis["source_version"], command=command)
+        self.assertEqual(preview["positions"][0]["target_beat"], 1.25)
+        self.assertEqual(preview["anchors"][-1], {"source_seconds": .63, "target_beat": 1.25})
+        self.assertEqual(self.mutations(), [])
+        applied = self.tool("apply_transient_edit", clip_id="a1", source_version=preview["source_version"],
+                            revision=preview["revision"], command=command)
+        self.assert_request("audio.transient_apply", {"clipId": "a1", "sourceVersion": "asset-1", "mode": "quantize",
+                                                      "sourceSeconds": [.63], "grid": .25, "strength": 1})
+        self.assertEqual(applied["positions"], preview["positions"])
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("apply_transient_edit", clip_id="a1", source_version=preview["source_version"],
+                      revision=preview["revision"], command=command)
+
+    def test_transient_slicing_returns_ids_and_rejects_invalid_inputs(self):
+        command = {"mode": "slice", "source_seconds": [.63]}
+        preview = self.tool("preview_transient_edit", clip_id="a1", command=command)
+        self.assertEqual(preview["slice_count"], 2)
+        result = self.tool("apply_transient_edit", clip_id="a1", source_version=preview["source_version"],
+                           revision=preview["revision"], command=command)
+        self.assertEqual(result["clip_ids"], ["a1", "a2"])
+        for name, kwargs in [
+            ("get_audio_transients", {"start_seconds": 2, "end_seconds": 1}),
+            ("get_audio_transients", {"minimum_gap_ms": 11}),
+            ("preview_transient_edit", {"command": {"mode": "slice", "source_seconds": [.1, .1]}}),
+            ("preview_transient_edit", {"command": {"mode": "quantize", "source_seconds": [.1], "grid": .01}}),
+            ("apply_transient_edit", {"command": command, "revision": result["revision"]}),
+        ]:
+            with self.subTest(name=name), self.assertRaises(ToolError):
+                self.tool(name, clip_id="a1", **kwargs)
+        self.assertEqual(len(self.mutations()), 1)
+
     def test_new_clip_tools_validate_before_sending_mutations(self):
         for name, args in [
             ("set_audio_clip", {"clip_id": "a1"}),
@@ -1362,7 +1424,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 91)
+                self.assertEqual(len(tools.tools), 94)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

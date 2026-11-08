@@ -22,8 +22,11 @@ var Session::audioPeaks(const var& p) {
         const auto source = c->getCurrentSourceFile();
         const auto duration = te::AudioFile(engine, source).getLength();
         require(duration > 0, "Audio source is unavailable");
-        for (int i = 0; i <= points; ++i) edges[(size_t)i] = duration * i / points;
-        return filePeaks(source, 0, 1, edges, {});
+        const auto from = p.hasProperty("startSeconds") ? numberField(p, "startSeconds", 0, duration) : 0.0;
+        const auto end = p.hasProperty("endSeconds") ? numberField(p, "endSeconds", from, duration) : duration;
+        require(end > from, "Choose a nonempty source waveform range");
+        for (int i = 0; i <= points; ++i) edges[(size_t)i] = (end - from) * i / points;
+        return filePeaks(source, from, 1, edges, {});
     }
     if (const auto state = warpState(*c); state.isValid()) {
         require(!p.hasProperty("takeId"), "This clip has no take stack");

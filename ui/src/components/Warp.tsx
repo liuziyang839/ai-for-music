@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import type { AudioWarp, Clip, Session, WarpAnchor } from "../bridge/types";
 import { barAt, barsBetween, formatBBT, formatTime, snapBeat } from "../lib/music";
 import { backend, cmd, translateError, useStore } from "../store";
+import { TransientEditor } from "./TransientEditor";
 import * as I from "./Icons";
 
-export function openWarp(clipId: string, trackId?: string) {
+export function openWarp(clipId: string, trackId?: string, page: "anchors" | "transients" = "anchors") {
   const store = useStore.getState();
   if (trackId) store.selectTrack(trackId);
-  store.set({ dock: "warp", dockOpen: true, editClipId: clipId, selectedClipIds: [clipId] });
+  store.set({ dock: "warp", dockOpen: true, editClipId: clipId, selectedClipIds: [clipId], warpPage: page });
 }
 
 export function Warp() {
@@ -20,12 +21,14 @@ export function Warp() {
   return <WarpEditor key={`${session.projectPath}:${id}`} clip={clip} session={session} color={track!.color} />;
 }
 
-function WarpWave({ clip, source = false }: { clip: Clip; source?: boolean }) {
+function WarpWave({ clip, source = false, range }: { clip: Clip; source?: boolean; range?: [number, number] }) {
   const [path, setPath] = useState("");
   const fileKey = source ? clip.file : `${clip.file}:${clip.startBeat}:${clip.lengthBeats}:${clip.offsetBeats}:${clip.warp?.version}`;
+  const [startSeconds, endSeconds] = range ?? [];
   useEffect(() => {
     let live = true;
-    backend.request<{ peaks: number[] }>("audio.peaks", { clipId: clip.id, points: 1536, ...(source ? { view: "source" } : {}) })
+    backend.request<{ peaks: number[] }>("audio.peaks", { clipId: clip.id, points: 1536,
+      ...(source ? { view: "source", startSeconds, endSeconds } : {}) })
       .then((r) => {
         if (!live) return;
         const peaks = r.result?.peaks ?? [];
@@ -38,7 +41,7 @@ function WarpWave({ clip, source = false }: { clip: Clip; source?: boolean }) {
         setPath(parts.join(""));
       });
     return () => { live = false; };
-  }, [clip.id, fileKey, source]);
+  }, [clip.id, fileKey, source, startSeconds, endSeconds]);
   return <svg className="take-peaks" viewBox="0 0 1536 48" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 24H1536" className="take-midline" /><path d={path} className="take-ink" />
   </svg>;
@@ -71,6 +74,8 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
   const [pending, setPending] = useState(false);
   const [bpm, setBpm] = useState("");
   const [selected, setSelected] = useState(1);
+  const transients = useStore((s) => s.warpPage === "transients");
+  const setTransients = (show: boolean) => useStore.getState().set({ warpPage: show ? "transients" : "anchors" });
   const [drag, setDrag] = useState<{ index: number; x: number; width: number; beat: number; revision: number } | null>(null);
   useEffect(() => {
     if (!backend.native) return;
@@ -146,10 +151,14 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
           aria-label="原速 BPM" value={bpm} disabled={!editable} onChange={(e) => setBpm(e.target.value)} />
       </label>}
       <button className="btn small" onClick={() => void cmd("transport.seek", { beat: startBeat })}>定位到片段</button>
-      <span className="warp-hint">{data.enabled ? "跟随工程速度 · 保持音高" : data.available ? "适用于节拍、人声与录音片段" : ""}</span>
+      <button className={"btn small" + (transients ? " on" : "")} disabled={!data.available}
+        onClick={() => setTransients(!transients)}>{transients ? "返回锚点" : "检测起音"}</button>
+      <span className="warp-hint">{transients ? "起音预览 · 对齐或切片" : data.enabled ? "跟随工程速度 · 保持音高" : data.available ? "适用于节拍、人声与录音片段" : ""}</span>
     </div>
     {!data.available && <div className="warp-message">{translateError(data.reason)}</div>}
-    {sourceDuration > 0 && !clip.takeStack && <div className="warp-lanes">
+    {transients && data.available && <TransientEditor clip={clip} session={session} warp={data} warpRevision={revision}
+      renderWave={(range) => <WarpWave clip={clip} source range={range} />} onApplied={() => setTransients(false)} />}
+    {!transients && sourceDuration > 0 && !clip.takeStack && <div className="warp-lanes">
       <div className="warp-label"><strong>原始音频</strong><span>{formatTime(sourceDuration)}</span></div>
       <div className={"warp-wave" + (data.enabled && editable ? " add-anchor" : "")} onDoubleClick={insert}
         aria-label="原始波形，双击添加锚点">
@@ -196,7 +205,7 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
         </div>
       </>}
     </div>}
-    {data.enabled && anchor && <form className="warp-controls" key={`${revision}:${current}`} onSubmit={(e) => {
+    {!transients && data.enabled && anchor && <form className="warp-controls" key={`${revision}:${current}`} onSubmit={(e) => {
       e.preventDefault();
       const fields = new FormData(e.currentTarget);
       const source = fields.get("source"), beat = fields.get("beat");

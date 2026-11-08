@@ -1,0 +1,187 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { AudioWarp, Clip, Session, TransientAnalysis, TransientMarker, TransientMode, TransientPlan, TransientPosition } from "../bridge/types";
+import { barsBetween, formatBBT } from "../lib/music";
+import { backend, cmd, translateError, useStore } from "../store";
+
+const noMarkers: TransientMarker[] = [];
+const divisions = [["1/4", 1], ["1/8", .5], ["1/16", .25], ["1/32", .125], ["1/8 三连音", 1 / 3], ["1/16 三连音", 1 / 6]] as const;
+const statusName: Record<TransientPosition["status"], string> = {
+  aligned: "对齐", pinned: "在原位设锚点", conflict: "冲突 · 保持原位", existing_anchor: "已有锚点",
+  near_anchor: "靠近锚点", slice: "切片位置",
+};
+
+type Received<T> = { key: string; revision: number; data?: T; error?: string };
+
+function PositionPreview({ warp, session, plan }: { warp: AudioWarp; session: Session; plan?: TransientPlan }) {
+  const x = (beat: number) => 1000 * (beat - warp.startBeat) / warp.lengthBeats;
+  const last = warp.startBeat + warp.lengthBeats;
+  const bars = warp.lengthBeats <= 128 ? barsBetween(warp.startBeat, last, session) : [];
+  return <svg className="transient-preview" viewBox="0 0 1000 45" preserveAspectRatio="none" aria-label="起音在工程中的当前位置与预览位置" role="img">
+    <path className="transient-grid" d="M0 9H1000M0 35H1000" />
+    {bars.filter((bar) => bar.start >= warp.startBeat).map((bar) => <line key={bar.start} className="transient-grid"
+      x1={x(bar.start)} x2={x(bar.start)} y1="0" y2="45" />)}
+    {plan?.positions.map(({ sourceSeconds, beforeBeat, targetBeat, status }) => <path key={sourceSeconds}
+      className={`transient-position ${status}`} d={`M${x(beforeBeat)} 4V9L${x(targetBeat)} 35V41`} />)}
+  </svg>;
+}
+
+export function TransientEditor({ clip, session, warp, warpRevision, renderWave, onApplied }: {
+  clip: Clip; session: Session; warp: AudioWarp; warpRevision: number;
+  renderWave: (range: [number, number]) => ReactNode; onApplied: () => void;
+}) {
+  const [sensitivity, setSensitivity] = useState(60);
+  const [gap, setGap] = useState("50");
+  const [mode, setMode] = useState<TransientMode>("quantize");
+  const [grid, setGrid] = useState(.25);
+  const [strength, setStrength] = useState(100);
+  const [hidden, setHidden] = useState(new Set<number>());
+  const [manual, setManual] = useState<number[]>([]);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [scan, setScan] = useState<Received<TransientAnalysis>>();
+  const [preview, setPreview] = useState<Received<TransientPlan>>();
+  const visibleStart = Math.max(0, warp.sourceStart), visibleEnd = Math.min(warp.sourceEnd, warp.sourceDuration);
+  const [rangeStart, setRangeStart] = useState(String(visibleStart));
+  const [rangeEnd, setRangeEnd] = useState(String(Math.min(visibleEnd, visibleStart + 600)));
+  const long = visibleEnd - visibleStart > 600;
+  const first = long ? Number(rangeStart) : visibleStart, end = long ? Number(rangeEnd) : visibleEnd;
+  const gapMs = Number(gap);
+  const valid = first >= visibleStart && end <= visibleEnd && end > first && end - first <= 600 && gapMs >= 12 && gapMs <= 500;
+  const scanKey = `${clip.id}:${clip.file}:${first}:${end}:${sensitivity}:${gapMs}:${session.revision}:${reload}`;
+  const currentScan = scan?.key === scanKey && scan.revision === session.revision ? scan : undefined;
+  const detection = currentScan?.data;
+  const detected = detection?.markers ?? noMarkers;
+  const marks = [...detected, ...manual.filter((s) => s > first && s < end && detected.every((m) => Math.abs(m.sourceSeconds - s) >= .001))
+    .map((sourceSeconds) => ({ sourceSeconds, strength: 1, editable: true } as TransientMarker))].sort((a, b) => a.sourceSeconds - b.sourceSeconds);
+  const selected = marks.filter((marker) => marker.editable && !hidden.has(marker.sourceSeconds));
+  const ready = detection?.status === "ready" && selected.length > 0 && selected.length <= 256;
+  const payload = { clipId: clip.id, sourceVersion: detection?.sourceVersion, mode,
+    sourceSeconds: selected.map((m) => m.sourceSeconds), ...(mode === "quantize" ? { grid, strength: strength / 100 } : {}) };
+  const payloadKey = JSON.stringify(payload);
+  const previewKey = `${session.revision}:${payloadKey}`;
+  const currentPreview = preview?.key === previewKey && preview.revision === session.revision ? preview : undefined;
+  const plan = currentPreview?.data;
+
+  useEffect(() => {
+    if (!valid || warpRevision !== session.revision) return;
+    let active = true;
+    let timer: number;
+    const deadline = Date.now() + 90000;
+    async function poll() {
+      try {
+        const r = await backend.request<TransientAnalysis>("audio.transients", { clipId: clip.id,
+          startSeconds: first, endSeconds: end, sensitivity: sensitivity / 100, minimumGapMs: gapMs });
+        if (!active) return;
+        setScan({ key: scanKey, revision: r.revision, data: r.result,
+          error: r.ok ? undefined : translateError(r.error ?? "起音检测失败") });
+        if (r.ok && r.result?.status !== "ready") {
+          if (Date.now() < deadline) timer = window.setTimeout(poll, 170);
+          else setScan({ key: scanKey, revision: r.revision, error: "检测仍在进行，可再次读取结果" });
+        }
+      } catch {
+        if (active) setScan({ key: scanKey, revision: session.revision, error: "无法连接音频引擎" });
+      }
+    }
+    timer = window.setTimeout(poll, 110);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [clip.id, scanKey, valid, warpRevision, session.revision, first, end, sensitivity, gapMs]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const r = await backend.request<TransientPlan>("audio.transient_preview", JSON.parse(payloadKey));
+        if (active) setPreview({ key: previewKey, revision: r.revision, data: r.result,
+          error: r.ok ? undefined : translateError(r.error ?? "起音预览失败") });
+      } catch {
+        if (active) setPreview({ key: previewKey, revision: session.revision, error: "无法连接音频引擎" });
+      }
+    }, 90);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [payloadKey, previewKey, ready, session.revision]);
+
+  const labels = new Map(plan?.positions.map((p) => [p.sourceSeconds, p]));
+  const toggle = (seconds: number) => setHidden((set) => {
+    const next = new Set(set);
+    if (next.has(seconds)) next.delete(seconds); else next.add(seconds);
+    return next;
+  });
+
+  async function apply() {
+    if (!ready || !plan?.canApply || busy || session.recording) return;
+    setBusy(true);
+    try {
+      const result = await cmd<TransientPlan>("audio.transient_apply", { ...payload, sourceVersion: plan.sourceVersion }, currentPreview!.revision);
+      if (!result) return;
+      const state = useStore.getState();
+      if (result.clipIds?.length) state.selectClips(result.clipIds, result.clipIds[0]);
+      state.toast(mode === "slice" ? `已切成 ${result.sliceCount} 段` : `已添加 ${result.added} 个 Warp 锚点`);
+      onApplied();
+    } finally { setBusy(false); }
+  }
+
+  return <>
+    <div className="warp-controls transient-controls">
+      <label className="warp-field">灵敏度 <input className="input" type="range" min={0} max={100} value={sensitivity}
+        aria-label="起音灵敏度" disabled={busy} onChange={(e) => setSensitivity(Number(e.target.value))} />{sensitivity}%</label>
+      <label className="warp-field">最小间隔 (ms)<input className="input" type="number" min={12} max={500} value={gap}
+        disabled={busy} onChange={(e) => setGap(e.target.value)} /></label>
+      <button className="btn small" onClick={() => { setReload((n) => n + 1); setHidden(new Set()); setManual([]); }} disabled={busy}>重新检测</button>
+    </div>
+    {long && <div className="warp-controls transient-controls">
+      <label className="warp-field">源起点 (秒)<input className="input" type="number" step="any" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} /></label>
+      <label className="warp-field">源终点 (秒)<input className="input" type="number" step="any" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} /></label>
+      <span className="label">每次分析最多 600 秒</span>
+    </div>}
+    <div className="warp-lanes transient-lanes">
+      <div className="warp-label"><strong>源音频起音</strong><span>{detected.length} 个检测结果</span></div>
+      <div className="warp-wave transient-wave" aria-label="起音波形，单击标记可排除，双击空处补点" onDoubleClick={(e) => {
+        if (e.target !== e.currentTarget || busy || !valid || detection?.status !== "ready") return;
+        const box = e.currentTarget.getBoundingClientRect();
+        const at = Number((first + (end - first) * ((e.clientX - box.left) / box.width)).toFixed(6));
+        if (at > first + .002 && at < end - .002 && marks.every((m) => Math.abs(at - m.sourceSeconds) >= .002))
+          setManual((current) => [...current, at]);
+      }}>
+        {valid && renderWave([first, end])}
+        {valid && marks.map((m, i) => {
+          const position = labels.get(m.sourceSeconds);
+          const active = m.editable && !hidden.has(m.sourceSeconds);
+          const status = position ? ` · ${statusName[position.status]} · ${formatBBT(position.targetBeat, session)}` : "";
+          return <button key={m.sourceSeconds} className={`transient-marker ${active ? " picked" : ""} ${position?.status ?? ""}`}
+            style={{ left: `clamp(6px, ${100 * (m.sourceSeconds - first) / (end - first)}%, calc(100% - 6px))` }}
+            title={`${m.sourceSeconds.toFixed(3)} 秒${status}`} aria-label={`起音 ${i + 1}，${m.sourceSeconds.toFixed(3)} 秒${status}`}
+            aria-pressed={active} disabled={!m.editable || busy} onClick={() => toggle(m.sourceSeconds)}
+            onDoubleClick={(e) => { e.stopPropagation(); const beat = position?.beforeBeat ?? m.beat;
+              if (beat !== undefined && !session.recording) void cmd("transport.seek", { beat }); }} />;
+        })}
+      </div>
+      <div className="warp-label"><strong>工程预览</strong><span>原拍点 → 目标拍点</span></div>
+      <div className="warp-wave"><PositionPreview warp={warp} session={session} plan={plan} /></div>
+    </div>
+    <div className="warp-controls transient-controls">
+      <label className="warp-field">操作<select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as TransientMode)}>
+        <option value="quantize">对齐网格</option><option value="slice">按起音切片</option></select></label>
+      {mode === "quantize" && <>
+        <label className="warp-field">网格<select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
+          {divisions.map(([label, value]) => <option value={value} key={value}>{label}</option>)}
+        </select></label>
+        <label className="warp-field">力度 <input className="input" type="range" min={0} max={100} value={strength}
+          aria-label="起音对齐力度" disabled={busy} onChange={(e) => setStrength(Number(e.target.value))} />{strength}%</label>
+      </>}
+      <button className="btn small" disabled={busy || !marks.length} onClick={() => setHidden(new Set())}>全选起音</button>
+      <button className="btn small" disabled={busy || !selected.length} onClick={() => setHidden(new Set(marks.map((m) => m.sourceSeconds)))}>清空选择</button>
+      <button className="btn primary small" disabled={!ready || !plan?.canApply || busy || session.recording} onClick={() => void apply()}>
+        {mode === "slice" ? "应用切片" : "应用对齐"}</button>
+    </div>
+    <div className="transient-message" aria-live="polite">
+      {!valid ? "请输入有效分析范围及 12–500 ms 间隔" : currentScan?.error ? currentScan.error : detection?.status !== "ready"
+        ? detection?.progress ? `正在检测起音 · ${detection.progress}%` : "正在检测起音…"
+        : selected.length > 256 ? `已选 ${selected.length} 个 · 请减少到 256 个以内`
+        : !selected.length ? "可单击标记恢复选择，双击波形空处补点" : currentPreview?.error ? currentPreview.error
+        : !plan ? "正在预览…" : mode === "slice" ? `已选 ${selected.length} 个起音 · 将切成 ${plan.sliceCount} 段`
+        : `已选 ${selected.length} 个 · ${plan.added} 个新锚点 · ${plan.moved} 个对齐${plan.conflicts ? ` · ${plan.conflicts} 个冲突` : ""}`}
+      {detection?.limited && " · 仅显示最明显的 512 个"}
+    </div>
+  </>;
+}

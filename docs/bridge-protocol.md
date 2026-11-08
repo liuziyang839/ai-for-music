@@ -249,7 +249,10 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `midi.toggle_note` (existing)
 - ★`midi.quantize` {clipId, grid: beats e.g. 0.25, strength?: 0..1 default 1, lengths?: bool}
 - `audio.import` {trackId, path, startSeconds | ★startBeat}
-- ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only. Peaks are interleaved min/max pairs covering the visible clip. Warped clip bins follow target beats. For an individual audio clip, `view: "source"` returns equal-duration bins across the original file in seconds.
+- ★`audio.peaks` {clipId, points: 16..4096} → `{channels: n, peaks: number[]}` read-only. Peaks are interleaved min/max pairs covering the visible clip. Warped clip bins follow target beats. For an individual audio clip, `view: "source"` returns equal-duration bins in source seconds and accepts optional `startSeconds` and `endSeconds` bounds.
+- `audio.transients` {clipId, sensitivity?: 0..1, minimumGapMs?: 12..500, startSeconds?, endSeconds?} analyzes the visible source asynchronously. Poll with the same parameters and new request IDs until `status: "ready"`. `queued` or `analyzing` indicates pending work. The result includes `sourceVersion` and the analyzed range. Ready results include `markers` with `sourceSeconds`, current timeline `beat`, `strength` and `editable`. The source range may cover up to 600 seconds and results are capped at 512 markers.
+- `audio.transient_preview` {clipId, sourceVersion?, sourceSeconds: number[], mode: "slice" | "quantize", grid?, strength?} plans edits to 1–256 selected source times. For `quantize`, provide grid spacing in quarter-note beats and optional `strength` from 0 to 1. Existing Warp anchors and clip boundaries stay fixed. The result includes `sourceVersion`, `canApply` and `positions` with original and final timeline beats and a status for each point. Quantize plans include the proposed anchors. Slice plans include `sliceCount`.
+- `audio.transient_apply` uses the preview parameters, the returned `sourceVersion` and the preview's `expectedRevision`. A slice result includes `clipIds` in timeline order. Quantizing creates or extends the pitch-preserving Warp map. Each mode commits in one undo transaction.
 
 ### Audio Warp
 

@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AudioTransients.h"
 #include "DrumRack.h"
 #include <cmath>
 
@@ -332,7 +333,8 @@ te::Plugin* Session::plugin(const String& id) const {
 }
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
-        || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
+        || method == "jobs.get" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
+        || method == "takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview";
@@ -373,7 +375,7 @@ void beginParameterEdit(te::Edit& edit) {
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
         || method.startsWith("routing.") || method.startsWith("takes.")
-        || method == "audio.import" || (method.startsWith("plugin.") && method != "plugin.editor")
+        || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method == "automation.set";

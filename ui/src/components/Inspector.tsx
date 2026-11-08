@@ -61,6 +61,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
   "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
   "clip.audio_set": "片段增益和淡变", "clip.crossfade": "交叉淡变", "midi.step_set": "编辑 MIDI 步进",
+  "audio.transient_apply": "按起音对齐或切片",
   "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
   "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
@@ -147,6 +148,7 @@ function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolea
           </button>}
           {!clip.warp && <button className="btn small" onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次…</button>}
           {!clip.takeStack && <button className="btn small" onClick={() => openWarp(clip.id)}><I.Wave size={12} />{clip.warp ? "编辑 Warp" : "Warp 对齐"}</button>}
+          {!clip.takeStack && <button className="btn small" onClick={() => openWarp(clip.id, undefined, "transients")}><I.Scissors size={12} />检测起音</button>}
         </div>}
         <div className="kv clip-settings">
           {fields.map(({ key, label, value, min, max }) => {

@@ -29,7 +29,7 @@ if __package__:
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
-                              DrumPatternDraft, DrumPatternId, DrumPlacement)
+                              DrumPatternDraft, DrumPatternId, DrumPlacement, SourceSeconds, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -37,7 +37,7 @@ else:
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
-                              DrumPatternDraft, DrumPatternId, DrumPlacement)
+                              DrumPatternDraft, DrumPatternId, DrumPlacement, SourceSeconds, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
@@ -767,6 +767,74 @@ def edit_audio_warp(clip_id: Id, command: WarpCommand) -> dict[str, Any]:
             params["sourceBpm"] = command.source_bpm
         response = _mutate(f"warp.{command.action}", params)
     return _warp_summary(response)
+
+
+TransientSourceVersion = Annotated[str, Field(min_length=1, description="Source version returned by get_audio_transients or preview_transient_edit.")]
+TransientRevision = Annotated[int, Field(strict=True, ge=0, description="Revision returned by preview_transient_edit.")]
+
+
+@_tool(annotations=READ_ONLY)
+def get_audio_transients(clip_id: Id,
+                         sensitivity: Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)] = .6,
+                         minimum_gap_ms: Annotated[float, Field(strict=True, ge=12, le=500, allow_inf_nan=False)] = 50,
+                         start_seconds: SourceSeconds | None = None, end_seconds: SourceSeconds | None = None) -> dict[str, Any]:
+    """Detect attack positions in the visible source audio. The optional source range may cover up to 600 seconds. Results report source seconds, current timeline beats and relative attack strength."""
+    if start_seconds is not None and end_seconds is not None and not 0 < end_seconds - start_seconds <= 600:
+        raise ValueError("Choose a source range of up to 600 seconds")
+    params = {"clipId": clip_id, "sensitivity": sensitivity, "minimumGapMs": minimum_gap_ms}
+    if start_seconds is not None:
+        params["startSeconds"] = start_seconds
+    if end_seconds is not None:
+        params["endSeconds"] = end_seconds
+    method = "audio.transients"
+    deadline = time.monotonic() + 25.0
+    while True:
+        response = _check(_send(method, params), method)
+        analysis = response["result"]
+        if analysis["status"] == "ready" or time.monotonic() >= deadline:
+            break
+        time.sleep(.17)
+    result = {"revision": response["revision"], "clip_id": clip_id, "status": analysis["status"],
+              "source_version": analysis["sourceVersion"], "start_seconds": analysis["startSeconds"], "end_seconds": analysis["endSeconds"]}
+    if analysis["status"] == "ready":
+        result.update(markers=[{"source_seconds": hit["sourceSeconds"], "beat": hit["beat"], "strength": hit["strength"],
+                                "editable": hit["editable"]} for hit in analysis["markers"]], limited=analysis["limited"])
+    elif "progress" in analysis:
+        result["progress"] = analysis["progress"]
+    return result
+
+
+def _transient_plan(response: dict[str, Any]) -> dict[str, Any]:
+    native = response["result"]
+    result = {"revision": response["revision"], "source_version": native["sourceVersion"], "mode": native["mode"],
+              "can_apply": native["canApply"], "positions": [
+                  {"source_seconds": item["sourceSeconds"], "before_beat": item["beforeBeat"],
+                   "target_beat": item["targetBeat"], "status": item["status"]} for item in native["positions"]]}
+    if native["mode"] == "slice":
+        result["slice_count"] = native["sliceCount"]
+        if "clipIds" in native:
+            result["clip_ids"] = native["clipIds"]
+    else:
+        result.update(added=native["added"], moved=native["moved"], conflicts=native["conflicts"],
+                      anchors=[{"source_seconds": a["sourceSeconds"], "target_beat": a["targetBeat"]} for a in native["anchors"]])
+    return result
+
+
+@_tool(annotations=READ_ONLY)
+def preview_transient_edit(clip_id: Id, command: TransientEdit, source_version: TransientSourceVersion | None = None) -> dict[str, Any]:
+    """Preview cuts or align selected source times to the project grid. Existing Warp anchors and the clip's visible boundaries are pinned. The plan gives the final position and status of every selected transient."""
+    method = "audio.transient_preview"
+    params = {"clipId": clip_id, **command.model_dump(by_alias=True)}
+    if source_version is not None:
+        params["sourceVersion"] = source_version
+    return _transient_plan(_check(_send(method, params), method))
+
+
+@_tool()
+def apply_transient_edit(clip_id: Id, command: TransientEdit, revision: TransientRevision, source_version: TransientSourceVersion) -> dict[str, Any]:
+    """Apply a reviewed transient plan as one undoable edit. Use the same command and the revision and source version returned by preview_transient_edit."""
+    params = {"clipId": clip_id, "sourceVersion": source_version, **command.model_dump(by_alias=True)}
+    return _transient_plan(_mutate_at_revision("audio.transient_apply", params, revision))
 
 
 @_tool()

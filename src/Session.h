@@ -14,6 +14,7 @@ using juce::String;
 using juce::var;
 var object(std::initializer_list<std::pair<juce::Identifier, var>> fields);
 void require(bool condition, const String& message);
+class TransientAnalysis;
 
 class Session : private juce::Timer, private te::TransportControl::Listener {
 public:
@@ -84,6 +85,8 @@ private:
     var chainPlaybackSnapshot() const;
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
+    var executeTransients(const String&, const var&);
+    std::unique_ptr<TransientAnalysis> transientAnalysis;
     var executeHarmony(const String&, const var&);
     var executeDrumRack(const String&, const var&);
     var executeDrumPattern(const String&, const var&);

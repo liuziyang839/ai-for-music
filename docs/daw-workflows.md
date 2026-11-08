@@ -5,7 +5,7 @@
 ## Cubase Pro
 
 - **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出和发送，并可在和弦轨生成联动声部。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。这两项待接入。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
-- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、波形淡变手柄、同轨交叉淡变、循环录音、区间补录和按范围选录次。瞬态标记和节奏修正仍待补齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
+- **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、波形淡变手柄、同轨交叉淡变、循环录音、区间补录和按范围选录次，也可以用检测到的起音切片或对齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
 ## FL Studio
@@ -139,13 +139,20 @@
 - **Ableton Live** 让手柄从波形边缘进入，适合对鼓点或人声快速做局部淡变。本项目在片段上分开放置淡变和裁剪的操作区域，工程速度变化时由引擎换算手柄拍点与淡变毫秒数。拆分时保留同一曲线的两部分。拖过边界直接联动另一段以及图上调曲线弧度仍待实现。 [Audio Clip Fades and Crossfades](https://www.ableton.com/en/live-manual/12/arrangement-view/#audio-clip-fades-and-crossfades)
 - **Logic Pro** 的 X-Fade 拖动模式会在重叠区域淡变，区域检查器也可设置时长。我们让两个相接片段使用可用的前后源音频形成重叠，保持已放好的声音在原时间位置。预览与应用在桌面和 AI 上共用同一计算。按范围建立交叉淡变和拖动模式开关待接入。 [Logic 交叉淡变](https://support.apple.com/en-om/guide/logicpro/lgcp9260fa9c/10.7/mac/11.0) · [拖动模式](https://support.apple.com/en-hk/guide/logicpro/lgcpf7c0a2ec/10.7/mac/11.0)
 
+### 音频起音、切片与网格校正
+
+- **Cubase Pro** 的 Hitpoints 允许用阈值和间隔筛掉误检，再从同一组标记建立切片或 Warp 标记。我们用灵敏度、最小间隔和单点选择处理软起音与密集连击，选择在切片和对齐之间共用。从检测点抽取律动模板和多轨共享参考点仍待接入。 [Hitpoints](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html) · [筛选起音](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_filters_r.html) · [由起音创建 Warp 标记](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_warp_markers_creating_t.html)
+- **FL Studio** 的 Slicex 可选择切片密度，还能把区域分配给触发音符，适合把一段鼓循环改编成新节奏。我们的灵敏度可连续调整，应用后片段留在原轨并共用原文件，可用现有的移动和复制操作重排。自动映射到鼓垫和切片触发 MIDI 待接入。 [Slicex 波形编辑器](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Slicex%20Editor.htm)
+- **Ableton Live** 把检测到的瞬态与实际 Warp 锚点分开，可把选定瞬态量化到网格。本项目也先显示可筛选的起音和位置预览，应用时把它们写成可再编辑的锚点。裁剪边缘和已有锚点会锁定，发生碰撞时尽量保留最靠近目标的击打。律动模板和素材速度的自动推断待扩展。 [Warp 与瞬态](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/)
+- **Logic Pro** 把按瞬态切片和 Flex 算法分开，便于对不同素材选择合适的处理。本项目也提供两条路径，切片保留原来每一段音频，对齐使用保音高 Warp。检测在后台运行，预览会显示当前工程位置。音频录次合成可以先转成单一片段。按打击乐、人声或整段音乐切换处理算法待接入。 [瞬态标记](https://support.apple.com/nl-nl/guide/logicpro/lgcp21586c87/mac) · [Flex Time 算法与切片](https://support.apple.com/guide/logicpro/flex-time-algorithms-and-parameters-lgcpa77a4a3f/10.7/mac/11.0)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、互斥组、共享节奏、逐格力度与连打、独立变奏和行循环 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率和律动模板。继续覆盖不同音源的力度与门限响应 |
-| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 瞬态检测、按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
+| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格校正与切片、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、瞬态转鼓垫与律动模板、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |
