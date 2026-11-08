@@ -18,6 +18,7 @@ export const Redo = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="
 export const Plus = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 3.5v9M3.5 8h9" /></svg>;
 export const Search = ({ size, ...p }: P) => <svg {...base(size)} {...p}><circle cx="7" cy="7" r="4" /><path d="M10 10l3 3" /></svg>;
 export const Folder = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" /></svg>;
+export const Layers = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="m2.5 5.5 5.5-3 5.5 3-5.5 3zM2.5 8.5l5.5 3 5.5-3M2.5 11.5l5.5 3 5.5-3" /></svg>;
 export const Save = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M3 3.5a.5.5 0 0 1 .5-.5h7.3l2.2 2.2v7.3a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5z" /><path d="M5.5 3v3h4V3M5 13v-3.5h6V13" /></svg>;
 export const FileNew = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4 2.5h5l3 3v8H4z" /><path d="M9 2.5v3h3" /></svg>;
 export const Export = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 2.5v7.5M5 5.5l3-3 3 3" /><path d="M3 9.5v3h10v-3" /></svg>;

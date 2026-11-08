@@ -321,6 +321,12 @@ void replaceHarmonyNotes(te::MidiClip& clip, const Array<var>& notes) {
     replaceMidiNotes(clip, notes);
 }
 
+void refreshVersionHarmony(te::MidiClip& clip) {
+    const auto link = clip.state.getChildWithName(harmonyPartType);
+    if (link.isValid())
+        replaceHarmonyNotes(clip, partNotes(readHarmony(clip.edit), readPart(link), clip.getStartBeat().inBeats(), clip.getEndBeat().inBeats()));
+}
+
 var Session::executeHarmony(const String& method, const var& p) {
     if (method == "harmony.get") return harmonySnapshot(*edit, true);
     const auto map = readHarmony(*edit);

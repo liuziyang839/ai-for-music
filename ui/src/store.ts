@@ -5,7 +5,7 @@ import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters,
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -56,6 +56,7 @@ interface State {
   songMapView: SongMapView | null;
   grooveView: GrooveView | null;
   midiRecallTrackId: string | null;
+  trackVersionsId: string | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
   drumTab: "pads" | "patterns";
@@ -105,6 +106,7 @@ export const useStore = create<State>((set, get) => ({
   songMapView: null,
   grooveView: null,
   midiRecallTrackId: null,
+  trackVersionsId: null,
   crossfadeIds: null,
   drumPatternId: null,
   drumTab: "patterns",
@@ -136,11 +138,13 @@ export const useStore = create<State>((set, get) => ({
       selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
       editClipId: st.editClipId && (clipIds.has(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
       midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
+      trackVersionsId: st.trackVersionsId && ids.has(st.trackVersionsId) ? st.trackVersionsId : null,
       ...(s.scenePlayback ? { transport: { ...st.transport, scenePlayback: s.scenePlayback } } : {}),
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, midiRecallTrackId: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        songMapView: null, grooveView: null, midiRecallTrackId: null, trackVersionsId: null, crossfadeIds: null,
+        drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
@@ -176,6 +180,12 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop recording before changing track versions/i, "请先停止录音，再编辑轨道版本"],
+    [/A track version already has this name/i, "这条轨已使用这个版本名"],
+    [/Track version not found|Clip not found in this track version/i, "找不到该版本或片段"],
+    [/Keep at least one track version/i, "每条轨至少保留一个版本"],
+    [/Track version clip exceeds project time limits/i, "此版本的片段超出工程时间范围"],
+    [/This track already has 32 versions/i, "这条轨已达到 32 个版本"],
     [/MIDI (performance expired|recall preview expired)/i, "回溯预览已过期，请刷新演奏"],
     [/MIDI recall placement exceeds/i, "回溯片段超出工程时间范围"],
     [/Stop recording before recovering MIDI/i, "请先停止录音，再写入回溯演奏"],

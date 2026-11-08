@@ -31,4 +31,5 @@ var harmonyPartSnapshot(const te::Clip&);
 void validateHarmony(const HarmonyMap&, const te::tempo::Sequence&);
 std::optional<juce::Array<var>> planLinkedHarmony(const te::Clip&, double start, double end);
 void replaceHarmonyNotes(te::MidiClip&, const juce::Array<var>&);
+void refreshVersionHarmony(te::MidiClip&);
 }

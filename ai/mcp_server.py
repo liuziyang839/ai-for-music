@@ -30,7 +30,7 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -39,7 +39,7 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackVersionCommand, TrackVersionId, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
@@ -47,7 +47,8 @@ mcp = FastMCP(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
-        "get_grooves for captured timing and accents, and preview_midi_recall for recent unrecorded MIDI input. "
+        "get_grooves for captured timing and accents, preview_midi_recall for recent unrecorded MIDI input, "
+        "and get_track_versions for alternate arrangements that share the same instrument and mixer. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -255,6 +256,7 @@ def get_project() -> dict[str, Any]:
         output = track.get("instrumentOutput")
         frozen = track.get("frozen")
         drum_rack = track.get("drumRack")
+        versions = track.get("trackVersions")
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
                        "color": track["color"], "gain_db": track["gainDb"], "pan": track["pan"],
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
@@ -271,6 +273,7 @@ def get_project() -> dict[str, Any]:
                        "automation": track.get("automation", []),
                        **({"drum_rack": {"instance_id": drum_rack["instanceId"], "pad_count": len(drum_rack["pads"])}}
                           if drum_rack else {}),
+                       **({"track_versions": versions} if versions else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -967,6 +970,41 @@ def delete_track(track_id: TrackId) -> dict[str, Any]:
 def duplicate_track(track_id: TrackId) -> dict[str, Any]:
     """Duplicate a track below itself, including independent clips, notes, plugin state, automation and mix. Return the new track ID."""
     return _result(_mutate("track.duplicate", {"trackId": track_id}), "Duplicated track.")
+
+
+TrackVersionRevision = Annotated[int, Field(strict=True, ge=0, description="Revision returned by get_track_versions.")]
+
+
+@_tool(annotations=READ_ONLY)
+def get_track_versions(track_id: TrackId, version_id: TrackVersionId | None = None) -> dict[str, Any]:
+    """List alternate arrangements on an audio or instrument track and preview the selected version's placements. Related entries identify linked tracks and the version each used before the linked copy."""
+    params = {"trackId": track_id}
+    if version_id is not None:
+        params["versionId"] = version_id
+    data = _read("track_versions.get", params)
+    versions = [{"id": row["id"], "name": row["name"], "midi_clips": row["midiClips"], "audio_clips": row["audioClips"],
+                 "related": [{"track_id": t["trackId"], "name": t["name"], "version_id": t["versionId"],
+                              "active": t["active"], "editable": t["editable"],
+                              **({"source_version_id": t["sourceVersionId"]} if "sourceVersionId" in t else {})}
+                             for t in row["related"]]} for row in data["versions"]]
+    clips = [{"clip_id": c["clipId"], "name": c["name"], "kind": c["kind"], "start_beat": c["startBeat"],
+              "end_beat": c["endBeat"], "muted": c["muted"]} for c in data["clips"]]
+    return {"track_id": track_id, "revision": data["revision"], "active_version_id": data["activeVersionId"],
+            "selected_version_id": data["selectedVersionId"], "versions": versions, "clips": clips}
+
+
+@_tool()
+def edit_track_versions(command: TrackVersionCommand, revision: TrackVersionRevision) -> dict[str, Any]:
+    """Create empty or copied arrangements, activate a set of track/version pairs, rename or delete versions, or copy selected inactive clips into the current version. Each edit is atomic and undoable. Instruments, effects, routing and track automation are shared."""
+    method = f"track_versions.{command.action}"
+    response = _mutate_at_revision(method, command.model_dump(by_alias=True, exclude={"action"}), revision)
+    data = response["result"]
+    details = {}
+    if data.get("versionId"):
+        details["version_id"] = data["versionId"]
+    if "active" in data:
+        details["active"] = [{"track_id": t["trackId"], "version_id": t["versionId"]} for t in data["active"]]
+    return _result(response, "Updated track versions.", **details)
 
 
 @_tool()

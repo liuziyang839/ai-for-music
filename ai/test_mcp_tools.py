@@ -149,6 +149,14 @@ class ToolTests(unittest.TestCase):
             result = self.take_stack
         elif method == "midi_takes.get":
             result = self.midi_takes
+        elif method == "track_versions.get":
+            result = {"trackId": params["trackId"], "revision": self.state["revision"],
+                      "activeVersionId": "original", "selectedVersionId": params.get("versionId", "original"),
+                      "versions": [{"id": "original", "name": "A", "midiClips": 1, "audioClips": 0, "related": []},
+                                   {"id": "a" * 32, "name": "B", "midiClips": 0, "audioClips": 1,
+                                    "related": [{"trackId": "t1", "name": "Lead", "versionId": "a" * 32, "active": False,
+                                                 "editable": True, "sourceVersionId": "original"}]}],
+                      "clips": [{"clipId": "c1", "name": "Lead", "kind": "midi", "startBeat": 4, "endBeat": 8, "muted": False}]}
         elif method == "midi.recall_preview":
             result = {"trackId": params["trackId"], "revision": self.state["revision"], "droppedEvents": False,
                       "performances": [{"id": "19", "mode": "cursor", "noteCount": 1, "ageSeconds": 2.1}],
@@ -245,6 +253,8 @@ class ToolTests(unittest.TestCase):
                         "error": "Project changed; read state again"}
             if method == "midi.recall_apply" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
+            if method.startswith("track_versions.") and expected_revision != self.state["revision"]:
+                return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith(("scene.", "harmony.", "drum.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
@@ -260,6 +270,9 @@ class ToolTests(unittest.TestCase):
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
                       "midi_takes.choose": self.midi_takes, "midi_takes.rename": self.midi_takes,
                       "midi.recall_apply": {"trackId": "t1", "clipIds": ["c2"], "mode": "cursor"},
+                      "track_versions.create": {"versionId": "a" * 32, "active": [{"trackId": "t1", "versionId": "a" * 32}]},
+                      "track_versions.activate": {"active": params.get("targets")},
+                      "track_versions.copy_clips": {"trackId": "t1", "clipIds": ["c2"]},
                       "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
                       "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
@@ -315,11 +328,13 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_104_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_106_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 104)
+        self.assertEqual(len(tools), 106)
         self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
         self.assertTrue(tools["preview_midi_recall"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_track_versions"].annotations.readOnlyHint)
+        self.assertIn("revision", tools["edit_track_versions"].inputSchema["required"])
         self.assertEqual(tools["edit_midi_take"].inputSchema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
@@ -523,7 +538,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 104)
+                self.assertEqual(len(tools), 106)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1481,6 +1496,27 @@ class ToolTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "Project changed"):
             self.tool("apply_midi_recall", preview_id=preview["preview_id"], revision=preview["revision"])
 
+    def test_track_versions_edit_discovered_arrangements_in_one_revision(self):
+        alt = "a" * 32
+        data = self.tool("get_track_versions", track_id="t1", version_id=alt)
+        self.assertEqual(data["selected_version_id"], alt)
+        self.assertEqual(data["versions"][1]["related"][0]["source_version_id"], "original")
+        self.assertEqual(data["clips"][0]["start_beat"], 4)
+        self.assertEqual(self.mutations(), [])
+        create = self.tool("edit_track_versions", revision=data["revision"],
+                           command={"action": "create", "track_ids": ["t1"], "name": "B", "source": "copy"})
+        self.assertEqual(create["version_id"], alt)
+        self.assert_request("track_versions.create", {"trackIds": ["t1"], "name": "B", "source": "copy"})
+        target = {"track_id": "t1", "version_id": "original"}
+        with self.assertRaisesRegex(Exception, "Project changed"):
+            self.tool("edit_track_versions", revision=data["revision"], command={"action": "activate", "targets": [target]})
+        changed = self.tool("edit_track_versions", revision=create["revision"], command={"action": "activate", "targets": [target]})
+        self.assertEqual(changed["active"], [target])
+        self.assert_request("track_versions.activate", {"targets": [{"trackId": "t1", "versionId": "original"}]})
+        self.tool("edit_track_versions", revision=changed["revision"],
+                  command={"action": "copy_clips", "track_id": "t1", "version_id": alt, "clip_ids": ["c1"]})
+        self.assert_request("track_versions.copy_clips", {"trackId": "t1", "versionId": alt, "clipIds": ["c1"]})
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1576,7 +1612,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 104)
+                self.assertEqual(len(tools.tools), 106)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

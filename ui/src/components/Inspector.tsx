@@ -16,6 +16,7 @@ import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openPresetSave } from "./Presets";
+import { openTrackVersions } from "./TrackVersions";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -237,6 +238,13 @@ export function Inspector() {
                 <EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} />
               </div>
               {!isMixTrack(t.kind) && !t.frozen && <InputPicker trackId={t.id} kind={t.kind} input={t.input} />}
+              {!isMixTrack(t.kind) && <div className="kv route-pick">
+                <span className="label">版本</span>
+                <button className="btn small version-picker" title="保留和切换此轨的不同编配" onClick={() => openTrackVersions(t.id)}>
+                  <I.Layers size={12} /><span>{t.trackVersions?.name ?? "原版"}</span>
+                  <span className="label">{t.trackVersions?.count ?? 1} 版</span>
+                </button>
+              </div>}
               <div className="swatches">
                 {trackColors().map((c: string) => (
                   <span key={c} className={"swatch" + (c.toLowerCase() === t.color.toLowerCase() ? " on" : "")} style={{ background: c }} title="轨道颜色" onClick={() => cmd("track.color", { trackId: t.id, color: c })} />

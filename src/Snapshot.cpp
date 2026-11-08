@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackVersions.h"
 #include "ClipFades.h"
 #include "Harmony.h"
 #include "DrumRack.h"
@@ -112,6 +113,8 @@ var Session::snapshot() {
             {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
             {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}});
         if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
+        if (auto versions = trackVersionIndicator(*t); versions.isObject())
+            trackState.getDynamicObject()->setProperty("trackVersions", versions);
         tracks.add(trackState);
     }
     for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));

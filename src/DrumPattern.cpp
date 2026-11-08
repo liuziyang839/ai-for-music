@@ -1,4 +1,5 @@
 #include "DrumPattern.h"
+#include "TrackVersions.h"
 #include "Timeline.h"
 
 namespace afm {
@@ -150,7 +151,7 @@ Array<var> compile(const Pattern& p) {
 }
 
 template <typename Visit>
-void visitLinks(te::Edit& edit, Visit visit) {
+void visitLinks(te::Edit& edit, Visit visit, bool includeAlternatives = true) {
     for (auto* track : te::getAudioTracks(edit)) {
         for (auto* clip : track->getClips())
             if (clip->state.hasProperty(drumPatternProperty)) visit(clip->state, dynamic_cast<te::MidiClip*>(clip), *track);
@@ -159,6 +160,9 @@ void visitLinks(te::Edit& edit, Visit visit) {
                 visit(clip->state, dynamic_cast<te::MidiClip*>(clip), *track);
         for (const auto& clip : frozenSource(*track))
             if (clip.hasProperty(drumPatternProperty)) visit(clip, nullptr, *track);
+        if (includeAlternatives)
+            for (const auto& clip : inactiveVersionClips(*track))
+                if (clip.hasProperty(drumPatternProperty)) visit(clip, nullptr, *track);
     }
 }
 
@@ -189,9 +193,16 @@ std::vector<Update> planUpdates(te::Edit& edit, const Pattern& old, const Patter
             position = te::ClipPosition{{clip->getPosition().getStart(), stop}, {}};
         }
         updates.push_back({clip, position});
-    });
+    }, false);
     return updates;
 }
+}
+
+void refreshVersionDrumPattern(te::MidiClip& clip) {
+    const auto id = clip.state[drumPatternProperty].toString();
+    if (id.isEmpty()) return;
+    const auto pattern = patternState(clip.edit, id);
+    if (pattern.isValid()) replaceMidiNotes(clip, compile(readPattern(pattern)), false);
 }
 
 Array<var> drumPatternsSnapshot(te::Edit& edit) {

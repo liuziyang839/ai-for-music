@@ -4,7 +4,7 @@
 
 ## Cubase Pro
 
-- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出和发送，并可在和弦轨生成联动声部。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。这两项待接入。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
+- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出、发送和版本，并可在和弦轨生成联动声部。表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名，仍待接入。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
 - **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、波形淡变手柄、同轨交叉淡变、循环录音、区间补录和按范围选录次，也可以用检测到的起音切片或对齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
@@ -174,6 +174,13 @@
 - **Ableton Live** 的 Capture MIDI 收集已准备或在监听的轨道，空工程可从演奏推算速度。我们先沿用工程速度，预览的目标为编曲时间线。自动推算速度和回溯到场景槽待接入。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
 - **Logic Pro** 的 Capture Recording 可恢复音符和控制事件。我们同样保留踏板等控制信息，并在写入前显示落点和重叠，桌面与 MCP 都使用同一份预览。 [Capture your most recent MIDI performance](https://support.apple.com/en-euro/guide/logicpro/lgcpdc0bf889/mac)
 
+### 同轨对比几套编配
+
+- **Cubase Pro** 在检查器管理同一轨的空白版本和复制版，一起创建的版本可以关联切换。适合让多麦、鼓组或伴奏声部保持成组。本项目把批量切换做成一次可撤销的编辑，并能逐轨回到创建联动版时所用的版本。 [Track Versions Section](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_trackversions_inspector_section_r.html)
+- **FL Studio** 的 Playlist Arrangements 可以复制和合并一整套布局，适合比较曲式，再从另一个编排挑出素材。我们把这个思路放在轨道和联动轨组上，支持预览另一版并把选中的片段按原位置复制到当前版。工程全局曲式仍由段落和播放顺序管理。 [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Ableton Live** 可以把编配放进多个 Take Lanes，通过同轨试听比较素材，再选段合成。我们分别保留片段录次和整轨版本，切换编配仍走同一个乐器与效果链，原有录次和选段随各自片段一起保存。 [Comping](https://www.ableton.com/en/live-manual/12/comping/)
+- **Logic Pro** 可显示、试听和编辑备选轨道区域，并将某些区域拷回当前版。我们先提供备选片段的时间线预览、整版实播切换和勾选复制。直接展开编辑备选区域及将录次展开为轨道版本待接入。 [Use track alternatives](https://support.apple.com/guide/logicpro/use-track-alternatives-lgcp002c4e63/mac)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -184,6 +191,7 @@
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器、向场景槽回溯 MIDI。扩大实时性能验收 |
+| 编配比较 | 音频和乐器轨版本、复制或新建空白、同轨实播、多轨联动切换、挑选片段复制、保存重开和 MCP | 展开编辑备选片段、把录次展开为版本、比较多套工程级曲式和自动化 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 

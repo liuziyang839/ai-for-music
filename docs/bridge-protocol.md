@@ -291,6 +291,13 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `midi.recall_apply {previewId}` writes the reviewed placement in one undo step and returns `{clipIds, trackId, mode}`. Pass the preview's exact revision. The preview can expire and can be applied once. New input can be previewed independently of an existing plan. Existing material is preserved. Multiple loop passes use the editable MIDI take stack.
 - History retains up to three minutes of monitored input and 32,768 recent channel messages across tracks. It resets when opening or creating a project. Recording and arrangement playback do not feed the history. Ordinary notes and controls are retained. An open note gets an ending at preview time and the preview reports `closedNotes`. `droppedEvents` reports recent input overload.
 
+### Track versions
+
+- Read-only `track_versions.get {trackId, versionId?}` lists versions, the active and selected IDs, and the selected version's clip placements. Existing audio and instrument tracks begin with the `original` version. Versions created together list `related` track/version pairs and each track's source version when it is still available.
+- `track_versions.create {trackIds, name, source: "copy"|"empty"}` creates and activates an alternative across the requested tracks. `track_versions.activate {targets: [{trackId, versionId}]}` switches the requested set in one edit. `track_versions.rename {targets, name}` and `track_versions.delete {targets}` manage names and versions. Deleting the active version switches to a remaining one. Each track keeps at least one version.
+- `track_versions.copy_clips {trackId, versionId, clipIds}` copies selected inactive clips to the current version on that track at their previewed positions. Copies receive fresh IDs. Ordinary clip commands operate on the active arrangement. Track versions share track settings, plugins, track automation, routes and scene slots.
+- Use the preview revision for mutations. A batch uses one undo step. Recording guards version edits, and frozen tracks must be unfrozen to change arrangement contents. Inactive beat-based clips resolve against the current tempo map. Audio takes preserve absolute time as in the active arrangement.
+
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.

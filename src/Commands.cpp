@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TrackVersions.h"
 
 namespace afm {
 using namespace juce;
@@ -61,6 +62,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("takes.")) return executeTakes(method, p);
     if (method.startsWith("midi_takes.")) return executeMidiTakes(method, p);
     if (method == "midi.recall_preview" || method == "midi.recall_apply") return executeMidiRecall(method, p);
+    if (method.startsWith("track_versions.")) return executeTrackVersions(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
@@ -182,6 +184,7 @@ var Session::execute(const String& method, const var& p) {
             auto* duplicate = dynamic_cast<te::AudioTrack*>(copy.get());
             require(duplicate != nullptr, "Could not duplicate track");
             duplicate->setName(t->getName() + " 2");
+            unlinkDuplicatedTrackVersions(*duplicate);
             if (bus >= 0) {
                 auto* receiver = duplicate->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
                 require(receiver != nullptr, "Return track has no return input");

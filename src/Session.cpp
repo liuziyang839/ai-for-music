@@ -341,7 +341,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
-        || method == "midi.recall_preview";
+        || method == "midi.recall_preview" || method == "track_versions.get";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -382,6 +382,7 @@ static bool editsMusicalState(const String& method) {
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
+        || method.startsWith("track_versions.")
         || method == "automation.set";
 }
 

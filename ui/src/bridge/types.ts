@@ -262,6 +262,7 @@ export interface Track {
   clips: Clip[];
   plugins: Plugin[];
   drumRack?: DrumRack;
+  trackVersions?: { id: string; name: string; count: number };
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
   canFreeze?: boolean;

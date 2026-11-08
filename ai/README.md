@@ -1,4 +1,4 @@
-AI for Music exposes 104 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 106 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -260,6 +260,15 @@ ranges, note and control counts, and overlaps. A stopped performance can be
 previewed at an explicit `anchor_beat`. Pass the `preview_id` and `revision`
 from the same result to `apply_midi_recall`. This writes new clips in one undo
 step and preserves multiple loop passes as editable takes.
+
+`get_track_versions(track_id=..., version_id=...)` previews the selected
+arrangement version, including its clip IDs, absolute beat ranges and related
+tracks. Pass its `revision` to `edit_track_versions` with a typed action.
+`create` uses `track_ids`, `name` and `source` (`copy` or `empty`).
+`activate` accepts several `{track_id, version_id}` targets as one undoable
+switch. Use the related entries to switch a group or return each track to its
+source version. `copy_clips` uses the inactive `version_id` and selected
+`clip_ids` to bring material into the current version at the reviewed positions.
 `edit_midi_take` supports `choose`, `rename`, `audition` and `stop_audition`.
 For `choose` and `audition`, omit both bounds to use the available recording or
 pass both `start_beat` and `end_beat` in absolute project beats.

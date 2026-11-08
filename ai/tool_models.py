@@ -172,6 +172,46 @@ class StopMidiTakeAudition(InputModel):
 
 MidiTakeCommand = Annotated[MidiTakeRange | RenameMidiTake | StopMidiTakeAudition, Field(discriminator="action")]
 
+TrackVersionId = Annotated[str, Field(pattern=r"^(original|[0-9a-f]{32})$", description="Version ID from get_track_versions, scoped to a track.")]
+TrackVersionName = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$")]
+
+
+class TrackVersionTarget(InputModel):
+    track_id: Annotated[TrackId, Field(serialization_alias="trackId")]
+    version_id: Annotated[TrackVersionId, Field(serialization_alias="versionId")]
+
+
+TrackVersionTargets = Annotated[list[TrackVersionTarget], Field(min_length=1, max_length=128)]
+
+
+class CreateTrackVersions(InputModel):
+    action: Literal["create"]
+    track_ids: Annotated[list[TrackId], Field(min_length=1, max_length=128, serialization_alias="trackIds")]
+    name: TrackVersionName
+    source: Literal["copy", "empty"]
+
+
+class SelectTrackVersions(InputModel):
+    action: Literal["activate", "delete"]
+    targets: TrackVersionTargets
+
+
+class RenameTrackVersions(InputModel):
+    action: Literal["rename"]
+    targets: TrackVersionTargets
+    name: TrackVersionName
+
+
+class CopyTrackVersionClips(InputModel):
+    action: Literal["copy_clips"]
+    track_id: Annotated[TrackId, Field(serialization_alias="trackId")]
+    version_id: Annotated[TrackVersionId, Field(serialization_alias="versionId")]
+    clip_ids: Annotated[list[Id], Field(min_length=1, max_length=512, serialization_alias="clipIds")]
+
+
+TrackVersionCommand = Annotated[CreateTrackVersions | SelectTrackVersions | RenameTrackVersions | CopyTrackVersionClips,
+                                Field(discriminator="action")]
+
 
 TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,
                                  description="Tempo in quarter-note beats per minute, 20..300.")]
