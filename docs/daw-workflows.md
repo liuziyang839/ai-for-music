@@ -72,10 +72,10 @@
 
 ## 区间补录与录前录后播放
 
-- **Cubase Pro** 可以从入点之前播放，到出点结束录制，再继续播到设定的录后位置。录唱者有时间接上前句，结束后也能听到接下来的衔接。我们引入可按小节配置的录前和录后播放。区间结束时提交补录，设了录后播放就继续听工程。 [Using Pre-Roll and Post-Roll](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/playback/playback_using_preroll_and_postroll_t.html)
+- **Cubase Pro** 可让补录点独立于循环定位点，也提供录前与录后播放。我们沿用独立的红色标记，音频和 MIDI 可共用同一个区间。到出点提交，按设定的小节数继续播放，便于听修好的乐句怎样接回原曲。 [Punch In and Punch Out](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/playback/playback_punch_in_and_punch_out_c.html) · [Using Pre-Roll and Post-Roll](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/playback/playback_using_preroll_and_postroll_t.html)
 - **FL Studio** 用 Playlist 上的开始、停止录音标记，让定位发生在编曲里。我们把两个边界放到同一条标尺，在顶栏切换模式后可拖动区间和单个边界。录音范围和循环范围分别保留，切换任务时方便回到上一次的位置。 [Toolbar and recording markers](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm)
-- **Ableton Live** 将录音入点和出点放在编曲的循环标记上，并提供录前数拍。我们采用标尺上的可见边界，允许在录前播放中加入节拍提示。多条已准备的音频轨共享同一组时间点，便于同一次补录收集不同输入。独立控制入点和出点、全局录前倒数以及 MIDI 补录还待扩展。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
-- **Logic Pro** 的自动补录适合修一段原录音的中间，保留前后内容。我们将普通音频片段内的补录保存成另一遍，在同一个选段面板里比较原句与新句。跨片段时按实际录到的范围裁切，整次操作可撤销。现有伴奏和旧片段在演唱时可作参考，录入阶段的独立监听切换待接入。 [Punch in and out of audio recordings](https://support.apple.com/en-sg/guide/logicpro/lgcpb19bfd0d/10.7/mac/11.0)
+- **Ableton Live** 用入点与出点限制 Arrangement 录音范围，MIDI Arrangement Overdub 可以叠入新音符。我们的 MIDI 补录也有叠加方式，新输入留在独立可编辑的片段。它可以和替换方式共享标记，重新录制时容易沿用同一段。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
+- **Logic Pro** 的 Content Punch 在收到演奏的地方换掉原内容，适合修中间一句。我们保留空补录下的原演奏，有输入时把标记范围的新句存为备选录次。单个普通 MIDI 片段可反复试听和选取，跨片段按实际录到的范围裁切。录入时可听原句作参考。 [Replace software instrument recordings](https://support.apple.com/en-sg/guide/logicpro/lgcpb19162bf/mac)
 
 ## 跨工程复用音色
 
@@ -174,7 +174,7 @@
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
-| MIDI 录音 | 短循环分圈、实时叠录、原轨试听、范围选取、原录次保留、合成音符可编辑、撤销重做、MCP | 区间补录、跨次录音追加到原 MIDI 录次组、录入量化设置、补测实体键盘和踏板 |
+| MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、合成音符可编辑、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |

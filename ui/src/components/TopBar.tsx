@@ -142,12 +142,13 @@ function PunchControls() {
   const punch = s?.punch;
   if (!s || !punch) return null;
   const status = phase === "pre_roll" ? "预放" : phase === "capturing" ? "录入" : phase === "post_roll" ? "回放" : "补录";
-  const markerHint = punch.enabled ? "已启用。在标尺顶部拖出要补录的区间，再按录音。" : "启用音频区间补录";
+  const markerHint = punch.enabled ? "已启用。在标尺顶部拖出要补录的区间，再按录音。" : "启用音频和 MIDI 区间补录";
   function options(e: React.MouseEvent<HTMLButtonElement>) {
     const { session, selectedClipIds } = useStore.getState();
     if (!session) return;
-    const selected = session.tracks.flatMap((t) => t.clips).filter((c) => c.type === "audio" && selectedClipIds.includes(c.id));
+    const selected = session.tracks.flatMap((t) => t.clips).filter((c) => selectedClipIds.includes(c.id));
     const current = session.punch;
+    const midiMode = current.midiMode ?? "replace";
     const bars = (key: "preRollBars" | "postRollBars"): MenuItem[] =>
       [...new Set([0, 1, 2, 4, 8, current[key]])].sort((a, b) => a - b).map((n) => ({
         label: (n === current[key] ? "✓ " : "　 ") + (n ? `${n} 小节` : "关闭"),
@@ -156,10 +157,14 @@ function PunchControls() {
     const rect = e.currentTarget.getBoundingClientRect();
     openMenu({ clientX: rect.left, clientY: rect.bottom + 3 }, [
       { header: `补录范围 ${formatBBT(current.startBeat, session)} – ${formatBBT(current.endBeat, session)}` },
-      { label: "用所选音频设置范围", disabled: !selected.length, action: () => cmd("transport.punch", {
+      { label: "用所选片段设置范围", disabled: !selected.length, action: () => cmd("transport.punch", {
         enabled: true, startBeat: Math.min(...selected.map((c) => c.startBeat)),
         endBeat: Math.max(...selected.map((c) => c.startBeat + c.lengthBeats)),
       }) },
+      { sep: true },
+      { header: "MIDI 补录方式" },
+      { label: `${midiMode === "replace" ? "✓ " : "　 "}替换区间 · 保留原录次`, action: () => cmd("transport.punch", { midiMode: "replace" }) },
+      { label: `${midiMode === "layer" ? "✓ " : "　 "}叠加 · 另建 MIDI 片段`, action: () => cmd("transport.punch", { midiMode: "layer" }) },
       { sep: true },
       { header: "录前播放" }, ...bars("preRollBars"),
       { label: (current.countIn ? "✓ " : "　 ") + "录前加节拍提示", action: () => cmd("transport.punch", { countIn: !current.countIn }) },

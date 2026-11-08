@@ -128,18 +128,19 @@ class Loop(InputModel):
 
 
 class Punch(InputModel):
-    action: Literal["set_punch"] = Field(description="Configure automatic audio punch recording. Enabling it turns off looping.")
+    action: Literal["set_punch"] = Field(description="Configure automatic audio and MIDI punch recording. Enabling it turns off looping.")
     enabled: bool | None = None
     start_beat: Beat | None = None
     end_beat: Beat | None = None
     pre_roll_bars: Annotated[int, Field(strict=True, ge=0, le=8, description="Bars of playback before punch-in.")] | None = None
     post_roll_bars: Annotated[int, Field(strict=True, ge=0, le=8, description="Bars of playback after punch-out before transport stops.")] | None = None
     count_in: Annotated[bool, Field(description="Add metronome ticks during the pre-roll.")] | None = None
+    midi_mode: Annotated[Literal["replace", "layer"], Field(description="Select MIDI punch takes in the marked range, or add a separate overlapping MIDI clip.")] | None = None
 
     @model_validator(mode="after")
     def validate_range(self) -> Punch:
         if not self.model_dump(exclude={"action"}, exclude_none=True):
-            raise ValueError("Set a punch range, enable state or roll option")
+            raise ValueError("Set a punch range, enable state, roll option or MIDI mode")
         if self.start_beat is not None and self.end_beat is not None and self.end_beat <= self.start_beat:
             raise ValueError("end_beat must be greater than start_beat")
         return self

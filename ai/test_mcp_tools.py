@@ -531,6 +531,7 @@ class ToolTests(unittest.TestCase):
                   "transport.punch", {"enabled": True, "startBeat": 8, "endBeat": 9.25,
                                       "preRollBars": 1, "postRollBars": 2, "countIn": True}),
                  ({"action": "set_midi_cycle", "mode": "takes"}, "transport.midi_cycle", {"mode": "takes"}),
+                 ({"action": "set_punch", "midi_mode": "layer"}, "transport.punch", {"midiMode": "layer"}),
                  ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
                  ({"action": "set_tempo", "bpm": 96, "beat": 6.5, "from_beat": 4, "transition": "linear"},
                   "tempo.set", {"bpm": 96, "beat": 6.5, "fromBeat": 4, "transition": "linear"}),

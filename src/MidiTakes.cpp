@@ -1,10 +1,13 @@
 #include "Commands.h"
+#include "DrumPattern.h"
+#include "Harmony.h"
 
 namespace afm {
 using namespace juce;
 namespace {
 const Identifier sectionType("AFM_MIDI_SECTION");
 const Identifier lapProperty("AFM_RECORD_LAP"), captureProperty("AFM_CAPTURE_BEATS");
+const Identifier captureStartProperty("AFM_CAPTURE_START_BEAT"), takeKindProperty("AFM_MIDI_TAKE_KIND");
 constexpr double epsilon = 1e-7;
 
 struct Section {
@@ -79,11 +82,97 @@ void chaseControls(te::MidiList& destination, const te::MidiList& source, const 
     }
 }
 
+double takeStart(const te::MidiList& take) { return (double)take.state[captureStartProperty]; }
 double takeEnd(const te::MidiList& take) { return (double)take.state[captureProperty]; }
+
+double sourceOrigin(const te::MidiClip& clip) {
+    return timeBeat(clip.edit, clip.getPosition().getStart()) - clip.getOffsetInBeats().inBeats();
+}
 
 String takeName(const te::MidiList& take) {
     return take.state.getProperty("AFM_TAKE_NAME",
         String::fromUTF8("第 ") + take.state[lapProperty].toString() + String::fromUTF8(" 圈")).toString();
+}
+
+ValueTree createMidiComp(te::MidiClip& clip, Section initial) {
+    const int count = clip.getNumTakes(true);
+    auto original = clip.getSequence().state;
+    auto result = original.createCopy();
+    for (const auto& property : {lapProperty, captureProperty, captureStartProperty, takeKindProperty, Identifier("AFM_TAKE_NAME")})
+        result.removeProperty(property, nullptr);
+    auto* undo = &clip.edit.getUndoManager();
+    auto takes = clip.state.getChildWithName(te::IDs::TAKES);
+    if (!takes.isValid()) {
+        takes = clip.state.getOrCreateChildWithName(te::IDs::TAKES, undo);
+        clip.state.removeChild(original, undo);
+        takes.appendChild(original, undo);
+    }
+    takes.appendChild(result, undo);
+    clip.setCurrentTake(count);
+    auto comp = clip.state.getOrCreateChildWithName(midiTakeCompType, undo);
+    comp.setProperty("takes", count, undo);
+    comp.setProperty("cycleBeats", clipLength(clip), undo);
+    setSections(comp, {initial}, undo);
+    return comp;
+}
+
+void selectMidiTake(te::MidiClip& clip, ValueTree comp, Section range) {
+    auto* source = clip.getTakeSequence(range.take);
+    auto* result = clip.getTakeSequence((int)comp["takes"]);
+    te::MidiList composite;
+    composite.setMidiChannel(result->getMidiChannel());
+    copyEvents(composite, *result, -1000000, range.start);
+    copyEvents(composite, *source, range.start, range.end);
+    copyEvents(composite, *result, range.end, 1000000);
+    chaseControls(composite, *source, *result, range.start);
+    chaseControls(composite, *result, *source, range.end);
+    auto* undo = &clip.edit.getUndoManager();
+    result->copyFrom(composite, undo);
+    setSections(comp, replaceSection(comp, range), undo);
+    clip.edit.restartPlayback();
+}
+
+bool canCompMidiPunch(te::MidiClip& clip, const te::MidiClip& captured) {
+    const auto comp = clip.state.getChildWithName(midiTakeCompType);
+    const int takes = clip.getNumTakes(true);
+    return !clip.isLooping() && clip.getMPEMode() == captured.getMPEMode()
+        && !clip.state.hasProperty(drumPatternProperty) && !clip.state.getChildWithName(harmonyPartType).isValid()
+        && (comp.isValid() ? takes > 1 && (int)comp["takes"] == takes - 1 : takes == 1);
+}
+
+void addMidiPunchTake(te::MidiClip& clip, const te::MidiClip& captured, double first, double last) {
+    auto* undo = &clip.edit.getUndoManager();
+    auto comp = clip.state.getChildWithName(midiTakeCompType);
+    if (!comp.isValid()) {
+        auto& original = clip.getSequence();
+        const auto sourceEnd = std::max(original.getLastBeatNumber().inBeats(), clip.getOffsetInBeats().inBeats() + clipLength(clip));
+        original.state.setProperty(captureProperty, sourceEnd, undo);
+        original.state.setProperty(takeKindProperty, "original", undo);
+        original.state.setProperty("AFM_TAKE_NAME", String::fromUTF8("原演奏"), undo);
+        comp = createMidiComp(clip, {0, sourceEnd, 0});
+    }
+
+    const int count = (int)comp["takes"];
+    auto source = captured.getSequence().state.createCopy();
+    te::MidiList lane(source, nullptr);
+    lane.moveAllBeatPositions(te::BeatDuration::fromBeats(first), nullptr);
+    lane.setMidiChannel(clip.getMidiChannel());
+    source.setProperty(captureStartProperty, first, nullptr);
+    source.setProperty(captureProperty, last, nullptr);
+    source.setProperty(takeKindProperty, "punch", nullptr);
+    source.setProperty("AFM_TAKE_NAME", String::fromUTF8("补录 ") + String(count + 1), nullptr);
+
+    // Keep the editable result last in the native take list. The active
+    // index remains valid while undo and redo replay the child changes.
+    auto takes = clip.state.getChildWithName(te::IDs::TAKES);
+    auto result = clip.getTakeSequence(count)->state;
+    clip.setCurrentTake(0);
+    takes.removeChild(result, undo);
+    takes.appendChild(source, undo);
+    takes.appendChild(result, undo);
+    clip.setCurrentTake(count + 1);
+    comp.setProperty("takes", count + 1, undo);
+    selectMidiTake(clip, comp, {first, last, count});
 }
 }
 
@@ -94,26 +183,46 @@ String Session::midiCycleMode() const {
 void adoptMidiTakes(te::MidiClip& clip) {
     auto& selected = clip.getSequence();
     if (!selected.state.hasProperty(lapProperty)) return;
-    const auto active = clip.getCurrentTake();
-    const auto coverage = takeEnd(selected);
-    const int count = clip.getNumTakes(true);
-    auto sequence = selected.state.createCopy();
-    sequence.removeProperty(lapProperty, nullptr);
-    sequence.removeProperty(captureProperty, nullptr);
-    auto* undo = &clip.edit.getUndoManager();
-    auto takes = clip.state.getChildWithName(te::IDs::TAKES);
-    if (!takes.isValid()) {
-        auto original = selected.state;
-        takes = clip.state.getOrCreateChildWithName(te::IDs::TAKES, undo);
-        clip.state.removeChild(original, undo);
-        takes.appendChild(original, undo);
+    createMidiComp(clip, {0, takeEnd(selected), clip.getCurrentTake()});
+}
+
+void applyMidiPunch(te::MidiClip& captured, bool layer) {
+    const auto covered = captured.getPosition().time;
+    const auto duration = te::BeatPosition::fromBeats(clipLength(captured));
+    auto* undo = &captured.edit.getUndoManager();
+    auto& sequence = captured.getSequence();
+    sequence.trimOutside({}, duration, undo);
+    if (sequence.isEmpty()) {
+        captured.removeFromParent();
+        return;
     }
-    takes.appendChild(sequence, undo);
-    clip.setCurrentTake(count);
-    auto comp = clip.state.getOrCreateChildWithName(midiTakeCompType, undo);
-    comp.setProperty("takes", count, undo);
-    comp.setProperty("cycleBeats", clipLength(clip), undo);
-    setSections(comp, {{0, coverage, active}}, undo);
+    captured.setName(String::fromUTF8("补录 · ") + captured.getName());
+    if (layer || sequence.getNumNotes() == 0) return;
+
+    te::Clip::Array originals;
+    for (auto* clip : captured.getAudioTrack()->getClips())
+        if (clip != &captured && !clip->isMuted() && dynamic_cast<te::MidiClip*>(clip)
+            && clip->getPosition().time.overlaps(covered)) originals.add(clip);
+
+    if (originals.size() == 1 && originals[0]->getPosition().time.contains(covered)) {
+        auto& original = *static_cast<te::MidiClip*>(originals[0].get());
+        if (canCompMidiPunch(original, captured)) {
+            const auto origin = sourceOrigin(original);
+            const auto first = timeBeat(original.edit, covered.getStart()) - origin;
+            const auto last = timeBeat(original.edit, covered.getEnd()) - origin;
+            addMidiPunchTake(original, captured, first, last);
+            captured.removeFromParent();
+            return;
+        }
+    }
+
+    for (auto* original : originals) {
+        const auto time = original->getPosition().time;
+        if (time.getStart() < covered.getStart() && time.getEnd() > covered.getEnd())
+            require(!original->isGrouped() && time.reduced(te::TimeDuration::fromSeconds(0.001)).contains(covered.getStart()),
+                "Cannot split an existing MIDI clip at the punch boundary");
+    }
+    for (auto* original : originals) te::deleteRegion(*original, covered);
 }
 
 var midiTakeStackSnapshot(te::MidiClip& clip, bool includeNotes) {
@@ -125,13 +234,13 @@ var midiTakeStackSnapshot(te::MidiClip& clip, bool includeNotes) {
     const double length = clipLength(clip);
     const double offset = clip.getOffsetInBeats().inBeats();
     const auto toTimeline = [origin, length, offset](double source) { return origin + jlimit(0.0, length, source - offset); };
-    const auto first = toTimeline(0);
     Array<var> takes, ranges;
     for (int i = 0; i < count; ++i) {
         const auto* take = clip.getTakeSequence(i);
+        const auto kind = take->state.getProperty(takeKindProperty, "cycle").toString();
         auto row = object({{"takeId", i + 1}, {"lap", (int)take->state[lapProperty]}, {"name", takeName(*take)},
-            {"startBeat", first}, {"endBeat", toTimeline(takeEnd(*take))},
-            {"complete", takeEnd(*take) >= (double)comp["cycleBeats"] - epsilon}});
+            {"kind", kind}, {"startBeat", toTimeline(takeStart(*take))}, {"endBeat", toTimeline(takeEnd(*take))},
+            {"complete", kind != "cycle" || takeEnd(*take) >= (double)comp["cycleBeats"] - epsilon}});
         if (includeNotes) row.getDynamicObject()->setProperty("notes", visibleNotes(clip, take));
         takes.add(row);
     }
@@ -200,19 +309,9 @@ var Session::executeMidiTakes(const String& method, const var& p) {
         return midiTakePreview->state;
     }
 
-    const auto origin = timeBeat(*edit, clip->getPosition().getStart()) - clip->getOffsetInBeats().inBeats();
-    const auto a = std::max(0.0, start - origin), b = std::min(takeEnd(*source), end - origin);
-    auto* result = clip->getTakeSequence(count);
-    te::MidiList composite;
-    composite.setMidiChannel(result->getMidiChannel());
-    copyEvents(composite, *result, -1000000, a);
-    copyEvents(composite, *source, a, b);
-    copyEvents(composite, *result, b, 1000000);
-    chaseControls(composite, *source, *result, a);
-    chaseControls(composite, *result, *source, b);
-    result->copyFrom(composite, undo);
-    setSections(comp, replaceSection(comp, {a, b, index}), undo);
-    edit->restartPlayback();
+    const auto origin = sourceOrigin(*clip);
+    const auto a = std::max(takeStart(*source), start - origin), b = std::min(takeEnd(*source), end - origin);
+    selectMidiTake(*clip, comp, {a, b, index});
     return midiTakeStackSnapshot(*clip);
 }
 }

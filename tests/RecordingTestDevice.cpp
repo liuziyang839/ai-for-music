@@ -10,12 +10,13 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
         const auto data = juce::JSON::parse(script);
         if (const auto* events = data.getArray()) for (const auto& event : *events) {
             const auto kind = event["kind"].toString();
+            const auto channel = juce::jlimit(1, 16, (int)event.getProperty("channel", 1));
             const auto number = juce::jlimit(0, 127, (int)event["number"]);
             const auto value = juce::jlimit(0, 127, (int)event["value"]);
             const auto frame = (juce::int64)std::llround((double)event["seconds"] * 48000.0);
-            if (kind == "on") midiScript.push_back({frame, juce::MidiMessage::noteOn(1, number, (juce::uint8)value)});
-            else if (kind == "off") midiScript.push_back({frame, juce::MidiMessage::noteOff(1, number, (juce::uint8)value)});
-            else if (kind == "cc") midiScript.push_back({frame, juce::MidiMessage::controllerEvent(1, number, value)});
+            if (kind == "on") midiScript.push_back({frame, juce::MidiMessage::noteOn(channel, number, (juce::uint8)value)});
+            else if (kind == "off") midiScript.push_back({frame, juce::MidiMessage::noteOff(channel, number, (juce::uint8)value)});
+            else if (kind == "cc") midiScript.push_back({frame, juce::MidiMessage::controllerEvent(channel, number, value)});
         }
         std::stable_sort(midiScript.begin(), midiScript.end(), [](const auto& a, const auto& b) { return a.frame < b.frame; });
     }
@@ -82,7 +83,8 @@ void RecordingTestDevice::timerCallback() {
         auto& transport = session.edit->getTransport();
         const bool recording = transport.isRecording();
         if (const auto* context = transport.getCurrentPlaybackContext(); recording && !wasRecording && context) {
-            const auto offset = context->getUnloopedPosition() - transport.getLoopRange().getStart();
+            const auto start = transport.midiPunchRange ? transport.midiPunchRange->getStart() : transport.getLoopRange().getStart();
+            const auto offset = context->getUnloopedPosition() - start;
             midiOrigin.store(frames.load() - (juce::int64)std::llround(offset.inSeconds() * 48000.0));
         } else if (!recording && wasRecording) midiOrigin.store(-1);
         wasRecording = recording;

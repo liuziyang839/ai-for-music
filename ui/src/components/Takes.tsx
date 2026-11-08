@@ -25,7 +25,7 @@ export function Takes() {
   const track = session?.tracks.find((t) => t.clips.some((c) => c.id === id));
   const clip = track?.clips.find((c) => c.id === id);
   if (!session || !clip || !(clip.takeStack || clip.midiTakeStack))
-    return <div className="empty takes-empty">双击带有录次的片段。循环录 MIDI 时，在顶部选择「分圈」可保留每遍演奏。</div>;
+    return <div className="empty takes-empty">双击带有录次的片段。循环录音和区间补录都可以保留原演奏。</div>;
   return <TakeEditor key={clip.id} clip={clip} session={session} color={track!.color} />;
 }
 
@@ -131,7 +131,9 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
         const audition = preview?.clipId === clip.id && preview.takeId === take.takeId;
         return <div className="take-row" key={take.takeId}>
           <div className="take-name">
-            <span className="take-number" title={"complete" in take && !take.complete ? "录音在这一圈中途停止" : undefined}>{"lap" in take ? take.lap : take.takeId}</span>
+            <span className="take-number" title={"lap" in take && take.lap > 0 && !take.complete ? "录音在这一圈中途停止" : undefined}>
+              {"lap" in take && take.lap > 0 ? take.lap : take.takeId}
+            </span>
             <EditableText value={take.name} onCommit={(name) => cmd(`${namespace}.rename`, { clipId: clip.id, takeId: take.takeId, name })} />
             <button className={"btn small flat" + (audition ? " on" : "")} title="试听原录次" aria-label={audition ? "停止试听" : `试听 ${take.name}`}
               disabled={!canChoose || unavailable || (session.playing && !(midi && preview))}

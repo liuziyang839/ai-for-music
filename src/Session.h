@@ -67,7 +67,7 @@ private:
     String punchPhase() const;
     var punchSnapshot() const;
     struct PunchSettings {
-        bool enabled, countIn;
+        bool enabled, countIn, layerMidi;
         double startBeat, endBeat;
         int preRollBars, postRollBars;
     };
@@ -218,6 +218,7 @@ private:
     struct PunchCapture {
         te::TimeRange range;
         te::TimePosition stopAt, flushAt;
+        bool layerMidi;
         te::Clip::Array clips;
     };
     std::optional<PunchCapture> punchCapture;

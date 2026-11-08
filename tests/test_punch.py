@@ -36,7 +36,7 @@ def main():
     with native_host(args.exe, inputs=True) as host:
         punch = lambda: host.read()["punch"]
         check(punch() == {"enabled": False, "startBeat": 0, "endBeat": 4, "preRollBars": 1, "postRollBars": 0,
-                          "countIn": False, "phase": "idle"}, "older projects open with inactive punch markers")
+                          "countIn": False, "midiMode": "replace", "phase": "idle"}, "older projects open with inactive punch markers")
         lead = host.edit("track.add", {"name": "Main voice", "kind": "audio"})["trackId"]
         room = host.edit("track.add", {"name": "Room microphone", "kind": "audio"})["trackId"]
         inputs = wait_until(lambda: {entry["name"]: entry["id"] for entry in host.read()["inputs"] if entry["type"] == "audio"},
@@ -164,10 +164,6 @@ def main():
         wait_until(lambda: not host.read()["recording"], "Counted punch did not stop")
         check(rms(host.render(8)[1][1][0]) < 1e-5, "the count-in is audible to the performer and absent from the recorded mix")
 
-        instrument = host.edit("track.add", {"name": "MIDI keyboard", "kind": "instrument"})["trackId"]
-        host.edit("track.arm", {"trackId": instrument, "enabled": True})
-        reject(host, "transport.record", {}, "Punch recording uses audio inputs")
-        host.edit("track.arm", {"trackId": instrument, "enabled": False})
         host.edit("transport.punch", {"startBeat": 0, "endBeat": 0.04, "preRollBars": 2})
         host.edit("transport.record")
         wait_until(lambda: not host.read()["recording"], "First-beat punch did not stop")

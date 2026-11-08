@@ -190,6 +190,7 @@ export interface TakeStack {
 
 export interface MidiTake extends TakeSection {
   lap: number;
+  kind?: "cycle" | "original" | "punch";
   name: string;
   complete: boolean;
   notes?: Note[];
@@ -297,6 +298,7 @@ export interface PunchSettings {
   preRollBars: number;
   postRollBars: number;
   countIn: boolean;
+  midiMode?: "replace" | "layer";
   phase: PunchPhase;
 }
 

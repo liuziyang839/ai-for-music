@@ -9,7 +9,7 @@ The tools are:
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
-| Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
+| Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_midi_cycle`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
 | Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
@@ -297,17 +297,20 @@ sections. `choose_audio_take` applies a range in one reversible edit.
 `audition_audio_take` plays a source on the local audio device while transport
 is stopped, independently of the project mix and undo history.
 
-For automatic audio punch recording, set the markers with `transport` and
-`set_punch`, then call `record` on armed audio tracks. This command sets one
-bar of playback on either side of beats 16–18.
+For automatic punch recording, set the markers with `transport` and
+`set_punch`, then call `record` on armed audio or instrument tracks. This
+command sets one bar of playback on either side of beats 16–18.
 
 ```json
-{"command": {"action": "set_punch", "enabled": true, "start_beat": 16, "end_beat": 18, "pre_roll_bars": 1, "post_roll_bars": 1, "count_in": true}}
+{"command": {"action": "set_punch", "enabled": true, "start_beat": 16, "end_beat": 18, "pre_roll_bars": 1, "post_roll_bars": 1, "count_in": true, "midi_mode": "replace"}}
 ```
 
-`get_project` reports the punch settings and phase. The edit is committed at
-punch-out, even when the transport continues playing for the post-roll. One
-undo restores the arrangement before the pass.
+`midi_mode="replace"` keeps the original and punch as MIDI takes when one
+compatible clip covers the range. Use `midi_mode="layer"` to keep a separate
+MIDI clip. `get_midi_takes` reports the actual captured bounds and distinguishes
+the original, punch and cycle takes. `get_project` reports the settings and
+phase. The edit commits at punch-out even when the transport continues playing
+for post-roll. One undo restores the arrangement before the pass.
 
 `freeze_track` renders a stopped, disarmed track while preserving its clips and
 devices inside the project. Choose `mode="instrument"` to leave following effects

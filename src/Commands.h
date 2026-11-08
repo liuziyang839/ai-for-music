@@ -149,6 +149,7 @@ inline double clipLength(const te::Clip& clip) {
 juce::Array<var> visibleNotes(te::MidiClip&, const te::MidiList* source = nullptr);
 inline const juce::Identifier midiTakeCompType("AFM_MIDI_COMP");
 void adoptMidiTakes(te::MidiClip&);
+void applyMidiPunch(te::MidiClip&, bool layer);
 var midiTakeStackSnapshot(te::MidiClip&, bool includeNotes = false);
 void replaceMidiNotes(te::MidiClip&, const juce::Array<var>&, bool resetOffset = true);
 var describeClip(te::Clip&);

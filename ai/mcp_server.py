@@ -294,7 +294,7 @@ def get_project() -> dict[str, Any]:
             "midi_cycle_mode": state.get("midiCycleMode", "overdub"),
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
-                      "count_in": punch["countIn"], "phase": punch["phase"]} if punch else None,
+                      "count_in": punch["countIn"], "midi_mode": punch.get("midiMode", "replace"), "phase": punch["phase"]} if punch else None,
             "metronome": state["metronome"], "metronome_accent": state.get("metronomeAccent", False),
             "playing": state["playing"], "recording": state.get("recording", False),
             "inputs": state.get("inputs", []), "position_beat": state["positionBeats"], "position_seconds": state.get("positionSeconds", 0),
@@ -329,7 +329,7 @@ def transport(command: TransportCommand) -> dict[str, Any]:
         fields["end_bpm"] = command.end_bpm
     aliases = {"start_beat": "startBeat", "end_beat": "endBeat", "pre_roll_bars": "preRollBars",
                "post_roll_bars": "postRollBars", "count_in": "countIn", "from_beat": "fromBeat", "accent_bars": "accentBars",
-               "end_bpm": "endBpm"}
+               "end_bpm": "endBpm", "midi_mode": "midiMode"}
     params = {aliases.get(key, key): value for key, value in fields.items()}
     if action == "set_tempo_map":
         params["points"] = [{aliases.get(key, key): value for key, value in point.items()} for point in fields["points"]]
@@ -1109,7 +1109,7 @@ def arm_track(track_id: TrackId, enabled: Annotated[bool, Field(description="Ena
 
 @_tool()
 def record() -> dict[str, Any]:
-    """Toggle recording on armed tracks. Audio looping keeps passes. The project's MIDI cycle mode chooses separate passes or live overdub. Audio punch commits its range and stops after post-roll. One undo restores the previous arrangement."""
+    """Toggle recording on armed tracks. Audio looping keeps passes. MIDI cycle mode chooses separate passes or live overdub. Punch captures audio and MIDI inside the marked range and stops after post-roll. One undo restores the previous arrangement."""
     return _result(_mutate("transport.record", {}), "Toggled recording.")
 
 
@@ -1282,7 +1282,8 @@ def _midi_take_summary(stack: dict[str, Any]) -> dict[str, Any]:
     def section(item):
         return {"take_id": item["takeId"], "start_beat": item["startBeat"], "end_beat": item["endBeat"]}
     return {"editable": stack["editable"], "sections": [section(s) for s in stack["sections"]],
-            "takes": [{**section(take), "lap": take["lap"], "name": take["name"], "complete": take["complete"],
+            "takes": [{**section(take), "lap": take["lap"], "kind": take.get("kind", "cycle"),
+                       "name": take["name"], "complete": take["complete"],
                        **({"notes": [{"pitch": n["pitch"], "start_beat": n["startBeat"],
                                       "length_beats": n["lengthBeats"], "velocity": n["velocity"]} for n in take["notes"]]}
                           if "notes" in take else {})} for take in stack["takes"]]}

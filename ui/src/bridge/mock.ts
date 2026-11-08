@@ -68,7 +68,7 @@ function initialSession(): Session {
     bpm: 122, timeSig: { numerator: 4, denominator: 4 }, loop: { enabled: true, startBeat: 0, endBeat: 32 },
     tempoMap: [{ beat: 0, bpm: 122, seconds: 0, transition: "step" }],
     timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
-    punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, phase: "idle" },
+    punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, midiMode: "replace", phase: "idle" },
     metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
     positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "Speakers (Realtek) · WASAPI",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,

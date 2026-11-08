@@ -122,7 +122,7 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
 
 Session::PunchSettings Session::punchSettings() const {
     const auto state = edit->state.getChildWithName(punchType);
-    return {(bool)state["enabled"], (bool)state["countIn"], (double)state["startBeat"],
+    return {(bool)state["enabled"], (bool)state["countIn"], state["midiMode"].toString() == "layer", (double)state["startBeat"],
         (double)state.getProperty("endBeat", measureBeats(*edit)),
         (int)state.getProperty("preRollBars", 1), (int)state["postRollBars"]};
 }
@@ -138,7 +138,8 @@ String Session::punchPhase() const {
 var Session::punchSnapshot() const {
     const auto p = punchSettings();
     return object({{"enabled", p.enabled}, {"startBeat", p.startBeat}, {"endBeat", p.endBeat},
-        {"preRollBars", p.preRollBars}, {"postRollBars", p.postRollBars}, {"countIn", p.countIn}, {"phase", punchPhase()}});
+        {"preRollBars", p.preRollBars}, {"postRollBars", p.postRollBars}, {"countIn", p.countIn},
+        {"midiMode", p.layerMidi ? "layer" : "replace"}, {"phase", punchPhase()}});
 }
 
 var Session::setPunch(const var& p) {
@@ -151,6 +152,11 @@ var Session::setPunch(const var& p) {
     if (p.hasProperty("preRollBars")) config.preRollBars = integerField(p, "preRollBars", 0, 8);
     if (p.hasProperty("postRollBars")) config.postRollBars = integerField(p, "postRollBars", 0, 8);
     if (p.hasProperty("countIn")) config.countIn = boolField(p, "countIn");
+    if (p.hasProperty("midiMode")) {
+        const auto mode = stringField(p, "midiMode");
+        require(mode == "replace" || mode == "layer", "MIDI punch mode must be replace or layer");
+        config.layerMidi = mode == "layer";
+    }
     const auto start = beatTime(*edit, config.startBeat), end = beatTime(*edit, config.endBeat);
     if (config.enabled || p.hasProperty("startBeat") || p.hasProperty("endBeat")) {
         require(end > start && (end - start).inSeconds() >= minPunchSeconds, "Punch range must be at least 20 milliseconds");
@@ -164,6 +170,7 @@ var Session::setPunch(const var& p) {
     state.setProperty("preRollBars", config.preRollBars, undo);
     state.setProperty("postRollBars", config.postRollBars, undo);
     state.setProperty("countIn", config.countIn, undo);
+    state.setProperty("midiMode", config.layerMidi ? "layer" : "replace", undo);
     if (config.enabled) transport.looping.setValue(false, undo);
     return punchSnapshot();
 }
@@ -193,10 +200,9 @@ var Session::executeRecording(const String& method, const var& p) {
             require(input->isMidi() == isInstrumentTrack(*t), "Assigned input type no longer matches track '" + t->getName() + "'");
             audioArmed |= !input->isMidi();
             midiArmed |= input->isMidi();
-            if (punch.enabled) {
+            if (punch.enabled && !input->isMidi()) {
                 auto* wave = dynamic_cast<te::WaveInputDevice*>(input);
-                require(wave != nullptr, "Punch recording uses audio inputs. Disarm MIDI tracks first.");
-                require(wave->getMergeMode() == te::WaveInputDevice::getMergeModes()[0],
+                require(wave && wave->getMergeMode() == te::WaveInputDevice::getMergeModes()[0],
                     "Punch recording requires the audio input's keep existing clips mode");
             }
         }
@@ -240,7 +246,8 @@ var Session::executeRecording(const String& method, const var& p) {
             const double latency = (2.0 * device->getCurrentBufferSizeSamples() + (context ? context->getLatencySamples() : 0))
                 / jmax(1.0, device->getCurrentSampleRate());
             const auto flush = jmin(te::Edit::getMaximumEditEnd(), punchRange.getEnd() + te::TimeDuration::fromSeconds(jmax(0.04, latency)));
-            punchCapture.emplace(PunchCapture{punchRange, stop, flush, {}});
+            punchCapture.emplace(PunchCapture{punchRange, stop, flush, punch.layerMidi, {}});
+            if (midiArmed) transport.midiPunchRange = punchRange;
             transport.setPosition(preRollStart);
         }
         transport.record(false);
@@ -249,7 +256,8 @@ var Session::executeRecording(const String& method, const var& p) {
             if (!transport.isRecording() || !context || context->getNumActivelyRecordingDevices() == 0) {
                 if (transport.isPlaying() || transport.isRecording()) transport.stop(true, false);
                 punchCapture.reset();
-                throw std::runtime_error("Could not start punch recording on the assigned audio inputs");
+                transport.midiPunchRange.reset();
+                throw std::runtime_error("Could not start punch recording on the assigned inputs");
             }
             if (punch.countIn && preRollStart < punchCapture->range.getStart())
                 edit->setClickTrackRange({preRollStart, punchCapture->range.getStart()});
@@ -337,10 +345,13 @@ void Session::recordingStopped(te::SyncPoint, bool discard) {
     if (auto punch = std::exchange(punchCapture, std::nullopt)) {
         edit->setClickTrackRange({});
         if (!punchPostRollEnd) startTimer(100);
-        if (!discard) for (auto* clip : punch->clips) if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) {
-            try { applyAudioPunch(*wave, punch->range); }
+        if (!discard) for (auto* clip : punch->clips) {
+            try {
+                if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) applyAudioPunch(*wave, punch->range);
+                else if (auto* midi = dynamic_cast<te::MidiClip*>(clip)) applyMidiPunch(*midi, punch->layerMidi);
+            }
             catch (const std::exception& e) {
-                wave->setMuted(true);
+                clip->setMuted(true);
                 recordingNotice = "Punch recording kept muted: " + String(e.what());
             }
         }
@@ -361,5 +372,6 @@ void Session::recordingStopped(te::SyncPoint, bool discard) {
     }
     clipsBeforeCycle.clear();
     edit->getTransport().midiCycleMode = te::TransportControl::MidiCycleMode::deviceDefault;
+    edit->getTransport().midiPunchRange.reset();
 }
 }

@@ -1,0 +1,158 @@
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.h
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.h
+@@ -399,6 +399,9 @@
+     enum class MidiCycleMode { deviceDefault, takes, overdub };
+     std::atomic<MidiCycleMode> midiCycleMode { MidiCycleMode::deviceDefault };
+ 
++    // Read on the message thread when preparing each arrangement MIDI input.
++    std::optional<TimeRange> midiPunchRange;
++
+     struct MidiTakeAudition
+     {
+         EditItemID clipID;
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -811,8 +811,12 @@
+         if (mode != TransportControl::MidiCycleMode::deviceDefault)
+             return false; // Both host modes keep the existing arrangement audible.
+ 
+-        return getContextForID (t.itemID) != nullptr
+-            && ! getMidiInput().mergeRecordings;
++        const std::shared_lock sl (contextLock);
++        for (const auto& recording : recordingContexts)
++            if (recording->targetID == t.itemID)
++                return ! recording->hostPunchRange && ! getMidiInput().mergeRecordings;
++
++        return false;
+     }
+ 
+     virtual void handleMMCMessage (const juce::MidiMessage&) {}
+@@ -831,10 +835,12 @@
+     class MidiRecordingContext : public RecordingContext
+     {
+     public:
+-        MidiRecordingContext (EditPlaybackContext& epc, EditItemID target, TimeRange punchRange_)
++        MidiRecordingContext (EditPlaybackContext& epc, EditItemID target, TimeRange punchRange_,
++                              std::optional<TimeRange> hostPunchRange_)
+             : RecordingContext (target),
+               scopedActiveRecordingDevice (epc),
+-              punchRange (punchRange_)
++              punchRange (punchRange_),
++              hostPunchRange (hostPunchRange_)
+         {
+             liveNotes = std::make_shared<choc::fifo::SingleReaderSingleWriterFIFO<juce::MidiMessage>>();
+             liveNotes->reset (100);
+@@ -842,6 +848,7 @@
+ 
+         detail::ScopedActiveRecordingDevice scopedActiveRecordingDevice;
+         const TimeRange punchRange;
++        const std::optional<TimeRange> hostPunchRange;
+         juce::MidiMessageSequence recorded;
+         TimePosition unloopedStopTime;
+ 
+@@ -865,7 +872,10 @@
+         {
+             auto recContext = std::make_unique<MidiRecordingContext> (context,
+                                                                       targetID,
+-                                                                      params.punchRange);
++                                                                      params.punchRange,
++                                                                      findAudioTrackForID (edit, targetID)
++                                                                          ? context.transport.midiPunchRange
++                                                                          : std::nullopt);
+             results.emplace_back (std::move (recContext));
+         }
+ 
+@@ -1252,10 +1262,12 @@
+         auto& mi = getMidiInput();
+         auto& recorded = recContext->recorded;
+         const bool wasPunchRecording = clipSlot ? false : edit.recordingPunchInOut;
++        const auto hostPunch = recContext->hostPunchRange;
+ 
+         recorded.updateMatchedPairs();
+-        auto channelToApply = mi.recordToNoteAutomation ? mi.getChannelToUse()
+-                                                        : applyChannel (recorded, mi.getChannelToUse());
++        auto channelToApply = mi.getChannelToUse();
++        if (! mi.recordToNoteAutomation && ! hostPunch)
++            channelToApply = applyChannel (recorded, channelToApply);
+         auto timeAdjustMs = mi.getManualAdjustmentMs();
+ 
+         if (context.getNodePlayHead() != nullptr)
+@@ -1373,7 +1385,16 @@
+             auto endPos    = recordingEnd;
+             auto maxEndPos = endPos + 0.5s;
+ 
+-            if (wasPunchRecording)
++            if (hostPunch)
++            {
++                startPos = std::max (startPos, hostPunch->getStart());
++                endPos = std::min (endPos, hostPunch->getEnd());
++                if (endPos - startPos < Clip::minimumLength)
++                    return createdClips;
++
++                maxEndPos = endPos;
++            }
++            else if (wasPunchRecording)
+             {
+                 if (startPos < loopRange.getEnd())
+                 {
+@@ -1411,9 +1432,11 @@
+                 return m.message.isNoteOn() && (m.noteOffObject == nullptr || m.noteOffObject->message.getTimeStamp() > startPos.inSeconds());
+             };
+ 
+-            const auto isOutsideClipAndNotNoteOff = [startPos, maxEndPos] (const juce::MidiMessage& m)
+-            {
+-                return (m.getTimeStamp() < startPos.inSeconds() || m.getTimeStamp() > maxEndPos.inSeconds()) && ! m.isNoteOff();
++            const auto isOutsideClipAndNotNoteOff = [startPos, maxEndPos, hostPunch] (const juce::MidiMessage& m)
++            {
++                const auto time = m.getTimeStamp();
++                return ! m.isNoteOff() && (time < startPos.inSeconds() || time > maxEndPos.inSeconds()
++                                          || (hostPunch && time == maxEndPos.inSeconds()));
+             };
+ 
+             if (mi.recordToNoteAutomation)
+@@ -1479,13 +1502,44 @@
+ 
+             recorded.sort();
+             recorded.updateMatchedPairs();
++
++            if (hostPunch)
++            {
++                // Unpaired releases and MIDI clock do not make a replacement take.
++                bool hasContent = false;
++                MidiChannel capturedChannel;
++                for (int i = recorded.getNumEvents(); --i >= 0;)
++                {
++                    const auto& message = recorded.getEventPointer (i)->message;
++                    const bool content = message.isNoteOn() || message.isController() || message.isPitchWheel()
++                        || message.isAftertouch() || message.isChannelPressure() || message.isProgramChange() || message.isSysEx();
++                    if (content)
++                    {
++                        hasContent = true;
++                        if (auto channel = MidiChannel::fromChannelOrZero (message.getChannel()); channel.isValid())
++                            capturedChannel = channel;
++                    }
++                    else if (! message.isNoteOff() || message.getTimeStamp() <= startPos.inSeconds()
++                             || message.getTimeStamp() > endPos.inSeconds())
++                    {
++                        recorded.deleteEvent (i, false);
++                    }
++                }
++                if (! hasContent)
++                    return createdClips;
++
++                recorded.updateMatchedPairs();
++                if (! mi.recordToNoteAutomation)
++                    channelToApply = applyChannel (recorded, channelToApply.isValid() ? channelToApply : capturedChannel);
++            }
++
+             recorded.addTimeToMessages (-startPos.inSeconds());
+ 
+             if (recorded.getNumEvents() > 0)
+             {
+                 if (auto clip = mi.addMidiAsTransaction (edit, clipOwner->getClipOwnerID(), nullptr,
+                                                          std::move (recorded), { startPos, endPos },
+-                                                         MidiInputDevice::MergeMode::optional,
++                                                         hostPunch ? MidiInputDevice::MergeMode::never : MidiInputDevice::MergeMode::optional,
+                                                          channelToApply))
+                 {
+                     createdClips.add (clip);
