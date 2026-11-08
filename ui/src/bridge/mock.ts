@@ -364,6 +364,7 @@ export function createMockBackend(): Backend {
     { name: "DirectSound", outputs: ["Primary Sound Driver", "UGREEN (NVIDIA High Definition Audio)"], inputs: ["Primary Sound Capture Driver"] },
   ];
   const read: Record<string, Handler> = {
+    "note.preview": () => ({ played: false }),
     "audio.devices": () => ({
       types: AUDIO_TYPES,
       current: { ...audio, availableSampleRates: [44100, 48000, 96000], availableBufferSizes: [128, 256, 480, 512, 1024],

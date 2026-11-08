@@ -49,6 +49,7 @@ public:
     std::unique_ptr<te::Edit> edit;
     juce::File root, projectFolder;
     juce::int64 revision = 0;
+    int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
     struct Job;
     var executeAudioDevice(const String&, const var&);

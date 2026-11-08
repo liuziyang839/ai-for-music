@@ -162,6 +162,40 @@ var Session::execute(const String& method, const var& p) {
         }
         return object({{"trackId", t->itemID.toString()}});
     }
+    if (method == "note.preview") {
+        // Live audition through the track's instrument (piano-roll keys, note drawing).
+        // Uses Tracktion guide notes: not part of the edit, no undo, no revision.
+        auto* target = track(stringField(p, "trackId"));
+        require(p["on"].isBool(), "on must be true or false");
+        const auto channel = te::MidiChannel(p.hasProperty("channel") ? integerField(p, "channel", 1, 16) : 1);
+        if (!(bool)p["on"]) {
+            ++notePreviewGeneration;
+            target->turnOffGuideNotes();
+            return object({{"played", false}});
+        }
+        if (isMixerTrack(*target) || !isInstrumentTrack(*target) || isFrozenTrack(*target))
+            return object({{"played", false}, {"reason", isFrozenTrack(*target) ? "frozen" : "no-instrument"}});
+        const int pitch = integerField(p, "pitch", 0, 127);
+        const int velocity = p.hasProperty("velocity") ? integerField(p, "velocity", 1, 127) : 100;
+        auto& transport = edit->getTransport();
+        const bool fresh = !transport.isPlayContextActive();
+        transport.ensureContextAllocated();
+        if (fresh) {
+            // The first note after loading would reach a graph that is still being built
+            // and be lost; give the new playback graph a moment, then play it.
+            const auto id = target->itemID.toString();
+            const auto* forEdit = edit.get();
+            const int generation = notePreviewGeneration;
+            Timer::callAfterDelay(250, [this, id, forEdit, generation, pitch, channel, velocity] {
+                if (edit.get() != forEdit || generation != notePreviewGeneration) return;
+                try { track(id)->playGuideNote(pitch, channel, velocity, true, true, false); } catch (const std::exception&) {}
+            });
+            return object({{"played", true}, {"pitch", pitch}, {"delayedMs", 250}});
+        }
+        // Monophonic audition: releasing the previous key first keeps glissandos clean.
+        target->playGuideNote(pitch, channel, velocity, true, true, false);
+        return object({{"played", true}, {"pitch", pitch}});
+    }
     if (method == "track.gain" || method == "track.pan") {
         auto id = stringField(p, "trackId");
         auto* volume = id == "master" ? edit->getMasterVolumePlugin().get() : track(id)->getVolumePlugin();

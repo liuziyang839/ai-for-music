@@ -18,7 +18,7 @@ export const SCALES: Record<string, [string, number[]]> = {
   blues: ["布鲁斯", [0, 3, 5, 6, 7, 10]],
 };
 const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-import { cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
+import { backend, cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { openHarmony } from "./Harmony";
@@ -115,6 +115,33 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const x2b = (x: number) => x / v.current.ppb + v.current.scrollX;
   const b2x = (b: number) => (b - v.current.scrollX) * v.current.ppb;
   const y2p = (y: number) => 127 - Math.floor((y + v.current.scrollY) / v.current.rowH);
+
+  /** Live audition through the track instrument (keys, drawing, dragging). null releases. */
+  const auditioning = useRef<number | null>(null);
+  const audition = (pitch: number | null, velocity = 100) => {
+    if (pitch !== null && (pitch < 0 || pitch > 127)) return;
+    if (pitch === auditioning.current) return;
+    auditioning.current = pitch;
+    void backend.request("note.preview", pitch === null
+      ? { trackId: track.id, on: false }
+      : { trackId: track.id, on: true, pitch, velocity: Math.round(Math.max(1, Math.min(127, velocity))), channel: clip.midiChannel ?? 1 });
+  };
+  useEffect(() => () => { if (auditioning.current !== null) void backend.request("note.preview", { trackId: track.id, on: false }); }, [track.id]);
+
+  const onKeysDown = (e: React.PointerEvent) => {
+    if (e.button === 1) return startPan(e);
+    if (e.button !== 0) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = (cy: number) => Math.max(0, Math.min(127, y2p(cy - rect.top)));
+    // Like a real keyboard: pressing nearer the front of the key plays louder.
+    const vel = (cx: number) => 45 + 82 * Math.max(0, Math.min(1, (cx - rect.left) / rect.width));
+    if (e.ctrlKey) {
+      const pitch = at(e.clientY);
+      setSelected(new Set(v.current.notes.filter((n) => n.pitch === pitch).map(key)));
+    }
+    audition(at(e.clientY), vel(e.clientX));
+    dragPointer(e, (_dx, _dy, ev) => audition(at(ev.clientY), vel(ev.clientX)), () => audition(null), () => audition(null));
+  };
   const p2y = (p: number) => (127 - p) * v.current.rowH - v.current.scrollY;
   const localSnap = (beat: number, step: number, floor = false) => step === 4
     ? Math.max(0, snapBeat(clip.startBeat + beat, step, session, floor) - clip.startBeat)
@@ -268,6 +295,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
     list.forEach((n, i) => sel.has(i) && active.add(n.pitch));
     const pos = playhead();
     const sounding = new Set(transportRef.current.playing ? list.filter((n) => pos >= n.startBeat && pos < n.startBeat + n.lengthBeats).map((n) => n.pitch) : []);
+    if (auditioning.current !== null) sounding.add(auditioning.current);
     // white keys first (full width), then black keys on top
     ctx.fillStyle = T.seam; ctx.fillRect(0, 0, w, h);
     for (let pitch = 127; pitch >= 0; pitch--) {
@@ -364,6 +392,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
 
   const startMove = (e: React.PointerEvent, anchor: Note, sel: Set<string>) => {
     let moved = false;
+    audition(anchor.pitch, anchor.velocity);
     dragPointer(e, (dx, dy, ev) => {
       if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
       moved = true;
@@ -375,7 +404,9 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       const hiP = Math.max(...sNotes.map((n) => n.pitch)), loP = Math.min(...sNotes.map((n) => n.pitch));
       const dPitch = Math.max(-loP, Math.min(127 - hiP, -Math.round(dy / v.current.rowH)));
       gesture.current = { kind: "move", dBeat, dPitch, copy: ev.altKey };
+      audition(anchor.pitch + dPitch, anchor.velocity);
     }, () => {
+      audition(null);
       const g = gesture.current;
       gesture.current = null;
       if (!moved || g?.kind !== "move" || (!g.dBeat && !g.dPitch)) return;
@@ -461,13 +492,16 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       const len = lastLen ?? noteLength(start);
       const note: Note = { pitch, startBeat: start, lengthBeats: Math.min(len, clip.lengthBeats - start), velocity: 100 };
       gesture.current = { kind: "draw", note };
+      audition(pitch, note.velocity);
       dragPointer(e, (dx, dy, ev) => {
         // drag right to set length, drag vertically before horizontal to change pitch
         const g = ev.shiftKey ? 0.0625 : grid;
         const end = Math.max(start + (g === 4 ? 0.0625 : g), localSnap(start + (x + dx - b2x(start)) / v.current.ppb, g));
         const lenNow = Math.abs(dx) > 4 ? end - start : note.lengthBeats;
         gesture.current = { kind: "draw", note: { ...note, pitch: Math.max(0, Math.min(127, y2p(y + dy))), lengthBeats: Math.min(lenNow, clip.lengthBeats - start) } };
+        audition(Math.max(0, Math.min(127, y2p(y + dy))), note.velocity);
       }, (dx) => {
+        audition(null);
         const g = gesture.current;
         gesture.current = null;
         if (g?.kind !== "draw") return;
@@ -667,7 +701,8 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       {articulationsOpen && <ArticulationLane track={track} clip={clip} ppb={ppb} scrollX={scrollX} onWheel={onWheel}
         snap={(beat) => Math.max(0, localSnap(beat, grid, true))} />}
       <div className="roll-main">
-        <div className="roll-keys" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}><canvas ref={keysCanvas} /></div>
+        <div className="roll-keys" onWheel={onWheel} onPointerDown={onKeysDown} style={{ cursor: "pointer" }}
+          title="点击或划过琴键试听（越靠右越响）· Ctrl+点击选中这个音高的所有音符"><canvas ref={keysCanvas} /></div>
         <div className="roll-grid" ref={gridRef} style={{ cursor: hover }}
           onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} onMouseMove={onMouseMove}
           onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}

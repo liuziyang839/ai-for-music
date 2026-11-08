@@ -421,7 +421,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
         || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get" || method == "rack.preview_note"
-        || method == "articulation.map_get" || method == "articulation.clip_get";
+        || method == "articulation.map_get" || method == "articulation.clip_get" || method == "note.preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
