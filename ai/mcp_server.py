@@ -30,7 +30,8 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackMacroCommand, TrackVersionCommand, TrackVersionId, TransientEdit)
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -39,7 +40,8 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, SourceSeconds, TrackMacroCommand, TrackVersionCommand, TrackVersionId, TransientEdit)
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              TrackVersionCommand, TrackVersionId, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
@@ -183,6 +185,8 @@ def _plugin_summary(plugin: dict[str, Any]) -> dict[str, Any]:
         result["sidechain_source_track_id"] = plugin.get("sidechainSourceId")
     if plugin.get("outputBuses"):
         result["output_buses"] = [_output_bus(bus) for bus in plugin["outputBuses"]]
+    if "branches" in plugin:
+        result["branch_count"] = len(plugin["branches"])
     if plugin.get("error"):
         result["error"] = plugin["error"]
     return result
@@ -1036,6 +1040,36 @@ def edit_track_macros(track_id: TrackId, command: TrackMacroCommand, revision: M
     return _result(response, "Updated track macro controls.", track_id=track_id, **details)
 
 
+@_tool(annotations=READ_ONLY)
+def get_track_racks(track_id: TrackId) -> dict[str, Any]:
+    """Read parallel audio or instrument racks and their ordered branches, mix controls, automation targets and plugin IDs."""
+    state, revision = _snapshot()
+    track = next((t for t in state["tracks"] if t["id"] == track_id), None)
+    if track is None:
+        raise ValueError("Track not found")
+    racks = []
+    for slot in track["plugins"]:
+        if "branches" in slot:
+            racks.append({**_plugin_summary(slot), "branches": [
+                {"id": b["id"], "name": b["name"], "gain_db": b["gainDb"], "pan": b["pan"], "muted": b["muted"],
+                 "solo": b["solo"], "gain_param": b["gainParam"], "pan_param": b["panParam"],
+                 "gain_automated": b["gainAutomated"], "pan_automated": b["panAutomated"],
+                 "devices": [_plugin_summary(d) for d in b["devices"]]} for b in slot["branches"]]})
+    return {"track_id": track_id, "revision": revision, "editable": not bool(track.get("frozen")), "racks": racks}
+
+
+@_tool()
+def edit_track_racks(track_id: TrackId, command: TrackRackCommand,
+                     revision: Annotated[int, Field(strict=True, ge=0, description="Revision from get_track_racks.")]) -> dict[str, Any]:
+    """Create or edit a rack on one track. Group adjacent main-chain devices with instance_ids, or start empty. Each branch is serial and branches sum in parallel. Stop playback to rewire. Add new devices using add_plugin with branch."""
+    params = {"trackId": track_id, **command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)}
+    response = _mutate_at_revision("rack." + command.action, params, revision)
+    data = response["result"]
+    fields = {"rackId": "rack_id", "branchId": "branch_id"}
+    details = {name: data[key] for key, name in fields.items() if isinstance(data, dict) and key in data}
+    return _result(response, "Updated parallel rack.", track_id=track_id, **details)
+
+
 @_tool()
 def freeze_track(
     track_id: TrackId,
@@ -1527,6 +1561,8 @@ def _preset_summary(preset: dict[str, Any]) -> dict[str, Any]:
     result = {key: preset[key] for key in ("id", "name", "kind", "favorite", "devices")}
     result.update(track_kind=preset.get("trackKind"), missing_devices=preset.get("missingDevices", []),
                   version_differences=preset.get("versionDifferences", []))
+    if "rackLayout" in preset:
+        result["rack_count"] = sum("branches" in slot for slot in preset["rackLayout"])
     return result
 
 
@@ -1619,13 +1655,17 @@ def scan_plugins(path: HostPath | None = None) -> dict[str, Any]:
 def add_plugin(track_id: MixTrackId | None = None,
                 plugin_id: Annotated[str | None, Field(min_length=1, description="Scanned VST3 ID from list_available_plugins; supply this OR builtin_type.")] = None,
                 builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None,
-                new_track_name: Name | None = None) -> dict[str, Any]:
-    """Insert a scanned VST3 or built-in into track_id, or create a track and insert in one edit with new_track_name."""
+                new_track_name: Name | None = None,
+                branch: ParallelBranchTarget | None = None) -> dict[str, Any]:
+    """Insert a scanned VST3 or built-in into a track, a parallel branch, or a new track. For branch IDs, read get_track_racks."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
-    if (track_id is None) == (new_track_name is None):
-        raise ValueError("Supply exactly one of track_id or new_track_name")
-    target = {"trackId": track_id} if track_id is not None else {"newTrack": True, "name": new_track_name}
+    if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:
+        raise ValueError("Supply exactly one of track_id, new_track_name or branch")
+    if branch is not None:
+        target = branch.model_dump(by_alias=True)
+    else:
+        target = {"trackId": track_id} if track_id is not None else {"newTrack": True, "name": new_track_name}
     if builtin_type is not None:
         if track_id == "master":
             raise ValueError("The bridge documents master support for external VST3s only")

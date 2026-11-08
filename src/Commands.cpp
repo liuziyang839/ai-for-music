@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 
 namespace afm {
 using namespace juce;
@@ -65,6 +66,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "midi.recall_preview" || method == "midi.recall_apply") return executeMidiRecall(method, p);
     if (method.startsWith("track_versions.")) return executeTrackVersions(method, p);
     if (method.startsWith("macro.")) return executeTrackMacros(method, p);
+    if (method.startsWith("rack.")) return executeParallelRacks(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
@@ -193,9 +195,9 @@ var Session::execute(const String& method, const var& p) {
                 receiver->busNumber = bus;
             }
             duplicateInstrumentRacks(*t, *duplicate);
+            duplicateParallelRacks(*t, *duplicate);
             syncTrackOutputs(*edit);
-            for (auto* slot : userPlugins(duplicate->pluginList))
-                if (auto* plugin = displayedPlugin(*slot)) queueNativeParameterRestore(*plugin);
+            for (auto* device : soundDevices(*duplicate)) queueNativeParameterRestore(*device);
             // Persist a disconnected assignment too; duplicating saved music
             // must not depend on the original input hardware being connected.
             auto input = duplicate->state["AFM_INPUT"].toString();
@@ -210,6 +212,7 @@ var Session::execute(const String& method, const var& p) {
                     require(!transport.isRecording(), "Stop recording before changing routing");
                     removeInstrumentRack(*primary);
                 }
+            removeTrackParallelRacks(*t);
             removeTrackRoutes(*t);
             edit->deleteTrack(t);
             syncTrackOutputs(*edit);

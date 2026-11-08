@@ -47,7 +47,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/Harmony.cpp
-    src/DrumRack.cpp src/DrumPattern.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp
+    src/DrumRack.cpp src/DrumPattern.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp
     tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0

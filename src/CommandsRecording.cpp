@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ParallelRacks.h"
 
 namespace afm {
 using namespace juce;
@@ -20,8 +21,7 @@ te::TimePosition recordingPosition(te::TransportControl& transport) {
 bool isInstrumentTrack(te::AudioTrack& track) {
     if (track.state["AFM_KIND"].toString() == "instrument") return true;
     if (auto source = frozenSource(track); source.isValid()) return (bool)source["instrument"];
-    auto plugins = userPlugins(track.pluginList);
-    if (!plugins.isEmpty() && plugins[0]->isSynth()) return true;
+    for (auto* slot : userPlugins(track.pluginList)) if (isInstrumentSlot(*slot)) return true;
     for (auto* clip : track.getClips()) if (dynamic_cast<te::MidiClip*>(clip)) return true;
     return false;
 }

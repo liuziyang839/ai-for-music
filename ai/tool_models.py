@@ -264,6 +264,70 @@ class EditMacroVariation(InputModel):
 TrackMacroCommand = Annotated[ConfigureTrackMacro | SetTrackMacro | RemoveTrackMacro | CaptureMacroVariation | EditMacroVariation,
                               Field(discriminator="action")]
 
+RackName = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$")]
+RackIndex = Annotated[int, Field(strict=True, ge=0, le=128)]
+RackGain = Annotated[float, Field(strict=True, ge=-100, le=6, allow_inf_nan=False)]
+
+
+class ParallelRackTarget(InputModel):
+    rack_id: Annotated[Id, Field(serialization_alias="rackId")]
+
+
+class ParallelBranchTarget(ParallelRackTarget):
+    branch_id: Annotated[Id, Field(serialization_alias="branchId")]
+
+
+class CreateParallelRack(InputModel):
+    action: Literal["create"]
+    kind: Literal["effect", "instrument"]
+    name: RackName | None = None
+    index: RackIndex | None = None
+    instance_ids: Annotated[list[Id] | None, Field(min_length=1, max_length=16, serialization_alias="instanceIds")] = None
+
+
+class RenameParallelRack(ParallelRackTarget):
+    action: Literal["rename"]
+    name: RackName
+
+
+class RemoveParallelRack(ParallelRackTarget):
+    action: Literal["remove"]
+
+
+class AddParallelBranch(ParallelRackTarget):
+    action: Literal["branch_add"]
+    name: RackName | None = None
+    muted: Annotated[bool, Field(strict=True)] | None = None
+
+
+class MixParallelBranch(ParallelBranchTarget):
+    action: Literal["branch_set"]
+    name: RackName | None = None
+    gain_db: Annotated[RackGain | None, Field(serialization_alias="gainDb")] = None
+    pan: Pan | None = None
+    muted: Annotated[bool, Field(strict=True)] | None = None
+    solo: Annotated[bool, Field(strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if all(value is None for value in (self.name, self.gain_db, self.pan, self.muted, self.solo)):
+            raise ValueError("Choose a branch setting to change")
+        return self
+
+
+class RemoveParallelBranch(ParallelBranchTarget):
+    action: Literal["branch_remove"]
+
+
+class MoveParallelDevice(ParallelBranchTarget):
+    action: Literal["device_move"]
+    instance_id: Annotated[Id, Field(serialization_alias="instanceId")]
+    index: RackIndex | None = None
+
+
+TrackRackCommand = Annotated[CreateParallelRack | RenameParallelRack | RemoveParallelRack | AddParallelBranch
+                            | MixParallelBranch | RemoveParallelBranch | MoveParallelDevice, Field(discriminator="action")]
+
 
 TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,
                                  description="Tempo in quarter-note beats per minute, 20..300.")]

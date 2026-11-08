@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "TrackMacros.h"
 #include "DrumRack.h"
+#include "ParallelRacks.h"
 
 namespace afm {
 using namespace juce;
@@ -15,18 +16,29 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     if (method == "plugin.load" || method == "plugin.builtin") {
         const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
-        require(!newTrack || !p.hasProperty("trackId"), "Choose an existing or a new track");
+        const bool branchTarget = p.hasProperty("rackId") || p.hasProperty("branchId");
+        require((int)newTrack + (int)p.hasProperty("trackId") + (int)branchTarget == 1, "Choose an existing track, a new track or a parallel branch");
         String id;
         te::AudioTrack* destination = nullptr;
         te::PluginList* list = nullptr;
-        if (!newTrack) {
+        te::RackInstance* rack = nullptr;
+        ParallelBranch branch;
+        if (branchTarget) {
+            rack = parallelRack(*plugin(stringField(p, "rackId")));
+            require(rack != nullptr, "Parallel rack not found");
+            require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback before changing parallel routing");
+            branch = findParallelBranch(*rack, stringField(p, "branchId"));
+            destination = deviceOwnerTrack(*rack);
+            require(!destination || (!isFrozenTrack(*destination) && !isFreezing(*destination)), "Unfreeze the track before changing parallel racks");
+            id = destination ? destination->itemID.toString() : "master";
+        } else if (!newTrack) {
             id = stringField(p, "trackId");
             destination = id == "master" ? nullptr : track(id);
             require(!destination || !isFrozenTrack(*destination) || frozenSource(*destination)["mode"].toString() == "instrument",
                 "Unfreeze the track before adding plugins");
             list = destination ? &destination->pluginList : &edit->getMasterPluginList();
         }
-        const int pluginCount = list ? userPlugins(*list).size() : 0;
+        const int pluginCount = branchTarget ? branch.devices.size() : list ? userPlugins(*list).size() : 0;
         int index = p.hasProperty("index") ? integerField(p, "index", 0, pluginCount) : pluginCount;
         te::Plugin::Ptr instance;
         if (method == "plugin.builtin") {
@@ -48,10 +60,16 @@ var Session::executePlugins(const String& method, const var& p) {
                     instance = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, d);
         }
         require(instance != nullptr, "Plugin unavailable; scan it first");
+        if (rack) {
+            if (instance->isSynth() && !p.hasProperty("index")) index = 0;
+            moveParallelDevice(*rack, *instance, branch.id(), index);
+            seedParameterState(*instance);
+            return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
+        }
         if (isDrumRack(*instance) && !newTrack) {
             require(destination && !isMixerTrack(*destination), "Choose a track for the drum rack");
             for (auto* slot : userPlugins(*list))
-                require(!displayedPlugin(*slot)->isSynth(), "Choose a track without an instrument for the drum rack");
+                require(!isInstrumentSlot(*slot), "Choose a track without an instrument for the drum rack");
         }
         if (newTrack) {
             auto args = object({{"name", p.hasProperty("name") ? stringField(p, "name") : instance->getName()},
@@ -71,6 +89,13 @@ var Session::executePlugins(const String& method, const var& p) {
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
+    auto* parentRack = parallelRackForPlugin(*plug);
+    auto* rack = parallelRack(*plug);
+    if ((parentRack || rack) && method != "plugin.parameters") {
+        if (auto* owner = deviceOwnerTrack(*plug))
+            require(!isFreezing(*owner) && !isFrozenTrack(*owner), "Unfreeze the track before changing parallel racks");
+        require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
+    }
     if (method == "plugin.parameters") {
         Array<var> list;
         for (auto* ap : plug->getAutomatableParameters()) {
@@ -83,6 +108,7 @@ var Session::executePlugins(const String& method, const var& p) {
         return list;
     }
     if (method == "plugin.parameter_set") {
+        require(!parentRack || isUserPlugin(plug.get()), "Use rack.branch_set to change a branch mixer");
         require(!dynamic_cast<te::AuxSendPlugin*>(plug.get()), "Use routing.send_set to change a send");
         auto ap = plug->getAutomatableParameterByID(stringField(p, "parameterId"));
         require(ap != nullptr, "Parameter unavailable");
@@ -106,7 +132,11 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     require(isUserPlugin(plug.get()) && !managedInstrumentRack(*plug), "Cannot modify a channel's fixed routing or mixer plugin");
     if (method == "plugin.remove") {
-        if (auto* primary = instrumentRackForPlugin(*plug)) {
+        if (rack) {
+            require(!edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
+            removeParallelRack(*rack);
+        } else if (parentRack) removeParallelDevice(*parentRack, *plug);
+        else if (auto* primary = instrumentRackForPlugin(*plug)) {
             require(!edit->getTransport().isRecording(), "Stop recording before changing routing");
             removeInstrumentRack(*primary);
         } else plug->deleteFromParent();
@@ -114,6 +144,14 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     if (method == "plugin.enable") { plug->setEnabled(boolField(p, "enabled")); return true; }
     if (method == "plugin.move") {
+        require(!rack || !edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
+        if (parentRack) {
+            for (const auto& branch : parallelBranches(*parentRack)) if (branch.devices.contains(plug.get())) {
+                moveParallelDevice(*parentRack, *plug, branch.id(), integerField(p, "index", 0, branch.devices.size() - 1));
+                return true;
+            }
+            throw std::runtime_error("Parallel branch device not found");
+        }
         auto* rack = instrumentRackForPlugin(*plug);
         te::Plugin* slot = rack ? rack : plug.get();
         auto* list = slot->getOwnerList();
@@ -135,8 +173,9 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
+        require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
-        if (auto* owner = dynamic_cast<te::AudioTrack*>(plug->getOwnerTrack()))
+        if (auto* owner = deviceOwnerTrack(*plug))
             require(!isFreezing(*owner), "Wait for the track freeze before opening this plugin");
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get()))
             require(external->getLoadError().isEmpty(), external->getLoadError());

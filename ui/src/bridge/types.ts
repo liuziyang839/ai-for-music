@@ -225,6 +225,21 @@ export interface Plugin {
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
   outputBuses?: InstrumentBus[];
+  branches?: RackBranch[];
+}
+
+export interface RackBranch {
+  id: string;
+  name: string;
+  gainDb: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  devices: Plugin[];
+  gainParam: string;
+  panParam: string;
+  gainAutomated: boolean;
+  panAutomated: boolean;
 }
 
 export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output";
@@ -237,6 +252,7 @@ export interface SoundPreset {
   trackKind?: "audio" | "instrument";
   favorite: boolean;
   devices: { key: string; name: string; manufacturer: string; version: string; instrument: boolean }[];
+  rackLayout?: ({ deviceIndex: number } | { kind: Plugin["type"]; name: string; branches: unknown[] })[];
   missingDevices: string[];
   versionDifferences: { name: string; savedVersion: string; installedVersion: string }[];
 }

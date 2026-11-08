@@ -306,6 +306,16 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `macro.capture_variation {trackId, name, variationId?}` saves stored positions. `macro.recall_variation {trackId, variationId}` restores them as one undoable edit. `macro.delete_variation {trackId, variationId}` deletes a snapshot. Use the read revision for mutations. Editing mappings requires a stopped transport.
 - Track presets saved with macros include positions, mappings and variations. Loading rebinds the targets to the new device instances. Track automation stays with the project.
 
+### Parallel racks
+
+- In `session.get`, a rack occupies one position in the track's `plugins` array and includes `branches`. Each branch exposes `id`, `name`, `gainDb`, `pan`, `muted`, `solo`, `gainParam`, `panParam` and its ordered `devices`. The device IDs work with the existing editor, parameters, presets and macro commands.
+- `rack.create {trackId, kind, name?, index?, instanceIds?}` creates an `effect` or `instrument` rack. It returns `{rackId, branchId}`. Supply consecutive main-chain device IDs in order to move them into the first branch in one undo step. Otherwise an effect rack starts with a unity dry branch and an instrument rack starts with an empty branch.
+- `rack.rename {rackId, name}` changes the label. `rack.remove {rackId}` removes the entire rack. `rack.branch_add {rackId, name?, muted?}` returns a new `branchId`. An added effect branch starts muted by default. `rack.branch_remove {rackId, branchId}` deletes the branch and its devices. Keep at least one branch per rack.
+- `rack.branch_set {rackId, branchId, name?, gainDb?, pan?, muted?, solo?}` sets gain in −100..+6 dB and pan in −1..+1. Solo auditions the selected branches, including branches whose saved mute is on. Use `automation.set` with the branch gain or pan target to write a curve. Manual gain and pan edits are available when their lanes are empty.
+- `rack.device_move {rackId, branchId, instanceId, index?}` moves a device from the same track's main chain or another branch of the same rack. `plugin.load` and `plugin.builtin` also accept `{rackId, branchId}` as the destination. Indices are zero-based. Use `plugin.move` to reorder an existing branch device.
+- Each rack supports up to 8 branches, 16 devices per branch and 32 devices total. An effect branch receives stereo audio. An instrument branch can have one instrument at its start and effects after it. Branches use main buses, with mono instrument output fed to both channels. Stop playback to change wiring. Branch mixing works during ordinary playback.
+- Track and effects presets containing racks use schema version 2 and include branch structure and static settings. Existing presets use schema version 1. Song automation and arrangement material remain in the project.
+
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.

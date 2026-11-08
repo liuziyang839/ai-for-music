@@ -28,7 +28,7 @@ import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
 import { snapTo } from "./lib/music";
-import { openPluginEditor } from "./plugins";
+import { leafPlugins, openPluginEditor } from "./plugins";
 import { arrangerApi, backend, cmd, openDrums, translateError, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
@@ -215,7 +215,7 @@ function useShortcuts() {
       if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
       if (k === "f8") return go(() => {
         const track = s?.tracks.find((t) => t.id === st.selectedTrackId);
-        const instrument = track?.plugins.find((p) => p.type === "instrument");
+        const instrument = track && leafPlugins(track.plugins).find((p) => p.type === "instrument");
         if (track?.frozen) st.toast("先解冻轨道，再打开音源换音色");
         else if (!instrument) st.toast("先选择加载了音源的轨道");
         else if (!instrument.ready || instrument.error) st.toast(instrument.error || "音源正在加载", instrument.error ? "error" : "info");

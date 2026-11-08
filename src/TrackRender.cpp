@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ParallelRacks.h"
 #include <limits>
 
 namespace afm {
@@ -9,7 +10,7 @@ Array<te::Plugin*> pluginsToFreeze(te::AudioTrack& track, bool sourceOnly) {
     if (!sourceOnly) return plugins;
     int lastInstrument = -1;
     for (int i = 0; i < plugins.size(); ++i)
-        if (auto* plugin = displayedPlugin(*plugins[i]); plugin && plugin->isSynth()) lastInstrument = i;
+        if (isInstrumentSlot(*plugins[i])) lastInstrument = i;
     while (plugins.size() > lastInstrument + 1) plugins.removeLast();
     return plugins;
 }
@@ -88,7 +89,11 @@ var Session::startTrackRender(const String& method, const var& p) {
     }
     const auto slots = freeze ? pluginsToFreeze(*source, sourceOnly) : Array<te::Plugin*>{};
     require(!sourceOnly || !slots.isEmpty(), "Source-only freeze requires an instrument");
-    for (auto* plugin : slots) require(isPluginReady(*plugin), "Plugin is still loading: " + plugin->getName());
+    for (auto* plugin : slots) {
+        require(isPluginReady(*plugin), "Plugin is still loading: " + plugin->getName());
+        if (auto* rack = parallelRack(*plugin))
+            for (auto* member : rack->type->getPlugins()) require(isPluginReady(*member), "Plugin is still loading: " + member->getName());
+    }
     const auto* material = aux ? track(instrumentOutputSource(*source)["trackId"].toString()) : source;
     double first = std::numeric_limits<double>::infinity(), last = 0;
     for (auto* clip : material->getClips()) {
@@ -155,7 +160,11 @@ var Session::startTrackRender(const String& method, const var& p) {
             job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
             sourceOnly ? "track_source" : "track_pre_fader", source->itemID.toString(), String(render.sampleRate), "32"};
         require(job->process.start(args, 0), "Could not start track render worker");
-        for (auto* plugin : slots) plugin->hideWindowForShutdown();
+        for (auto* plugin : slots) {
+            plugin->hideWindowForShutdown();
+            if (auto* rack = parallelRack(*plugin))
+                for (auto* member : rack->type->getPlugins()) member->hideWindowForShutdown();
+        }
     } catch (...) {
         cleanTrackRenderFiles(*job);
         throw;
@@ -175,8 +184,14 @@ void Session::cleanTrackRenderFiles(Job& job) {
 }
 
 void Session::restoreArchivedPlugins(const Array<te::EditItemID>& ids) {
+    auto wanted = ids;
     for (auto* plugin : te::getAllPlugins(*edit, true)) {
-        if (!ids.contains(plugin->itemID) || !dynamic_cast<te::ExternalPlugin*>(plugin)) continue;
+        if (ids.contains(plugin->itemID))
+            if (auto* rack = parallelRack(*plugin))
+                for (auto* member : rack->type->getPlugins()) wanted.add(member->itemID);
+    }
+    for (auto* plugin : te::getAllPlugins(*edit, true)) {
+        if (!wanted.contains(plugin->itemID) || !dynamic_cast<te::ExternalPlugin*>(plugin)) continue;
         if (isPluginReady(*plugin)) restoreNativeParameterState(plugin);
         else pendingNativeRestores.insert(plugin->itemID.toString());
     }

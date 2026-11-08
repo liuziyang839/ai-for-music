@@ -4,7 +4,7 @@ import { fadeNames } from "../lib/fades";
 import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { useTheme } from "../lib/theme";
 import { cmd, findSceneCell, useStore } from "../store";
-import { addPlugin } from "../plugins";
+import { addPlugin, createParallelRack } from "../plugins";
 import { useSelectedTrack } from "./Arranger";
 import { BUILTINS, cachedPlugins, scanFolder, usePluginList } from "./Browser";
 import { EditableText } from "./Controls";
@@ -30,6 +30,12 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
   const onNewTrack = track?.kind !== "instrument" || track.plugins.some((p) => p.type === "instrument");
   const inst = list.filter((p) => p.instrument && !track?.frozen), fx = list.filter((p) => !p.instrument);
   return [
+    ...(track && !track.frozen ? [
+      { label: "并联效果机架", icon: <I.Layers />, disabled: !!session?.playing, action: () => createParallelRack(trackId, "effect") },
+      { label: "音源分层机架", icon: <I.Layers />, disabled: !!session?.playing || isMixTrack(track.kind) || track.plugins.some((p) => p.type === "instrument"),
+        action: () => createParallelRack(trackId, "instrument") },
+      { sep: true } as MenuItem,
+    ] : []),
     ...(fx.length ? [{ header: "VST3 效果器" } as MenuItem, ...fx.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
     ...(inst.length && trackId !== "master" ? [{ header: onNewTrack ? "VST3 音源 · 新建轨道" : "VST3 音源" } as MenuItem,
       ...inst.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
@@ -67,6 +73,8 @@ export const METHOD_NAMES: Record<string, string> = {
   "audio.transient_apply": "按起音对齐或切片",
   "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
+  "rack.create": "新建并联机架", "rack.rename": "重命名机架", "rack.branch_add": "添加并联支路", "rack.branch_remove": "删除并联支路",
+  "rack.branch_set": "调整支路混音", "rack.device_move": "移动支路设备",
   "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
   "tempo.set": "保存速度点", "tempo.remove": "删除速度点", "tempo.replace": "替换速度图",
   "timesig.set": "保存拍号", "timesig.remove": "删除拍号", "section.apply": "重排段落",

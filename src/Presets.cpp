@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 
 namespace afm {
 using namespace juce;
@@ -45,11 +46,15 @@ var readHeader(FileInputStream& input) {
     auto header = JSON::parse(String::fromUTF8(static_cast<const char*>(bytes.getData()), length));
     const auto kind = header["kind"].toString();
     const auto* devices = header["devices"].getArray();
-    require(header.isObject() && header["schemaVersion"].isInt() && (int)header["schemaVersion"] == 1
+    const auto* layout = header["rackLayout"].getArray();
+    const int schema = header["schemaVersion"];
+    require(header.isObject() && header["schemaVersion"].isInt()
+        && ((schema == 1 && !header.hasProperty("rackLayout"))
+            || (schema == 2 && kind != "device" && layout && !layout->isEmpty() && layout->size() <= maxDevices))
         && validId(header["id"].toString()) && header["favorite"].isBool()
         && (kind == "device" || kind == "effects" || kind == "track")
         && devices && devices->size() <= maxDevices && (kind != "device" || devices->size() == 1)
-        && (kind != "effects" || !devices->isEmpty()), "Invalid preset metadata");
+        && (kind != "effects" || !devices->isEmpty() || layout), "Invalid preset metadata");
     presetName(header);
     if (kind == "track") {
         const auto trackKind = stringField(header, "trackKind");
@@ -111,6 +116,48 @@ var describePreset(var header, const Array<PluginDescription>& catalog) {
     properties->setProperty("missingDevices", missing);
     properties->setProperty("versionDifferences", versions);
     return header;
+}
+
+void validateRackLayout(const Array<var>& layout, const te::Plugin::Array& devices, const String& trackKind) {
+    int expected = 0;
+    bool hasRack = false;
+    const auto nextDevice = [&](const var& index) {
+        require(index.isInt() && (int)index == expected && expected < devices.size(), "Invalid preset rack device order");
+        return devices[expected++].get();
+    };
+    const auto validName = [](const var& row) {
+        const auto name = stringField(row, "name");
+        require(name.trim().isNotEmpty() && name.length() <= 80 && !name.containsAnyOf("\r\n\t"), "Invalid preset rack or branch name");
+    };
+    for (const auto& row : layout) {
+        if (row.hasProperty("deviceIndex")) {
+            nextDevice(row["deviceIndex"]);
+            continue;
+        }
+        hasRack = true;
+        const auto kind = stringField(row, "kind");
+        require(kind == "effect" || (kind == "instrument" && trackKind == "instrument"), "Invalid preset rack type");
+        validName(row);
+        boolField(row, "enabled");
+        const auto* branches = row["branches"].getArray();
+        require(branches && !branches->isEmpty() && branches->size() <= 8, "Invalid preset branch count");
+        int count = 0;
+        for (const auto& branch : *branches) {
+            validName(branch);
+            numberField(branch, "gainDb", -100, 6);
+            numberField(branch, "pan", -1, 1);
+            boolField(branch, "muted");
+            boolField(branch, "solo");
+            const auto* members = branch["devices"].getArray();
+            require(members != nullptr, "Invalid preset branch devices");
+            Array<te::Plugin*> prepared;
+            for (const auto& index : *members) prepared.add(nextDevice(index));
+            validateParallelDevices(kind, prepared);
+            count += prepared.size();
+        }
+        require(count <= 32, "Invalid preset rack size");
+    }
+    require(hasRack && expected == devices.size(), "Incomplete preset rack layout");
 }
 
 class ProcessorSuspension {
@@ -284,8 +331,7 @@ var Session::executePresets(const String& method, const var& p) {
         auto* metadata = header.getDynamicObject();
         if (kind == "device") {
             auto* instance = plugin(stringField(p, "instanceId"));
-            auto* rack = instrumentRackForPlugin(*instance);
-            auto* owner = dynamic_cast<te::AudioTrack*>((rack ? static_cast<te::Plugin*>(rack) : instance)->getOwnerTrack());
+            auto* owner = deviceOwnerTrack(*instance);
             require(!owner || !isFreezing(*owner), "Wait for the track freeze before saving presets");
             addDevice(*instance);
         } else {
@@ -300,10 +346,36 @@ var Session::executePresets(const String& method, const var& p) {
                 metadata->setProperty("gainDb", jlimit(-100.0f, 12.0f, staticGain(owner->getVolumePlugin())));
                 metadata->setProperty("pan", staticPan(owner->getVolumePlugin()));
             }
-            for (auto* slot : userPlugins(list))
-                if (auto* device = displayedPlugin(*slot); device && (kind == "track" || !device->isSynth())) addDevice(*device);
+            Array<var> layout;
+            bool hasRack = false;
+            for (auto* slot : userPlugins(list)) {
+                if (kind == "effects" && isInstrumentSlot(*slot)) continue;
+                if (auto* rack = parallelRack(*slot)) {
+                    hasRack = true;
+                    Array<var> branches;
+                    for (const auto& branch : parallelBranches(*rack)) {
+                        Array<var> indices;
+                        for (auto* device : branch.devices) {
+                            indices.add(devices.size());
+                            addDevice(*device);
+                        }
+                        branches.add(object({{"name", branch.name()}, {"gainDb", jlimit(-100.0f, 6.0f, staticGain(branch.mix))},
+                            {"pan", staticPan(branch.mix)}, {"muted", branch.muted()}, {"solo", branch.solo()}, {"devices", indices}}));
+                    }
+                    layout.add(object({{"kind", parallelRackKind(*rack)}, {"name", rack->getName()},
+                        {"enabled", rack->isEnabled()}, {"branches", branches}}));
+                } else if (auto* device = displayedPlugin(*slot)) {
+                    layout.add(object({{"deviceIndex", devices.size()}}));
+                    addDevice(*device);
+                }
+            }
+            if (hasRack) {
+                require(layout.size() <= maxDevices, "This device chain is too large for a preset");
+                metadata->setProperty("schemaVersion", 2);
+                metadata->setProperty("rackLayout", layout);
+            }
             if (kind == "track" && !trackMacros(*owner).isEmpty()) payload.addChild(saveMacroBank(*owner), -1, nullptr);
-            require(kind != "effects" || !devices.isEmpty(), "Add an effect before saving an effects chain");
+            require(kind != "effects" || !devices.isEmpty() || hasRack, "Add an effect before saving an effects chain");
         }
         metadata->setProperty("devices", devices);
         writePreset(directory.getChildFile(id + presetExtension), header, payload);
@@ -333,6 +405,7 @@ var Session::executePresets(const String& method, const var& p) {
     require(header["id"].toString() == id, "Invalid preset ID");
     auto payload = ValueTree::readFromStream(input);
     auto& devices = *header["devices"].getArray();
+    const auto* layout = header["rackLayout"].getArray();
     const auto kind = header["kind"].toString();
     auto bank = kind == "track" ? payload.getChild(devices.size()) : ValueTree();
     require(payload.hasType("PRESET_SOUND") && input.isExhausted()
@@ -354,8 +427,7 @@ var Session::executePresets(const String& method, const var& p) {
         te::Plugin::Ptr instance = plugin(stringField(p, "instanceId"));
         require(presetDeviceKey(*instance) == devices[0]["key"].toString(), "Preset belongs to a different plugin");
         require(isPluginReady(*instance), "Wait until the plugin is ready before applying its preset");
-        auto* rack = instrumentRackForPlugin(*instance);
-        auto* owner = dynamic_cast<te::AudioTrack*>((rack ? static_cast<te::Plugin*>(rack) : instance.get())->getOwnerTrack());
+        auto* owner = deviceOwnerTrack(*instance);
         require(!owner || (!isFrozenTrack(*owner) && !isFreezing(*owner)), "Unfreeze the track before applying presets");
         const auto sound = payload.getChild(0);
         auto* external = dynamic_cast<te::ExternalPlugin*>(instance.get());
@@ -382,6 +454,7 @@ var Session::executePresets(const String& method, const var& p) {
     String trackId = newTrack ? String() : stringField(p, "trackId");
     auto* owner = newTrack || trackId == "master" ? nullptr : track(trackId);
     require(!owner || (!isFrozenTrack(*owner) && !isFreezing(*owner)), "Unfreeze the track before applying presets");
+    require(!layout || ((owner || newTrack) && !edit->getTransport().isPlaying()), "Choose a track and stop playback before applying a rack preset");
     if (kind == "track" && !newTrack)
         require(owner && !isMixerTrack(*owner) && isInstrumentTrack(*owner) == (trackKind == "instrument"),
             "Choose a track of the same type as the preset");
@@ -391,18 +464,19 @@ var Session::executePresets(const String& method, const var& p) {
     if (list) {
         bool hasInstrument = false;
         for (auto* slot : userPlugins(*list)) {
-            auto* device = displayedPlugin(*slot);
-            const bool synth = device && device->isSynth();
+            const bool synth = isInstrumentSlot(*slot);
             hasInstrument |= synth;
             if (kind == "track" || (replaceEffects && !synth)) {
                 require(!managedInstrumentRack(*slot), "Load this track preset on a new track to keep the current instrument outputs");
+                require(!parallelRack(*slot) || !edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
                 replaced.add(slot);
             }
         }
         if (instrumentDevice) require(owner && !isMixerTrack(*owner) && isInstrumentTrack(*owner) && !hasInstrument,
             "Choose an empty instrument track or load this preset on a new track");
         const auto limits = engine.getEngineBehaviour().getEditLimits();
-        require(list->size() - replaced.size() + devices.size() <= (owner ? limits.maxPluginsOnTrack : limits.maxNumMasterPlugins),
+        const int slots = layout ? layout->size() : devices.size();
+        require(list->size() - replaced.size() + slots <= (owner ? limits.maxPluginsOnTrack : limits.maxNumMasterPlugins),
             "The channel's plugin and send slots are full");
     }
 
@@ -430,6 +504,7 @@ var Session::executePresets(const String& method, const var& p) {
         prepared.add(instance);
     }
     validateMacroBank(bank, prepared);
+    if (layout) validateRackLayout(*layout, prepared, trackKind);
     if (newTrack) {
         auto args = object({{"name", header["name"]}, {"kind", trackKind}, {"instrument", false}});
         if (kind == "track") args.getDynamicObject()->setProperty("color", header["color"]);
@@ -442,14 +517,36 @@ var Session::executePresets(const String& method, const var& p) {
     if (!priorDevices.isEmpty())
         edit->getUndoManager().perform(new CallbackAction([priorDevices] {}, [] {}));
     for (auto* slot : priorDevices) {
-        slot->hideWindowForShutdown();
-        slot->deleteFromParent();
+        if (auto* rack = parallelRack(*slot)) removeParallelRack(*rack);
+        else {
+            slot->hideWindowForShutdown();
+            slot->deleteFromParent();
+        }
     }
     int index = instrumentDevice ? 0 : userPlugins(*list).size();
     Array<var> instances;
+    auto insert = [&](te::Plugin& instance) {
+        require(list->insertPlugin(instance.state, pluginInsertIndex(*list, index++)) != nullptr, "Could not insert preset device");
+    };
+    if (!layout) {
+        for (auto* instance : prepared) insert(*instance);
+    } else for (const auto& row : *layout) {
+        if (row.hasProperty("deviceIndex")) insert(*prepared[(int)row["deviceIndex"]]);
+        else {
+            auto& rack = insertParallelRack(*list, pluginInsertIndex(*list, index++), row["kind"].toString(), row["name"].toString());
+            for (const auto& entry : *row["branches"].getArray()) {
+                const auto branch = addParallelBranch(rack, entry["name"].toString(), (float)entry["gainDb"], (float)entry["pan"],
+                    (bool)entry["muted"], (bool)entry["solo"]);
+                Array<te::Plugin*> members;
+                for (const auto& member : *entry["devices"].getArray()) members.add(prepared[(int)member].get());
+                setParallelDevices(rack, branch, members);
+            }
+            rebuildParallelRack(rack);
+            rack.setEnabled((bool)row["enabled"]);
+        }
+    }
     bool hasExternal = false;
     for (auto* instance : prepared) {
-        require(list->insertPlugin(instance->state, pluginInsertIndex(*list, index++)) != nullptr, "Could not insert preset device");
         hasExternal |= dynamic_cast<te::ExternalPlugin*>(instance) != nullptr;
         instances.add(instance->itemID.toString());
     }

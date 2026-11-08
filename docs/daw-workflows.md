@@ -16,7 +16,7 @@
 
 ## Ableton Live
 
-- **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化、打开原厂界面和保存单个设备预设。鼓组采样器和同轨宏控已经可用，并联设备链待接入。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
+- **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板可调公开参数、跳到自动化、打开原厂界面和保存预设，并可在一个插槽内分流效果或叠加音源。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Send 和 Return。** 多个源轨可共享同一条处理链，各自决定送入多少。我们的返回轨使用独立推子和插入效果，发送量能画自动化，也可从混音台和检查器访问。 [Live 混音](https://www.ableton.com/en/live-manual/12/mixing/)
 - **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验组合，再把演奏写回时间线。本项目的网格已接通单元和整行启动、每轨播放来源、场景演奏写回及 MCP。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
 - **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。本项目的单个音频片段可手动设置 Warp 锚点，另用录次面板划选多遍录音。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
@@ -184,15 +184,22 @@
 ### 用宏控集中调音色
 
 - **Cubase Pro** 把常用参数放在检查器和 MixConsole 的轨道 Quick Controls 中，可随工程保存，也可接入自动化和硬件控制器。我们采用检查器入口和原生自动化车道，目标先集中在同轨插件。硬件映射和跨轨控制待接入。 [Track Quick Controls](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_quick_controls/track_quick_controls_c.html)
-- **FL Studio** 的 Patcher 把自定义控制界面和信号连接放在一起，Formula Controller 可以把一个控制信号转成多种变化。我们允许每个绑定分别设范围、反向和起伏速度，映射可从设备参数的右键菜单开始。自定义公式和并联图待接入。 [Patcher](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Patcher.htm)
+- **FL Studio** 的 Patcher 把自定义控制界面和信号连接放在一起，Formula Controller 可以把一个控制信号转成多种变化。我们允许每个绑定分别设范围、反向和起伏速度，映射可从设备参数的右键菜单开始，也可以联动同轨的多个并联支路。自定义公式待接入。 [Patcher](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Patcher.htm)
 - **Ableton Live** 的 Rack Macro 可联动多个设备，范围可以反向。Variations 适合保存主歌、副歌或音色设计过程中的旋钮位置。我们将这些能力放在同一条轨的设备面板，桌面和 AI 都可调用位置快照。 [Instrument, Drum and Effect Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Logic Pro** 的 Smart Controls 允许一对多映射，单个映射可以用缩放曲线处理，映射随 Patch 保存。我们采用独立曲线和轨道音色重绑，加载时按预设设备顺序找到对应的插件参数。独立的歌曲自动化随工程保存。 [Map screen controls](https://support.apple.com/guide/logicpro/map-screen-controls-lgcp076273cd/10.7/mac/11.0) · [Parameter mapping graphs](https://support.apple.com/en-asia/guide/logicpro/lgcp71263293/10.7/mac/11.0)
+
+### 把音色分层或把音频分流
+
+- **Cubase Pro** 的 Direct Routing 可将同一个信号同时送往多个目的地，适合用不同通道分别处理后再汇总。本项目把较小的同轨并联任务放进设备插槽，在共同推子之前汇总，各支路可单独调电平、声像和自动化。多轨共享处理仍沿用发送、返回和分组。 [Direct Routing 的 Summing Mode](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mixconsole/mixconsole_feeding_signals_to_multiple_destinations_t.html)
+- **FL Studio** 的 Patcher 通过 Map 显示设备连线，也可把整套连接做成可复用单元。本项目在机架顶部标出输入、支路数和汇总方向，选中支路即看到串联设备。常用的干声与处理声可用独立支路建立，主链上的设备也可保留原有参数移入。自由接线、额外端口与自定义控制面板仍待实现。 [Patcher 的 Map 与 Surface](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Patcher.htm)
+- **Ableton Live** 的 Audio Effect Rack 和 Instrument Rack 把并联的链放进同一插槽。每条链串联处理后汇总，也可按区域和链选择器切换。本项目采用同轨支路、独奏、自动化和跨支路宏控。新添的效果支路默认静音，可先用独奏试听，避免增加一条干声副本时改变当前混音。音符与力度分区、链选择器和嵌套仍待接入。 [Instrument, Drum and Effect Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
+- **Logic Pro** 的 Summing Stack 可从主轨的 MIDI 区域同时弹奏子轨音源，并共享总线处理。Patch 适合把这套分层带到别的工程。我们在一条轨的机架中保留同一段 MIDI、各音源窗口与汇总后的效果，可将支路、插件状态和宏映射保存为轨道音色。整套可折叠的子轨层级待接入。 [Track Stacks 概览](https://support.apple.com/nl-nl/guide/logicpro/lgcp9bc4b63d/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
 
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
-| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的设备预设、效果链和轨道音色、同轨宏映射及位置快照 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听、并联设备链、硬件控制和素材依赖管理 |
+| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、同轨宏映射及位置快照 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听、分区与链切换、嵌套机架、硬件控制和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |

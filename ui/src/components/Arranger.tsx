@@ -6,7 +6,7 @@ import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
-import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../plugins";
+import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openGroove } from "./Groove";
@@ -1012,19 +1012,16 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
     ctx.fillStyle = grad;
     ctx.fillRect(0, h - lit, w, lit);
   });
-  const instrument = t.plugins.find((p) => p.type === "instrument");
-  const showDevices = () => {
-    const state = useStore.getState();
-    state.selectTrack(t.id);
-    state.set({ dock: "devices", dockOpen: true });
-  };
+  const instruments = leafPlugins(t.plugins).filter((p) => p.type === "instrument");
+  const instrument = instruments[0];
+  const showDevices = () => showDeviceChain(t.id);
   const hasAuto = (t.automation?.length ?? 0) > 0;
   const canBounce = canBounceTrack(t, useStore.getState().session);
   const unfreeze = () => cmd("track.unfreeze", { trackId: t.id });
   const menu = (e: React.MouseEvent) => openMenu(e, [
     { header: t.name },
-    ...(instrument ? [{ label: `打开 ${instrument.name} 界面`, icon: <I.Window />,
-      disabled: !instrument.hasEditor || !instrument.ready || !!instrument.error, action: () => openPluginEditor(instrument) }] : []),
+    ...instruments.map((p) => ({ label: `打开 ${p.name} 界面`, icon: <I.Window />,
+      disabled: !p.hasEditor || !p.ready || !!p.error, action: () => openPluginEditor(p) })),
     { label: "显示设备链", icon: <I.Chain />, action: showDevices },
     ...(!isMixTrack(t.kind) ? [{ label: "轨道版本…", icon: <I.Layers />, action: () => openTrackVersions(t.id) }] : []),
     ...(t.kind === "instrument" ? [{ label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall(t.id) }] : []),

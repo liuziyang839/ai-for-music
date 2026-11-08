@@ -262,7 +262,7 @@ class ToolTests(unittest.TestCase):
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith("track_versions.") and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
-            if method.startswith("macro.") and expected_revision != self.state["revision"]:
+            if method.startswith(("macro.", "rack.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith(("scene.", "harmony.", "drum.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -284,6 +284,8 @@ class ToolTests(unittest.TestCase):
                       "track_versions.copy_clips": {"trackId": "t1", "clipIds": ["c2"]},
                       "macro.configure": {"macroId": "mc1"}, "macro.set": {"macroId": "mc1", "value": params.get("value")},
                       "macro.capture_variation": {"variationId": "c" * 32},
+                      "rack.create": {"rackId": "r1", "branchId": "b1"},
+                      "rack.branch_add": {"branchId": "b2"},
                       "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
                       "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
@@ -339,15 +341,17 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_108_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_110_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 108)
+        self.assertEqual(len(tools), 110)
         self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
         self.assertTrue(tools["preview_midi_recall"].annotations.readOnlyHint)
         self.assertTrue(tools["get_track_versions"].annotations.readOnlyHint)
         self.assertIn("revision", tools["edit_track_versions"].inputSchema["required"])
         self.assertTrue(tools["get_track_macros"].annotations.readOnlyHint)
         self.assertIn("revision", tools["edit_track_macros"].inputSchema["required"])
+        self.assertIn("revision", tools["edit_track_racks"].inputSchema["required"])
+        self.assertTrue(tools["get_track_racks"].annotations.readOnlyHint)
         self.assertEqual(tools["edit_midi_take"].inputSchema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
@@ -551,7 +555,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 108)
+                self.assertEqual(len(tools), 110)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1549,6 +1553,32 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(moved["value"], .25)
         self.assert_request("macro.set", {"trackId": "t1", "macroId": "mc1", "value": .25})
 
+    def test_parallel_rack_discovery_and_branch_destinations(self):
+        track = self.state["tracks"][0]
+        device = track["plugins"][0]
+        track["plugins"] = [{"id": "r1", "name": "Layers", "type": "instrument", "enabled": True, "ready": True,
+                             "branches": [{"id": "b1", "name": "Lead", "gainDb": -3, "pan": .2, "muted": False,
+                                           "solo": False, "gainParam": "b1:volume", "panParam": "b1:pan",
+                                           "gainAutomated": True, "panAutomated": False, "devices": [device]}]}]
+        data = self.tool("get_track_racks", track_id="t1")
+        branch = data["racks"][0]["branches"][0]
+        self.assertEqual((branch["gain_param"], branch["devices"][0]["id"]), ("b1:volume", device["id"]))
+        self.assertTrue(branch["gain_automated"])
+        self.assertEqual(self.tool("get_project")["tracks"][0]["plugins"][0]["branch_count"], 1)
+        self.assertEqual(self.mutations(), [])
+        new = self.tool("edit_track_racks", track_id="t1", revision=data["revision"],
+                        command={"action": "branch_add", "rack_id": "r1", "name": "Bass"})
+        self.assertEqual(new["branch_id"], "b2")
+        self.assert_request("rack.branch_add", {"trackId": "t1", "rackId": "r1", "name": "Bass"})
+        with self.assertRaisesRegex(Exception, "Project changed"):
+            self.tool("edit_track_racks", track_id="t1", revision=data["revision"],
+                      command={"action": "branch_set", "rack_id": "r1", "branch_id": "b2", "gain_db": -6})
+        self.tool("edit_track_racks", track_id="t1", revision=new["revision"],
+                  command={"action": "branch_set", "rack_id": "r1", "branch_id": "b2", "gain_db": -6, "muted": False})
+        self.assert_request("rack.branch_set", {"trackId": "t1", "rackId": "r1", "branchId": "b2", "gainDb": -6, "muted": False})
+        self.tool("add_plugin", builtin_type="4osc", branch={"rack_id": "r1", "branch_id": "b2"})
+        self.assert_request("plugin.builtin", {"rackId": "r1", "branchId": "b2", "type": "4osc"})
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1644,7 +1674,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 108)
+                self.assertEqual(len(tools.tools), 110)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

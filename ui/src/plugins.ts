@@ -9,6 +9,21 @@ export interface PluginChoice {
   name: string;
 }
 
+export function leafPlugins(plugins: Plugin[]) {
+  return plugins.flatMap((p) => p.branches ? p.branches.flatMap((b) => b.devices) : [p]);
+}
+
+export function showDeviceChain(trackId: string) {
+  const state = useStore.getState();
+  state.selectTrack(trackId);
+  state.set({ dock: "devices", dockOpen: true });
+}
+
+export async function createParallelRack(trackId: string, kind: Plugin["type"], instanceId?: string) {
+  if (await cmd("rack.create", { trackId, kind, ...(instanceId ? { instanceIds: [instanceId] } : {}) }))
+    showDeviceChain(trackId);
+}
+
 export function editorLabel(p: Plugin) {
   if (p.error) return `${p.name} · ${p.error}`;
   if (!p.ready) return `正在加载 ${p.name}…`;
@@ -32,7 +47,7 @@ export function openPluginEditor(p: Plugin) {
 let pendingOpen: (() => void) | undefined;
 let latestInsert = 0;
 
-export async function addPlugin(choice: PluginChoice, targetId: string | null) {
+export async function addPlugin(choice: PluginChoice, targetId: string | null, branch?: { rackId: string; branchId: string }) {
   const insert = ++latestInsert;
   const initial = useStore.getState().session;
   const target = initial?.tracks.find((t) => t.id === targetId);
@@ -40,9 +55,9 @@ export async function addPlugin(choice: PluginChoice, targetId: string | null) {
   const fits = target && (!choice.instrument ||
     (target.kind === "instrument" && !target.plugins.some((p) => p.type === "instrument")));
   const colors = trackColors();
-  const destination = targetId === "master" || fits
+  const destination = branch ?? (targetId === "master" || fits
     ? { trackId: targetId }
-    : { newTrack: true, name: choice.name, color: colors[(initial?.tracks.length ?? 0) % colors.length] };
+    : { newTrack: true, name: choice.name, color: colors[(initial?.tracks.length ?? 0) % colors.length] });
   pendingOpen?.();
   const method = choice.builtin ? "plugin.builtin" : "plugin.load";
   const plugin = choice.builtin ? { type: choice.builtin } : { pluginId: choice.id };
@@ -67,7 +82,7 @@ export async function addPlugin(choice: PluginChoice, targetId: string | null) {
     const chain = result.trackId === "master"
       ? session?.master.plugins
       : session?.tracks.find((t) => t.id === result.trackId)?.plugins;
-    const instance = chain?.find((p) => p.id === result.instanceId);
+    const instance = chain && leafPlugins(chain).find((p) => p.id === result.instanceId);
     if (session?.projectPath !== initial?.projectPath || !instance) cancel();
     else if (instance.error) {
       cancel();

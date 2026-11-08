@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 #include <charconv>
 
 namespace afm {
@@ -10,13 +11,6 @@ const Identifier variationsType("AFM_MACRO_VARIATIONS"), variationType("AFM_MACR
 const Identifier bankType("AFM_MACRO_BANK"), presetMacroType("AFM_MACRO_PRESET"), presetMapType("AFM_MACRO_MAP");
 const Identifier key("key");
 constexpr int maxMacros = 16, maxMappings = 32, maxVariations = 32;
-
-te::Plugin::Array devices(te::AudioTrack& track) {
-    te::Plugin::Array result;
-    for (auto* slot : userPlugins(track.pluginList))
-        if (auto* plugin = displayedPlugin(*slot)) result.add(plugin);
-    return result;
-}
 
 ValueTree assignments(const te::Plugin& plugin) { return plugin.state.getChildWithName(te::IDs::MODIFIERASSIGNMENTS); }
 bool isMapping(const ValueTree& state) { return state.hasType(te::IDs::MACRO) && (bool)state[absolute]; }
@@ -80,7 +74,7 @@ std::function<void()> refreshUnmappedCurves(te::AudioTrack& track, const String&
     };
     for (const auto& target : targets) add(target.device.get(), target.parameter.get());
     if (macroId.isNotEmpty())
-        for (auto* device : devices(track)) for (const auto& mapping : assignments(*device))
+        for (auto* device : soundDevices(track)) for (const auto& mapping : assignments(*device))
             if (isMapping(mapping) && mapping[te::IDs::source].toString() == macroId)
                 add(device, device->getAutomatableParameterByID(mapping[te::IDs::paramID].toString()).get());
     if (affected.empty()) return {};
@@ -99,7 +93,7 @@ std::function<void()> refreshUnmappedCurves(te::AudioTrack& track, const String&
 void removeMappings(te::AudioTrack& track, te::MacroParameter& macro, const std::vector<Target>& retained = {}) {
     auto& undo = track.edit.getUndoManager();
     const auto cursor = track.edit.getTransport().getPosition();
-    for (auto* device : devices(track)) {
+    for (auto* device : soundDevices(track)) {
         auto tree = assignments(*device);
         for (int i = tree.getNumChildren(); --i >= 0;) {
             auto mapping = tree.getChild(i);
@@ -131,7 +125,7 @@ void removeMappings(te::AudioTrack& track, te::MacroParameter& macro, const std:
 std::vector<Target> readTargets(te::AudioTrack& track, const var& data, const String& currentMacro) {
     const auto* rows = data.getArray();
     require(rows && rows->size() <= maxMappings, "Use an array of up to 32 macro mappings");
-    const auto slots = devices(track);
+    const auto slots = soundDevices(track);
     std::vector<Target> result;
     std::set<std::pair<String, String>> seen;
     for (const auto& row : *rows) {
@@ -153,7 +147,7 @@ std::vector<Target> readTargets(te::AudioTrack& track, const var& data, const St
 }
 
 var describe(te::AudioTrack& track) {
-    const auto slots = devices(track);
+    const auto slots = soundDevices(track);
     const auto macros = trackMacros(track);
     Array<var> rows, variations;
     for (auto macro : macros) {
@@ -321,7 +315,7 @@ var Session::executeTrackMacros(const String& method, const var& p) {
 
 ValueTree saveMacroBank(te::AudioTrack& track) {
     ValueTree bank(bankType);
-    const auto slots = devices(track);
+    const auto slots = soundDevices(track);
     for (auto m : trackMacros(track)) {
         auto row = te::createValueTree(presetMacroType, key, m->paramID, te::IDs::name, m->getParameterName(),
             te::IDs::value, (float)m->value, te::IDs::defaultValue, (float)m->defaultValue);

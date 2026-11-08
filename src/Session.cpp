@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include <cmath>
@@ -336,7 +337,10 @@ te::Clip* Session::clip(const String& id) const {
 }
 te::Plugin* Session::plugin(const String& id) const {
     for (auto p : te::getAllPlugins(*edit, true))
-        if (p->itemID.toString() == id) return p;
+        if (p->itemID.toString() == id) {
+            require(!isParallelRackMember(*p) || parallelRackForPlugin(*p), "Unfreeze the track before accessing its parallel devices");
+            return p;
+        }
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
@@ -398,7 +402,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
-        || method == "automation.set";
+        || method.startsWith("rack.") || method == "automation.set";
 }
 
 var Session::request(const var& envelope, Source source) {

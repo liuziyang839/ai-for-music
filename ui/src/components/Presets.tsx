@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Plugin, Session, SoundPreset } from "../bridge/types";
 import { backend, cmd, useStore, type PresetAction } from "../store";
+import { leafPlugins } from "../plugins";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 
@@ -26,8 +27,8 @@ export function devicePresetItems(plugin: Plugin): MenuItem[] {
 
 function findDevice(session: Session | null, id: string | null) {
   if (!id || !session) return undefined;
-  return session.master.plugins.find((p) => p.id === id) ??
-    session.tracks.flatMap((track) => track.plugins).find((p) => p.id === id);
+  return leafPlugins(session.master.plugins).find((p) => p.id === id) ??
+    session.tracks.flatMap((track) => leafPlugins(track.plugins)).find((p) => p.id === id);
 }
 
 async function loadPreset(preset: SoundPreset, destination: Destination) {
@@ -49,15 +50,18 @@ function PresetRow({ preset, target }: { preset: SoundPreset; target?: Plugin })
   const selectedTrackId = useStore((s) => s.selectedTrackId);
   const track = state?.tracks.find((t) => t.id === selectedTrackId);
   const matching = preset.kind === "device"
-    ? target ?? track?.plugins.find((p) => p.presetKey === preset.devices[0]?.key)
+    ? target ?? (track && leafPlugins(track.plugins).find((p) => p.presetKey === preset.devices[0]?.key))
     : undefined;
   const instrument = preset.devices.some((p) => p.instrument);
   const canUseTrack = track && !track.frozen && (!instrument || (track.kind === "instrument" && !track.plugins.some((p) => p.type === "instrument")));
   const quick: Destination = matching ? { instanceId: matching.id }
     : preset.kind !== "track" && canUseTrack ? { trackId: track.id } : { newTrack: true };
-  const unavailable = !!state?.recording || (preset.missingDevices.length > 0 && !matching) || (matching && !matching.ready);
+  const unavailable = !!state?.recording || (!!preset.rackLayout && !!state?.playing)
+    || (preset.missingDevices.length > 0 && !matching) || (matching && !matching.ready);
   const quickLabel = "instanceId" in quick ? `载入 ${matching?.name}` : "trackId" in quick ? `添加到 ${track?.name}` : "载入到新轨";
-  const subtitle = `${labels[preset.kind]} · ${preset.devices.map((p) => p.name).join(" → ") || "通道设置"}`;
+  const chain = preset.rackLayout?.map((slot) => "deviceIndex" in slot ? preset.devices[slot.deviceIndex]?.name
+    : `${slot.name}（${slot.branches.length} 条支路）`) ?? preset.devices.map((p) => p.name);
+  const subtitle = `${labels[preset.kind]} · ${chain.join(" → ") || "通道设置"}`;
   const dependency = preset.missingDevices.length ? `缺少 ${preset.missingDevices.join("、")}` : "";
   const starred = () => cmd("preset.update", { presetId: preset.id, favorite: !preset.favorite });
   const menu = (e: React.MouseEvent) => {

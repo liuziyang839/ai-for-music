@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Track } from "../bridge/types";
 import { backend, cmd, useStore } from "../store";
+import { leafPlugins } from "../plugins";
 import { toggleLane } from "./Arranger";
 import { Knob } from "./Controls";
 import * as I from "./Icons";
@@ -81,7 +82,7 @@ export function TrackMacroStrip({ track }: { track: Track }) {
 
 function MappingPicker({ track, draft, disabled, add }: { track: Track; draft: Draft; disabled: boolean;
   add: (p: Parameter, device: string, name: string) => void }) {
-  const ready = track.plugins.filter((p) => p.ready && !p.error);
+  const ready = leafPlugins(track.plugins).filter((p) => p.ready && !p.error);
   const [device, setDevice] = useState("");
   const [query, setQuery] = useState("");
   const [params, setParams] = useState<Parameter[]>([]);

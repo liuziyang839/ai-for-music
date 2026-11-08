@@ -477,8 +477,29 @@ select.input { padding: 0 4px; }
 .param .pv { font: 9.5px var(--mono); color: var(--text-3); max-width: 62px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .device .dfoot { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--seam); flex: none; }
 .device .dfoot .label { flex: 1; }
-.device-add { flex: none; width: 120px; border-radius: 6px; border: 1px dashed var(--panel-3); display: grid; place-items: center; color: var(--text-3); cursor: pointer; }
+.device-add { flex: none; width: 120px; border-radius: 6px; border: 1px dashed var(--panel-3); display: grid; place-items: center; background: transparent; color: var(--text-3); cursor: pointer; }
 .device-add:hover { color: var(--text); border-color: var(--text-3); }
+.device-add:disabled { opacity: .45; cursor: default; }
+.parallel-device { flex: 0 0 min(660px, 100%); min-width: 402px; max-width: 660px; display: flex; flex-direction: column; }
+.parallel-device > .dhead { flex: none; }
+.rack-flow { color: var(--text-3); font-size: 10px; white-space: nowrap; }
+.rack-body { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(124px, 29%) minmax(0, 1fr); }
+.rack-branches { display: flex; flex-direction: column; gap: 3px; overflow: auto; padding: 5px; border-right: 1px solid var(--line); }
+.rack-branch { display: flex; align-items: center; gap: 3px; min-height: 24px; padding: 2px 3px; border-radius: 4px; }
+.rack-branch.selected { background: var(--raised); box-shadow: inset 2px 0 var(--accent); }
+.rack-branch-name, .rack-branch-title { flex: 1; min-width: 0; color: var(--text); font-size: 11px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-branch-name { background: transparent; border: 0; padding: 2px 4px; cursor: pointer; }
+.rack-branch .toggle { flex: none; }
+.rack-add-branch { flex: none; justify-content: center; margin-top: 3px; }
+.rack-content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.rack-mix { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.rack-mix-value { display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--text-2); white-space: nowrap; }
+.rack-insert { flex: none; white-space: nowrap; }
+.rack-chain { display: flex; align-items: stretch; gap: 6px; flex: 1; min-height: 0; overflow: auto; padding: 5px; }
+.rack-chain-device { display: flex; gap: 4px; flex: none; }
+.rack-add-device { min-height: 45px; width: 84px; }
+.rack-add-device > span { display: grid; justify-items: center; gap: 3px; }
+.rack-empty { align-self: center; color: var(--text-3); font-size: 11px; white-space: nowrap; }
 .chain-arrow { flex: none; align-self: center; color: var(--text-3); }
 
 /* ---------- inspector ---------- */

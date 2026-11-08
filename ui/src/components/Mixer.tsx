@@ -1,7 +1,7 @@
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
-import { editorLabel, openPluginEditor } from "../plugins";
+import { editorLabel, openPluginEditor, showDeviceChain } from "../plugins";
 import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
@@ -14,10 +14,14 @@ import { devicePresetItems } from "./Presets";
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
     <div className="slots">
-      {plugins.map((p) => (
+      {plugins.map((p) => {
+        const label = p.branches ? `显示 ${p.name} 的支路` : editorLabel(p);
+        const canOpen = !!p.branches || (p.hasEditor && p.ready && !p.error);
+        const open = () => p.branches ? showDeviceChain(trackId) : openPluginEditor(p);
+        return (
         <div key={p.id} className={"slot" + (p.type === "instrument" ? " inst" : "") + (p.enabled ? "" : " off")}
           onContextMenu={(e) => openMenu(e, [
-            { label: "打开插件界面", disabled: !p.hasEditor || !p.ready || !!p.error, action: () => openPluginEditor(p) },
+            { label, disabled: !canOpen, action: open },
             { label: p.enabled ? "旁通" : "启用", action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
             ...devicePresetItems(p),
             { sep: true },
@@ -25,13 +29,13 @@ function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
           ])}>
           <button className="pw" title={p.enabled ? "旁通" : "启用"}
             onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })} />
-          <button className="slot-editor" title={editorLabel(p)} aria-label={editorLabel(p)} disabled={!p.hasEditor || !p.ready || !!p.error}
-            onClick={() => openPluginEditor(p)}><span>{p.name}</span><I.Window size={11} /></button>
+          <button className="slot-editor" title={label} aria-label={label} disabled={!canOpen}
+            onClick={open}><span>{p.name}</span>{p.branches ? <I.Layers size={11} /> : <I.Window size={11} />}</button>
           <SidechainPicker plugin={p} trackId={trackId} compact />
           {(p.outputBuses?.length ?? 0) > 1 && <button className="btn flat small slot-outputs" title={`设置 ${p.name} 的多输出`}
             onClick={() => openInstrumentOutputs(p.id)}>OUT</button>}
         </div>
-      ))}
+      ); })}
       <div className="slot add" title="添加插件" onClick={(e) => openMenu(e, pluginMenuItems(trackId))}>+</div>
     </div>
   );

@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 #include "ClipFades.h"
 #include "Harmony.h"
 #include "DrumRack.h"
@@ -19,18 +20,34 @@ static var meterSnapshot(const te::Edit& edit, te::TimePosition position) {
     return object({{"bar", bar.bars + 1}, {"beatInBar", bar.beats.inBeats() + 1},
         {"barStartBeat", cursor.getPPQTimeOfBarStart()}, {"numerator", meter.numerator}, {"denominator", meter.denominator}});
 }
+static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
+    auto* external = dynamic_cast<te::ExternalPlugin*>(&device);
+    return object({{"id", device.itemID.toString()}, {"name", device.getName()}, {"manufacturer", external ? external->desc.manufacturerName : "Tracktion"},
+        {"type", device.isSynth() ? "instrument" : "effect"}, {"builtin", external == nullptr}, {"enabled", device.isEnabled()},
+        {"ready", isPluginReady(device)}, {"error", external ? external->getLoadError() : String()}, {"hasEditor", true},
+        {"drumRack", isDrumRack(device)}, {"presetKey", presetDeviceKey(device)},
+        {"sidechainChannels", slot ? sidechainChannels(device) : 0}, {"sidechainSourceId", device.getSidechainSourceID().isValid()
+            ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
+}
+
 static Array<var> pluginSnapshot(const te::PluginList& list) {
     Array<var> plugins;
-    for (auto* slot : userPlugins(list)) if (auto* p = displayedPlugin(*slot)) {
-        auto* ext = dynamic_cast<te::ExternalPlugin*>(p);
-        const bool ready = isPluginReady(*p);
-        plugins.add(object({{"id", p->itemID.toString()}, {"name", p->getName()}, {"manufacturer", ext ? ext->desc.manufacturerName : "Tracktion"},
-            {"type", p->isSynth() ? "instrument" : "effect"}, {"builtin", ext == nullptr}, {"enabled", p->isEnabled()},
-            {"ready", ready}, {"error", ext ? ext->getLoadError() : String()}, {"hasEditor", true},
-            {"drumRack", isDrumRack(*p)},
-            {"presetKey", presetDeviceKey(*p)},
-            {"sidechainChannels", sidechainChannels(*p)}, {"sidechainSourceId", p->getSidechainSourceID().isValid()
-                ? var(p->getSidechainSourceID().toString()) : var()}, {"outputBuses", instrumentOutputBuses(*p, *slot)}}));
+    for (auto* slot : userPlugins(list)) {
+        if (auto* rack = parallelRack(*slot)) {
+            Array<var> branches;
+            for (const auto& branch : parallelBranches(*rack)) {
+                Array<var> devices;
+                for (auto* device : branch.devices) devices.add(deviceSnapshot(*device, nullptr));
+                branches.add(object({{"id", branch.id()}, {"name", branch.name()}, {"gainDb", staticGain(branch.mix)},
+                    {"pan", staticPan(branch.mix)}, {"muted", branch.muted()}, {"solo", branch.solo()}, {"devices", devices},
+                    {"gainParam", branch.id() + ":" + branch.mix->volParam->paramID},
+                    {"panParam", branch.id() + ":" + branch.mix->panParam->paramID},
+                    {"gainAutomated", branch.mix->volParam->hasAutomationPoints()}, {"panAutomated", branch.mix->panParam->hasAutomationPoints()}}));
+            }
+            plugins.add(object({{"id", rack->itemID.toString()}, {"name", rack->getName()}, {"manufacturer", "AI for Music"},
+                {"type", parallelRackKind(*rack)}, {"builtin", true}, {"enabled", rack->isEnabled()},
+                {"ready", true}, {"error", ""}, {"hasEditor", false}, {"branches", branches}}));
+        } else if (auto* device = displayedPlugin(*slot)) plugins.add(deviceSnapshot(*device, slot));
     }
     return plugins;
 }

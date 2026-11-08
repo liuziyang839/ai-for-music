@@ -1,14 +1,16 @@
 // Ableton-style device chain for the selected track: each plugin is a panel
 // with its automatable parameters as knobs (works for built-ins and VST3s).
 import { useEffect, useRef, useState } from "react";
-import type { Plugin } from "../bridge/types";
-import { editorLabel, openPluginEditor } from "../plugins";
+import type { Plugin, RackBranch, Track } from "../bridge/types";
+import { dbToFaderPos, faderPosToDb, formatDb, formatPan, isMixTrack } from "../lib/music";
+import { addPlugin, createParallelRack, editorLabel, openPluginEditor } from "../plugins";
 import { backend, cmd, useStore } from "../store";
 import { toggleLane, useSelectedTrack } from "./Arranger";
-import { Knob } from "./Controls";
+import { EditableText, Knob } from "./Controls";
 import * as I from "./Icons";
-import { openMenu } from "./Menu";
+import { openMenu, type MenuItem } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
+import { BUILTINS, cachedPlugins } from "./Browser";
 import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
@@ -17,7 +19,34 @@ import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string }
 const PAGE = 16;
 
-function Device({ p, trackId }: { p: Plugin; trackId: string }) {
+type BranchContext = { rack: Plugin; branch: RackBranch };
+
+function deviceRackItems(p: Plugin, trackId: string, context?: BranchContext): MenuItem[] {
+  const session = useStore.getState().session;
+  const track = session?.tracks.find((t) => t.id === trackId);
+  if (!track || track.frozen || p.drumRack) return [];
+  const stopped = !session?.playing && !session?.recording;
+  const chain = context?.branch.devices ?? track.plugins;
+  const index = chain.findIndex((d) => d.id === p.id);
+  const move = (index: number) => cmd("plugin.move", { instanceId: p.id, index });
+  const targets = context ? [context.rack] : track.plugins.filter((d) => d.branches);
+  const branches = targets.flatMap((rack) => (rack.branches ?? [])
+    .filter((branch) => branch.id !== context?.branch.id && (p.type === "effect" ||
+      (rack.type === "instrument" && !branch.devices.some((d) => d.type === "instrument"))))
+    .map((branch) => ({ label: `移到 ${rack.name} / ${branch.name}`, disabled: !stopped,
+      action: () => cmd("rack.device_move", { rackId: rack.id, branchId: branch.id, instanceId: p.id }) })));
+  return [
+    { sep: true },
+    ...(context ? [] : [{ label: p.type === "instrument" ? "用此音源开始分层" : "放入并联效果机架",
+      disabled: !stopped || !p.ready || !!p.error || !!p.sidechainSourceId,
+      action: () => createParallelRack(trackId, p.type, p.id) }]),
+    ...branches,
+    { label: "向前移动", disabled: !stopped || index <= 0, action: () => move(index - 1) },
+    { label: "向后移动", disabled: !stopped || index < 0 || index >= chain.length - 1, action: () => move(index + 1) },
+  ];
+}
+
+function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?: BranchContext }) {
   const [params, setParams] = useState<Param[]>([]);
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
@@ -33,8 +62,9 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
     return () => clearInterval(t);
   }, [p.id]);
   const filtered = q ? params.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : params;
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
-  const shown = filtered.slice(page * PAGE, page * PAGE + PAGE);
+  const perPage = context ? 8 : PAGE;
+  const pages = Math.max(1, Math.ceil(filtered.length / perPage));
+  const shown = filtered.slice(page * perPage, page * perPage + perPage);
   const set = async (param: Param, normalized: number) => {
     busy.current = true;
     setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, normalized } : x)));
@@ -42,7 +72,7 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
     busy.current = false;
     if (r) setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, ...r } : x)));
   };
-  const cols = Math.max(2, Math.min(8, Math.ceil(shown.length / 2)));
+  const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error;
   return (
     <div className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
@@ -57,11 +87,12 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
           { label: "打开插件界面", icon: <I.Window />, disabled: !canOpen, action: () => openPluginEditor(p) },
           { label: p.enabled ? "旁通" : "启用", icon: <I.Power />, action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
           ...devicePresetItems(p),
+          ...deviceRackItems(p, trackId, context),
           { sep: true },
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
-      <SidechainPicker plugin={p} trackId={trackId} />
+      {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
         <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
@@ -88,7 +119,7 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
         ))}
         {p.ready && !p.error && !params.length && <div className="empty">点击“打开界面”进入插件窗口</div>}
       </div>
-      {params.length > PAGE || q ? (
+      {params.length > perPage || q ? (
         <div className="dfoot">
           <input className="input" style={{ height: 20, width: 110, fontSize: 11 }} placeholder="搜索参数" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} onKeyDown={(e) => e.stopPropagation()} />
           <span className="label">{filtered.length} 个参数</span>
@@ -101,13 +132,114 @@ function Device({ p, trackId }: { p: Plugin; trackId: string }) {
   );
 }
 
+function branchPlugins(trackId: string, rack: Plugin, branch: RackBranch): MenuItem[] {
+  const destination = { rackId: rack.id, branchId: branch.id };
+  const allowInstrument = rack.type === "instrument" && !branch.devices.some((d) => d.type === "instrument");
+  const available = cachedPlugins().filter((p) => !p.instrument || allowInstrument);
+  return [
+    { header: "内置设备" },
+    ...BUILTINS.filter((p) => !p.instrument || (allowInstrument && p.type !== "drum_rack")).map((p) => ({
+      label: p.name, action: () => addPlugin({ ...p, builtin: p.type }, trackId, destination),
+    })),
+    ...(available.length ? [{ header: "VST3" }, ...available.map((p) => ({
+      label: p.name, action: () => addPlugin(p, trackId, destination),
+    }))] : []),
+  ];
+}
+
+function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
+  const [selected, select] = useState("");
+  const playing = useStore((s) => !!s.session?.playing);
+  const recording = useStore((s) => !!s.session?.recording);
+  const branches = rack.branches ?? [];
+  const branch = branches.find((b) => b.id === selected) ?? branches[0];
+  const editable = !track.frozen && !recording;
+  const topology = editable && !playing;
+  const mix = (id: string, values: Record<string, unknown>) => cmd("rack.branch_set", { rackId: rack.id, branchId: id, ...values });
+  const addBranch = async () => {
+    const result = await cmd<{ branchId: string }>("rack.branch_add", { rackId: rack.id });
+    if (result) select(result.branchId);
+  };
+  const branchMenu = (e: React.MouseEvent, b: RackBranch) => openMenu(e, [
+    { label: "显示支路音量自动化", action: () => toggleLane(track, b.gainParam) },
+    { label: "显示支路声像自动化", action: () => toggleLane(track, b.panParam) },
+    { sep: true },
+    { label: "删除支路及其设备", disabled: !topology || branches.length <= 1, danger: true,
+      action: () => cmd("rack.branch_remove", { rackId: rack.id, branchId: b.id }) },
+  ]);
+  const rackIndex = track.plugins.findIndex((p) => p.id === rack.id);
+  const move = (index: number) => cmd("plugin.move", { instanceId: rack.id, index });
+  return <section className={"device parallel-device" + (rack.enabled ? "" : " off")} aria-label={rack.name}>
+    <div className="dhead">
+      <button className={"pw" + (rack.enabled ? " on" : "")} title="旁通机架" disabled={!editable}
+        onClick={() => cmd("plugin.enable", { instanceId: rack.id, enabled: !rack.enabled })}><I.Power size={11} /></button>
+      <I.Layers size={13} />
+      <EditableText className="t" value={rack.name} onCommit={(name) => { if (editable) void cmd("rack.rename", { rackId: rack.id, name }); }} />
+      <span className="rack-flow">{rack.type === "instrument" ? "MIDI" : "音频"} → {branches.length} 条支路 → 汇总</span>
+      <button className="btn flat icon small" title="机架菜单" onClick={(e) => openMenu(e, [
+        { label: "向前移动", disabled: !topology || rackIndex <= 0, action: () => move(rackIndex - 1) },
+        { label: "向后移动", disabled: !topology || rackIndex >= track.plugins.length - 1, action: () => move(rackIndex + 1) },
+        { label: "移除机架及全部支路", danger: true, disabled: !topology,
+          action: () => cmd("plugin.remove", { instanceId: rack.id }) },
+      ])}>···</button>
+    </div>
+    <div className="rack-body">
+      <div className="rack-branches" aria-label="并联支路">
+        {branches.map((b) => <div key={b.id} className={"rack-branch" + (b.id === branch?.id ? " selected" : "")}
+          onContextMenu={(e) => branchMenu(e, b)}>
+          <button className="rack-branch-name" title={b.name} onClick={() => select(b.id)}>{b.name}</button>
+          <button className={"toggle m" + (b.muted ? " on" : "")} title="静音支路" aria-pressed={b.muted}
+            disabled={!editable} onClick={() => mix(b.id, { muted: !b.muted })}>M</button>
+          <button className={"toggle s" + (b.solo ? " on" : "")} title="独奏支路" aria-pressed={b.solo}
+            disabled={!editable} onClick={() => mix(b.id, { solo: !b.solo })}>S</button>
+        </div>)}
+        <button className="btn small rack-add-branch" disabled={!topology || branches.length >= 8} onClick={addBranch}>
+          <I.Plus size={12} />添加支路
+        </button>
+      </div>
+      {branch && <div className="rack-content">
+        <div className="rack-mix">
+          <EditableText className="rack-branch-title" value={branch.name} onCommit={(name) => { if (editable) void mix(branch.id, { name }); }} />
+          <div className="rack-mix-value" title="支路音量 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
+            <Knob value={dbToFaderPos(branch.gainDb)} min={0} max={1} size={22} disabled={!editable || branch.gainAutomated}
+              onCommit={(v) => mix(branch.id, { gainDb: Math.max(-100, Math.min(6, faderPosToDb(v))) })} />
+            <span>{branch.gainAutomated ? "音量自动化" : formatDb(branch.gainDb)}</span>
+          </div>
+          <div className="rack-mix-value" title="支路声像 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
+            <Knob value={branch.pan} min={-1} max={1} size={22} bipolar disabled={!editable || branch.panAutomated}
+              onCommit={(pan) => mix(branch.id, { pan })} />
+            <span>{branch.panAutomated ? "声像自动化" : formatPan(branch.pan)}</span>
+          </div>
+          <button className="btn small rack-insert" title="向这条支路添加设备" disabled={!topology || branch.devices.length >= 16}
+            onClick={(e) => openMenu(e, branchPlugins(track.id, rack, branch))}><I.Plus size={12} />设备</button>
+          <button className="btn small flat" title="支路菜单" onClick={(e) => branchMenu(e, branch)}>···</button>
+        </div>
+        <div className="rack-chain">
+          {branch.devices.map((p, i) => <div key={p.id} className="rack-chain-device">
+            {i > 0 && <span className="chain-arrow">›</span>}
+            <Device p={p} trackId={track.id} context={{ rack, branch }} />
+          </div>)}
+          {!branch.devices.length && <>
+            <button className="device-add rack-add-device" disabled={!topology}
+              onClick={(e) => openMenu(e, branchPlugins(track.id, rack, branch))}>
+              <span><I.Plus size={15} />添加设备</span>
+            </button>
+            <span className="rack-empty">{rack.type === "effect" ? "干声直通" : "添加音源开始分层"}</span>
+          </>}
+        </div>
+      </div>}
+    </div>
+  </section>;
+}
+
 export function Devices() {
   const t = useSelectedTrack();
+  const playing = useStore((s) => !!s.session?.playing);
   if (!t) return <div className="roll-empty">选择一条轨道查看它的设备链</div>;
   return (
     <div className="devices">
       {!!t.macroCount && <TrackMacroStrip key={t.id} track={t} />}
-      {t.plugins.map((p, i) => (
+      {t.plugins.map((p, i) => p.branches ? <RackDevice key={p.id} rack={p} track={t} /> : (
         <div key={p.id} style={{ display: "flex", gap: 6 }}>
           {i > 0 && <span className="chain-arrow">›</span>}
           <Device p={p} trackId={t.id} />
@@ -116,6 +248,12 @@ export function Devices() {
       <div className="device-add" onClick={(e) => openMenu(e, pluginMenuItems(t.id))} title="添加音源或效果器">
         <div style={{ textAlign: "center" }}><I.Plus size={18} /><div style={{ fontSize: 11, marginTop: 4 }}>添加设备</div></div>
       </div>
+      {!t.frozen && <button className="device-add" disabled={playing} title="将音频分流或叠加音源"
+        onClick={(e) => openMenu(e, [
+          { label: "新建并联效果机架", action: () => createParallelRack(t.id, "effect") },
+          { label: "新建音源分层机架", disabled: isMixTrack(t.kind) || t.plugins.some((p) => p.type === "instrument"),
+            action: () => createParallelRack(t.id, "instrument") },
+        ])}><span><I.Layers size={17} />并联机架…</span></button>}
       {!t.macroCount && !t.frozen && <button className="device-add" onClick={() => openTrackMacros(t.id)}
         title="给常用参数建立宏控"><span><I.Sliders size={17} />宏控…</span></button>}
     </div>

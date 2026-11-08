@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "ParallelRacks.h"
 #include <algorithm>
 #include <limits>
 
@@ -20,7 +21,13 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
                 targets.push_back({"send:" + send->itemID.toString(), "Send to " + destination->getName(), send->gain.get()});
         }
     }
-    for (auto* slot : userPlugins(track.pluginList)) if (auto* plugin = displayedPlugin(*slot))
+    for (auto* slot : userPlugins(track.pluginList)) if (auto* rack = parallelRack(*slot))
+        for (const auto& branch : parallelBranches(*rack)) {
+            const auto label = rack->getName() + " / " + branch.name() + String::fromUTF8(" · ");
+            targets.push_back({branch.id() + ":" + branch.mix->volParam->paramID, label + String::fromUTF8("音量"), branch.mix->volParam.get()});
+            targets.push_back({branch.id() + ":" + branch.mix->panParam->paramID, label + String::fromUTF8("声像"), branch.mix->panParam.get()});
+        }
+    for (auto* plugin : soundDevices(track))
         for (auto* parameter : plugin->getAutomatableParameters())
             targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,
                 plugin->getName() + String::fromUTF8(" · ") + parameter->getParameterName(), parameter});
@@ -100,6 +107,8 @@ var Session::executeAutomation(const String& method, const var& p) {
             [set, current] { set(current); }, [set, before] { set(before); }));
         if (id == "volume" || id == "pan")
             parameter.getPlugin()->state.setProperty(id == "volume" ? "AFM_STATIC_VOLUME" : "AFM_STATIC_PAN", current, undo);
+        else if (auto* mix = dynamic_cast<te::VolumeAndPanPlugin*>(owner.get()); mix && parallelRackForPlugin(*mix))
+            mix->state.setProperty(mix->volParam.get() == &parameter ? "AFM_STATIC_VOLUME" : "AFM_STATIC_PAN", current, undo);
         else if (dynamic_cast<te::AuxSendPlugin*>(owner.get()))
             owner->state.setProperty(staticSendProperty, current, undo);
     }

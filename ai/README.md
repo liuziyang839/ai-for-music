@@ -1,4 +1,4 @@
-AI for Music exposes 108 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 110 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -277,6 +277,15 @@ with `mappings` containing `instance_id`, `parameter_id`, `from_value`,
 `value`. Use the discovered `automation_param` with `write_automation` to
 move the knob on the timeline. `capture_variation` and `recall_variation` save
 and restore whole banks of stored positions.
+
+`get_track_racks` lists the racks on a track, their branches, native plugin IDs,
+and automation targets. Use its revision with `edit_track_racks` to create a rack,
+add or remove a branch, move a device, or change the mix. For example, create an
+`instrument` rack with the original synth in `instance_ids`, add a second branch,
+then call `add_plugin` with `branch: {rack_id, branch_id}` and the second synth.
+Use `control_plugin` with an individual device ID to open its original editor.
+Track and effects sound presets can carry the branch layout to another project.
+
 `edit_midi_take` supports `choose`, `rename`, `audition` and `stop_audition`.
 For `choose` and `audition`, omit both bounds to use the available recording or
 pass both `start_beat` and `end_beat` in absolute project beats.
@@ -410,7 +419,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 63
+test launches the actual server, completes the MCP handshake, discovers the 110
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
