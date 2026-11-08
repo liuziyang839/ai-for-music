@@ -37,6 +37,7 @@ export interface Clip {
   looped?: boolean;
   midiChannel?: number;
   takeStack?: TakeStack;
+  midiTakeStack?: MidiTakeStack;
   warp?: { version: string; anchorCount: number };
 }
 
@@ -185,6 +186,19 @@ export interface TakeStack {
   takes: AudioTake[];
   sections: TakeSection[];
   crossfadeMs: number;
+}
+
+export interface MidiTake extends TakeSection {
+  lap: number;
+  name: string;
+  complete: boolean;
+  notes?: Note[];
+}
+
+export interface MidiTakeStack {
+  takes: MidiTake[];
+  sections: TakeSection[];
+  editable: boolean;
 }
 
 export interface InstrumentBus {
@@ -394,6 +408,8 @@ export interface Session {
   recording?: boolean;
   recordingNotice?: string;
   takePreview?: { clipId: string; takeId: number } | null;
+  midiTakePreview?: { clipId: string; takeId: number } | null;
+  midiCycleMode?: "takes" | "overdub";
   inputs?: { id: string; name: string; type: "audio" | "midi" }[];
 }
 

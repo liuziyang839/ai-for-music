@@ -53,6 +53,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",
+  "midi_takes.choose": "选择 MIDI 录次", "midi_takes.rename": "MIDI 录次名称", "transport.midi_cycle": "MIDI 循环录音方式",
   "track.gain": "音量", "track.pan": "声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音准备",
   "routing.output_set": "设置输出", "routing.send_set": "调整发送", "routing.send_remove": "移除发送",
   "routing.sidechain_set": "设置侧链",
@@ -76,7 +77,8 @@ export const METHOD_NAMES: Record<string, string> = {
   "render.start": "导出音频",
   "render.stems": "分轨导出", "jobs.cancel": "取消渲染",
 };
-const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor", "takes.audition", "takes.audition_stop"]);
+const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor", "takes.audition", "takes.audition_stop",
+  "midi_takes.audition", "midi_takes.audition_stop"]);
 
 function Section({ title, right, children, defaultOpen = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -215,7 +217,9 @@ export function Inspector() {
         {sceneCell?.clip.type === "audio" && !t?.frozen && <AudioClipSettings key={sceneCell.clip.id} clip={sceneCell.clip} scene />}
         {selectedClip?.type === "audio" && !frozenClip && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
         {selectedClip?.type === "midi" && <Section title="MIDI 片段">
-          <div className="sec-body"><div className="kv route-pick">
+          <div className="sec-body">{selectedClip.midiTakeStack && <div className="freeze-actions">
+            <button className="btn small" onClick={() => openTakes(selectedClip.id)}><I.Piano size={12} />MIDI 录次 · {selectedClip.midiTakeStack.takes.length} 遍</button>
+          </div>}<div className="kv route-pick">
             <span className="label">通道</span>
             <select className="input" aria-label="片段 MIDI 通道" value={selectedClip.midiChannel ?? 1}
               onChange={(e) => cmd("midi.channel_set", { clipId: selectedClip.id, midiChannel: Number(e.target.value) })}>

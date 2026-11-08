@@ -30,7 +30,7 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, SourceSeconds, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TransientEdit)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
@@ -39,7 +39,7 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, SourceSeconds, TransientEdit)
+                              MidiGroove, MidiTakeCommand, SourceSeconds, TransientEdit)
 
 mcp = FastMCP(
     "AI for Music",
@@ -226,6 +226,8 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
             item["harmony_part"] = _harmony_part(part)
         if pattern_id := clip.get("drumPatternId"):
             item["drum_pattern_id"] = pattern_id
+        if stack := clip.get("midiTakeStack"):
+            item["midi_take_count"] = len(stack["takes"])
     else:
         item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                      "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
@@ -289,6 +291,7 @@ def get_project() -> dict[str, Any]:
             "drum_patterns": [_drum_pattern(pattern) for pattern in state.get("drumPatterns", [])],
             "grooves": [_groove_template(groove) for groove in state.get("grooves", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
+            "midi_cycle_mode": state.get("midiCycleMode", "overdub"),
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
                       "count_in": punch["countIn"], "phase": punch["phase"]} if punch else None,
@@ -319,7 +322,8 @@ def transport(command: TransportCommand) -> dict[str, Any]:
     methods = {"play": "transport.play", "stop": "transport.stop", "seek": "transport.seek",
                "set_loop": "transport.loop", "set_tempo": "tempo.set", "remove_tempo_point": "tempo.remove",
                "set_tempo_map": "tempo.replace", "set_time_signature": "timesig.set",
-               "remove_time_signature": "timesig.remove", "set_metronome": "transport.metronome", "set_punch": "transport.punch"}
+               "remove_time_signature": "timesig.remove", "set_metronome": "transport.metronome", "set_punch": "transport.punch",
+               "set_midi_cycle": "transport.midi_cycle"}
     fields = command.model_dump(exclude={"action"}, exclude_none=True)
     if action == "set_tempo" and "end_bpm" in command.model_fields_set:
         fields["end_bpm"] = command.end_bpm
@@ -1105,7 +1109,7 @@ def arm_track(track_id: TrackId, enabled: Annotated[bool, Field(description="Ena
 
 @_tool()
 def record() -> dict[str, Any]:
-    """Toggle recording on armed tracks. Looping keeps each audio pass. With punch enabled, record only its range on armed audio tracks and stop automatically after post-roll. One undo restores the previous arrangement."""
+    """Toggle recording on armed tracks. Audio looping keeps passes. The project's MIDI cycle mode chooses separate passes or live overdub. Audio punch commits its range and stops after post-roll. One undo restores the previous arrangement."""
     return _result(_mutate("transport.record", {}), "Toggled recording.")
 
 
@@ -1272,6 +1276,37 @@ def _take_range(clip_id: str, take_id: int, start: float | None, end: float | No
             raise ValueError("Provide both beats with end_beat greater than start_beat")
         params.update(startBeat=start, endBeat=end)
     return params
+
+
+def _midi_take_summary(stack: dict[str, Any]) -> dict[str, Any]:
+    def section(item):
+        return {"take_id": item["takeId"], "start_beat": item["startBeat"], "end_beat": item["endBeat"]}
+    return {"editable": stack["editable"], "sections": [section(s) for s in stack["sections"]],
+            "takes": [{**section(take), "lap": take["lap"], "name": take["name"], "complete": take["complete"],
+                       **({"notes": [{"pitch": n["pitch"], "start_beat": n["startBeat"],
+                                      "length_beats": n["lengthBeats"], "velocity": n["velocity"]} for n in take["notes"]]}
+                          if "notes" in take else {})} for take in stack["takes"]]}
+
+
+@_tool(annotations=READ_ONLY)
+def get_midi_takes(clip_id: Id) -> dict[str, Any]:
+    """Read each MIDI pass, its recorded coverage and the current comp. Lane ranges are absolute project beats. Note starts are relative to the visible clip."""
+    return {"clip_id": clip_id, **_midi_take_summary(_read("midi_takes.get", {"clipId": clip_id}))}
+
+
+@_tool()
+def edit_midi_take(command: MidiTakeCommand) -> dict[str, Any]:
+    """Choose or audition a whole MIDI take or an absolute beat range, rename a take, or stop audition. Audition plays the track's instrument locally and preserves project history."""
+    action = command.action
+    if action == "stop_audition":
+        return _result(_mutate("midi_takes.audition_stop", {}), "Stopped MIDI take audition.")
+    if action == "rename":
+        params = {"clipId": command.clip_id, "takeId": command.take_id, "name": command.name}
+    else:
+        params = _take_range(command.clip_id, command.take_id, command.start_beat, command.end_beat)
+    reply = _mutate(f"midi_takes.{action}", params)
+    info = {} if action == "audition" else _midi_take_summary(reply["result"])
+    return _result(reply, f"MIDI take {action}.", clip_id=command.clip_id, take_id=command.take_id, **info)
 
 
 @_tool()

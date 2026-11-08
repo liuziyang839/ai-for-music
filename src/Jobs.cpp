@@ -86,6 +86,7 @@ void Session::timerCallback() {
     if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
     if (chainPlayback && !chainPlayback->edit->getTransport().isPlaying()) stopChainPlayback();
     if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();
+    if (midiTakePreview && !edit->getTransport().isPlaying()) stopMidiTakePreview();
     if (!chainPlayback) {
         enableMidiInputs();
         restoreInputAssignments();

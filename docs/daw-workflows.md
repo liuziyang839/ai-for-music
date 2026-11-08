@@ -63,6 +63,13 @@
 - **Ableton Live** 将录次和主轨区分开，支持单独试听和把导入素材放到备选录次。我们同样提供独立的试听按钮和添加录次。试听适用于停止编曲播放时，对比原录音的细节。 [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 - **Logic Pro** 的 Take Folder 把原始录音和合成集中在一起，Quick Swipe 适合快速拼出一遍主唱。本项目用一个可编辑音频片段容纳多遍原录音，逐段改选，接缝自动交叉淡化。未录完的末遍按实际覆盖范围显示。 [Quick Swipe Comping](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0)
 
+## MIDI 分圈与实时叠录
+
+- **Cubase Pro** 的 Stacked 把每圈独立保留，Keep Last 在半圈停下时保留上一整遍。我们的分圈模式把这两种行为结合起来，默认听最近完整的演奏，同时保留中途停下的录次供挑选。 [MIDI Record Modes](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/recording/recording_midi_record_modes_r.html)
+- **FL Studio** 的 Loop record 和 Blend recorded notes 适合先录底鼓、下一圈再录踩镲。我们的叠录直接复用编曲循环，前几圈通过原轨音源回放，停下来得到可编辑的 MIDI 片段。 [Loop record 与 Blend recorded notes](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_options.htm)
+- **Ableton Live** 的 Take Lanes 支持试听 MIDI 并选取小段，Session 叠录让人边听边加音符。我们的录次面板对齐工程拍点，可以拼接不同圈的乐句，再到钢琴卷帘继续编辑。 [Comping](https://www.ableton.com/en/live-manual/12/comping/) · [Overdub Recording MIDI Patterns](https://www.ableton.com/en/live-manual/12/recording-new-clips/#1933-overdub-recording-midi-patterns)
+- **Logic Pro** 可以把 MIDI 每圈收进录次文件夹，也可以只合并本次录入的数据。我们的叠录合并条件限定为边界对齐、通道一致的独立片段。遇到共享鼓型、联动和声或录次片段会另建一层，保护原素材和编辑关系。 [Recording settings](https://support.apple.com/nl-be/guide/logicpro/lgcp411dd5c8/mac)
+
 ## 区间补录与录前录后播放
 
 - **Cubase Pro** 可以从入点之前播放，到出点结束录制，再继续播到设定的录后位置。录唱者有时间接上前句，结束后也能听到接下来的衔接。我们引入可按小节配置的录前和录后播放。区间结束时提交补录，设了录后播放就继续听工程。 [Using Pre-Roll and Post-Roll](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/playback/playback_using_preroll_and_postroll_t.html)
@@ -166,7 +173,8 @@
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
-| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
+| 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
+| MIDI 录音 | 短循环分圈、实时叠录、原轨试听、范围选取、原录次保留、合成音符可编辑、撤销重做、MCP | 区间补录、跨次录音追加到原 MIDI 录次组、录入量化设置、补测实体键盘和踏板 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AudioTake, Clip, Session, TakeSection } from "../bridge/types";
+import type { AudioTake, Clip, MidiTake, MidiTakeStack, Note, Session, TakeSection } from "../bridge/types";
 import { dragPointer } from "../lib/canvas";
 import { formatBBT, snapBeat } from "../lib/music";
 import { backend, cmd, useStore } from "../store";
@@ -24,24 +24,44 @@ export function Takes() {
   const id = useStore((s) => s.editClipId ?? s.selectedClipIds[0]);
   const track = session?.tracks.find((t) => t.clips.some((c) => c.id === id));
   const clip = track?.clips.find((c) => c.id === id);
-  if (!session || !clip || !clip.takeStack)
-    return <div className="empty takes-empty">双击带有录次的音频片段，或在检查器给选中的音频添加录次。</div>;
+  if (!session || !clip || !(clip.takeStack || clip.midiTakeStack))
+    return <div className="empty takes-empty">双击带有录次的片段。循环录 MIDI 时，在顶部选择「分圈」可保留每遍演奏。</div>;
   return <TakeEditor key={clip.id} clip={clip} session={session} color={track!.color} />;
 }
 
 function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; color: string }) {
-  const stack = clip.takeStack!;
+  const audio = clip.takeStack;
+  const midi = clip.midiTakeStack;
+  const stack = (midi ?? audio)!;
+  const namespace = midi ? "midi_takes" : "takes";
+  const [midiSources, setMidiSources] = useState<MidiTake[]>([]);
   const [selection, setSelection] = useState<TakeSection | null>(null);
   const snap = useStore((s) => s.snap);
   const endBeat = clip.startBeat + clip.lengthBeats;
   const asPercent = (beat: number) => 100 * (beat - clip.startBeat) / clip.lengthBeats;
   const disabled = !!session.recording || !backend.native;
+  const canChoose = !disabled && (midi?.editable ?? true);
+  const preview = midi ? session.midiTakePreview : session.takePreview;
+  const isMidi = !!midi;
+  useEffect(() => {
+    if (!isMidi) return;
+    let live = true;
+    backend.request<MidiTakeStack>("midi_takes.get", { clipId: clip.id }).then((result) => {
+      if (live && result.ok && result.result) setMidiSources(result.result.takes);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [isMidi, clip.id, session.revision]);
+  let low = 127, high = 0;
+  for (const notes of [clip.notes ?? [], ...midiSources.map((take) => take.notes ?? [])]) {
+    for (const note of notes) { low = Math.min(low, note.pitch); high = Math.max(high, note.pitch); }
+  }
+  const showNotes = (notes?: Note[]) => <TakeNotes notes={notes ?? []} length={clip.lengthBeats} low={low - 2} high={high + 2} />;
   const ticks = Array.from({ length: 5 }, (_, i) => clip.startBeat + clip.lengthBeats * i / 4);
   const apply = (takeId: number, range?: { startBeat: number; endBeat: number }) =>
-    cmd("takes.choose", { clipId: clip.id, takeId, ...range });
+    cmd(`${namespace}.choose`, { clipId: clip.id, takeId, ...range });
 
-  function swipe(e: React.PointerEvent<HTMLDivElement>, take: AudioTake) {
-    if (e.button !== 0 || disabled || take.missing || take.endBeat <= take.startBeat) return;
+  function swipe(e: React.PointerEvent<HTMLDivElement>, take: AudioTake | MidiTake) {
+    if (e.button !== 0 || !canChoose || ("missing" in take && take.missing) || take.endBeat <= take.startBeat) return;
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width < 1) return;
@@ -72,22 +92,25 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
 
   const label = selection
     ? `${formatBBT(selection.startBeat, session)} 至 ${formatBBT(selection.endBeat, session)}`
-    : "在录次波形上拖动选段，按 Shift 可精细定位";
+    : midi && !midi.editable ? "关闭片段循环后可挑选原始录次" : "拖动录次选段，按 Shift 可精细定位";
   return <section className="take-editor" style={{ "--take-color": color } as React.CSSProperties}>
     <div className="take-toolbar">
-      <span className="take-title"><I.Wave size={14} />{clip.name} · {stack.takes.length} 遍</span>
+      <span className="take-title">{midi ? <I.Piano size={14} /> : <I.Wave size={14} />}{clip.name} · {stack.takes.length} 遍</span>
       <span className="take-hint">{label}</span>
-      <label className="take-fade">交叉淡化
+      {audio && <label className="take-fade">交叉淡化
         <input className="input" type="number" min="0" max="100" step="1" title="拼接处交叉淡化毫秒数"
-          aria-label="录次交叉淡化毫秒数" key={stack.crossfadeMs} defaultValue={stack.crossfadeMs} disabled={disabled}
+          aria-label="录次交叉淡化毫秒数" key={audio.crossfadeMs} defaultValue={audio.crossfadeMs} disabled={disabled}
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
           onBlur={(e) => {
             const n = e.currentTarget.valueAsNumber;
-            if (!Number.isFinite(n) || n < 0 || n > 100) e.currentTarget.value = String(stack.crossfadeMs);
-            else if (n !== stack.crossfadeMs) void cmd("takes.crossfade_set", { clipId: clip.id, milliseconds: n });
+            if (!Number.isFinite(n) || n < 0 || n > 100) e.currentTarget.value = String(audio.crossfadeMs);
+            else if (n !== audio.crossfadeMs) void cmd("takes.crossfade_set", { clipId: clip.id, milliseconds: n });
           }} /><span>ms</span>
-      </label>
-      <button className="btn small" disabled={disabled} onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次</button>
+      </label>}
+      {audio && <button className="btn small" disabled={disabled} onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次</button>}
+      {midi && <button className="btn small" onClick={() => useStore.getState().set({ dock: "editor", editClipId: clip.id })}>
+        <I.Piano size={12} />编辑合成音符
+      </button>}
     </div>
     <div className="take-lanes">
       <div className="take-row take-time">
@@ -98,38 +121,46 @@ function TakeEditor({ clip, session, color }: { clip: Clip; session: Session; co
         <span className="take-name">当前合成</span>
         <div className="take-wave">
           {highlights(stack.sections)}
-          <TakeWave clip={clip} sectionKey={stack.sections.map((r) => `${r.takeId}:${r.startBeat}:${r.endBeat}`).join("|")} />
+          {midi ? showNotes(clip.notes) : <TakeWave clip={clip} sectionKey={JSON.stringify(stack.sections)} />}
         </div>
       </div>
       {stack.takes.map((take) => {
         const active = stack.sections.filter((s) => s.takeId === take.takeId);
-        const unavailable = take.missing || take.endBeat <= take.startBeat;
-        const audition = session.takePreview?.clipId === clip.id && session.takePreview.takeId === take.takeId;
+        const missing = "missing" in take && take.missing;
+        const unavailable = missing || take.endBeat <= take.startBeat;
+        const audition = preview?.clipId === clip.id && preview.takeId === take.takeId;
         return <div className="take-row" key={take.takeId}>
           <div className="take-name">
-            <span className="take-number">{take.takeId}</span>
-            <EditableText value={take.name} onCommit={(name) => cmd("takes.rename", { clipId: clip.id, takeId: take.takeId, name })} />
-            <button className={"btn small flat" + (audition ? " on" : "")} title="试听原录音" aria-label={audition ? "停止试听" : `试听 ${take.name}`}
-              disabled={disabled || unavailable || session.playing}
-              onClick={() => audition ? cmd("takes.audition_stop") : cmd("takes.audition", { clipId: clip.id, takeId: take.takeId })}>
+            <span className="take-number" title={"complete" in take && !take.complete ? "录音在这一圈中途停止" : undefined}>{"lap" in take ? take.lap : take.takeId}</span>
+            <EditableText value={take.name} onCommit={(name) => cmd(`${namespace}.rename`, { clipId: clip.id, takeId: take.takeId, name })} />
+            <button className={"btn small flat" + (audition ? " on" : "")} title="试听原录次" aria-label={audition ? "停止试听" : `试听 ${take.name}`}
+              disabled={!canChoose || unavailable || (session.playing && !(midi && preview))}
+              onClick={() => audition ? cmd(`${namespace}.audition_stop`) : cmd(`${namespace}.audition`, { clipId: clip.id, takeId: take.takeId })}>
               {audition ? <I.Stop size={13} /> : <I.Play size={13} />}
             </button>
-            <button className="btn small flat" title="采用这遍覆盖的整段" disabled={disabled || unavailable}
+            <button className="btn small flat" title="采用这遍覆盖的整段" disabled={!canChoose || unavailable}
               onClick={() => apply(take.takeId)}>选整遍</button>
           </div>
           <div className={"take-wave take-select" + (unavailable ? " unavailable" : "")} onPointerDown={(e) => swipe(e, take)}
-            aria-label={`${take.name}波形，拖动选择录音`}>
+            aria-label={`${take.name}，拖动选段`}>
             {highlights(active)}
-            {!unavailable && <TakeWave clip={clip} takeId={take.takeId} />}
+            {!unavailable && (midi ? showNotes(midiSources.find((s) => s.takeId === take.takeId)?.notes) : <TakeWave clip={clip} takeId={take.takeId} />)}
             {take.startBeat > clip.startBeat && <span className="take-gap before" style={{ width: asPercent(take.startBeat) + "%" }} />}
             {take.endBeat < endBeat && <span className="take-gap" style={{ left: asPercent(take.endBeat) + "%" }} />}
-            {take.missing && <span className="take-missing">音频文件缺失</span>}
+            {missing && <span className="take-missing">音频文件缺失</span>}
             {selection?.takeId === take.takeId && highlights([selection], true)}
           </div>
         </div>;
       })}
     </div>
   </section>;
+}
+
+function TakeNotes({ notes, length, low, high }: { notes: Note[]; length: number; low: number; high: number }) {
+  return <svg className="take-peaks take-midi-notes" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true">
+    {notes.map((n, i) => <rect key={i} x={1000 * n.startBeat / length} width={Math.max(1, 1000 * n.lengthBeats / length)}
+      y={37 - 34 * (n.pitch - low) / (high - low)} height={2.5} opacity={0.48 + 0.52 * n.velocity / 127} />)}
+  </svg>;
 }
 
 function TakeWave({ clip, takeId, sectionKey }: { clip: Clip; takeId?: number; sectionKey?: string }) {

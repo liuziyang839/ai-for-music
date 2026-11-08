@@ -109,6 +109,10 @@ class ToolTests(unittest.TestCase):
                                  {"index": 1, "velocity": 90, "repeats": 2, "offset": 0, "gate": 0.8}]}]}
         self.groove = {"id": "67" * 16, "name": "Pocket", "sourceType": "audio", "grid": .25, "stepCount": 8, "filled": 1,
                        "cells": [{"index": 5, "offset": .01, "velocity": 117}]}
+        self.midi_takes = {"clipId": "c1", "editable": True,
+                          "takes": [{"takeId": 1, "lap": 2, "name": "Phrase", "complete": True, "startBeat": 8, "endBeat": 12,
+                                     "notes": [{"pitch": 70, "startBeat": .5, "lengthBeats": 1, "velocity": 88}]}],
+                          "sections": [{"takeId": 1, "startBeat": 8, "endBeat": 12}]}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -143,6 +147,8 @@ class ToolTests(unittest.TestCase):
             result = {"type": "4osc", "properties": {"waveShape1": 1, "reverbOn": False, "delay": 1.0}}
         elif method == "takes.get":
             result = self.take_stack
+        elif method == "midi_takes.get":
+            result = self.midi_takes
         elif method == "warp.get":
             result = self.warp
         elif method == "audio.transients":
@@ -243,6 +249,7 @@ class ToolTests(unittest.TestCase):
                       "render.stems": {"jobId": "s1", "total": 3},
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
+                      "midi_takes.choose": self.midi_takes, "midi_takes.rename": self.midi_takes,
                       "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
                       "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
@@ -298,9 +305,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_100_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_102_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 100)
+        self.assertEqual(len(tools), 102)
+        self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
+        self.assertEqual(tools["edit_midi_take"].inputSchema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
         self.assertTrue(tools["get_audio_transients"].annotations.readOnlyHint)
@@ -503,7 +512,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 100)
+                self.assertEqual(len(tools), 102)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -521,6 +530,7 @@ class ToolTests(unittest.TestCase):
                    "pre_roll_bars": 1, "post_roll_bars": 2, "count_in": True},
                   "transport.punch", {"enabled": True, "startBeat": 8, "endBeat": 9.25,
                                       "preRollBars": 1, "postRollBars": 2, "countIn": True}),
+                 ({"action": "set_midi_cycle", "mode": "takes"}, "transport.midi_cycle", {"mode": "takes"}),
                  ({"action": "set_tempo", "bpm": 96}, "tempo.set", {"bpm": 96}),
                  ({"action": "set_tempo", "bpm": 96, "beat": 6.5, "from_beat": 4, "transition": "linear"},
                   "tempo.set", {"bpm": 96, "beat": 6.5, "fromBeat": 4, "transition": "linear"}),
@@ -1432,6 +1442,20 @@ class ToolTests(unittest.TestCase):
                 self.tool(method, track_id="t1", **args)
         self.assertEqual(self.mutations(), [])
 
+    def test_midi_takes_discovery_and_edits(self):
+        stack = self.tool("get_midi_takes", clip_id="c1")
+        self.assertEqual(stack["takes"][0]["notes"][0]["start_beat"], .5)
+        self.assertEqual(stack["sections"], [{"take_id": 1, "start_beat": 8, "end_beat": 12}])
+        self.tool("edit_midi_take", command={"action": "choose", "clip_id": "c1", "take_id": 1,
+                                              "start_beat": 8.5, "end_beat": 11})
+        self.assert_request("midi_takes.choose", {"clipId": "c1", "takeId": 1, "startBeat": 8.5, "endBeat": 11})
+        self.tool("edit_midi_take", command={"action": "audition", "clip_id": "c1", "take_id": 1})
+        self.assert_request("midi_takes.audition", {"clipId": "c1", "takeId": 1})
+        self.tool("edit_midi_take", command={"action": "stop_audition"})
+        self.assert_request("midi_takes.audition_stop", {})
+        self.tool("edit_midi_take", command={"action": "rename", "clip_id": "c1", "take_id": 1, "name": "Verse"})
+        self.assert_request("midi_takes.rename", {"clipId": "c1", "takeId": 1, "name": "Verse"})
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1527,7 +1551,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 100)
+                self.assertEqual(len(tools.tools), 102)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

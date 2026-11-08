@@ -4,6 +4,21 @@
 namespace afm {
 RecordingTestDevice::RecordingTestDevice(Session& owner)
     : session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()) {
+    const auto script = session.root.getChildFile(".runtime/test-midi.json");
+    scriptedMidi = script.existsAsFile();
+    if (scriptedMidi) {
+        const auto data = juce::JSON::parse(script);
+        if (const auto* events = data.getArray()) for (const auto& event : *events) {
+            const auto kind = event["kind"].toString();
+            const auto number = juce::jlimit(0, 127, (int)event["number"]);
+            const auto value = juce::jlimit(0, 127, (int)event["value"]);
+            const auto frame = (juce::int64)std::llround((double)event["seconds"] * 48000.0);
+            if (kind == "on") midiScript.push_back({frame, juce::MidiMessage::noteOn(1, number, (juce::uint8)value)});
+            else if (kind == "off") midiScript.push_back({frame, juce::MidiMessage::noteOff(1, number, (juce::uint8)value)});
+            else if (kind == "cc") midiScript.push_back({frame, juce::MidiMessage::controllerEvent(1, number, value)});
+        }
+        std::stable_sort(midiScript.begin(), midiScript.end(), [](const auto& a, const auto& b) { return a.frame < b.frame; });
+    }
     te::HostedAudioDeviceInterface::Parameters parameters;
     parameters.sampleRate = 48000; parameters.blockSize = 480;
     parameters.inputNames = {"Test sine", "Test silence"};
@@ -28,8 +43,14 @@ void RecordingTestDevice::hiResTimerCallback() {
         auto frame = start + i;
         buffer.setSample(0, i, 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 220.0 / 48000.0));
         buffer.setSample(1, i, 0);
-        if (frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
-        if (frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
+        if (!scriptedMidi && frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
+        if (!scriptedMidi && frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
+    }
+    if (const auto origin = midiOrigin.load(); scriptedMidi && origin >= 0) {
+        const auto first = start - origin, last = first + buffer.getNumSamples();
+        for (auto it = std::lower_bound(midiScript.begin(), midiScript.end(), first,
+                [](const auto& event, auto frame) { return event.frame < frame; }); it != midiScript.end() && it->frame < last; ++it)
+            midi.addEvent(it->message, (int)(it->frame - first));
     }
     device.processBlock(buffer, midi);
     const std::array magnitudes{buffer.getMagnitude(0, 0, buffer.getNumSamples()), buffer.getMagnitude(1, 0, buffer.getNumSamples())};
@@ -57,6 +78,15 @@ void RecordingTestDevice::hiResTimerCallback() {
     frames += buffer.getNumSamples();
 }
 void RecordingTestDevice::timerCallback() {
+    if (scriptedMidi) {
+        auto& transport = session.edit->getTransport();
+        const bool recording = transport.isRecording();
+        if (const auto* context = transport.getCurrentPlaybackContext(); recording && !wasRecording && context) {
+            const auto offset = context->getUnloopedPosition() - transport.getLoopRange().getStart();
+            midiOrigin.store(frames.load() - (juce::int64)std::llround(offset.inSeconds() * 48000.0));
+        } else if (!recording && wasRecording) midiOrigin.store(-1);
+        wasRecording = recording;
+    }
     juce::Array<juce::var> routes;
     for (auto* input : session.edit->getAllInputDevices()) for (auto id : input->getTargets()) {
         auto* track = te::findAudioTrackForID(*session.edit, id);
@@ -70,7 +100,8 @@ void RecordingTestDevice::timerCallback() {
             {"leftFrame", pulse.channelFrames[0]}, {"rightFrame", pulse.channelFrames[1]},
             {"leftPeak", pulse.channelPeaks[0]}, {"rightPeak", pulse.channelPeaks[1]}}));
     });
-    auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses}});
+    auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses},
+        {"midiOrigin", midiOrigin.load()}});
     juce::TemporaryFile file(session.root.getChildFile(".runtime/test-inputs.json"));
     if (file.getFile().replaceWithText(juce::JSON::toString(data))) file.overwriteTargetFileWithTemporary();
 }

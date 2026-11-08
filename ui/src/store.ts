@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
-import type { Activity, Backend, GrooveAudioCapture, GrooveTarget, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
+import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -125,8 +125,9 @@ export const useStore = create<State>((set, get) => ({
     const st = get();
     const lastTrack = s.tracks.find((t) => t.id === st.selectedTrackId);
     const prevClips = cur?.tracks.find((t) => t.id === st.selectedTrackId)?.clips ?? [];
-    const recorded = cur?.recording && !s.recording ? lastTrack?.clips.find((clip) => clip.takeStack
-      && clip.takeStack.takes.length > (prevClips.find((c) => c.id === clip.id)?.takeStack?.takes.length ?? 0)) : null;
+    const takeCount = (clip?: Clip) => (clip?.takeStack ?? clip?.midiTakeStack)?.takes.length ?? 0;
+    const recorded = cur?.recording && !s.recording ? lastTrack?.clips.find((clip) =>
+      takeCount(clip) > takeCount(prevClips.find((c) => c.id === clip.id))) : null;
     set({
       session: s,
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
@@ -263,6 +264,9 @@ export function translateError(e: string): string {
     [/Choose a range inside the visible clip/i, "请选择片段内有录音的范围"],
     [/The selected take's audio file is missing|Take audio is unavailable/i, "找不到这遍录音的音频文件"],
     [/Stop playback before previewing a take/i, "先暂停播放，就能单独试听录次"],
+    [/Stop playback before auditioning a MIDI take/i, "先暂停播放，再试听 MIDI 录次"],
+    [/Make the MIDI clip and its track audible/i, "请检查片段和轨道的静音，以及其他轨道的独奏"],
+    [/MIDI cycle is too short/i, "循环区间太短，请把两端拉开一些"],
     [/No audio output device for take preview/i, "没有可用的音频输出设备"],
     [/Choose an unwarped audio clip/i, "请选一段未经时间拉伸的音频来添加录次"],
     [/Unfreeze tracks before changing the tempo/i, "请先解冻轨道，再调整工程速度"],

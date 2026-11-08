@@ -326,7 +326,8 @@ export function Arranger() {
         ctx.fillStyle = "rgba(10,11,12,.88)";
         ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
         ctx.textBaseline = "middle";
-        ctx.fillText(c.takeStack ? `${c.name} · ${c.takeStack.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name, x + 6, y + 8, cw - 10);
+        const takes = c.takeStack ?? c.midiTakeStack;
+        ctx.fillText(takes ? `${c.name} · ${takes.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name, x + 6, y + 8, cw - 10);
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
@@ -769,6 +770,7 @@ export function Arranger() {
     const h = hit(x, y);
     if (h) {
       if (h.clip.drumPatternId) openDrums(h.track.id, h.clip);
+      else if (h.clip.midiTakeStack) openTakes(h.clip.id, h.track.id);
       else if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
       else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
       else openWarp(h.clip.id, h.track.id);
@@ -822,7 +824,9 @@ export function Arranger() {
       }
       openMenu(e, [
         ...(h.clip.type === "midi" ? [
-          { label: h.clip.drumPatternId ? "查看 MIDI 音符" : "在钢琴卷帘中编辑", icon: <I.Piano />, kbd: h.clip.drumPatternId ? undefined : "双击",
+          ...(h.clip.midiTakeStack ? [{ label: "打开 MIDI 录次", icon: <I.Piano />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
+          { label: h.clip.drumPatternId ? "查看 MIDI 音符" : "在钢琴卷帘中编辑", icon: <I.Piano />,
+            kbd: h.clip.drumPatternId || h.clip.midiTakeStack ? undefined : "双击",
             action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
           { label: h.clip.drumPatternId ? "编辑共享节奏" : "在步进格中编辑", icon: <I.Midi />, kbd: h.clip.drumPatternId ? "双击" : undefined,
             action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },

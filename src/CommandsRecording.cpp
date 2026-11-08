@@ -171,10 +171,17 @@ var Session::setPunch(const var& p) {
 var Session::executeRecording(const String& method, const var& p) {
     auto& transport = edit->getTransport();
     if (method == "transport.punch") return setPunch(p);
+    if (method == "transport.midi_cycle") {
+        require(!transport.isRecording(), "Stop recording before changing the MIDI cycle mode");
+        const auto mode = stringField(p, "mode");
+        require(mode == "takes" || mode == "overdub", "MIDI cycle mode must be takes or overdub");
+        edit->state.setProperty("AFM_MIDI_CYCLE", mode, &edit->getUndoManager());
+        return object({{"mode", mode}});
+    }
     if (method == "transport.record") {
         if (transport.isRecording()) { stopRecordingPass(); return true; }
         const auto punch = punchSettings();
-        bool armed = false;
+        bool armed = false, audioArmed = false, midiArmed = false;
         const auto inputs = availableInputs();
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"]) {
             armed = true;
@@ -184,6 +191,8 @@ var Session::executeRecording(const String& method, const var& p) {
             require(input != nullptr, "Armed track '" + t->getName() + "' has no available "
                 + (isInstrumentTrack(*t) ? String("MIDI") : String("audio")) + " input device. Connect and assign an input before recording.");
             require(input->isMidi() == isInstrumentTrack(*t), "Assigned input type no longer matches track '" + t->getName() + "'");
+            audioArmed |= !input->isMidi();
+            midiArmed |= input->isMidi();
             if (punch.enabled) {
                 auto* wave = dynamic_cast<te::WaveInputDevice*>(input);
                 require(wave != nullptr, "Punch recording uses audio inputs. Disarm MIDI tracks first.");
@@ -196,7 +205,9 @@ var Session::executeRecording(const String& method, const var& p) {
         require(device != nullptr, "Cannot record: no audio device is available");
         const auto loop = transport.getLoopRange();
         const bool cycle = transport.looping.get();
-        require(!cycle || loop.getLength().inSeconds() >= 2.0, "Cycle recording requires a loop of at least 2 seconds");
+        const auto minimumMidi = std::max(0.1, 2.0 * device->getCurrentBufferSizeSamples() / std::max(1.0, device->getCurrentSampleRate()));
+        if (cycle && audioArmed) require(loop.getLength().inSeconds() >= 2.0, "Audio cycle recording requires a loop of at least 2 seconds");
+        if (cycle && midiArmed) require(loop.getLength().inSeconds() >= minimumMidi, "The MIDI cycle is too short for the current audio buffer");
         auto preRollStart = transport.getPosition();
         te::TimeRange punchRange;
         if (punch.enabled) {
@@ -218,6 +229,9 @@ var Session::executeRecording(const String& method, const var& p) {
         recordingCycle = cycle ? std::optional(loop) : std::nullopt;
         if (cycle) for (auto* t : te::getAudioTracks(*edit))
             for (auto* clip : t->getClips()) clipsBeforeCycle.insert(clip->itemID);
+        using Cycle = te::TransportControl::MidiCycleMode;
+        transport.midiCycleMode = cycle && midiArmed
+            ? (midiCycleMode() == "takes" ? Cycle::takes : Cycle::overdub) : Cycle::deviceDefault;
         if (punch.enabled) {
             const auto stop = jmin(te::Edit::getMaximumEditEnd(), beatTime(*edit, offsetBars(*edit, punch.endBeat, punch.postRollBars)));
             // Let the native input and graph latency drain before closing the
@@ -241,7 +255,11 @@ var Session::executeRecording(const String& method, const var& p) {
                 edit->setClickTrackRange({preRollStart, punchCapture->range.getStart()});
             startTimer(25);
         }
-        if (!transport.isRecording()) { recordingCycle.reset(); clipsBeforeCycle.clear(); }
+        if (!transport.isRecording()) {
+            transport.midiCycleMode = Cycle::deviceDefault;
+            recordingCycle.reset();
+            clipsBeforeCycle.clear();
+        }
         require(transport.isRecording(), "Could not start recording; check the assigned input devices and recording range");
         return true;
     }
@@ -335,10 +353,13 @@ void Session::recordingStopped(te::SyncPoint, bool discard) {
                 if (auto* wave = dynamic_cast<te::WaveAudioClip*>(clip)) {
                     try { adoptAudioTakes(*track, *wave, cycle->getLength().inSeconds()); }
                     catch (const std::exception& e) { recordingNotice = "Recorded media kept. Could not organise takes: " + String(e.what()); }
+                } else if (auto* midi = dynamic_cast<te::MidiClip*>(clip)) {
+                    adoptMidiTakes(*midi);
                 }
             }
         }
     }
     clipsBeforeCycle.clear();
+    edit->getTransport().midiCycleMode = te::TransportControl::MidiCycleMode::deviceDefault;
 }
 }

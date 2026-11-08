@@ -59,6 +59,8 @@ var describeClip(te::Clip& c) {
             item.getDynamicObject()->setProperty("harmonyPart", part);
         if (c.state.hasProperty(drumPatternProperty))
             item.getDynamicObject()->setProperty("drumPatternId", c.state[drumPatternProperty]);
+        if (auto takes = midiTakeStackSnapshot(*mc); takes.isObject())
+            item.getDynamicObject()->setProperty("midiTakeStack", takes);
     } else {
         item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
         if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
@@ -131,7 +133,8 @@ var Session::snapshot() {
         {"currentBpm", edit->tempoSequence.getBpmAt(transport.getPosition())},
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
-        {"punch", punchSnapshot()}, {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
+        {"punch", punchSnapshot()}, {"midiCycleMode", midiCycleMode()},
+        {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
         {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
         {"harmony", harmonySnapshot(*edit)},
         {"drumPatterns", drumPatternsSnapshot(*edit)},
@@ -139,6 +142,7 @@ var Session::snapshot() {
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
+        {"midiTakePreview", midiTakePreview && transport.isPlaying() ? midiTakePreview->state : var()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
         {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},

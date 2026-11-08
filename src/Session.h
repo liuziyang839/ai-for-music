@@ -53,6 +53,9 @@ private:
     var executeAutomation(const String&, const var&);
     var executeRecording(const String&, const var&);
     var executeTakes(const String&, const var&);
+    var executeMidiTakes(const String&, const var&);
+    void stopMidiTakePreview();
+    String midiCycleMode() const;
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);
     void applyAudioPunch(te::WaveAudioClip&, te::TimeRange);
     void restoreLegacyTakes();
@@ -225,6 +228,11 @@ private:
     juce::AudioSourcePlayer takePreviewPlayer;
     std::unique_ptr<juce::AudioFormatReaderSource> takePreviewSource;
     var takePreviewState;
+    struct MidiTakePreview {
+        te::TimePosition restorePosition;
+        var state;
+    };
+    std::optional<MidiTakePreview> midiTakePreview;
     struct ChainPlayback {
         std::unique_ptr<te::Edit> edit;
         var plan;

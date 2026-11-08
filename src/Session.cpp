@@ -335,7 +335,7 @@ te::Plugin* Session::plugin(const String& id) const {
 bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
-        || method == "takes.get" || method == "automation.params" || method == "plugin.state"
+        || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
@@ -411,10 +411,13 @@ var Session::request(const var& envelope, Source source) {
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
         const bool chainStop = method == "chain.stop" || (chainPlayback
             && (method == "transport.stop" || method == "transport.toggle"));
+        const bool midiPreviewCommand = method == "midi_takes.audition" || method == "midi_takes.audition_stop";
+        const bool midiPreviewStop = midiTakePreview && (method == "transport.stop" || method == "transport.toggle");
         const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"
             || method == "scene.capture_begin" || method == "scene.capture_end" || method == "scene.capture_discard";
         const bool isAudition = method == "takes.audition" || method == "takes.audition_stop"
-            || method == "harmony.audition" || method == "drum.pad_audition" || chainStop || sceneLive;
+            || method == "harmony.audition" || method == "drum.pad_audition" || chainStop || sceneLive
+            || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {
@@ -431,6 +434,7 @@ var Session::request(const var& envelope, Source source) {
                 require(!sceneCapture, "Write or discard the scene capture before changing projects");
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save")
                 stopChainPlayback();
+            if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop) stopMidiTakePreview();
             transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly;
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()

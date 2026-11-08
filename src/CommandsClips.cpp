@@ -36,11 +36,11 @@ void settleClipOrder(te::Edit& edit) {
     for (auto* track : te::getAudioTracks(edit)) track->state.sort(sorter, &edit.getUndoManager(), true);
 }
 
-Array<var> visibleNotes(te::MidiClip& c) {
+Array<var> visibleNotes(te::MidiClip& c, const te::MidiList* source) {
     Array<var> result;
     const auto offset = c.getOffsetInBeats().inBeats();
     const auto length = clipLength(c);
-    for (auto* n : c.getSequence().getNotes()) {
+    for (auto* n : (source ? *source : c.getSequence()).getNotes()) {
         const auto onset = n->getStartBeat().inBeats() - offset;
         const auto start = jmax(0.0, onset);
         const auto end = jmin(length, onset + n->getLengthBeats().inBeats());
@@ -67,10 +67,25 @@ static const Array<var>& validatedNotes(const var& p, double length) {
 }
 void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset) {
     auto* undo = &c.edit.getUndoManager();
-    c.getSequence().removeAllNotes(undo);
-    if (resetOffset) c.setOffset({});
+    auto& sequence = c.getSequence();
+    const bool hasTakes = c.state.getChildWithName(midiTakeCompType).isValid();
+    const auto offset = hasTakes ? c.getOffsetInBeats() : te::BeatDuration{};
+    if (hasTakes) {
+        const auto first = te::BeatPosition{} + offset;
+        const auto end = first + te::BeatDuration::fromBeats(clipLength(c));
+        const auto original = sequence.getNotes();
+        for (auto* n : original) if (n->getEndBeat() > first && n->getStartBeat() < end) {
+            const auto start = n->getStartBeat(), stop = n->getEndBeat();
+            if (start < first) sequence.addNote(te::MidiNote(te::MidiNote::createNote(*n, start, first - start)), undo);
+            if (stop > end) sequence.addNote(te::MidiNote(te::MidiNote::createNote(*n, end, stop - end)), undo);
+            sequence.removeNote(*n, undo);
+        }
+    } else {
+        sequence.removeAllNotes(undo);
+        if (resetOffset) c.setOffset({});
+    }
     for (const auto& n : notes)
-        c.getSequence().addNote((int)n["pitch"], te::BeatPosition::fromBeats((double)n["startBeat"]),
+        sequence.addNote((int)n["pitch"], te::BeatPosition::fromBeats((double)n["startBeat"]) + offset,
             te::BeatDuration::fromBeats((double)n["lengthBeats"]), (int)n["velocity"], 0, undo);
 }
 
@@ -189,6 +204,7 @@ var Session::executeClips(const String& method, const var& p) {
         auto offset = c->getPosition().offset + (beatTime(*edit, newStart) - c->getPosition().getStart());
         if (offset < te::TimeDuration()) {
             if (auto* mc = dynamic_cast<te::MidiClip*>(c)) {
+                require(!c->state.getChildWithName(midiTakeCompType).isValid(), "Cannot extend a MIDI take clip before the recorded source begins");
                 mc->extendStart(beatTime(*edit, newStart));
                 mc->setEnd(beatTime(*edit, newStart + newLength), true);
             } else throw std::runtime_error("Cannot extend an audio clip before its source begins");
@@ -239,7 +255,10 @@ var Session::executeClips(const String& method, const var& p) {
     auto* mc = dynamic_cast<te::MidiClip*>(c);
     require(mc != nullptr, "MIDI clip required");
     if (method == "midi.channel_set") {
-        mc->setMidiChannel(te::MidiChannel(integerField(p, "midiChannel", 1, 16)));
+        const auto channel = te::MidiChannel(integerField(p, "midiChannel", 1, 16));
+        if (mc->state.getChildWithName(midiTakeCompType).isValid()) {
+            for (int i = 0; i < mc->getNumTakes(true); ++i) mc->getTakeSequence(i)->setMidiChannel(channel);
+        } else mc->setMidiChannel(channel);
         return true;
     }
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");

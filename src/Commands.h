@@ -146,7 +146,10 @@ double offsetBars(const te::Edit&, double beat, int bars);
 inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());
 }
-juce::Array<var> visibleNotes(te::MidiClip&);
+juce::Array<var> visibleNotes(te::MidiClip&, const te::MidiList* source = nullptr);
+inline const juce::Identifier midiTakeCompType("AFM_MIDI_COMP");
+void adoptMidiTakes(te::MidiClip&);
+var midiTakeStackSnapshot(te::MidiClip&, bool includeNotes = false);
 void replaceMidiNotes(te::MidiClip&, const juce::Array<var>&, bool resetOffset = true);
 var describeClip(te::Clip&);
 void settleClipOrder(te::Edit&);

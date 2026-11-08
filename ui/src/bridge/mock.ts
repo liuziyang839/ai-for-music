@@ -398,6 +398,10 @@ export function createMockBackend(): Backend {
       Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)));
       if (s.loop.enabled) s.punch.enabled = false;
     },
+    "transport.midi_cycle": (p) => {
+      s.midiCycleMode = p.mode === "takes" ? "takes" : "overdub";
+      return { mode: s.midiCycleMode };
+    },
     "transport.punch": (p) => {
       const update = { ...s.punch, ...p };
       if (timeAt(update.endBeat) - timeAt(update.startBeat) < 0.02) throw new Error("Punch range must be at least 20 milliseconds");

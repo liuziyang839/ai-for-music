@@ -17,6 +17,10 @@ private:
     te::HostedAudioDeviceInterface& device;
     juce::AudioBuffer<float> buffer{2, 480};
     juce::MidiBuffer midi;
+    struct TimedMidi { juce::int64 frame; juce::MidiMessage message; };
+    bool scriptedMidi = false, wasRecording = false;
+    std::vector<TimedMidi> midiScript;
+    std::atomic<juce::int64> midiOrigin{-1};
     std::atomic<float> peak{0};
     std::atomic<juce::int64> frames{0};
     struct Pulse {

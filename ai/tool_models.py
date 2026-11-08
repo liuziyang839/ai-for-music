@@ -145,6 +145,33 @@ class Punch(InputModel):
         return self
 
 
+class MidiCycle(InputModel):
+    action: Literal["set_midi_cycle"] = Field(description="Set the project MIDI loop recording mode.")
+    mode: Literal["takes", "overdub"] = Field(description="Keep each recorded pass separately, or layer previous passes live.")
+
+
+class MidiTakeRange(InputModel):
+    action: Literal["choose", "audition"]
+    clip_id: Id
+    take_id: Annotated[int, Field(strict=True, ge=1, description="Local ID returned by get_midi_takes.")]
+    start_beat: Beat | None = None
+    end_beat: Beat | None = None
+
+
+class RenameMidiTake(InputModel):
+    action: Literal["rename"]
+    clip_id: Id
+    take_id: Annotated[int, Field(strict=True, ge=1)]
+    name: Name
+
+
+class StopMidiTakeAudition(InputModel):
+    action: Literal["stop_audition"]
+
+
+MidiTakeCommand = Annotated[MidiTakeRange | RenameMidiTake | StopMidiTakeAudition, Field(discriminator="action")]
+
+
 TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,
                                  description="Tempo in quarter-note beats per minute, 20..300.")]
 TempoTransition = Annotated[Literal["step", "linear"], Field(description="Hold this BPM or ramp to the following point.")]
@@ -406,7 +433,7 @@ class Metronome(InputModel):
         return self
 
 
-TransportCommand = Annotated[Playback | Seek | Loop | Punch | Tempo | RemoveTempo | TempoMap | TimeSignature | RemoveTimeSignature | Metronome,
+TransportCommand = Annotated[Playback | Seek | Loop | Punch | MidiCycle | Tempo | RemoveTempo | TempoMap | TimeSignature | RemoveTimeSignature | Metronome,
                              Field(discriminator="action", description="One typed transport or musical-settings command.")]
 
 

@@ -1,4 +1,4 @@
-AI for Music exposes 100 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 102 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -248,6 +248,14 @@ compatible instance with its automation and routing intact. Use `new_track=True`
 to create a track with the saved devices, or use `track_id` to apply to a track.
 Effects append by default. Set `replace_effects=True` to replace that chain.
 Each load is one undoable edit. `update_sound_preset` renames or stars a library entry.
+
+`transport(command={"action":"set_midi_cycle","mode":"takes"})` saves the
+project's loop recording mode. Use `overdub` to hear and layer previous passes.
+`get_project` reports the mode and the MIDI take count on each recorded clip.
+Use `get_midi_takes(clip_id=...)` to inspect each pass and the chosen beat spans.
+`edit_midi_take` supports `choose`, `rename`, `audition` and `stop_audition`.
+For `choose` and `audition`, omit both bounds to use the available recording or
+pass both `start_beat` and `end_beat` in absolute project beats.
 
 The server reads the latest revision for each native mutation and assigns a fresh
 UUID. A `Project changed` response triggers one state refresh and one new logical

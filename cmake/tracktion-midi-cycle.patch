@@ -1,0 +1,467 @@
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.h
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.h
+@@ -395,6 +395,17 @@
+     /** @internal. */
+     juce::CachedValue<bool> snapToTimecode, looping;
+ 
++    // Runtime choices supplied by the host. They are independent of the MIDI device preferences.
++    enum class MidiCycleMode { deviceDefault, takes, overdub };
++    std::atomic<MidiCycleMode> midiCycleMode { MidiCycleMode::deviceDefault };
++
++    struct MidiTakeAudition
++    {
++        EditItemID clipID;
++        int takeIndex;
++    };
++    std::optional<MidiTakeAudition> midiTakeAudition;
++
+     //==============================================================================
+     /** @internal */
+     void callRecordingAboutToStartListeners (InputDeviceInstance&, EditItemID);
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
+@@ -1480,9 +1480,10 @@
+ 
+                 if (looping)
+                 {
+-                    if (loopRange.getLength() < 2s)
++                    const auto minimum = midiCycleMode == MidiCycleMode::deviceDefault ? 2s : 0.1s;
++                    if (loopRange.getLength() < minimum)
+                     {
+-                        engine.getUIBehaviour().showWarningMessage (TRANS("To record in loop mode, the length of loop must be greater than 2 seconds."));
++                        engine.getUIBehaviour().showWarningMessage (TRANS("The loop is too short for recording."));
+                         return std::nullopt;
+                     }
+ 
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -807,6 +807,10 @@
+ 
+     bool shouldTrackContentsBeMuted (const Track& t) override
+     {
++        const auto mode = context.transport.midiCycleMode.load();
++        if (mode != TransportControl::MidiCycleMode::deviceDefault)
++            return false; // Both host modes keep the existing arrangement audible.
++
+         return getContextForID (t.itemID) != nullptr
+             && ! getMidiInput().mergeRecordings;
+     }
+@@ -1093,19 +1097,141 @@
+             sequence.addTimeToMessages (adjustmentMs * 0.001);
+     }
+ 
++    Clip::Array applyCycleRecording (AudioTrack& track, const juce::MidiMessageSequence& recorded,
++                                     TimeRange range, TimePosition stopTime, MidiChannel channel,
++                                     TransportControl::MidiCycleMode mode)
++    {
++        const double start = range.getStart().inSeconds();
++        const double length = range.getLength().inSeconds();
++        const double end = stopTime.inSeconds();
++        const bool takes = mode == TransportControl::MidiCycleMode::takes;
++        Clip::Array created;
++        if (end <= start || length <= 0)
++            return created;
++
++        auto lapAt = [start, length] (double time) { return (int) std::floor ((time - start) / length); };
++        std::map<int, juce::MidiMessageSequence> laps;
++        for (int i = 0; i < recorded.getNumEvents(); ++i)
++        {
++            auto event = recorded.getEventPointer (i);
++            const auto& message = event->message;
++            const double at = message.getTimeStamp();
++            if (at >= end || message.isNoteOff())
++                continue;
++
++            if (! message.isNoteOn())
++            {
++                if (at >= start)
++                {
++                    const int lap = lapAt (at);
++                    laps[lap].addEvent (juce::MidiMessage (message, at - (start + length * lap)));
++                }
++                continue;
++            }
++
++            const auto* off = event->noteOffObject;
++            const double release = std::min (end, off ? off->message.getTimeStamp() : end);
++            const double onset = std::max (start, at);
++            if (release <= onset)
++                continue;
++
++            for (int lap = lapAt (onset); lap <= lapAt (release); ++lap)
++            {
++                const double lapStart = start + length * lap;
++                const double first = std::max (0.0, onset - lapStart);
++                const double last = std::min (length, release - lapStart);
++                if (last <= first)
++                    continue;
++                laps[lap].addEvent (juce::MidiMessage (message, first));
++                auto noteOff = juce::MidiMessage::noteOff (message.getChannel(), message.getNoteNumber(),
++                                                          off ? off->message.getVelocity() : juce::uint8 (0));
++                laps[lap].addEvent (juce::MidiMessage (noteOff, last));
++            }
++        }
++
++        auto& midi = getMidiInput();
++        const auto expression = midi.recordToNoteAutomation ? MidiList::NoteAutomationType::expression
++                                                           : MidiList::NoteAutomationType::none;
++        MidiClip* target = nullptr;
++        if (! takes)
++        {
++            // Only overdub into an untrimmed, independent clip spanning this cycle.
++            // Shared drum patterns, harmony parts and previous take stacks retain their source.
++            for (auto* clip : track.getClips())
++                if (auto* mc = dynamic_cast<MidiClip*> (clip);
++                    mc && ! mc->hasAnyTakes() && ! mc->isLooping() && ! mc->isMuted()
++                    && mc->getMidiChannel() == channel && mc->getMPEMode() == midi.recordToNoteAutomation
++                    && ! mc->state.hasProperty ("AFM_DRUM_PATTERN_ID") && ! mc->state.getChildWithName ("AFM_HARMONY_PART").isValid()
++                    && std::abs ((mc->getPosition().getStart() - range.getStart()).inSeconds()) < 1.0e-6
++                    && std::abs ((mc->getPosition().getEnd() - range.getEnd()).inSeconds()) < 1.0e-6
++                    && std::abs (mc->getPosition().offset.inSeconds()) < 1.0e-6)
++                {
++                    target = mc;
++                    break;
++                }
++        }
++
++        auto& tempo = edit.tempoSequence;
++        const auto firstBeat = tempo.toBeats (range.getStart());
++        const double fullLength = (tempo.toBeats (range.getEnd()) - firstBeat).inBeats();
++        int selected = -1;
++
++        for (auto& [lap, events] : laps)
++        {
++            events.updateMatchedPairs();
++            if (! target || takes)
++            {
++                auto* clip = midi.addMidiAsTransaction (edit, track.itemID, target, std::move (events),
++                                                       range, MidiInputDevice::MergeMode::never, channel);
++                if (! target)
++                {
++                    target = dynamic_cast<MidiClip*> (clip);
++                    if (target)
++                        created.add (target);
++                }
++            }
++            else
++            {
++                midi.quantisation.applyQuantisationToSequence (events, edit, range.getStart());
++                events.addTimeToMessages (start);
++                target->mergeInMidiSequence (events, expression);
++            }
++
++            if (takes && target)
++            {
++                const double lapSeconds = std::min (length, end - (start + length * lap));
++                const double capturedBeats = (tempo.toBeats (range.getStart() + TimeDuration::fromSeconds (lapSeconds))
++                                                - firstBeat).inBeats();
++                auto& list = target->getSequence();
++                auto* undo = &edit.getUndoManager();
++                list.state.setProperty ("AFM_RECORD_LAP", lap + 1, undo);
++                list.state.setProperty ("AFM_CAPTURE_BEATS", capturedBeats, undo);
++                if (capturedBeats >= fullLength - 1.0e-6)
++                    selected = target->getCurrentTake();
++            }
++        }
++
++        if (takes && target && selected >= 0)
++            target->setCurrentTake (selected);
++
++        return created;
++    }
++
+     Clip::Array applyRecording (std::unique_ptr<MidiRecordingContext> recContext,
+                                 TimePosition unloopedEndTime,
+                                 bool isLooping, TimeRange loopRange,
+                                 bool discardRecordings)
+     {
+         CRASH_TRACER
+-        if (! recContext || discardRecordings)
++        const auto cycleMode = context.transport.midiCycleMode.load();
++        if (! recContext || discardRecordings || cycleMode != TransportControl::MidiCycleMode::deviceDefault)
+         {
+             for (juce::ScopedLock sl (consumerLock); auto c : consumers)
+                 c->discardRecordings (recContext ? recContext->targetID : EditItemID());
+-
++        }
++
++        if (! recContext || discardRecordings)
+             return {};
+-        }
+ 
+         if (recContext->recorded.getNumEvents() == 0)
+             return {};
+@@ -1140,6 +1266,9 @@
+         TimeRange recordedRange (recContext->punchRange.getStart(), unloopedEndTime);
+         auto recordingStart = recordedRange.getStart();
+         auto recordingEnd = recordedRange.getEnd();
++
++        if (isLooping && cycleMode != TransportControl::MidiCycleMode::deviceDefault)
++            return applyCycleRecording (*track, recorded, loopRange, recordingEnd, channelToApply, cycleMode);
+ 
+         const bool createTakes = mi.recordingEnabled && ! (mi.mergeRecordings || mi.replaceExistingClips);
+ 
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.h
+@@ -20,7 +20,7 @@
+     MidiInputDeviceNode (InputDeviceInstance&,
+                          MidiInputDevice&, MPESourceID,
+                          tracktion::graph::PlayHeadState&,
+-                         EditItemID targetID);
++                         EditItemID targetID, bool hostedInput = false);
+     ~MidiInputDeviceNode() override;
+ 
+     tracktion::graph::NodeProperties getNodeProperties() override;
+@@ -38,6 +38,7 @@
+     const MPESourceID midiSourceID;
+     tracktion::graph::PlayHeadState& playHeadState;
+     const EditItemID targetID;
++    const bool hostedInput;
+     const size_t nodeID = hash ((size_t) midiSourceID, targetID);
+ 
+     unsigned int maxExpectedMsPerBuffer = 0;
+@@ -61,6 +62,13 @@
+ 
+         std::mutex liveMessagesMutex;
+         MidiMessageArray liveRecordedMessages;
++        struct CycleEvent
++        {
++            int64_t recordedLap;
++            MidiMessageWithSource message;
++        };
++        // Index the folded sample positions so a block only scans its own events.
++        std::multimap<int64_t, CycleEvent> cycleEvents;
+         int numLiveMessagesToPlay = 0; // the index of the first message that's been recorded in the current loop
+ 
+         juce::uint32 lastReadTime = juce::Time::getApproximateMillisecondCounter();
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.cpp
+@@ -11,12 +11,13 @@
+ namespace tracktion::inline engine {
+ 
+ MidiInputDeviceNode::MidiInputDeviceNode (InputDeviceInstance& idi, MidiInputDevice& owner, MPESourceID msi,
+-                                          tracktion::graph::PlayHeadState& phs, EditItemID targetID_)
++                                          tracktion::graph::PlayHeadState& phs, EditItemID targetID_, bool hostedInput_)
+     : instance (idi),
+       midiInputDevice (owner),
+       midiSourceID (msi),
+       playHeadState (phs),
+-      targetID (targetID_)
++      targetID (targetID_),
++      hostedInput (hostedInput_)
+ {
+ }
+ 
+@@ -101,6 +102,28 @@
+     }
+ 
+     auto& playHead = playHeadState.playHead;
++    const auto mode = instance.context.transport.midiCycleMode.load();
++    if (mode != TransportControl::MidiCycleMode::deviceDefault)
++    {
++        if (mode == TransportControl::MidiCycleMode::overdub && playHead.isPlaying() && playHead.isLooping()
++            && instance.isRecording (targetID))
++        {
++            const auto loop = playHead.getLoopRange();
++            const auto reference = tracktion::graph::timeToSample (message.getTimeStamp(), sampleRate);
++            const auto elapsed = playHead.referenceSamplePositionToTimelinePositionUnlooped (reference) - loop.getStart();
++            const auto length = loop.getLength();
++            if (elapsed >= 0 && length > 0)
++            {
++                MidiMessageWithSource event (message, sourceID);
++                if (channelToUse > 0)
++                    event.setChannel (channelToUse);
++                const auto phase = loop.getStart() + elapsed % length;
++                const std::lock_guard sl (state->liveMessagesMutex);
++                state->cycleEvents.emplace (phase, NodeState::CycleEvent { elapsed / length, std::move (event) });
++            }
++        }
++        return;
++    }
+ 
+     if (playHead.isPlaying() && isLivePlayOverActive())
+     {
+@@ -157,23 +180,51 @@
+ 
+         if (auto num = juce::jmin ((size_t) state->numIncomingMessages, state->incomingMessages.size()))
+         {
+-            // not quite right as the first event won't be at the start of the buffer, but near enough for live stuff
+-            const auto timeAdjust = state->incomingMessages.front()->getTimeStamp();
+-
++            const auto blockStart = tracktion::graph::sampleToTime (pc.referenceSampleRange.getStart(), sampleRate);
++            const auto blockLength = editTime.getLength();
++            const auto timeAdjust = hostedInput ? blockStart : state->incomingMessages.front()->getTimeStamp();
++            size_t remaining = 0;
+             for (size_t i = 0; i < num; ++i)
+             {
+                 auto& m = *state->incomingMessages[i];
+-
+-                destMidi.addMidiMessage (m,
+-                                         juce::jlimit (0.0, juce::jmax (0.0, editTime.getLength()), m.getTimeStamp() - timeAdjust),
+-                                         m.mpeSourceID);
++                const auto offset = m.getTimeStamp() - timeAdjust;
++                if (hostedInput && offset >= blockLength)
++                {
++                    std::swap (state->incomingMessages[remaining++], state->incomingMessages[i]);
++                    continue;
++                }
++                destMidi.addMidiMessage (m, juce::jlimit (0.0, juce::jmax (0.0, blockLength), offset), m.mpeSourceID);
+             }
+-        }
+-
+-        state->numIncomingMessages = 0;
+-    }
+-
++            state->numIncomingMessages = (uint32_t) remaining;
++        }
++    }
++
++    const auto mode = instance.context.transport.midiCycleMode.load();
++    const bool recordingOverdub = mode == TransportControl::MidiCycleMode::overdub
++        && playHeadState.playHead.isPlaying() && playHeadState.playHead.isLooping() && instance.isRecording (targetID);
+     const std::lock_guard sl (state->liveMessagesMutex);
++
++    if (mode != TransportControl::MidiCycleMode::deviceDefault)
++    {
++        if (! recordingOverdub)
++            return;
++
++        const auto& playHead = playHeadState.playHead;
++        const auto loop = playHead.getLoopRange();
++        const auto length = loop.getLength();
++        const auto unlooped = playHead.referenceSamplePositionToTimelinePositionUnlooped (pc.referenceSampleRange.getStart());
++        if (length <= 0 || unlooped < loop.getEnd())
++            return;
++
++        const auto lap = (unlooped - loop.getStart()) / length;
++        for (auto it = state->cycleEvents.lower_bound (timelineRange.getStart());
++             it != state->cycleEvents.end() && it->first < timelineRange.getEnd(); ++it)
++        {
++            if (it->second.recordedLap < lap)
++                destMidi.add (it->second.message, tracktion::graph::sampleToTime (it->first - timelineRange.getStart(), sampleRate));
++        }
++        return;
++    }
+ 
+     if (state->lastPlayheadTime > editTime.getStart())
+         // when we loop, we can assume all the messages in here are now from the previous time round, so are playable
+@@ -235,6 +286,8 @@
+ 
+     const std::lock_guard sl (state->liveMessagesMutex);
+     state->liveRecordedMessages.clear();
++    state->numLiveMessagesToPlay = 0;
++    state->cycleEvents.clear();
+ }
+ 
+ } // namespace tracktion::inline engine
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+@@ -24,6 +24,7 @@
+     ProcessState& processState;                         /**< The process state of the graph. */
+     double sampleRate = 44100.0;                        /**< The sample rate to use. */
+     int blockSize = 256;                                /**< The block size to use. */
++    int midiTakeAuditionIndex = -1;                     /**< Source sequence to audition on the one allowed MIDI clip. */
+     const juce::Array<Clip*>* allowedClips = nullptr;   /**< The clips to include. If nullptr, all clips will be included. */
+     juce::Array<Track*>* allowedTracks = nullptr;       /**< The tracks to include. If nullptr, all tracks will be included. */
+     bool forRendering = false;                          /**< If the node is for rendering or not. In renders, freeze files won't be used, launcher clips aren't played and a track playing its launcher is silent, unless allowedClips includes arranger clips on it. */
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -773,6 +773,7 @@
+ {
+     CRASH_TRACER
+     const bool generateMPE = clip.getMPEMode();
++    auto* audition = clip.getTakeSequence (params.midiTakeAuditionIndex);
+     const auto timeBase = clip.canUseProxy() ? MidiList::TimeBase::seconds
+                                              : MidiList::TimeBase::beatsRaw;
+ 
+@@ -782,7 +783,7 @@
+     if (timeBase == MidiList::TimeBase::beatsRaw)
+     {
+         std::vector<juce::MidiMessageSequence> sequences;
+-        sequences.emplace_back (clip.getSequence().exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
++        sequences.emplace_back ((audition ? *audition : clip.getSequence()).exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
+         const auto clipBeatRange = role == ClipRole::launcher ? getLauncherContentRange (clip)
+                                                               : BeatRange (clip.getStartBeat(), clip.getEndBeat());
+ 
+@@ -813,7 +814,9 @@
+     const juce::Range<double> editTimeRange { clipTimeRange.getStart().inSeconds(), clipTimeRange.getEnd().inSeconds() };
+ 
+     std::vector<juce::MidiMessageSequence> sequences;
+-    sequences.emplace_back (clip.getSequenceLooped().exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
++    auto loopedAudition = audition && clip.isLooping() ? clip.createSequenceLooped (*audition) : nullptr;
++    auto& sequence = loopedAudition ? *loopedAudition : audition ? *audition : clip.getSequenceLooped();
++    sequences.emplace_back (sequence.exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
+ 
+     return graph::makeNode<MidiNode> (std::move (sequences),
+                                       timeBase,
+@@ -1342,10 +1345,8 @@
+                 return makeNode<TrackMidiInputDeviceNode> (*midiDevice, makeNode<ReturnNode> (getMidiInputDeviceBusID (sourceTrack->itemID)), params.processState,
+                                                            shouldMonitorTrackDevice (inputDeviceInstance));
+ 
+-        if (HostedAudioDeviceInterface::isHostedMidiInputDevice (*midiDevice))
+-            return makeNode<HostedMidiInputDeviceNode> (inputDeviceInstance, *midiDevice, playHeadState, params.processState);
+-
+-        return makeNode<MidiInputDeviceNode> (inputDeviceInstance, *midiDevice, midiDevice->getMPESourceID(), playHeadState, trackID);
++        const bool hosted = HostedAudioDeviceInterface::isHostedMidiInputDevice (*midiDevice);
++        return makeNode<MidiInputDeviceNode> (inputDeviceInstance, *midiDevice, midiDevice->getMPESourceID(), playHeadState, trackID, hosted);
+     }
+     else if (auto waveDevice = dynamic_cast<WaveInputDevice*> (&inputDeviceInstance.getInputDevice()))
+     {
+@@ -1370,7 +1371,7 @@
+ {
+     std::vector<std::unique_ptr<tracktion::graph::Node>> nodes;
+ 
+-    if (! params.forRendering)
++    if (! params.forRendering && params.midiTakeAuditionIndex < 0)
+         if (auto context = track.edit.getCurrentPlaybackContext())
+             for (auto in : context->getAllInputs())
+                 if ((in->isLivePlayEnabled (track) || in->getInputDevice().isTrackDevice()) && in->getTargets().contains (track.itemID))
+@@ -1731,7 +1732,7 @@
+     jassert (at.isProcessing (false));
+     auto& playHeadState = params.processState.playHeadState;
+ 
+-    if (! params.forRendering && at.isFrozen (AudioTrack::individualFreeze))
++    if (! params.forRendering && params.midiTakeAuditionIndex < 0 && at.isFrozen (AudioTrack::individualFreeze))
+         return createNodeForFrozenAudioTrack (at, playHeadState, params);
+ 
+     auto inputTracks = getDirectInputTracks (at);
+@@ -2152,7 +2153,7 @@
+                 if (! device->isEnabled())
+                     continue;
+ 
+-                if (! params.forRendering && t->isFrozen (Track::groupFreeze))
++                if (! params.forRendering && params.midiTakeAuditionIndex < 0 && t->isFrozen (Track::groupFreeze))
+                 {
+                     if (std::find (devicesWithFrozenNodes.begin(), devicesWithFrozenNodes.end(), device)
+                         != devicesWithFrozenNodes.end())
+@@ -2315,7 +2316,7 @@
+                                                                          ChannelMap::conversion (incomingChannels, deviceChannels));
+         }
+ 
+-        if (edit.isClickTrackDevice (*device))
++        if (params.midiTakeAuditionIndex < 0 && edit.isClickTrackDevice (*device))
+         {
+             auto clickAndTracksNode = makeSummingNode ({ node.release(),
+                                                          makeNode<ClickNode> (edit, getNumChannelsFromDevice (*device),
+--- a/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
++++ b/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
+@@ -694,6 +694,19 @@
+     cnp.allowClipSlots = engineBehaviour.areClipSlotsEnabled();
+     cnp.readAheadTimeStretchNodes = engineBehaviour.enableReadAheadForTimeStretchNodes();
+     cnp.insertOptionalLastStageNodeForDevice = insertOptionalLastStageNodeForDeviceCallback;
++
++    juce::Array<Clip*> auditionClips;
++    if (const auto audition = transport.midiTakeAudition)
++    {
++        for (auto* track : getAudioTracks (edit))
++            for (auto* clip : track->getClips())
++                if (clip->itemID == audition->clipID)
++                    auditionClips.add (clip);
++
++        cnp.allowedClips = &auditionClips;
++        cnp.midiTakeAuditionIndex = audition->takeIndex;
++        cnp.allowClipSlots = false;
++    }
+ 
+     // Building the new graph initialises its plugins, so the old graph mustn't
+     // still be processing them if that would re-run their initialise()

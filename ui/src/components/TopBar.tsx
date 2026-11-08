@@ -56,8 +56,8 @@ function Position() {
   }, []);
   return (
     <>
-      <div className="cell" style={{ minWidth: 104 }} title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">Bars</span></div>
-      <div className="cell" style={{ minWidth: 104 }} title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">Time</span></div>
+      <div className="cell position-cell" title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">Bars</span></div>
+      <div className="cell position-cell" title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">Time</span></div>
     </>
   );
 }
@@ -176,6 +176,21 @@ function PunchControls() {
   </>;
 }
 
+function MidiCycleModeButton() {
+  const session = useStore((s) => s.session);
+  if (!session?.loop.enabled) return null;
+  const mode = session.midiCycleMode ?? "overdub";
+  return <button className="cycle-mode" title="MIDI 循环录音方式" aria-label="MIDI 循环录音方式"
+    aria-haspopup="menu" disabled={session.recording} onClick={(e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      openMenu({ clientX: rect.left, clientY: rect.bottom + 3 }, [
+        { header: "MIDI 循环录音" },
+        { label: `${mode === "takes" ? "✓ " : "　 "}分圈 · 每圈保留一遍`, action: () => cmd("transport.midi_cycle", { mode: "takes" }) },
+        { label: `${mode === "overdub" ? "✓ " : "　 "}叠录 · 边听边加音符`, action: () => cmd("transport.midi_cycle", { mode: "overdub" }) },
+      ]);
+    }}>{mode === "takes" ? "分圈" : "叠录"}<I.Chevron size={10} /></button>;
+}
+
 function OutMeter() {
   const ref = useCanvas((ctx, w, h) => {
     const [l, r] = getMeters().master;
@@ -278,11 +293,13 @@ export function TopBar() {
           <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
           <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
           <button className={"rec" + (s?.recording ? " active" : "")}
-            title={s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled ? "循环录音 (R) · 每圈保留一遍音频录次" : "录音 (R) · 录到已按下录音准备的轨道"}
+            title={s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
+              ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道"}
             onClick={() => cmd("transport.record")}><I.Record /></button>
         </div>
         <div className="tp">
           <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
+          <MidiCycleModeButton />
           <button className={s?.metronome ? "on" : ""} title="节拍器 (C) · 右键设置首拍重音"
             onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}
             onContextMenu={(e) => openMenu(e, [{ label: (s?.metronomeAccent ? "✓ " : "") + "小节首拍加重音",

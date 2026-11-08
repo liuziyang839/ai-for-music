@@ -59,9 +59,11 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
+    if (method.startsWith("midi_takes.")) return executeMidiTakes(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
-    if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch")
+    if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
+        || method == "transport.midi_cycle")
         return executeRecording(method, p);
     if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
     if (method == "project.save") { save(); return object({{"path", projectFolder.getFullPathName()}}); }
@@ -71,6 +73,7 @@ var Session::execute(const String& method, const var& p) {
     auto& transport = edit->getTransport();
     if (method == "transport.play" || method == "transport.stop" || method == "transport.toggle") {
         if (chainPlayback && method != "transport.play") { stopChainPlayback(); return true; }
+        if (midiTakePreview && method != "transport.play") { stopMidiTakePreview(); return true; }
         stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
