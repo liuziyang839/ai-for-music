@@ -141,12 +141,12 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
   return <section className="warp-editor" style={{ "--take-color": color } as React.CSSProperties}>
     <div className="warp-toolbar">
       <span className="take-title"><I.Wave size={14} />{clip.name}</span>
-      <button className={"btn small" + (data.enabled ? " on" : "")} disabled={!editable}
+      {!transients && <button className={"btn small" + (data.enabled ? " on" : "")} disabled={!editable}
         onClick={() => void change(data.enabled ? "warp.disable" : "warp.enable",
           !data.enabled && bpm !== "" ? { sourceBpm: Number(bpm) } : {})}>
         {data.enabled ? "关闭 Warp" : "启用 Warp"}
-      </button>
-      {!data.enabled && <label className="warp-field">原速 BPM
+      </button>}
+      {!transients && !data.enabled && <label className="warp-field">原速 BPM
         <input className="input" type="number" min="10" max="600" step="0.01" placeholder="按当前长度"
           aria-label="原速 BPM" value={bpm} disabled={!editable} onChange={(e) => setBpm(e.target.value)} />
       </label>}

@@ -156,7 +156,7 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
               if (beat !== undefined && !session.recording) void cmd("transport.seek", { beat }); }} />;
         })}
       </div>
-      <div className="warp-label"><strong>工程预览</strong><span>原拍点 → 目标拍点</span></div>
+      <div className="warp-label"><strong>工程预览</strong><span>原拍 → 目标拍</span></div>
       <div className="warp-wave"><PositionPreview warp={warp} session={session} plan={plan} /></div>
     </div>
     <div className="warp-controls transient-controls">
@@ -169,10 +169,10 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
         <label className="warp-field">力度 <input className="input" type="range" min={0} max={100} value={strength}
           aria-label="起音对齐力度" disabled={busy} onChange={(e) => setStrength(Number(e.target.value))} />{strength}%</label>
       </>}
-      <button className="btn small" disabled={busy || !marks.length} onClick={() => setHidden(new Set())}>全选起音</button>
-      <button className="btn small" disabled={busy || !selected.length} onClick={() => setHidden(new Set(marks.map((m) => m.sourceSeconds)))}>清空选择</button>
       <button className="btn primary small" disabled={!ready || !plan?.canApply || busy || session.recording} onClick={() => void apply()}>
         {mode === "slice" ? "应用切片" : "应用对齐"}</button>
+      <button className="btn small" disabled={busy || !marks.length} onClick={() => setHidden(new Set())}>全选</button>
+      <button className="btn small" disabled={busy || !selected.length} onClick={() => setHidden(new Set(marks.map((m) => m.sourceSeconds)))}>清空</button>
     </div>
     <div className="transient-message" aria-live="polite">
       {!valid ? "请输入有效分析范围及 12–500 ms 间隔" : currentScan?.error ? currentScan.error : detection?.status !== "ready"
