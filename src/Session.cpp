@@ -3,6 +3,7 @@
 #include "ParallelRacks.h"
 #include "AudioTransients.h"
 #include "DrumRack.h"
+#include "Articulations.h"
 #include <cmath>
 
 namespace afm {
@@ -23,6 +24,14 @@ public:
     // The bridge and MIDI API consistently use quarter notes, including in 6/8.
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
     bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin&) override { return false; }
+    bool requiresBeatBasedMidiPlayback(const te::MidiClip& clip) override { return hasArticulationMap(clip); }
+    MidiMessageSequence createPlaybackMidiSequence(const te::MidiList& list, te::MidiClip& clip,
+        te::MidiList::TimeBase timeBase, bool mpe) override {
+        auto sequence = te::MidiList::createDefaultPlaybackMidiSequence(list, clip, timeBase, mpe);
+        if (timeBase == te::MidiList::TimeBase::beatsRaw && hasArticulationMap(clip))
+            return articulationPlayback(std::move(sequence), list, clip);
+        return sequence;
+    }
 private:
     bool audio;
 };
@@ -352,7 +361,8 @@ bool Session::isReadOnly(const String& method) {
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
-        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get" || method == "rack.preview_note";
+        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get" || method == "rack.preview_note"
+        || method == "articulation.map_get" || method == "articulation.clip_get";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its

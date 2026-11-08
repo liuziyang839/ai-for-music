@@ -24,7 +24,7 @@ from pydantic import Field
 
 if __package__:
     from .client import HostClient
-    from .tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
+    from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
@@ -34,7 +34,7 @@ if __package__:
                               TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
-    from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
+    from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
@@ -50,7 +50,8 @@ mcp = FastMCP(
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
         "get_grooves for captured timing and accents, preview_midi_recall for recent unrecorded MIDI input, "
-        "get_track_versions for alternate arrangements, and get_track_macros for linked plugin controls. "
+        "get_track_versions for alternate arrangements, get_track_macros for linked plugin controls, "
+        "and get_track_articulations for named instrument switches. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -233,6 +234,8 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
             item["drum_pattern_id"] = pattern_id
         if stack := clip.get("midiTakeStack"):
             item["midi_take_count"] = len(stack["takes"])
+        if lane := clip.get("articulations"):
+            item["articulation_change_count"] = len(lane["changes"])
     else:
         item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                      "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
@@ -279,6 +282,7 @@ def get_project() -> dict[str, Any]:
                           if drum_rack else {}),
                        **({"track_versions": versions} if versions else {}),
                        **({"macro_count": track["macroCount"]} if "macroCount" in track else {}),
+                       **({"articulation_count": len(track["articulationMap"])} if "articulationMap" in track else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -1038,6 +1042,51 @@ def edit_track_macros(track_id: TrackId, command: TrackMacroCommand, revision: M
     fields = {"macroId": "macro_id", "variationId": "variation_id", "value": "value", "macros": "macros"}
     details = {name: data[key] for key, name in fields.items() if isinstance(data, dict) and key in data}
     return _result(response, "Updated track macro controls.", track_id=track_id, **details)
+
+
+ArticulationRevision = Annotated[int, Field(strict=True, ge=0, description="Revision from the articulation read tool.")]
+
+
+def _articulation_lane(lane: dict[str, Any] | None) -> dict[str, Any]:
+    lane = lane or {}
+    return {"initial_id": lane.get("initialId", 0), "changes": lane.get("changes", []),
+            "truncated": lane.get("truncated", False)}
+
+
+@_tool(annotations=READ_ONLY)
+def get_track_articulations(track_id: TrackId) -> dict[str, Any]:
+    """Read a track's named keyswitch, CC and program mappings. The first slot is the default."""
+    data = _read("articulation.map_get", {"trackId": track_id})
+    return {"track_id": track_id, "revision": data["revision"], "slots": data["slots"]}
+
+
+@_tool()
+def set_track_articulations(track_id: TrackId, slots: ArticulationMap, revision: ArticulationRevision) -> dict[str, Any]:
+    """Replace the ordered map while stopped. Keep IDs for existing slots to preserve clip markers. Omit an ID to add a slot. An empty list clears the map."""
+    params = {"trackId": track_id, "slots": [s.model_dump(exclude_none=True) for s in slots]}
+    response = _mutate_at_revision("articulation.map_set", params, revision)
+    return _result(response, "Updated the track's articulation map.", track_id=track_id, slots=response["result"]["slots"])
+
+
+@_tool(annotations=READ_ONLY)
+def get_clip_articulations(clip_id: Id) -> dict[str, Any]:
+    """Read named articulation IDs and their clip-relative beats in an arrangement or scene MIDI clip."""
+    data = _read("articulation.clip_get", {"clipId": clip_id})
+    return {"clip_id": clip_id, "track_id": data["trackId"], "revision": data["revision"],
+            **_articulation_lane(data["lane"])}
+
+
+@_tool()
+def set_clip_articulation(
+    clip_id: Id, beat: Beat,
+    articulation_id: Annotated[int, Field(strict=True, ge=0, le=2147483647, description="Map slot ID, or 0 to remove the marker.")],
+    revision: ArticulationRevision,
+) -> dict[str, Any]:
+    """Set, replace or remove the switch at a clip-relative beat. In a looped clip all occurrences at the source position change together."""
+    params = {"clipId": clip_id, "beat": beat, "id": articulation_id}
+    response = _mutate_at_revision("articulation.marker_set", params, revision)
+    return _result(response, "Updated the clip's articulation lane.", clip_id=clip_id,
+                   **_articulation_lane(response["result"]))
 
 
 @_tool(annotations=READ_ONLY)

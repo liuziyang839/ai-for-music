@@ -185,6 +185,10 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop playback before changing the articulation map/i, "停止播放后可以编辑奏法映射"],
+    [/Stop recording before editing articulation markers/i, "停止录音后可以编辑奏法标记"],
+    [/Articulation is not in this track's map/i, "找不到这条轨道上的奏法"],
+    [/Articulation names must be unique/i, "奏法名称须各不相同，长度为 1 到 64 个字符"],
     [/Stop playback before changing macro mappings/i, "停止播放后可以编辑宏映射"],
     [/Stop recording before editing macros/i, "停止录音后可以调整宏控"],
     [/Unfreeze the track before editing macros/i, "解冻轨道后可以调整宏控"],

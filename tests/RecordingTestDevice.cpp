@@ -3,7 +3,8 @@
 
 namespace afm {
 RecordingTestDevice::RecordingTestDevice(Session& owner)
-    : session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()) {
+    : session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()),
+      captureOutput(session.root.getChildFile(".runtime/test-midi-output").existsAsFile()) {
     const auto script = session.root.getChildFile(".runtime/test-midi.json");
     scriptedMidi = script.existsAsFile();
     if (scriptedMidi) {
@@ -63,6 +64,11 @@ void RecordingTestDevice::hiResTimerCallback() {
             midi.addEvent(it->message, (int)(it->frame - first));
     }
     device.processBlock(buffer, midi);
+    if (captureOutput)
+        for (const auto event : midi) outputQueue.write(1).forEach([&](int i) {
+            outputEvents[(size_t)i] = {start + event.samplePosition, event.numBytes, event.data[0],
+                event.numBytes > 1 ? event.data[1] : 0, event.numBytes > 2 ? event.data[2] : 0};
+        });
     const std::array magnitudes{buffer.getMagnitude(0, 0, buffer.getNumSamples()), buffer.getMagnitude(1, 0, buffer.getNumSamples())};
     const auto measured = std::max(magnitudes[0], magnitudes[1]);
     auto old = peak.load();
@@ -121,6 +127,23 @@ void RecordingTestDevice::timerCallback() {
     });
     auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses},
         {"midiOrigin", midiOrigin.load()}});
+    if (captureOutput) {
+        const auto route = session.root.getChildFile(".runtime/test-midi-output").loadFileAsString().trim();
+        const auto deviceName = te::DeviceManager::getDefaultMidiOutDeviceName(false);
+        for (auto* track : te::getAudioTracks(*session.edit)) {
+            if (track->itemID.toString() != route) continue;
+            auto state = track->getOutput().state.getChildWithName(te::IDs::DEVICE);
+            if (state[te::IDs::name].toString() != deviceName) state.setProperty(te::IDs::name, deviceName, nullptr);
+            data.getDynamicObject()->setProperty("midiOutputTrack", route);
+        }
+        outputQueue.read(outputQueue.getNumReady()).forEach([&](int index) {
+            const auto& event = outputEvents[(size_t)index];
+            if (recentOutput.size() >= (int)outputEvents.size()) recentOutput.remove(0);
+            recentOutput.add(object({{"frame", event.frame}, {"size", event.size}, {"status", event.status},
+                {"number", event.number}, {"value", event.value}}));
+        });
+        data.getDynamicObject()->setProperty("midiOutput", recentOutput);
+    }
     juce::TemporaryFile file(session.root.getChildFile(".runtime/test-inputs.json"));
     if (file.getFile().replaceWithText(juce::JSON::toString(data))) file.overwriteTargetFileWithTemporary();
 }

@@ -38,6 +38,7 @@ public:
         sampleRate = rate;
         notes.fill(-1);
         phase.fill(0);
+        articulation = noteArticulation = 0;
     }
 
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
@@ -48,10 +49,19 @@ public:
             const int end = juce::jlimit(start, buffer.getNumSamples(), message.samplePosition);
             render(buffer, start, end);
             const int bus = event.getChannel() - 1;
+            // These two fixture keys latch the pitch of the main bus. A pulse
+            // can select the tone without sounding an extra test note.
+            if (bus == 0 && (event.isNoteOn() || event.isNoteOff()) &&
+                (event.getNoteNumber() == 1 || event.getNoteNumber() == 2)) {
+                if (event.isNoteOn()) articulation = event.getNoteNumber() - 1;
+                start = end;
+                continue;
+            }
             if (bus >= 0 && bus < (int)notes.size()) {
                 if (event.isNoteOn()) {
                     notes[bus] = event.getNoteNumber();
                     phase[bus] = 0;
+                    if (bus == 0) noteArticulation = articulation;
                 } else if (event.isAllNotesOff() || event.isAllSoundOff() ||
                     (event.isNoteOff() && notes[bus] == event.getNoteNumber())) notes[bus] = -1;
             }
@@ -77,7 +87,8 @@ private:
             if (notes[bus] < 0) continue;
             auto output = getBusBuffer(buffer, false, bus);
             if (output.getNumChannels() == 0) continue;
-            const auto step = juce::MathConstants<double>::twoPi * frequencies[bus] / sampleRate;
+            const auto frequency = frequencies[bus] + (bus == 0 ? 55.0 * noteArticulation : 0.0);
+            const auto step = juce::MathConstants<double>::twoPi * frequency / sampleRate;
             const auto gain = level->get();
             for (int frame = start; frame < end; ++frame) {
                 const auto sample = (float)std::sin(phase[bus]) * gain;
@@ -90,6 +101,7 @@ private:
 
     juce::AudioParameterFloat* level = new juce::AudioParameterFloat({"level", 1}, "Tone Level", {0.0f, 1.0f}, 0.24f);
     double sampleRate = 48000;
+    int articulation = 0, noteArticulation = 0;
     std::array<int, 3> notes{-1, -1, -1};
     std::array<double, 3> phase{};
 };

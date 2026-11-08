@@ -55,7 +55,7 @@ void copyEvents(te::MidiList& destination, const te::MidiList& source, double st
             destination.addNote(te::MidiNote(te::MidiNote::createNote(*note, part.getStart(), part.getLength())), nullptr);
     }
     for (auto* cc : source.getControllerEvents())
-        if (range.contains(cc->getBeatPosition()))
+        if (cc->getType() != te::MidiControllerEvent::articulationType && range.contains(cc->getBeatPosition()))
             destination.addControllerEvent(cc->getBeatPosition(), cc->getType(), cc->getControllerValue(), cc->getMetadata(), nullptr);
     for (auto* event : source.getSysexEvents())
         if (range.contains(event->getBeatPosition()))
@@ -124,6 +124,11 @@ void selectMidiTake(te::MidiClip& clip, ValueTree comp, Section range) {
     copyEvents(composite, *result, -1000000, range.start);
     copyEvents(composite, *source, range.start, range.end);
     copyEvents(composite, *result, range.end, 1000000);
+    // Changing the take affects the performance, while this lane is shared
+    // by all takes in the clip.
+    for (auto* event : result->getControllerEvents())
+        if (event->getType() == te::MidiControllerEvent::articulationType)
+            composite.addControllerEvent(*event, nullptr);
     chaseControls(composite, *source, *result, range.start);
     chaseControls(composite, *result, *source, range.end);
     auto* undo = &clip.edit.getUndoManager();

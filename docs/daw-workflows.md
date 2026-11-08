@@ -4,7 +4,7 @@
 
 ## Cubase Pro
 
-- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出、发送和版本，并可在和弦轨生成联动声部。表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名，仍待接入。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
+- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出、发送和版本，并可在和弦轨生成联动声部。轨道的奏法名可以直接用于钢琴卷帘里的片段标记。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
 - **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、波形淡变手柄、同轨交叉淡变、循环录音、区间补录和按范围选录次，也可以用检测到的起音切片或对齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
@@ -202,11 +202,20 @@
 - **Ableton Live** 的三种区域可共同决定音符进哪条链，边缘渐变和链选择自动化可把分层用于演奏。我们采用同样的三种输入条件，链位置变化作用于之后的音符。原来的发声支路仍收到配对的松键，踏板和通道控制会继续通过。 [Zones](https://www.ableton.com/en/manual/instrument-drum-and-effect-racks/#255-zones)
 - **Logic Pro** 的 Velocity Processor 可限制处理的音高区间，并缩放输入力度。我们把范围和边缘力度变化放在音源支路内，让同一段演奏可以同时驱动多个范围，也能随轨道音色复用。独立的通用 MIDI 效果链和从键盘学习端点待接入。 [Velocity Processor](https://support.apple.com/en-ca/guide/logicpro/lgce332342da/mac)
 
+### 用名字标记音源奏法
+
+- **Cubase Pro** 的 Expression Maps 同时支持覆盖一段时间的奏法指示和附在单个音符上的属性。我们采用前一种工作流，在钢琴卷帘中标注切换位置，奏法持续到下一个标记。 [Expression Maps](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
+- **FL Studio** 的 MIDI Out 可以按通道给插件发 MIDI 消息，钢琴卷帘也可用音符颜色选通道。我们允许每个奏法跟随片段通道，或直接指定某个通道，以便给多音色音源发送指定键位或控制。 [MIDI Out](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/MIDI%20Out.htm)
+- **Ableton Live** 可用片段包络向插件发送 CC，也可按片段发送音色切换。我们的 CC 和音色编号映射与键位切换共用一条命名标记行，同一片段内可在多个拍点安排不同切换。 [片段 MIDI CC](https://help.ableton.com/hc/en-us/articles/360010389480-Using-MIDI-CC-in-Live) · [Program Change](https://help.ableton.com/hc/en-us/articles/209070489-Sending-Program-Change-messages-from-Ableton-Live)
+- **Logic Pro** 的 Articulation Set Editor 分开管理奏法的名称、ID 和输出。我们也保存稳定的奏法 ID，因此更名或更换输出后，已有片段标记仍然指向同一个奏法。 [Articulation Set Editor](https://support.apple.com/en-mo/guide/logicpro/lgcp33a49091/mac)
+
+同一轨道的音源共用当前映射。每个奏法发送一条控制或音色编号，或一对用于锁存奏法的按键消息。逐音符属性、按住生效的切换键、每个奏法的多条输出和第三方映射文件仍待扩展。使用哪些 MIDI 编号取决于已载入音色的设置。
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
-| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、键区与力度渐变、链选择自动化、同轨宏映射及位置快照 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听、奏法映射、效果链切换、嵌套机架、硬件控制和素材依赖管理 |
+| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、键区与力度渐变、链选择自动化、同轨宏映射及位置快照、命名奏法和片段切换标记 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道、奏法和多输出。继续扩展音色试听、逐音符奏法、效果链切换、嵌套机架、硬件控制和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |

@@ -4,6 +4,7 @@
 #include "Harmony.h"
 #include "Timeline.h"
 #include "Warp.h"
+#include "Articulations.h"
 
 namespace afm {
 using namespace juce;
@@ -68,9 +69,9 @@ static const Array<var>& validatedNotes(const var& p, double length) {
 void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset) {
     auto* undo = &c.edit.getUndoManager();
     auto& sequence = c.getSequence();
-    const bool hasTakes = c.state.getChildWithName(midiTakeCompType).isValid();
-    const auto offset = hasTakes ? c.getOffsetInBeats() : te::BeatDuration{};
-    if (hasTakes) {
+    const bool preserveSource = c.state.getChildWithName(midiTakeCompType).isValid() || hasArticulationMarkers(sequence);
+    const auto offset = preserveSource ? c.getOffsetInBeats() : te::BeatDuration{};
+    if (preserveSource) {
         const auto first = te::BeatPosition{} + offset;
         const auto end = first + te::BeatDuration::fromBeats(clipLength(c));
         const auto original = sequence.getNotes();

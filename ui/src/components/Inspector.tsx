@@ -67,6 +67,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "routing.sidechain_set": "设置侧链",
   "routing.instrument_outputs_set": "设置音源多输出", "midi.channel_set": "设置 MIDI 通道",
   "midi.add": "新建 MIDI 片段", "midi.set_notes": "编辑音符", "midi.toggle_note": "编辑音符", "midi.quantize": "量化",
+  "articulation.map_set": "保存奏法映射", "articulation.marker_set": "编辑奏法标记",
   "clip.move": "移动片段", "clip.resize": "调整片段长度", "clip.delete": "删除片段", "clip.duplicate": "复制片段", "clip.split": "拆分片段",
   "clip.rename": "重命名片段", "clip.mute": "片段静音", "audio.import": "导入音频",
   "clip.audio_set": "片段增益和淡变", "clip.crossfade": "交叉淡变", "midi.step_set": "编辑 MIDI 步进",

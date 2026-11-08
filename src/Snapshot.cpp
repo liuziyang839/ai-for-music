@@ -8,6 +8,7 @@
 #include "DrumPattern.h"
 #include "Groove.h"
 #include "Warp.h"
+#include "Articulations.h"
 
 namespace afm {
 using namespace juce;
@@ -85,6 +86,8 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
         item.getDynamicObject()->setProperty("looped", mc->isLooping());
         item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
+        if (auto lane = articulationLane(*mc); lane.isObject())
+            item.getDynamicObject()->setProperty("articulations", lane);
         if (auto part = harmonyPartSnapshot(c); part.isObject())
             item.getDynamicObject()->setProperty("harmonyPart", part);
         if (c.state.hasProperty(drumPatternProperty))
@@ -146,6 +149,8 @@ var Session::snapshot() {
             trackState.getDynamicObject()->setProperty("trackVersions", versions);
         if (const auto count = trackMacros(*t).size(); count > 0)
             trackState.getDynamicObject()->setProperty("macroCount", count);
+        if (auto map = articulationMap(*t); !map.isEmpty())
+            trackState.getDynamicObject()->setProperty("articulationMap", map);
         tracks.add(trackState);
     }
     for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));

@@ -141,6 +141,7 @@ public:
 
 private:
     bool filter(te::MidiMessageWithSource& message, const RackZones& zones, int selected) {
+        if (message.isArticulationKey) return true;
         const int channel = message.getChannel();
         if (message.isAllNotesOff() || message.isAllSoundOff()) {
             if (channel > 0) notes.clearChannel(channel);

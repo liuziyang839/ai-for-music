@@ -57,6 +57,33 @@ class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+ArticulationId = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
+class ArticulationSlot(InputModel):
+    """One named MIDI switch. The first slot is the clip's default."""
+
+    id: ArticulationId | None = None
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    kind: Literal["key", "cc", "program"]
+    channel: Annotated[int, Field(strict=True, ge=0, le=16, description="0 follows the clip channel.")] = 0
+    number: Annotated[int, Field(strict=True, ge=0, le=127, description="MIDI note, CC, or zero-based program number.")]
+    value: Annotated[int, Field(strict=True, ge=0, le=127)] | None = None
+
+    @model_validator(mode="after")
+    def valid_output(self):
+        if not self.name.strip():
+            raise ValueError("Give the articulation a name")
+        if self.kind == "key" and (self.value is None or self.value == 0):
+            raise ValueError("A keyswitch requires a velocity of 1..127")
+        if self.kind == "cc" and (self.number > 119 or self.value is None):
+            raise ValueError("A CC switch requires a controller of 0..119 and a value")
+        return self
+
+
+ArticulationMap = Annotated[list[ArticulationSlot], Field(max_length=64)]
+
+
 class AutomationPoint(InputModel):
     beat: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False,
                                 description="Absolute position in quarter-note beats, 0 or greater.")]

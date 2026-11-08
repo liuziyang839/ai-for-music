@@ -67,6 +67,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("track_versions.")) return executeTrackVersions(method, p);
     if (method.startsWith("macro.")) return executeTrackMacros(method, p);
     if (method.startsWith("rack.")) return executeParallelRacks(method, p);
+    if (method.startsWith("articulation.")) return executeArticulations(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"

@@ -164,6 +164,12 @@ class ToolTests(unittest.TestCase):
                                   "mappings": [{"instanceId": "p1", "parameterId": "cutoff", "device": "Serum", "name": "Cutoff",
                                                 "from": .8, "to": .2, "curve": "ease_out", "available": True, "valueText": "250 Hz"}]}],
                       "variations": [{"id": "c" * 32, "name": "Verse", "macros": 1}]}
+        elif method == "articulation.map_get":
+            result = {"trackId": params["trackId"], "revision": self.state["revision"],
+                      "slots": [{"id": 11, "name": "长音", "kind": "key", "channel": 0, "number": 24, "value": 96}]}
+        elif method == "articulation.clip_get":
+            result = {"clipId": params["clipId"], "trackId": "t1", "revision": self.state["revision"],
+                      "lane": {"initialId": 11, "changes": [{"beat": 1.5, "id": 11}], "truncated": False}}
         elif method == "rack.preview_note":
             result = {"rackId": params["rackId"], "position": params.get("position", 0), "revision": self.state["revision"],
                       "routes": [{"branchId": "b1", "name": "Bass", "accepted": True,
@@ -266,7 +272,7 @@ class ToolTests(unittest.TestCase):
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith("track_versions.") and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
-            if method.startswith(("macro.", "rack.")) and expected_revision != self.state["revision"]:
+            if method.startswith(("macro.", "rack.", "articulation.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith(("scene.", "harmony.", "drum.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -288,6 +294,9 @@ class ToolTests(unittest.TestCase):
                       "track_versions.copy_clips": {"trackId": "t1", "clipIds": ["c2"]},
                       "macro.configure": {"macroId": "mc1"}, "macro.set": {"macroId": "mc1", "value": params.get("value")},
                       "macro.capture_variation": {"variationId": "c" * 32},
+                      "articulation.map_set": {"slots": [{**slot, "id": slot.get("id", 12)} for slot in params.get("slots", [])]},
+                      "articulation.marker_set": {"initialId": 11, "changes": [{"beat": params.get("beat"), "id": params.get("id")}],
+                                                  "truncated": False},
                       "rack.create": {"rackId": "r1", "branchId": "b1"},
                       "rack.branch_add": {"branchId": "b2"},
                       "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
@@ -345,9 +354,13 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_111_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_115_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 111)
+        self.assertEqual(len(tools), 115)
+        self.assertTrue(tools["get_clip_articulations"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_track_articulations"].annotations.readOnlyHint)
+        self.assertIn("revision", tools["set_clip_articulation"].inputSchema["required"])
+        self.assertIn("revision", tools["set_track_articulations"].inputSchema["required"])
         self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
         self.assertTrue(tools["preview_midi_recall"].annotations.readOnlyHint)
         self.assertTrue(tools["get_track_versions"].annotations.readOnlyHint)
@@ -560,7 +573,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 111)
+                self.assertEqual(len(tools), 115)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1601,6 +1614,28 @@ class ToolTests(unittest.TestCase):
                       command={"action": "zones_set", "rack_id": "r1", "zones": [{"branch_id": "b1",
                                 "zone": {"velocity": {"low": 30, "high": 40, "fade_in": 12}}}]})
 
+    def test_articulations_keep_slot_ids_and_require_the_read_revision(self):
+        track = self.tool("get_track_articulations", track_id="t1")
+        clip = self.tool("get_clip_articulations", clip_id="c1")
+        self.assertEqual((clip["track_id"], clip["initial_id"], clip["changes"]), ("t1", 11, [{"beat": 1.5, "id": 11}]))
+        self.assertEqual(self.mutations(), [])
+        slots = [track["slots"][0], {"name": "断奏", "kind": "cc", "channel": 2, "number": 32, "value": 80}]
+        result = self.tool("set_track_articulations", track_id="t1", slots=slots, revision=track["revision"])
+        self.assertEqual([slot["id"] for slot in result["slots"]], [11, 12])
+        self.assert_request("articulation.map_set", {"trackId": "t1", "slots": slots})
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("set_clip_articulation", clip_id="c1", beat=0, articulation_id=12, revision=clip["revision"])
+        self.tool("set_clip_articulation", clip_id="c1", beat=0, articulation_id=0, revision=result["revision"])
+        self.assert_request("articulation.marker_set", {"clipId": "c1", "beat": 0.0, "id": 0})
+
+    def test_articulation_output_validation_does_not_edit_the_project(self):
+        for slot in [{"name": " ", "kind": "program", "number": 4}, {"name": "Key", "kind": "key", "number": 12},
+                     {"name": "CC", "kind": "cc", "number": 120, "value": 40},
+                     {"name": "Program", "kind": "program", "number": 127, "channel": True}]:
+            with self.subTest(slot=slot), self.assertRaises(ToolError):
+                self.tool("set_track_articulations", track_id="t1", slots=[slot], revision=0)
+        self.assertEqual(self.mutations(), [])
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1696,7 +1731,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 111)
+                self.assertEqual(len(tools.tools), 115)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

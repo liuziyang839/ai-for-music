@@ -23,6 +23,7 @@ import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { openHarmony } from "./Harmony";
 import { openGroove } from "./Groove";
+import { ArticulationLane } from "./Articulations";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -78,6 +79,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [lastLen, setLastLen] = useState<number | null>(null);
   const [hover, setHover] = useState("default");
+  const [articulationsOpen, showArticulations] = useState(!!clip.articulations);
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
@@ -546,7 +548,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const state = useStore.getState();
-      if (state.songMapView || state.grooveView || (e.target as HTMLElement).tagName === "INPUT") return;
+      if (state.songMapView || state.grooveView || (e.target as HTMLElement).closest("input, select, .articulation-dialog, .roll-articulation")) return;
       const sel = v.current.selected;
       const ns = v.current.notes;
       const selNotes = ns.filter((n) => sel.has(key(n)));
@@ -655,10 +657,15 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
     <div className="roll">
       {bar}
       <div className="roll-ruler">
-        <div className="pad"><button className="btn flat small roll-groove" disabled={!notes.length}
-          onClick={grooveMenu} title="提取或应用所选音符的律动">律动</button></div>
+        <div className="pad">
+          <button className="btn flat small" disabled={!notes.length} onClick={grooveMenu} title="提取或应用所选音符的律动">律动</button>
+          <button className={"btn flat small" + (articulationsOpen ? " on" : "")} aria-pressed={articulationsOpen}
+            title="编辑随片段播放的奏法" onClick={() => showArticulations(!articulationsOpen)}>奏法</button>
+        </div>
         <div className="area" onPointerDown={onRulerDown} onWheel={onWheel}><canvas ref={rulerCanvas} /></div>
       </div>
+      {articulationsOpen && <ArticulationLane track={track} clip={clip} ppb={ppb} scrollX={scrollX} onWheel={onWheel}
+        snap={(beat) => Math.max(0, localSnap(beat, grid, true))} />}
       <div className="roll-main">
         <div className="roll-keys" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}><canvas ref={keysCanvas} /></div>
         <div className="roll-grid" ref={gridRef} style={{ cursor: hover }}

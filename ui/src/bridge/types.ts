@@ -8,6 +8,16 @@ export interface Note {
   startsBeforeClip?: boolean;
 }
 
+export type ArticulationKind = "key" | "cc" | "program";
+export interface ArticulationSlot {
+  id: number;
+  name: string;
+  kind: ArticulationKind;
+  channel: number;
+  number: number;
+  value: number;
+}
+
 export interface Clip {
   harmonyPart?: HarmonyPart;
   drumPatternId?: string;
@@ -22,6 +32,7 @@ export interface Clip {
   lengthSeconds?: number;
   muted: boolean;
   notes?: Note[];
+  articulations?: { initialId: number; changes: { beat: number; id: number }[]; truncated: boolean };
   file?: string;
   gainDb?: number;
   fadeInMs?: number;
@@ -296,6 +307,7 @@ export interface Track {
   drumRack?: DrumRack;
   trackVersions?: { id: string; name: string; count: number };
   macroCount?: number;
+  articulationMap?: ArticulationSlot[];
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
   canFreeze?: boolean;

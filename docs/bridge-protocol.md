@@ -319,6 +319,13 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - Read-only `rack.preview_note {rackId, pitch, velocity, position?}` applies the current MIDI zones to one note without triggering it. It reports the resulting pitch and velocity, admission, and whether the branch mix and instrument switches permit output. With no position supplied it uses the effective selector.
 - Rack presets include branch structure and static settings. Presets with MIDI zones use schema version 3. Schema versions 1 and 2 remain readable. Song automation and arrangement material remain in the project.
 
+### Named MIDI articulations
+
+- `articulation.map_get {trackId}` reads the ordered `slots` and the project revision. `articulation.map_set {trackId, slots}` replaces the map while stopped. Each slot has `{id?, name, kind, channel?, number, value?}`. Omit the ID for a new slot. Keep the ID when renaming or remapping an existing slot. The first slot is the default. The map supports up to 64 uniquely named slots.
+- The output `kind` is `key`, `cc`, or `program`. MIDI channel 0 follows the clip, and 1–16 choose a fixed channel. A latching key uses a MIDI note number and velocity 1–127. A CC uses controller 0–119 and value 0–127. A program uses a zero-based program number. The track's instrument rack passes switch keys through its note zones with their original pitch and velocity.
+- `articulation.clip_get {clipId}` reads the revision and lane of an arrangement or scene MIDI clip. `articulation.marker_set {clipId, beat, id}` sets or replaces the marker at a clip-relative quarter-note beat. Use ID 0 to remove it. For a looped clip the beat resolves to the source position and applies to each repetition.
+- The session snapshot includes `track.articulationMap` and `clip.articulations {initialId, changes, truncated}` where available. Each change is `{beat, id}`. The lane uses a nonzero `initialId` when the clip has a resolved starting articulation. A retained marker may refer to a slot that was removed or belongs to a different track.
+
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.

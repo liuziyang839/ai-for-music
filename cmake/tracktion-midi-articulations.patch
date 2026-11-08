@@ -1,0 +1,304 @@
+--- a/modules/tracktion_engine/midi/tracktion_MidiControllerEvent.h
++++ b/modules/tracktion_engine/midi/tracktion_MidiControllerEvent.h
+@@ -52,6 +52,7 @@
+         pitchWheelType      = 0x1005,
+         sysExType           = 0x1006, //< Really just here for MidiStrip editing
+         channelPressureType = 0x1007,
++        articulationType    = 0x1008, // Host-authored clip metadata, never a physical CC.
+ 
+         UnknownType         = 0x7fffffff
+     };
+@@ -78,4 +79,30 @@
+     JUCE_LEAK_DETECTOR (MidiControllerEvent)
+ };
+ 
++/** A host-resolved articulation carried through the beat-based MIDI sequence.
++    The internal meta event is expanded into real MIDI at the clip node, before
++    any instrument or MIDI output sees it. */
++struct MidiArticulationSwitch
++{
++    enum Kind { key, controller, program };
++    Kind kind;
++    int channel, number, value;
++
++    juce::MidiMessage toEvent (double beat) const
++    {
++        const juce::uint8 bytes[] { 0xff, 0x7f, 5, 'A', 'F',
++            juce::uint8 ((int (kind) << 4) | (channel - 1)), juce::uint8 (number), juce::uint8 (value) };
++        return { bytes, int (sizeof (bytes)), beat };
++    }
++
++    static std::optional<MidiArticulationSwitch> fromEvent (const juce::uint8* bytes, size_t size) noexcept
++    {
++        if (size != 8 || bytes[0] != 0xff || bytes[1] != 0x7f || bytes[2] != 5
++            || bytes[3] != 'A' || bytes[4] != 'F' || bytes[5] > 0x2f || bytes[6] > 127 || bytes[7] > 127)
++            return {};
++
++        return MidiArticulationSwitch { Kind (bytes[5] >> 4), (bytes[5] & 0xf) + 1, bytes[6], bytes[7] };
++    }
++};
++
+ } // namespace tracktion::inline engine
+--- a/modules/tracktion_engine/midi/tracktion_MidiList.cpp
++++ b/modules/tracktion_engine/midi/tracktion_MidiList.cpp
+@@ -423,6 +423,9 @@
+         case MidiControllerEvent::channelPressureType:
+             seq.addEvent (juce::MidiMessage::channelPressureChange (channelNumber, value >> 7), time);
+             break;
++
++        case MidiControllerEvent::articulationType:
++            break; // Resolved by the host's playback sequence builder.
+ 
+         default:
+             jassertfalse;
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -257,6 +257,9 @@
+         return MidiList::createDefaultPlaybackMidiSequence (list, clip, tb, generateMPE);
+     }
+ 
++    /// Use the beat-based MIDI node when the host needs to keep source-time metadata.
++    virtual bool requiresBeatBasedMidiPlayback (const MidiClip&) { return false; }
++
+     /// Must return the default looped sequence type to use.
+     ///
+     /// Current options are:
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -774,8 +774,8 @@
+     CRASH_TRACER
+     const bool generateMPE = clip.getMPEMode();
+     auto* audition = clip.getTakeSequence (params.midiTakeAuditionIndex);
+-    const auto timeBase = clip.canUseProxy() ? MidiList::TimeBase::seconds
+-                                             : MidiList::TimeBase::beatsRaw;
++    const auto useSeconds = clip.canUseProxy() && ! clip.edit.engine.getEngineBehaviour().requiresBeatBasedMidiPlayback (clip);
++    const auto timeBase = useSeconds ? MidiList::TimeBase::seconds : MidiList::TimeBase::beatsRaw;
+ 
+     const auto channels = generateMPE ? juce::Range<int> (2, 15)
+                                       : juce::Range<int>::withStartAndLength (clip.getMidiChannel().getChannelNumber(), 1);
+--- a/modules/tracktion_graph/utilities/tracktion_MidiMessageWithSource.h
++++ b/modules/tracktion_graph/utilities/tracktion_MidiMessageWithSource.h
+@@ -26,6 +26,7 @@
+     MidiMessageWithSource& operator= (MidiMessageWithSource&&) = default;
+ 
+     MPESourceID mpeSourceID = {};
++    bool isArticulationKey = false;
+ };
+ 
+ inline static MPESourceID createUniqueMPESourceID() noexcept
+--- a/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
+@@ -496,6 +496,62 @@
+                 e.timeStamp = groove.beatsTimeToGroovyTime (BeatPosition::fromBeats (e.timeStamp), grooveStrength).inBeats();
+     }
+ 
++    inline void addArticulation (MidiMessageArray& dest, const MidiArticulationSwitch& action,
++                                 double time, MPESourceID source)
++    {
++        switch (action.kind)
++        {
++            case MidiArticulationSwitch::key:
++            {
++                // Latching keyswitches are a single pulse. Keep both edges in
++                // the same block so jumping or wrapping cannot strand the key.
++                MidiMessageWithSource on (juce::MidiMessage::noteOn (action.channel, action.number, juce::uint8 (action.value)), source);
++                MidiMessageWithSource off (juce::MidiMessage::noteOff (action.channel, action.number), source);
++                on.isArticulationKey = off.isArticulationKey = true;
++                dest.add (std::move (on), time);
++                dest.add (std::move (off), time);
++                break;
++            }
++            case MidiArticulationSwitch::controller:
++                dest.addMidiMessage (juce::MidiMessage::controllerEvent (action.channel, action.number, action.value), time, source);
++                break;
++            case MidiArticulationSwitch::program:
++                dest.addMidiMessage (juce::MidiMessage::programChange (action.channel, action.number), time, source);
++                break;
++        }
++    }
++
++    inline void chaseArticulation (MidiMessageArray& dest, const choc::midi::Sequence& sequence,
++                                   double time, MPESourceID source)
++    {
++        auto at = std::lower_bound (sequence.events.begin(), sequence.events.end(), time,
++                                    [] (const auto& event, double beat) { return event.timeStamp < beat; });
++
++        // Events exactly on the start are handled by the normal event iterator.
++        if (at != sequence.events.end() && at->timeStamp == time
++            && MidiArticulationSwitch::fromEvent (at->message.data(), at->message.size()))
++            return;
++
++        while (at != sequence.events.begin())
++        {
++            const auto& message = (--at)->message;
++            if (auto action = MidiArticulationSwitch::fromEvent (message.data(), message.size()))
++            {
++                addArticulation (dest, *action, 0.0, source);
++                break;
++            }
++        }
++    }
++
++    inline bool hasArticulationEvents (const juce::MidiMessageSequence& sequence)
++    {
++        return std::any_of (sequence.begin(), sequence.end(), [] (auto* event)
++        {
++            const auto& message = event->message;
++            return MidiArticulationSwitch::fromEvent (message.getRawData(), size_t (message.getRawDataSize())).has_value();
++        });
++    }
++
+     inline void createMessagesForTime (MidiMessageArray& destBuffer,
+                                        const choc::midi::Sequence& sourceSequence,
+                                        const std::vector<std::pair<size_t, size_t>>& noteOffMap,
+@@ -503,8 +559,15 @@
+                                        juce::Range<int> channelNumbers,
+                                        LiveClipLevel& clipLevel,
+                                        bool useMPEChannelMode, MPESourceID midiSourceID,
+-                                       juce::Array<juce::MidiMessage>& controllerMessagesScratchBuffer)
+-    {
++                                       juce::Array<juce::MidiMessage>& controllerMessagesScratchBuffer,
++                                       bool hasArticulation)
++    {
++        const auto chase = [&]
++        {
++            if (hasArticulation && ! clipLevel.isMute())
++                chaseArticulation (destBuffer, sourceSequence, time, midiSourceID);
++        };
++
+         if (useMPEChannelMode)
+         {
+             const auto indexOfTime = [&]() -> size_t
+@@ -525,6 +588,8 @@
+ 
+             for (auto& m : controllerMessagesScratchBuffer)
+                 destBuffer.addMidiMessage (m, 0.0001, midiSourceID);
++
++            chase();
+         }
+         else
+         {
+@@ -539,6 +604,8 @@
+                 for (auto& m : controllerMessagesScratchBuffer)
+                     destBuffer.addMidiMessage (m, 0.0, midiSourceID);
+             }
++
++            chase();
+ 
+             if (! clipLevel.isMute())
+             {
+@@ -719,12 +786,16 @@
+                                             channelNumbers,
+                                             clipLevel,
+                                             useMPEChannelMode, midiSourceID,
+-                                            controllerMessagesScratchBuffer);
++                                            controllerMessagesScratchBuffer, hasArticulation);
+ 
+         // This isn't quite right as there could be notes that are turned on in the original buffer after the scratch buffer?
+         for (const auto& e : scratchBuffer)
+         {
+-            if (e.isNoteOn())
++            if (e.isArticulationKey)
++            {
++                cleanedBufferToMerge.add (e);
++            }
++            else if (e.isNoteOn())
+             {
+                 if (! activeNoteList.isNoteActive (e.getChannel(), e.getNoteNumber()))
+                 {
+@@ -801,6 +872,7 @@
+     const choc::midi::Sequence& sequence;
+     const std::vector<std::pair<size_t, size_t>>& noteOffMap;
+     size_t currentIndex = 0;
++    bool hasArticulation = false;
+ };
+ 
+ 
+@@ -893,8 +965,13 @@
+         // Create the cached sequence (without allocating)
+         currentSequence.events.clear();
+ 
++        generator.hasArticulation = false;
+         if (currentSequenceIndex < sequences.size())
+-            MidiHelpers::addSequence (currentSequence, sequences[currentSequenceIndex], offsetBeats);
++        {
++            const auto& sequence = sequences[currentSequenceIndex];
++            MidiHelpers::addSequence (currentSequence, sequence, offsetBeats);
++            generator.hasArticulation = MidiHelpers::hasArticulationEvents (sequence);
++        }
+ 
+         jassert (std::is_sorted (currentSequence.begin(), currentSequence.end()));
+         MidiHelpers::createNoteOffMap (noteOffMap, currentSequence);
+@@ -973,8 +1050,10 @@
+                                 bool useMPEChannelMode, MPESourceID midiSourceID,
+                                 juce::Array<juce::MidiMessage>& controllerMessagesScratchBuffer) override
+     {
+-        // Ensure the correct sequence is cached
+-        setTime (editBeatPosition);
++        // Cache the loop containing the chase position. setTime can advance
++        // to the next loop if there are no more events to play in this one.
++        if (! loopTimes.isEmpty())
++            setLoopIndex (static_cast<int> ((editBeatPosition - clipRange.getStart()) / loopTimes.getLength()));
+ 
+         generator->createMessagesForTime (destBuffer,
+                                           editBeatPositionToSequenceBeatPosition (editBeatPosition),
+@@ -1192,7 +1271,10 @@
+         sequencesHash = std::hash<std::vector<juce::MidiMessageSequence>>{} (sequences);
+ 
+         if (sequencesHash != lastSequencesHash || clipPropertiesHaveChanged)
++        {
+             shouldSendNoteOffsForNotesNoLongerPlaying = true;
++            shouldCreateMessagesForTime |= std::any_of (sequences.begin(), sequences.end(), MidiHelpers::hasArticulationEvents);
++        }
+ 
+         auto cachingGenerator = std::make_unique<CachingMidiEventGenerator> (std::move (sequences),
+                                                                              std::move (quantisation), std::move (groove), grooveStrength);
+@@ -1349,6 +1431,13 @@
+                 // and as that's done at the sample's start it would end up before the note-on and leave it on
+                 if (lastBlockOfLoop && e.isNoteOn() && eventTimeSeconds >= timePositionOfLastSample)
+                 {
++                    generator->advance();
++                    continue;
++                }
++
++                if (auto action = MidiArticulationSwitch::fromEvent (e.getRawData(), size_t (e.getRawDataSize())))
++                {
++                    MidiHelpers::addArticulation (destBuffer, *action, eventTimeSeconds, midiSourceID);
+                     generator->advance();
+                     continue;
+                 }
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -244,9 +244,7 @@
+                     && timestamp >= subBlockTimeRange.getEnd().inSeconds())
+                    break;
+ 
+-                midiMessageArray.addMidiMessage (*inputMidiIter,
+-                                                 timestamp - subBlockTimeRange.getStart().inSeconds(),
+-                                                 inputMidiIter->mpeSourceID);
++                midiMessageArray.add (*inputMidiIter, timestamp - subBlockTimeRange.getStart().inSeconds());
+             }
+ 
+             // Process the plugin
+--- a/modules/tracktion_graph/utilities/tracktion_MidiMessageArray.h
++++ b/modules/tracktion_graph/utilities/tracktion_MidiMessageArray.h
+@@ -223,13 +223,18 @@
+ 
+     void sortByTimestamp()
+     {
+-        choc::sorting::stable_sort (messages.begin(), messages.end(), [] (const juce::MidiMessage& a, const juce::MidiMessage& b)
++        choc::sorting::stable_sort (messages.begin(), messages.end(), [] (const MidiMessageWithSource& a, const MidiMessageWithSource& b)
+         {
+             auto t1 = a.getTimeStamp();
+             auto t2 = b.getTimeStamp();
+ 
+             if (t1 == t2)
+             {
++                // Keep the ordered press/release pair of a latching switch
++                // together and ahead of musical notes on the same sample.
++                if (a.isArticulationKey || b.isArticulationKey)
++                    return a.isArticulationKey && ! b.isArticulationKey;
++
+                 if (a.isNoteOff() && b.isNoteOn()) return true;
+                 if (a.isNoteOn() && b.isNoteOff()) return false;
+             }

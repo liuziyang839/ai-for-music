@@ -21,7 +21,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-cycle.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-punch.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-recall.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-track-macros.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-track-macros.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-articulations.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -48,6 +49,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/Harmony.cpp
     src/DrumRack.cpp src/DrumPattern.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp src/RackZones.cpp
+    src/Articulations.cpp
     tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0

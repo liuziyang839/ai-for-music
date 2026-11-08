@@ -62,6 +62,7 @@ private:
     var executeTrackVersions(const String&, const var&);
     var executeTrackMacros(const String&, const var&);
     var executeParallelRacks(const String&, const var&);
+    var executeArticulations(const String&, const var&);
     void stopMidiTakePreview();
     String midiCycleMode() const;
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);

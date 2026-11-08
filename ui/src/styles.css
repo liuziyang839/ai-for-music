@@ -392,8 +392,31 @@ select.input { padding: 0 4px; }
 /* ---------- piano roll ---------- */
 .roll { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .roll-ruler { height: 22px; flex: none; display: flex; border-bottom: 1px solid var(--seam); }
-.roll-ruler .pad { width: 70px; flex: none; border-right: 1px solid var(--seam); background: var(--panel); }
+.roll-ruler .pad { width: 70px; flex: none; display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--seam); background: var(--panel); }
+.roll-ruler .pad .btn { padding-inline: 4px; height: 20px; }
 .roll-ruler .area { flex: 1; position: relative; cursor: text; }
+.roll-articulation { height: 31px; flex: none; display: flex; border-bottom: 1px solid var(--seam); }
+.roll-articulation .lbl { width: 70px; flex: none; display: grid; place-items: center; background: var(--panel); border-right: 1px solid var(--seam); }
+.articulation-time { position: relative; flex: 1; overflow: hidden; cursor: crosshair; background: var(--panel-2); }
+.articulation-marker { position: absolute; top: 4px; height: 22px; padding: 0 8px; border: 0; border-left: 2px solid var(--accent);
+  border-radius: 0 4px 4px 0; background: var(--panel-3); color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.articulation-marker:hover, .articulation-marker:focus-visible { background: var(--accent); color: var(--accent-text); }
+.articulation-marker.missing { border-left-color: var(--rec); }
+.articulation-hint, .articulation-initial { position: absolute; top: 7px; padding: 0 4px; color: var(--text-3); font-size: 11px; pointer-events: none; }
+.articulation-dialog { width: min(720px, calc(100vw - 32px)); }
+.articulation-map-body { padding: 12px 16px; overflow: auto; }
+.articulation-map-body p { margin: 0 0 12px; color: var(--text-2); }
+.articulation-map-body fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.articulation-map-row { display: grid; grid-template-columns: minmax(92px, 1fr) 100px 76px 76px 60px 72px 26px;
+  gap: 8px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--seam); }
+.articulation-map-row label { display: grid; gap: 4px; color: var(--text-2); }
+.articulation-map-row .input { width: 100%; min-width: 0; }
+.articulation-map-body fieldset > .btn { margin-top: 10px; }
+.articulation-empty { padding: 18px; background: var(--panel-2); border-radius: 4px; color: var(--text-2); }
+.articulation-default { align-self: center; text-align: center; color: var(--accent); }
+.articulation-actions { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--seam); }
+.articulation-actions .label { margin-right: auto; }
+@media (max-width: 620px) { .articulation-map-row { grid-template-columns: minmax(92px, 1fr) 96px 68px; } }
 .roll-main { flex: 1; min-height: 0; display: flex; position: relative; }
 .roll-keys { width: 70px; flex: none; position: relative; border-right: 1px solid var(--seam); }
 .roll-grid { flex: 1; position: relative; min-width: 0; }
@@ -599,7 +622,6 @@ select.input { padding: 0 4px; }
 .groove-note-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; max-height: 105px; overflow: auto; }
 .groove-note-list li { display: grid; grid-template-columns: 48px minmax(100px, 1fr) minmax(96px, 1fr) 86px; padding: 3px 6px; background: var(--panel-2); }
 .groove-note-list small { color: var(--text-2); }
-.roll-groove { margin: 1px 4px; }
 .recall-modal { width: min(540px, calc(100vw - 24px)); }
 .recall-body { padding: 14px 16px; overflow: auto; display: grid; gap: 10px; }
 .recall-body p { margin: 0; }
