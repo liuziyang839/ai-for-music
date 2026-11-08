@@ -4,14 +4,14 @@
 
 ## Cubase Pro
 
-- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，以及在检查器中设置输出和发送。轨道版本、和弦轨和乐器奏法映射还需要完整模型和编辑入口。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
+- **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出和发送，并可在和弦轨生成联动声部。轨道版本适合对比一段副歌的两版编配，表情映射适合让 Kontakt 等音色库的长音、断奏使用可读的奏法名。这两项待接入。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
 - **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、淡入淡出、循环录音、区间补录和按范围选录次。时间线淡变手柄、任意相邻音频交叉淡变、瞬态标记和节奏修正仍待补齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
 - **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
 ## FL Studio
 
 - **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成一排可以点亮的格子，Playlist 可以重复摆放 Pattern。我们先将步进做成已有 MIDI 片段的另一种编辑视图，切回钢琴卷帘可以立即看到同一批音符。待补跨轨共享 Pattern、鼓采样器、连打、逐格力度和偏移，以及重复实例与独立复制的明确区别。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
-- **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度和量化，待补多轨参考音符、琶音、和弦、切片、律动模板和可预览的批量处理。可由 AI 提交处理前后差异，一次应用或撤销。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
+- **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度、量化、和弦印章和随时间线变化的调内音提示。多轨参考音符、把选定音符转成琶音、切片、律动模板和可预览的批量处理待接入。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
 - **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，采样试听和全局可视化路由仍需补齐。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
 
 ## Ableton Live
@@ -118,6 +118,13 @@
 - **Ableton Live** 在单轨上择一播放 Session 或 Arrangement，也允许移除空格的停止按钮。我们把场景轨覆盖做进同一播放图。点击单元可只替换一条轨，整行可设为空格延续或停止。启动拍点和捕捉区间取自音频引擎。逐空格停止配置、自动触发下一段和混音自动化捕捉待接入。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
 - **Logic Pro** 可为单元选循环设置，并把场景演奏落到 Tracks 区。我们的写回会把每次实际播放放成独立时间线片段，保留音频锚点、MIDI 和截断时的源偏移。默认追加，也可指定无重叠的拍点。 [Cell Loop Settings](https://support.apple.com/guide/logicpro/change-loop-settings-for-cells-lgcp9be52ffd/mac) · [Record a Live Loops Performance](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
+### 和弦轨、音阶提示与声部
+
+- **Cubase Pro** 把和弦事件放在全曲时间线，让轨道按和弦或音阶转换已有素材。Chord Assistant 用前后文帮助挑选和弦。本项目把和弦、转位、指定低音和调号放进歌曲结构，编辑时可直接听目标轨的插件。跟随以生成的 MIDI 声部为单位，和弦和受影响的声部能一次撤销。已有演奏的适配和和弦推荐仍待实现。 [Follow Chord Track](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/chord_functions/chord_functions_using_follow_chord_track_t.html) · [Chord Assistant](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/chord_pads/chord_pads_chord_assistant_c.html)
+- **FL Studio** 在钢琴卷帘中用 Stamp 一次落入一组音符，并可把编辑约束到选定音阶。本项目的印章可用固定类型或当前时间线上的和弦，落下后可以逐音编辑。编曲调号在卷帘中用底色提示，原有的手动音阶设置仍可用于画音符。 [Piano Roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
+- **Ableton Live** 把 Chord、Scale 和 Arpeggiator 放在可重排的实时 MIDI 效果链，便于演奏时换和声、音域或节奏。本项目的声部生成器可选铺底、贝斯或上行琶音，预览后写入时间线，能经原轨设备播放、编排和导出。实时 MIDI 效果链与演奏时控制待实现。 [MIDI Effect Reference](https://www.ableton.com/en/live-manual/12/live-midi-effect-reference/)
+- **Logic Pro** 区分全局与区域和弦，支持按调号改写的和弦进行组，也可分析区域中的和弦。本项目先保存全曲和弦与调号，让段落复制和播放顺序沿用这些信息。场景副本保存当时的音符。区域覆盖、可移调进行模板和素材分析待实现。 [全局与区域和弦](https://support.apple.com/en-gb/guide/logicpro/lgcp87927044/mac) · [和弦进行组](https://support.apple.com/en-ca/guide/logicpro/lgcp9161bbc3/mac) · [和弦分析](https://support.apple.com/en-ie/guide/logicpro/lgcp4993e80c/mac)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -126,7 +133,8 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、保音高 Warp、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 瞬态检测、按素材选择 Warp 算法、任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 补和弦轨、片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
+| 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
+| 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

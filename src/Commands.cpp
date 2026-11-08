@@ -48,6 +48,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("section.")) return executeArrangement(method, p);
     if (method.startsWith("chain.")) return executeChain(method, p);
     if (method.startsWith("scene.")) return executeScenes(method, p);
+    if (method.startsWith("harmony.")) return executeHarmony(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);

@@ -5,7 +5,7 @@ import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } fro
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -18,6 +18,7 @@ export type MarkerDraft = { markerId: string } | { startBeat: number; endBeat: n
 export type SectionOperation = "move" | "copy";
 export type SongMapView = { page: "markers"; draft?: MarkerDraft } | { page: "meter" | "tempo"; beat?: number }
   | { page: "chains"; chainId?: string; markerId?: string }
+  | { page: "harmony"; tab?: "chords" | "keys" | "parts"; beat?: number; chordId?: string; clipId?: string }
   | { page: "section"; markerId: string; operation: SectionOperation };
 
 export interface Toast { id: number; kind: "error" | "info"; text: string }
@@ -56,6 +57,7 @@ interface State {
   presetAction: PresetAction | null;
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
+  harmonyGuide: boolean;
 
   set: (p: Partial<State>) => void;
   applySession: (s: Session) => void;
@@ -98,6 +100,7 @@ export const useStore = create<State>((set, get) => ({
   presetAction: null,
   autoLanes: {},
   scale: { root: 9, mode: "off" },
+  harmonyGuide: true,
 
   set: (p) => set(p),
   applySession: (s) => {
@@ -155,6 +158,13 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop playback before editing harmony/i, "停止播放后可以编辑或试听和弦"],
+    [/Harmony chords cannot overlap/i, "同一时段只能有一个和弦，请调整起止位置"],
+    [/Harmony part would overlap/i, "这条轨道在所选区间已有片段，请改用空白乐器轨或范围"],
+    [/Detach the harmony part before editing/i, "请先解除和弦联动，再编辑这个 MIDI 片段的音符"],
+    [/No harmony notes fall|No chord at the stamp position/i, "这个位置还没有和弦"],
+    [/Unfreeze the harmony part/i, "请先解冻联动的和弦轨道"],
+    [/Chord voicing falls outside/i, "所选八度无法容纳这个和弦，试试中间的音区"],
     [/Stop playback before editing a scene|Stop playback before editing the scene/i, "停止播放后可以编辑场景"],
     [/Stop input recording and turn off the timeline loop/i, "停止轨道录音并关闭编曲循环后，可以捕捉场景"],
     [/Scene capture would overlap/i, "写入位置与原编曲有重叠，请选择追加或移动播放头"],

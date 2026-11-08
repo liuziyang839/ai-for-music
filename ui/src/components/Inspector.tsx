@@ -44,6 +44,8 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
 }
 
 export const METHOD_NAMES: Record<string, string> = {
+  "harmony.replace": "编辑和弦轨", "harmony.generate": "生成和弦声部", "harmony.part_set": "调整和弦声部",
+  "harmony.detach": "解除和弦联动", "harmony.stamp": "印入和弦",
   "scene.save": "保存场景", "scene.move": "移动场景", "scene.remove": "删除场景", "scene.cell_set": "编辑场景单元",
   "scene.launch": "启动场景片段", "scene.stop": "停止场景片段", "scene.return": "返回编曲",
   "scene.capture_begin": "开始捕捉场景", "scene.capture_end": "结束捕捉场景", "scene.capture_write": "把场景写入编曲",

@@ -15,6 +15,7 @@ import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
 import { Warp } from "./components/Warp";
 import { Scenes } from "./components/Scenes";
+import { openHarmony } from "./components/Harmony";
 import { PresetDialog } from "./components/Presets";
 import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/SongMap";
 import { useTheme } from "./lib/theme";
@@ -118,6 +119,7 @@ function HintBar() {
 
 const SHORTCUTS: [string, [string, string][]][] = [
   ["场景", [["F10", "打开 / 收起场景网格"]]],
+  ["和弦", [["F11", "打开和弦轨与调号"]]],
   ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
   ["工具", [["1", "选择"], ["2", "画笔"], ["3", "剪刀"], ["4", "橡皮"], ["5", "静音"]]],
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
@@ -190,6 +192,7 @@ function useShortcuts() {
       });
       if (k === "f9") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "steps"), dock: "steps" }));
       if (k === "f10") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "scenes"), dock: "scenes" }));
+      if (k === "f11") return go(() => openHarmony());
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);

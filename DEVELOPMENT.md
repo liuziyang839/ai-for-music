@@ -52,6 +52,8 @@ Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到
 
 歌曲结构保存在 `session.tracktionedit`。`AFM_MARKERS` 子树保存段落名称、颜色、稳定 ID、起点和可选终点，坐标为四分音符拍。拍号由引擎的 `TEMPOSEQUENCE` 按位置保存。换拍处开始新小节，之前的小节可以缩短。每个拍号的最小间隔为 1/960 四分音符。范围标记导出时把当时的范围和名称写入作业，分轨清单带上同一份标记。
 
+同一文件中的 `AFM_HARMONY` 保存全曲和弦和调号。MIDI 片段的 `AFM_HARMONY_PART` 保存联动声部设置，音符存于引擎原生序列。段落切分会保留和弦内的节奏相位。和弦更新和片段音符更新共用一个撤销事务，保存后由原生 MIDI 播放和渲染。
+
 混音输出保存目标轨道 ID。Tracktion 的位置索引从该 ID 派生，在移动、撤销、保存重开时同步。发送和返回使用引擎的 Aux 节点。返回输入在插入链之前，推子前发送在插入链和推子之间，推子后发送在音量和声像之后。工程最多使用 32 条返回总线，发送与效果共享原生通道插槽容量。
 
 侧链保存在目标插件的原生状态中，分别记录来源轨 ID 和输入通道映射。效果器的主输入和检测输入在音频图中分开。输出、发送与侧链的依赖在修改时一同检查。直接来源的侧链取样位于来源轨的推子和声像之后、轨道静音之前。
@@ -133,6 +135,8 @@ python tests/test_multiout.py
 `test_song_map.py` 检查标记、拍号、四分音符位置与插件用的 PPQ。它在测试声卡测量 4/4、7/8、3/4 和截短小节后的节拍器脉冲，实际录制一次跨拍号的补录，并比较段落与指定范围导出的 WAV。报告在 `.runtime/song-map-verification.json`，桌面验收在 `.runtime/song-map-desktop.json`。
 
 `test_scenes.py` 在 48 kHz 托管测试声卡验证整行和单元触发、7/8 拍、循环与单次、恢复编曲、可编辑的捕捉片段、保存重开以及实际 WAV。传入 Serum 和 Pro-Q 3 可测同一场景中实际 MIDI 和音频的起音。原生验收在 `.runtime/scene-verification.json`，桌面验收在 `.runtime/scene-desktop.json`。
+
+`test_harmony.py` 检查和弦及调号校验、转位与斜线低音、预览、联动、解除联动、印章、片段几何编辑、场景复制、段落重排及重开。传入 `--instrument` 和 `--effect` 可用本机 Serum 和 Pro-Q 3 检查实时试听及改和弦前后的 WAV 频率。发布验证在 `.runtime/harmony-verification.json` 和 `.runtime/harmony-desktop.json`。
 
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 

@@ -8,6 +8,8 @@ import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { PlaybackOrders } from "./PlaybackOrders";
+import { BeatField } from "./Controls";
+import { HarmonyBands, HarmonyEditor, openHarmony } from "./Harmony";
 
 export const MARKER_BAND = 20;
 export const SIGNATURE_BAND = 18;
@@ -76,6 +78,9 @@ export function rulerSongMapItems(beat: number, session: Session): MenuItem[] {
   const bar = barAt(beat, session);
   const loop = session.loop;
   return [
+    { label: "在这里编辑和弦…", icon: <I.Note />, action: () => openHarmony({
+      beat, chordId: session.harmony?.chords.find((chord) => chord.startBeat <= beat && chord.endBeat > beat)?.id,
+    }) },
     { label: "在这里添加定位点…", icon: <I.Flag />, disabled: locked,
       action: () => openSongMap({ page: "markers", draft: { startBeat: beat, endBeat: null } }) },
     { label: "把循环范围存为段落…", icon: <I.Loop />, disabled: locked || loop.endBeat <= loop.startBeat,
@@ -160,22 +165,8 @@ export function SongMapBands({ session, scroll, ppb, top }: { session: Session; 
           onClick={() => openSongMap({ page: "tempo", beat: point.beat })}>{Number(point.bpm.toFixed(3))}{ramp && (rising ? " ↗" : " ↘")}</button>;
       })}
     </div>}
+    <HarmonyBands session={session} top={tempoTop + (tempos.length > 1 ? TEMPO_BAND : 0)} scroll={scroll} ppb={ppb} />
   </>;
-}
-
-function BeatField({ label, value, setValue, session, locked }: {
-  label: string; value: string; setValue: (value: string) => void; session: Session; locked: boolean;
-}) {
-  return <label className="stem-field">
-    {label}
-    <div className="map-beat-input">
-      <input className="input" type="number" min={0} max={1000000} step="any" required value={value}
-        onChange={(e) => setValue(e.target.value)} disabled={locked} />
-      <button className="btn small" type="button" title="使用当前播放头位置" disabled={locked}
-        onClick={() => setValue(String(Number(transportRef.current.positionBeats.toFixed(9))))}>播放头</button>
-    </div>
-    <span className="label">{value && Number(value) >= 0 ? formatBBT(Number(value), session) : "小节 · 拍 · 十六分"}</span>
-  </label>;
 }
 
 function MarkerForm({ draft, marker, session, done }: { draft: MarkerDraft; marker?: SongMarker; session: Session; done: () => void }) {
@@ -530,7 +521,7 @@ export function SongMapDialog() {
   if (!view || !session) return null;
   const section = view.page === "section" ? session.markers?.find((marker) => marker.id === view.markerId) : undefined;
   return <div className="modal-back" onPointerDown={close}>
-    <div className={`modal map-dialog${view.page === "chains" ? " order-dialog" : ""}`} role="dialog" aria-modal="true" aria-labelledby="song-map-title" onPointerDown={(e) => e.stopPropagation()}>
+    <div className={`modal map-dialog${view.page === "chains" ? " order-dialog" : view.page === "harmony" ? " harmony-dialog" : ""}`} role="dialog" aria-modal="true" aria-labelledby="song-map-title" onPointerDown={(e) => e.stopPropagation()}>
       <div className="phead"><I.Flag size={15} /><span className="title" id="song-map-title">歌曲结构</span>
         <button className="btn flat icon small" title="关闭歌曲结构" onClick={close}><I.X size={13} /></button>
       </div>
@@ -539,12 +530,14 @@ export function SongMapDialog() {
         <button className={`btn small ${view.page === "meter" ? "on" : ""}`} onClick={() => openSongMap({ page: "meter" })}>拍号图</button>
         <button className={`btn small ${view.page === "tempo" ? "on" : ""}`} onClick={() => openSongMap({ page: "tempo" })}>速度图</button>
         <button className={`btn small ${view.page === "chains" ? "on" : ""}`} onClick={() => openSongMap({ page: "chains" })}>播放顺序</button>
+        <button className={`btn small ${view.page === "harmony" ? "on" : ""}`} onClick={() => openHarmony()}>和弦轨</button>
       </div>
       {view.page === "markers" ? <MarkersPage key={JSON.stringify(view)} session={session} initial={view.draft} />
         : view.page === "meter" ? <MeterPage key={JSON.stringify(view)} session={session} initial={view.beat} />
         : view.page === "tempo" ? <TempoPage key={JSON.stringify(view)} session={session} initial={view.beat} />
         : view.page === "chains" ? <PlaybackOrders key={`${session.projectPath}:${view.chainId ?? ""}:${view.markerId ?? ""}`}
           session={session} initialChainId={view.chainId} initialMarkerId={view.markerId} />
+        : view.page === "harmony" ? <HarmonyEditor key={session.projectPath} session={session} view={view} />
         : view.page === "section" && section && section.endBeat !== null
           ? <SectionForm key={JSON.stringify(view)} session={session} marker={section} operation={view.operation} />
           : <p className="empty">该范围段落已被移除。</p>}

@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Harmony.h"
 #include "Warp.h"
 
 namespace afm {
@@ -49,6 +50,8 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
         item.getDynamicObject()->setProperty("looped", mc->isLooping());
         item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
+        if (auto part = harmonyPartSnapshot(c); part.isObject())
+            item.getDynamicObject()->setProperty("harmonyPart", part);
     } else {
         item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
         if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
@@ -122,6 +125,7 @@ var Session::snapshot() {
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()}, {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
         {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
+        {"harmony", harmonySnapshot(*edit)},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},

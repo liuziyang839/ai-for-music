@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "Harmony.h"
 
 namespace afm {
 using namespace juce;
@@ -182,6 +183,7 @@ var Session::executeTempo(const String& method, const var& p) {
     for (auto* track : te::getAudioTracks(*edit))
         require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
     const auto prospective = makeTempoSequence(points, readMeterPoints(sequence));
+    validateHarmony(readHarmony(*edit), prospective);
     const auto before = transport.getPosition();
     const auto startBefore = transport.startPosition.get();
     const auto playheadBeat = sequence.toBeats(before);

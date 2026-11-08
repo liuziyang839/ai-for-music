@@ -1,4 +1,4 @@
-AI for Music exposes 71 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 82 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -13,6 +13,7 @@ The tools are:
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
 | Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
+| Harmony | `get_harmony`, `edit_harmony`, `preview_harmony_part`, `generate_harmony_part`, `edit_harmony_part`, `audition_chord`, `stamp_chord` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -78,6 +79,28 @@ With the timeline loop off, call `capture_scene_performance` with `begin`,
 trigger clips, and then `end`. Stop transport before calling `write` to
 place the actual played runs as editable clips. Supply a clear `start_beat`
 or omit it to append. `discard` clears an unwanted pending take.
+
+Use `get_harmony` to read both lanes, chord qualities, scales and the project
+revision. `edit_harmony` replaces the supplied lanes as a single undo step.
+Keep existing chord IDs to edit their entries. Pitch classes accept numbers
+0–11 or names such as `C`, `F#` and `Bb`. To create a four-beat Cmaj7/E and
+set C major at beat zero, use the following arguments with the current revision.
+
+```json
+{
+  "revision": 7,
+  "chords": [{"start_beat": 0, "end_beat": 4, "root": "C", "quality": "major7", "bass": "E"}],
+  "keys": [{"beat": 0, "root": "C", "scale": "major"}]
+}
+```
+
+Call `preview_harmony_part` with a `part` containing a range and style
+(`chords`, `bass` or `arp`). It returns the exact clip-local notes and the
+revision. Give the same part, revision and a vacant instrument track interval
+to `generate_harmony_part`. Generated MIDI follows chord edits by default.
+`edit_harmony_part` can configure the pattern or detach it for manual edits.
+`audition_chord` sounds a voicing through an instrument track. `stamp_chord`
+adds regular MIDI notes at a clip-local beat.
 
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.

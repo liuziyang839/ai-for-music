@@ -26,19 +26,23 @@ if __package__:
     from .client import HostClient
     from .tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                              SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
+                              SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
+                              ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
+                              HarmonyOctave, MidiVelocity, PitchClass)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                            SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
+                            SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
+                              ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
+                              HarmonyOctave, MidiVelocity, PitchClass)
 
 mcp = FastMCP(
     "AI for Music",
     instructions=(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
-        "get_plugin_parameters. Use get_scene_grid for quantized audio and MIDI scenes. "
+        "get_plugin_parameters. Use get_scene_grid for quantized audio and MIDI scenes, and get_harmony for the chord track. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -213,6 +217,8 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
     if clip["type"] == "midi":
         item["note_count"] = len(clip.get("notes", []))
         item["midi_channel"] = clip.get("midiChannel", 1)
+        if part := clip.get("harmonyPart"):
+            item["harmony_part"] = _harmony_part(part)
     else:
         item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
                      "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
@@ -265,6 +271,7 @@ def get_project() -> dict[str, Any]:
             "arrangement_chains": [_chain_summary(chain) for chain in state.get("chains", [])],
             "chain_playback": _chain_playback(state.get("chainPlayback")),
             "scenes": [_scene_summary(row) for row in state.get("scenes", [])],
+            "harmony": _harmony_map(state.get("harmony", {"chords": [], "keys": []})),
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
@@ -509,6 +516,121 @@ def capture_scene_performance(action: Literal["begin", "end", "write", "discard"
     if action == "write":
         details["start_beat"] = result["startBeat"]
     return _result(response, "Updated scene capture.", **details)
+
+
+HarmonyRevision = Annotated[int, Field(strict=True, ge=0, description="Revision from get_harmony or preview_harmony_part.")]
+_HARMONY_WIRE_NAMES = {"start_beat": "startBeat", "end_beat": "endBeat", "step_beats": "stepBeats"}
+
+
+def _harmony_fields(model) -> dict[str, Any]:
+    return {_HARMONY_WIRE_NAMES.get(key, key): value for key, value in model.model_dump(exclude_none=True).items()}
+
+
+def _harmony_apply(method: str, params: dict[str, Any], revision: int | None) -> dict[str, Any]:
+    if revision is None:
+        return _mutate(method, params)
+    with _mutation_lock:
+        return _check(_send(method, params, revision=revision), method)
+
+
+def _harmony_part(part: dict[str, Any]) -> dict[str, Any]:
+    return {("step_beats" if key == "stepBeats" else key): value for key, value in part.items()}
+
+
+def _harmony_map(harmony: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "chords": [{"id": chord["id"], "symbol": chord["symbol"], "start_beat": chord["startBeat"], "end_beat": chord["endBeat"],
+                    "root": chord["root"], "quality": chord["quality"], "inversion": chord["inversion"], "bass": chord.get("bass"),
+                    "pitch_classes": chord["pitchClasses"]} for chord in harmony.get("chords", [])],
+        "keys": [{"beat": key["beat"], "root": key["root"], "scale": key["scale"], "pitch_classes": key["pitchClasses"]}
+                 for key in harmony.get("keys", [])],
+    }
+
+
+@_tool(annotations=READ_ONLY)
+def get_harmony() -> dict[str, Any]:
+    """Read the global chord and key lanes, supported chord qualities, scales and revision. Times use quarter-note beats."""
+    response = _check(_send("harmony.get", {}), "harmony.get")
+    result = response["result"]
+    return {"revision": response["revision"], **_harmony_map(result), "scales": result["scales"],
+            "qualities": [{"id": item["id"], "suffix": item["suffix"], "tone_count": item["toneCount"]} for item in result["qualities"]]}
+
+
+@_tool()
+def edit_harmony(revision: HarmonyRevision,
+                 chords: Annotated[list[HarmonyChordInput] | None, Field(max_length=512)] = None,
+                 keys: Annotated[list[HarmonyKeyInput] | None, Field(max_length=512)] = None) -> dict[str, Any]:
+    """Replace either harmony lane while stopped. Omit a lane to keep it or pass an empty list to clear it. Linked parts update in the same undo transaction."""
+    if chords is None and keys is None:
+        raise ValueError("Supply chords or keys")
+    params = {}
+    if chords is not None:
+        params["chords"] = [_harmony_fields(chord) for chord in chords]
+    if keys is not None:
+        params["keys"] = [_harmony_fields(key) for key in keys]
+    response = _harmony_apply("harmony.replace", params, revision)
+    return _result(response, "Updated harmony lanes.", **_harmony_map(response["result"]))
+
+
+@_tool(annotations=READ_ONLY)
+def preview_harmony_part(part: HarmonyPartInput) -> dict[str, Any]:
+    """Calculate clip-relative pitches and rhythms for sustained chords, bass or ascending arpeggio. Returns the revision for applying that preview."""
+    response = _check(_send("harmony.preview", _harmony_fields(part)), "harmony.preview")
+    result = response["result"]
+    return {"revision": response["revision"], "start_beat": result["startBeat"], "end_beat": result["endBeat"],
+            "part": _harmony_part(result["part"]), "notes": [
+                {"pitch": note["pitch"], "start_beat": note["startBeat"], "length_beats": note["lengthBeats"],
+                 "velocity": note["velocity"]} for note in result["notes"]]}
+
+
+@_tool()
+def generate_harmony_part(track_id: TrackId, part: HarmonyPartInput, linked: bool = True,
+                          name: Name | None = None, midi_channel: MidiChannel = 1,
+                          revision: HarmonyRevision | None = None) -> dict[str, Any]:
+    """Create MIDI on an empty range of an existing instrument track. Linked parts update when the chord lane changes."""
+    params = {**_harmony_fields(part), "trackId": track_id, "linked": linked, "midiChannel": midi_channel}
+    if name is not None:
+        params["name"] = name
+    response = _harmony_apply("harmony.generate", params, revision)
+    return _result(response, "Created harmony part.", note_count=response["result"]["noteCount"], linked=response["result"]["linked"])
+
+
+@_tool()
+def edit_harmony_part(clip_id: Id, action: Literal["configure", "detach"],
+                      settings: HarmonySettings | None = None, revision: HarmonyRevision | None = None) -> dict[str, Any]:
+    """Regenerate a linked MIDI part with changed settings or detach it to retain its current notes for manual editing."""
+    if action == "detach":
+        if settings is not None:
+            raise ValueError("Detach keeps the current notes and takes no settings")
+        return _result(_harmony_apply("harmony.detach", {"clipId": clip_id}, revision), "Detached harmony part.", clip_id=clip_id)
+    fields = _harmony_fields(settings) if settings is not None else {}
+    if not fields:
+        raise ValueError("Provide at least one harmony part setting")
+    response = _harmony_apply("harmony.part_set", {"clipId": clip_id, **fields}, revision)
+    return _result(response, "Regenerated harmony part.", note_count=response["result"]["noteCount"])
+
+
+@_tool()
+def audition_chord(track_id: TrackId, chord: ChordVoicing, octave: HarmonyOctave = 4,
+                   velocity: MidiVelocity = 92) -> dict[str, Any]:
+    """Briefly audition a chord through an instrument track's current plugins while stopped. Returns MIDI pitches."""
+    response = _mutate("harmony.audition", {"trackId": track_id, **_harmony_fields(chord), "octave": octave, "velocity": velocity})
+    return _result(response, "Auditioned chord.", pitches=response["result"]["pitches"])
+
+
+@_tool()
+def stamp_chord(clip_id: Id, start_beat: Beat, length_beats: Annotated[float, Field(ge=0.001, le=4096, allow_inf_nan=False)],
+                pitch: Annotated[int, Field(strict=True, ge=0, le=127, description="MIDI root for explicit chords, or octave reference for the chord lane.")],
+                quality: ChordQuality | None = None, inversion: Annotated[int, Field(strict=True, ge=0, le=4)] = 0,
+                bass: PitchClass | None = None, velocity: MidiVelocity = 100) -> dict[str, Any]:
+    """Add a chord at a clip-local beat without replacing existing MIDI. Omit quality to use the global chord at that song position."""
+    if quality is None and (inversion != 0 or bass is not None):
+        raise ValueError("Inversion and bass overrides require an explicit chord quality")
+    params = {"clipId": clip_id, "startBeat": start_beat, "lengthBeats": length_beats, "pitch": pitch, "velocity": velocity}
+    if quality is not None:
+        params.update({"quality": quality, "inversion": inversion, **({"bass": bass} if bass is not None else {})})
+    response = _mutate("harmony.stamp", params)
+    return _result(response, "Stamped chord.", note_count=response["result"]["noteCount"])
 
 
 def _warp_summary(response: dict[str, Any]) -> dict[str, Any]:

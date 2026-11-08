@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include "Harmony.h"
 #include "Warp.h"
 #include <limits>
 #include <set>
@@ -131,6 +132,40 @@ std::vector<MeterPoint> arrangeMeters(const std::vector<MeterPoint>& meters, con
         }
     }
     validateMap(result, "A section cut is too close to a time signature change");
+    return result;
+}
+
+HarmonyMap arrangeHarmony(const HarmonyMap& source, const std::vector<Piece>& pieces, bool independent) {
+    HarmonyMap result;
+    const auto addKey = [&](HarmonyKey key, bool synthetic) {
+        const auto& previous = result.keys;
+        if (synthetic && (previous.empty() ? key.scale == "off"
+            : previous.back().root == key.root && previous.back().scale == key.scale)) return;
+        result.keys.push_back(std::move(key));
+    };
+    for (const auto& piece : pieces) {
+        for (const auto& chord : source.chords) {
+            const auto first = std::max(chord.start, piece.first), last = std::min(chord.end, piece.last);
+            if (last <= first + timelineEpsilon) continue;
+            auto moved = chord;
+            moved.start = piece.mapBeat(first);
+            moved.end = piece.mapBeat(last);
+            moved.phase += first - chord.start;
+            if (independent || piece.copy || first > chord.start + timelineEpsilon) moved.id = Uuid().toString();
+            result.chords.push_back(std::move(moved));
+        }
+        const auto next = std::upper_bound(source.keys.begin(), source.keys.end(), piece.first + timelineEpsilon,
+            [](double beat, const auto& key) { return beat < key.beat; });
+        auto inherited = next == source.keys.begin() ? HarmonyKey{0, 0, "off"} : *std::prev(next);
+        const auto synthetic = next == source.keys.begin() || std::abs(inherited.beat - piece.first) > timelineEpsilon;
+        inherited.beat = piece.destination;
+        addKey(inherited, synthetic);
+        for (auto it = next; it != source.keys.end() && it->beat < piece.last - timelineEpsilon; ++it) {
+            auto moved = *it;
+            moved.beat = piece.mapBeat(it->beat);
+            addKey(moved, false);
+        }
+    }
     return result;
 }
 
@@ -450,6 +485,8 @@ var compileChainTimeline(te::Edit& edit, const std::vector<ChainOccurrence>& occ
     const auto tempos = arrangeTempos(readTempoPoints(edit.tempoSequence), pieces);
     const auto meters = arrangeMeters(readMeterPoints(edit.tempoSequence), pieces);
     const auto timeline = makeTempoSequence(tempos, meters);
+    const auto harmony = arrangeHarmony(readHarmony(edit), pieces, true);
+    validateHarmony(harmony, timeline);
     mapPieceTimes(edit, pieces, timeline);
     const auto seconds = pieces.back().destinationEndSeconds;
     require(seconds >= 0.1 && seconds < te::Edit::getMaximumEditEnd().inSeconds(), "Playback order duration exceeds the project limits");
@@ -488,6 +525,7 @@ var compileChainTimeline(te::Edit& edit, const std::vector<ChainOccurrence>& occ
     require(clipCount <= 32768, "Playback order would exceed the clip limit");
     if (apply) {
         placeContent(edit, clips, automation, tempos, meters);
+        setHarmony(edit, harmony, nullptr);
         if (sourceMarkers.isValid()) edit.state.removeChild(sourceMarkers, nullptr);
         edit.state.appendChild(targetMarkers, nullptr);
         if (auto punch = edit.state.getChildWithName("AFM_PUNCH"); punch.isValid())
@@ -527,6 +565,8 @@ var Session::executeArrangement(const String& method, const var& p) {
     const auto tempos = arrangeTempos(oldTempos, pieces);
     const auto meters = arrangeMeters(oldMeters, pieces);
     const auto timeline = makeTempoSequence(tempos, meters);
+    const auto harmony = arrangeHarmony(readHarmony(*edit), pieces, false);
+    validateHarmony(harmony, timeline);
     const auto newTime = [&](double beat) { return timeline.toTime(te::BeatPosition::fromBeats(beat)); };
     const auto limit = te::Edit::getMaximumEditEnd();
     mapPieceTimes(*edit, pieces, timeline);
@@ -570,6 +610,7 @@ var Session::executeArrangement(const String& method, const var& p) {
     stopTakePreview();
     auto* undo = &edit->getUndoManager();
     placeContent(*edit, clipEdits, automationEdits, tempos, meters);
+    setHarmony(*edit, harmony, undo);
     auto resultId = id;
     for (const auto& change : markerEdits) {
         auto state = change.create ? change.state.createCopy() : change.state;

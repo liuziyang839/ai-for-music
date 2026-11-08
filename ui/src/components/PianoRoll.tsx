@@ -21,6 +21,7 @@ const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
+import { openHarmony } from "./Harmony";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -79,6 +80,31 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
+  const linked = !!clip.harmonyPart;
+  const [stamp, setStamp] = useState("off");
+  const harmonyGuide = useStore((s) => s.harmonyGuide);
+  const harmony = session?.harmony;
+  const guide = useMemo(() => {
+    if (scene || !harmony) return [];
+    const from = clip.startBeat, end = from + clip.lengthBeats;
+    const bounds = new Set([from, end]);
+    for (const chord of harmony.chords) {
+      if (chord.startBeat > from && chord.startBeat < end) bounds.add(chord.startBeat);
+      if (chord.endBeat > from && chord.endBeat < end) bounds.add(chord.endBeat);
+    }
+    for (const key of harmony.keys) if (key.beat > from && key.beat < end) bounds.add(key.beat);
+    const edges = [...bounds].sort((a, b) => a - b);
+    let chordIndex = 0, keyIndex = -1;
+    return edges.slice(0, -1).map((beat, i) => {
+      while (harmony.chords[chordIndex] && harmony.chords[chordIndex].endBeat <= beat + 1e-8) chordIndex++;
+      while ((harmony.keys[keyIndex + 1]?.beat ?? Infinity) <= beat + 1e-8) keyIndex++;
+      const chord = harmony.chords[chordIndex];
+      return { start: beat - from, end: edges[i + 1] - from,
+        chord: chord && chord.startBeat <= beat + 1e-8 ? chord : undefined,
+        key: harmony.keys[keyIndex] };
+    });
+  }, [scene, harmony, clip.startBeat, clip.lengthBeats]);
+  const guideAvailable = guide.some(({ chord, key }) => chord || key?.pitchClasses.length);
   const v = useRef({ ppb, rowH, scrollX, scrollY, notes, selected, grid });
   v.current = { ppb, rowH, scrollX, scrollY, notes, selected, grid };
   const color = track.color;
@@ -93,6 +119,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const noteLength = (beat: number) => grid === 4 ? barAt(clip.startBeat + beat, session).end - clip.startBeat - beat : grid;
 
   const commit = async (next: Note[], select?: Note[]) => {
+    if (linked) return useStore.getState().toast("先解除和弦联动，再编辑音符");
     const clean = next
       .filter((n) => n.pitch >= 0 && n.pitch <= 127 && n.startBeat >= 0 && n.startBeat < clip.lengthBeats && n.lengthBeats > 0)
       .map((n) => ({ ...n, lengthBeats: Math.min(n.lengthBeats, clip.lengthBeats - n.startBeat), velocity: Math.round(Math.max(1, Math.min(127, n.velocity))) }));
@@ -139,7 +166,9 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
     const bars = barsBetween(clip.startBeat + sx, clip.startBeat + sx + w / p, s);
     // rows: white-key rows lighter than black-key rows, octave seams at B|C
     const sc = useStore.getState().scale;
-    const steps = SCALES[sc.mode]?.[1] ?? [];
+    const guided = guideAvailable && useStore.getState().harmonyGuide;
+    const spans = guided ? guide.filter((span) => span.end > sx && span.start < sx + w / p) : [];
+    const steps = guided ? [] : SCALES[sc.mode]?.[1] ?? [];
     for (let pitch = 127; pitch >= 0; pitch--) {
       const y = p2y(pitch);
       if (y > h || y + rh < 0) continue;
@@ -148,6 +177,18 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       ctx.fillStyle = steps.length ? (inScale ? T.rowWhite : T.rowBlack) : isBlackKey(pitch) ? T.rowBlack : T.rowWhite;
       ctx.fillRect(0, y, w, rh);
       if (steps.length && deg === 0) { ctx.fillStyle = rgba(T.accent, 0.1); ctx.fillRect(0, y, w, rh); }
+      for (const span of spans) {
+        const x = b2x(span.start), width = (span.end - span.start) * p;
+        const pitchClass = pitch % 12;
+        if (span.key?.pitchClasses.length) {
+          ctx.fillStyle = span.key.pitchClasses.includes(pitchClass) ? T.rowWhite : T.rowBlack;
+          ctx.fillRect(x, y, width, rh);
+        }
+        if (span.chord?.pitchClasses.includes(pitchClass)) {
+          ctx.fillStyle = rgba(T.accent, pitchClass === span.chord.root ? 0.24 : 0.11);
+          ctx.fillRect(x, y, width, rh);
+        }
+      }
       ctx.fillStyle = pitch % 12 === 0 ? T.gridBar : T.seam;
       ctx.fillRect(0, y + rh - 1, w, 1);
     }
@@ -356,6 +397,16 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || (e.button === 2 && e.altKey)) return startPan(e);
     const [x, y] = local(e);
+    if (linked) return;
+    if (e.button === 0 && stamp !== "off") {
+      const at = Math.max(0, localSnap(x2b(x), e.shiftKey ? 0 : grid, true));
+      const pitch = y2p(y);
+      const lengthBeats = Math.min(noteLength(at), clip.lengthBeats - at);
+      if (pitch >= 0 && pitch <= 127 && lengthBeats >= 0.001) void cmd("harmony.stamp", {
+        clipId: clip.id, pitch, startBeat: at, lengthBeats, ...(stamp === "track" ? {} : { quality: stamp }),
+      });
+      return;
+    }
     const h = hitNote(x, y);
     if (e.button === 2) {
       // FL-style: right click deletes the note under the cursor.
@@ -437,6 +488,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
+    if (linked || stamp !== "off") return;
     if (tool !== "select") return;
     const [x, y] = local(e);
     if (hitNote(x, y)) return;
@@ -547,13 +599,25 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
   ]);
 
   const scale = useStore((s) => s.scale);
-  const setScale = (p: Partial<typeof scale>) => useStore.getState().set({ scale: { ...scale, ...p } });
+  const setScale = (p: Partial<typeof scale>) => useStore.setState({ scale: { ...scale, ...p }, harmonyGuide: false });
   const hz = Math.log(ppb / 8) / Math.log(600 / 8);
   const bar = toolbar && createPortal(
     <>
       {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
       <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
       <span className="label">{notes.length} 音符</span>
+      {linked ? <>
+        <button className="btn on small" onClick={() => openHarmony({ tab: "parts", clipId: clip.id })} title="编辑联动声部设置">和弦联动</button>
+        <button className="btn small" onClick={() => cmd("harmony.detach", { clipId: clip.id })} title="保留当前音符并解除联动">解除</button>
+      </> : <select className="input roll-stamp" aria-label="和弦印章" title="选好类型后点击空白钢琴卷帘印入和弦" value={stamp}
+        onChange={(e) => setStamp(e.target.value)}>
+        <option value="off">印章关闭</option>
+        {!scene && <option value="track">印和弦轨</option>}
+        <option value="major">印大三</option><option value="minor">印小三</option><option value="dominant7">印属七</option>
+        <option value="major7">印大七</option><option value="minor7">印小七</option><option value="sus4">印挂四</option>
+      </select>}
+      {guideAvailable && <button className={"btn small" + (harmonyGuide ? " on" : "")} aria-pressed={harmonyGuide}
+        onClick={() => useStore.setState({ harmonyGuide: !harmonyGuide })} title="按编曲位置高亮调内音与当前和弦音">和弦高亮</button>}
       <div style={{ flex: 1 }} />
       <span className="label roll-tool-hint">{tool === "draw" ? "画笔：点击画音符，拖动定长度，右键删除" : tool === "erase" ? "橡皮：点击或划过删除音符" : "选择：框选，拖动移动，双击添加"}</span>
       <select className="input" style={{ height: 22, width: 54 }} value={scale.root} title="音阶主音" onChange={(e) => setScale({ root: parseInt(e.target.value) })}>
@@ -562,7 +626,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       <select className="input" style={{ height: 22, width: 96 }} value={scale.mode} title="音阶高亮：不在音阶内的行会变暗" onChange={(e) => setScale({ mode: e.target.value })}>
         {Object.entries(SCALES).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}
       </select>
-      <button className="btn small" onClick={quantize} title="把所选音符（未选则全部）量化到当前网格 (Q)">量化</button>
+      <button className="btn small" disabled={linked} onClick={quantize} title="把所选音符（未选则全部）量化到当前网格 (Q)">量化</button>
       <label className="zoom" title="水平缩放 (Ctrl+滚轮)"><I.ZoomH size={14} />
         <input type="range" min={0} max={1} step={0.001} value={hz} onChange={(e) => setPpb(8 * Math.pow(600 / 8, parseFloat(e.target.value)))} /></label>
       <label className="zoom" title="垂直缩放 (Alt+滚轮)"><I.ZoomV size={14} />

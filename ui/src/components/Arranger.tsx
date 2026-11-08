@@ -13,6 +13,7 @@ import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
+import { harmonyBandHeight } from "./Harmony";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -100,10 +101,12 @@ export function Arranger() {
   const markerHeight = session?.markers?.length ? MARKER_BAND : 0;
   const signatureHeight = (session?.timeSignatureMap?.length ?? 0) > 1 ? SIGNATURE_BAND : 0;
   const tempoHeight = (session?.tempoMap?.length ?? 0) > 1 ? TEMPO_BAND : 0;
-  const rulerHeight = BASE_RULER + markerHeight + signatureHeight + tempoHeight;
-  const barTop = LOOP_BAND + markerHeight + signatureHeight + tempoHeight;
+  const mapHeight = markerHeight + signatureHeight + tempoHeight + harmonyBandHeight(session);
+  const rulerHeight = BASE_RULER + mapHeight;
+  const barTop = LOOP_BAND + mapHeight;
   const endBeat = Math.max(session?.lengthBeats ?? 0, ...(session?.markers ?? []).map((m) => m.endBeat ?? m.startBeat),
-    session?.timeSignatureMap?.at(-1)?.beat ?? 0, session?.tempoMap?.at(-1)?.beat ?? 0);
+    session?.timeSignatureMap?.at(-1)?.beat ?? 0, session?.tempoMap?.at(-1)?.beat ?? 0,
+    session?.harmony?.chords.at(-1)?.endBeat ?? 0, session?.harmony?.keys.at(-1)?.beat ?? 0);
   const contentBeats = Math.max(endBeat + 64, 256);
   const laneW = () => lanesRef.current?.clientWidth ?? 800;
   const laneH = () => (lanesRef.current?.clientHeight ?? 400) - rulerHeight;

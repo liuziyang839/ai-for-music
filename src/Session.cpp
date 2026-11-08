@@ -331,7 +331,7 @@ bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
-        || method == "chain.preview" || method == "scene.get";
+        || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -404,7 +404,8 @@ var Session::request(const var& envelope, Source source) {
             && (method == "transport.stop" || method == "transport.toggle"));
         const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"
             || method == "scene.capture_begin" || method == "scene.capture_end" || method == "scene.capture_discard";
-        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop" || chainStop || sceneLive;
+        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop"
+            || method == "harmony.audition" || chainStop || sceneLive;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {

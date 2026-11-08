@@ -84,6 +84,7 @@ private:
     var chainPlaybackSnapshot() const;
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
+    var executeHarmony(const String&, const var&);
     var executeScenes(const String&, const var&);
     var sceneLibrarySnapshot() const;
     var scenePlaybackSnapshot() const;

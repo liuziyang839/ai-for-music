@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Harmony.h"
 #include "Warp.h"
 
 namespace afm {
@@ -61,7 +62,7 @@ static const Array<var>& validatedNotes(const var& p, double length) {
     }
     return *notes;
 }
-static void writeNotes(te::MidiClip& c, const Array<var>& notes) {
+void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes) {
     auto* undo = &c.edit.getUndoManager();
     c.getSequence().removeAllNotes(undo);
     c.setOffset({});
@@ -83,7 +84,7 @@ var Session::executeClips(const String& method, const var& p) {
             {beatTime(*edit, start), beatTime(*edit, start + length)}, nullptr);
         require(c != nullptr, "Cannot create MIDI clip");
         if (channel != 0) c->setMidiChannel(te::MidiChannel(channel));
-        writeNotes(*c, notes);
+        replaceMidiNotes(*c, notes);
         return object({{"clipId", c->itemID.toString()}});
     }
     if (method == "audio.import") {
@@ -130,6 +131,7 @@ var Session::executeClips(const String& method, const var& p) {
         require(target != nullptr, "Target track unavailable");
         require(!isMixerTrack(*target), "Mixer channels do not contain clips");
         requireEditableClips(*target);
+        const auto harmony = planLinkedHarmony(*c, newStart, newStart + length);
         auto* moved = c;
         if (method == "clip.duplicate") {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));
@@ -147,12 +149,18 @@ var Session::executeClips(const String& method, const var& p) {
                 : newTime - beatTime(*edit, newStart - offsetBeats);
             moved->setPosition({{newTime, beatTime(*edit, newStart + length)}, offset});
         }
+        if (harmony) replaceHarmonyNotes(*static_cast<te::MidiClip*>(moved), *harmony);
         if (method == "clip.duplicate") return object({{"clipId", moved->itemID.toString()}});
         return true;
     }
     if (method == "clip.resize") {
         auto newStart = numberField(p, "startBeat", 0, 1000000);
         auto newLength = numberField(p, "lengthBeats", 0.001, 1000000);
+        if (auto harmony = planLinkedHarmony(*c, newStart, newStart + newLength)) {
+            c->setPosition({{beatTime(*edit, newStart), beatTime(*edit, newStart + newLength)}, {}});
+            replaceHarmonyNotes(*static_cast<te::MidiClip*>(c), *harmony);
+            return true;
+        }
         if (warpState(*c).isValid()) {
             const auto offset = c->getOffsetInBeats().inBeats() + newStart - start;
             require(offset >= -1e-7, "Cannot extend an audio clip before its source begins");
@@ -176,10 +184,16 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.split") {
         auto beat = numberField(p, "beat", 0, 1000000);
         require(beat > start && beat < start + length, "Split must be inside clip");
+        const auto leftHarmony = planLinkedHarmony(*c, start, beat);
+        const auto rightHarmony = leftHarmony ? planLinkedHarmony(*c, beat, start + length) : std::nullopt;
         const auto offset = c->getOffsetInBeats().inBeats() + beat - start;
         auto* right = te::split(*c, beatTime(*edit, beat));
         require(right != nullptr, "Cannot split clip (split is too close to an edge)");
         if (warpState(*right).isValid()) right->setOffset(warpOffsetAt(*edit, right->getPosition().getStart(), offset));
+        if (leftHarmony && rightHarmony) {
+            replaceHarmonyNotes(*static_cast<te::MidiClip*>(c), *leftHarmony);
+            replaceHarmonyNotes(*static_cast<te::MidiClip*>(right), *rightHarmony);
+        }
         return object({{"clipIds", Array<var>{c->itemID.toString(), right->itemID.toString()}}});
     }
     if (method == "clip.rename") { c->setName(stringField(p, "name").substring(0, 128)); return true; }
@@ -228,7 +242,8 @@ var Session::executeClips(const String& method, const var& p) {
         mc->setMidiChannel(te::MidiChannel(integerField(p, "midiChannel", 1, 16)));
         return true;
     }
-    if (method == "midi.set_notes") { writeNotes(*mc, validatedNotes(p, length)); return true; }
+    require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
+    if (method == "midi.set_notes") { replaceMidiNotes(*mc, validatedNotes(p, length)); return true; }
     if (method == "midi.step_set") {
         require(!mc->isLooping(), "Edit a non-looped MIDI clip in the step grid");
         const int pitch = integerField(p, "pitch", 0, 127);
@@ -263,11 +278,11 @@ var Session::executeClips(const String& method, const var& p) {
         auto notes = visibleNotes(*mc);
         for (int i = 0; i < notes.size(); ++i) {
             if ((int)notes[i]["pitch"] == pitch && std::abs((double)notes[i]["startBeat"] - at) < 0.001) {
-                notes.remove(i); writeNotes(*mc, notes); return true;
+                notes.remove(i); replaceMidiNotes(*mc, notes); return true;
             }
         }
         notes.add(object({{"pitch", pitch}, {"startBeat", at}, {"lengthBeats", duration}, {"velocity", 96}}));
-        writeNotes(*mc, notes); return true;
+        replaceMidiNotes(*mc, notes); return true;
     }
     if (method == "midi.quantize") {
         auto grid = numberField(p, "grid", 0.001, 4096);
@@ -282,7 +297,7 @@ var Session::executeClips(const String& method, const var& p) {
             n.getDynamicObject()->setProperty("startBeat", at);
             n.getDynamicObject()->setProperty("lengthBeats", duration);
         }
-        writeNotes(*mc, notes); return true;
+        replaceMidiNotes(*mc, notes); return true;
     }
     throw std::runtime_error("Unknown clip method: " + method.toStdString());
 }

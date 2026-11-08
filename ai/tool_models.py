@@ -362,6 +362,63 @@ class SetSceneCell(InputModel):
 SceneCommand = Annotated[SaveScene | RemoveScene | MoveScene | SetSceneCell, Field(discriminator="action")]
 
 
+PitchClass = Annotated[
+    Annotated[int, Field(strict=True, ge=0, le=11)] | Annotated[str, Field(pattern=r"^[A-Ga-g][#b♯♭]?$")],
+    AfterValidator(lambda value: parse_note_pitch(value + "4") % 12 if isinstance(value, str) else value),
+    Field(description="Pitch class 0–11 (C = 0), or a note name such as C, F# or Bb.")]
+ChordQuality = Literal["major", "minor", "diminished", "augmented", "sus2", "sus4", "power", "sixth", "minor6",
+                       "dominant7", "major7", "minor7", "half_diminished7", "diminished7", "minor_major7",
+                       "add9", "dominant9", "major9", "minor9"]
+HarmonyScale = Literal["off", "major", "minor", "harmonic_minor", "melodic_minor", "dorian", "phrygian",
+                       "lydian", "mixolydian", "locrian", "major_pentatonic", "minor_pentatonic"]
+HarmonyOctave = Annotated[int, Field(strict=True, ge=0, le=6, description="Scientific octave, C4 = MIDI 60.")]
+MidiVelocity = Annotated[int, Field(strict=True, ge=1, le=127)]
+
+
+class ChordVoicing(InputModel):
+    root: PitchClass
+    quality: ChordQuality
+    inversion: Annotated[int, Field(strict=True, ge=0, le=4)] = 0
+    bass: PitchClass | None = None
+
+
+class HarmonyChordInput(ChordVoicing):
+    id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Keep the existing chord ID when editing it.")] | None = None
+    start_beat: Beat
+    end_beat: Beat
+
+    @model_validator(mode="after")
+    def positive_range(self) -> HarmonyChordInput:
+        if self.end_beat <= self.start_beat:
+            raise ValueError("Chord end must follow its start")
+        return self
+
+
+class HarmonyKeyInput(InputModel):
+    beat: Beat
+    root: PitchClass = 0
+    scale: HarmonyScale
+
+
+class HarmonySettings(InputModel):
+    style: Literal["chords", "bass", "arp"] | None = None
+    octave: HarmonyOctave | None = None
+    velocity: MidiVelocity | None = None
+    step_beats: Annotated[float | None, Field(ge=0.0625, le=4, allow_inf_nan=False)] = None
+    gate: Annotated[float | None, Field(ge=0.1, le=1, allow_inf_nan=False)] = None
+
+
+class HarmonyPartInput(HarmonySettings):
+    start_beat: Beat
+    end_beat: Beat
+
+    @model_validator(mode="after")
+    def positive_range(self) -> HarmonyPartInput:
+        if not 0.001 - 1e-8 <= self.end_beat - self.start_beat <= 4096 + 1e-8:
+            raise ValueError("Harmony part length must be 0.001 to 4096 quarter-note beats")
+        return self
+
+
 class CreateMarker(InputModel):
     action: Literal["create"]
     name: MarkerName

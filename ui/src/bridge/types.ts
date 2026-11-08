@@ -9,6 +9,7 @@ export interface Note {
 }
 
 export interface Clip {
+  harmonyPart?: HarmonyPart;
   id: string;
   type: "midi" | "audio";
   name: string;
@@ -232,6 +233,7 @@ export interface TempoPoint {
 }
 
 export interface Session {
+  harmony?: HarmonyMap;
   scenes?: Scene[];
   scenePlayback?: ScenePlayback;
   revision: number;
@@ -270,6 +272,29 @@ export interface Session {
   takePreview?: { clipId: string; takeId: number } | null;
   inputs?: { id: string; name: string; type: "audio" | "midi" }[];
 }
+
+export interface ChordVoicing {
+  root: number;
+  quality: string;
+  inversion: number;
+  bass: number | null;
+}
+export interface HarmonyChordInput extends ChordVoicing { id?: string; startBeat: number; endBeat: number }
+export interface HarmonyChord extends HarmonyChordInput { id: string; symbol: string; pitchClasses: number[] }
+export interface HarmonyKey { beat: number; root: number; scale: string; pitchClasses: number[] }
+export interface HarmonyMap { chords: HarmonyChord[]; keys: HarmonyKey[] }
+export interface HarmonyCatalog extends HarmonyMap {
+  qualities: { id: string; suffix: string; toneCount: number }[];
+  scales: string[];
+}
+export interface HarmonyPart {
+  style: "chords" | "bass" | "arp";
+  octave: number;
+  velocity: number;
+  stepBeats: number;
+  gate: number;
+}
+export interface HarmonyPreview { startBeat: number; endBeat: number; part: HarmonyPart; notes: Note[] }
 
 export type SceneQuantize = "bar" | "beat" | "half" | "immediate";
 export interface SceneCell { trackId: string; loop: boolean; clip: Clip }

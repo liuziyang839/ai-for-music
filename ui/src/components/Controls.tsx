@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
-import { dbToFaderPos, faderPosToDb } from "../lib/music";
-import { getMeters } from "../store";
+import type { Session } from "../bridge/types";
+import { dbToFaderPos, faderPosToDb, formatBBT } from "../lib/music";
+import { getMeters, transportRef } from "../store";
 
 /** Previews locally while dragging and commits once on release. */
 function useLocalValue(value: number) {
@@ -158,4 +159,19 @@ export function EditableText({ value, onCommit, className }: { value: string; on
       onChange={(e) => setText(e.target.value)} onBlur={() => done(true)}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); }} />
   );
+}
+
+export function BeatField({ label, value, setValue, session, locked }: {
+  label: string; value: string; setValue: (value: string) => void; session: Session; locked: boolean;
+}) {
+  return <label className="stem-field">
+    {label}
+    <div className="map-beat-input">
+      <input className="input" type="number" min={0} max={1000000} step="any" required value={value}
+        onChange={(e) => setValue(e.target.value)} disabled={locked} />
+      <button className="btn small" type="button" title="使用当前播放头位置" disabled={locked}
+        onClick={() => setValue(String(Number(transportRef.current.positionBeats.toFixed(9))))}>播放头</button>
+    </div>
+    <span className="label">{value && Number(value) >= 0 ? formatBBT(Number(value), session) : "小节 · 拍 · 十六分"}</span>
+  </label>;
 }

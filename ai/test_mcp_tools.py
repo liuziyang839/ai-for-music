@@ -98,6 +98,10 @@ class ToolTests(unittest.TestCase):
         self.warp = {"clipId": "a1", "enabled": True, "available": True, "reason": "", "sourceDuration": 4.0,
                      "sourceStart": 1.0, "sourceEnd": 4.0, "startBeat": 8.0, "lengthBeats": 6.0, "offsetBeats": 2.0,
                      "anchors": [{"sourceSeconds": 0.0, "targetBeat": 0.0}, {"sourceSeconds": 4.0, "targetBeat": 8.0}]}
+        self.harmony = {"chords": [{"id": "12" * 16, "symbol": "A#maj7/F", "startBeat": 4, "endBeat": 8,
+                                   "root": 10, "quality": "major7", "inversion": 1, "bass": 5, "pitchClasses": [5, 9, 10, 2]}],
+                        "keys": [{"beat": 4, "root": 10, "scale": "major", "pitchClasses": [10, 0, 2, 3, 5, 7, 9]}]}
+        self.harmony_part = {"style": "arp", "octave": 4, "velocity": 91, "stepBeats": 0.5, "gate": 0.75}
         self.cache = {}
         self.drop_replies = set()
         self.mock_host = Mock(spec=server.HostClient)
@@ -138,6 +142,11 @@ class ToolTests(unittest.TestCase):
             result = {"scenes": self.state.get("scenes", []),
                       "playback": {"overrides": ["t1"], "cells": {"scene-midi": {"playing": True, "queued": None, "phaseBeat": 0.25}},
                                    "capture": None}}
+        elif method == "harmony.get":
+            result = {**self.harmony, "qualities": [{"id": "major7", "suffix": "maj7", "toneCount": 4}], "scales": ["major"]}
+        elif method == "harmony.preview":
+            result = {"startBeat": 4, "endBeat": 8, "part": self.harmony_part,
+                      "notes": [{"pitch": 65, "startBeat": 0, "lengthBeats": 0.375, "velocity": 91}]}
         elif method == "preset.list":
             result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
@@ -151,7 +160,7 @@ class ToolTests(unittest.TestCase):
             if method == "chain.save" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
-            if method.startswith("scene.") and expected_revision != self.state["revision"]:
+            if method.startswith(("scene.", "harmony.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
             self.assertEqual(expected_revision, self.state["revision"])
@@ -173,6 +182,9 @@ class ToolTests(unittest.TestCase):
                       "scene.capture_begin": {"state": "recording", "startBeat": 4, "lengthBeats": 0, "clipCount": 0, "error": ""},
                       "scene.capture_end": {"state": "ready", "startBeat": 4, "lengthBeats": 2, "clipCount": 1, "error": ""},
                       "scene.capture_write": {"clipIds": ["written"], "startBeat": 24},
+                      "harmony.replace": self.harmony, "harmony.generate": {"clipId": "c2", "noteCount": 8, "linked": params.get("linked")},
+                      "harmony.part_set": {"clipId": "c2", "noteCount": 1}, "harmony.stamp": {"clipId": "c1", "noteCount": 4},
+                      "harmony.audition": {"pitches": [65, 69, 70, 74]},
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
@@ -185,7 +197,8 @@ class ToolTests(unittest.TestCase):
             if method == "routing.instrument_outputs_set":
                 result = {"instanceId": params["instanceId"], "outputBuses": [
                     {"index": 1, "name": "Aux", "channels": 2, "enabled": 1 in params["busIndices"], "trackId": "out1"}]}
-            self.state["revision"] += 1
+            if method != "harmony.audition":
+                self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
         self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
         if method in self.drop_replies:
@@ -210,14 +223,16 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_75_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_82_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 75)
+        self.assertEqual(len(tools), 82)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
         self.assertTrue(tools["get_arrangement_chain"].annotations.readOnlyHint)
         self.assertTrue(tools["get_scene_grid"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_harmony"].annotations.readOnlyHint)
+        self.assertTrue(tools["preview_harmony_part"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -239,6 +254,7 @@ class ToolTests(unittest.TestCase):
     def test_compact_project_and_separate_notes(self):
         result = self.tool("get_project")
         self.assertEqual(result["bpm"], 120)
+        self.assertEqual(result["harmony"], {"chords": [], "keys": []})
         self.assertEqual(result["time_signature"], {"numerator": 4, "denominator": 4})
         track = result["tracks"][0]
         self.assertEqual((track["id"], track["kind"], track["pan"], track["mute"], track["solo"]),
@@ -397,7 +413,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 75)
+                self.assertEqual(len(tools), 82)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -558,6 +574,55 @@ class ToolTests(unittest.TestCase):
         result = self.tool("capture_scene_performance", action="write", start_beat=24)
         self.assertEqual((result["clip_ids"], result["start_beat"]), (["written"], 24))
         self.assert_request("scene.capture_write", {"startBeat": 24})
+
+    def test_harmony_discovery_and_edits_use_the_reviewed_revision(self):
+        harmony = self.tool("get_harmony")
+        chord_id = self.harmony["chords"][0]["id"]
+        self.assertEqual(harmony["chords"][0]["symbol"], "A#maj7/F")
+        self.assertEqual(harmony["qualities"], [{"id": "major7", "suffix": "maj7", "tone_count": 4}])
+        self.state["harmony"] = self.harmony
+        self.state["tracks"][0]["clips"][0]["harmonyPart"] = self.harmony_part
+        project = self.tool("get_project")
+        self.assertEqual(project["harmony"]["keys"], harmony["keys"])
+        self.assertEqual(project["tracks"][0]["clips"][0]["harmony_part"]["step_beats"], 0.5)
+        self.assertEqual(self.mutations(), [])
+
+        revision = harmony["revision"]
+        chord = {"id": chord_id, "start_beat": 4, "end_beat": 8, "root": "Bb", "quality": "major7", "inversion": 1, "bass": "F"}
+        self.tool("edit_harmony", revision=revision, chords=[chord], keys=[{"beat": 4, "root": "Bb", "scale": "major"}])
+        self.assert_request("harmony.replace", {"chords": [{"id": chord_id, "startBeat": 4, "endBeat": 8, "root": 10,
+                                                           "quality": "major7", "inversion": 1, "bass": 5}],
+                                                "keys": [{"beat": 4, "root": 10, "scale": "major"}]})
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("edit_harmony", revision=revision, chords=[])
+        self.assertEqual(len(self.calls("harmony.replace")), 2)
+        self.assertEqual(self.calls("harmony.replace")[-1].kwargs["expected_revision"], revision)
+        for fields in ({}, {"chords": [{**chord, "root": "C4"}]}, {"chords": [{**chord, "end_beat": 1}]}):
+            with self.assertRaises(ToolError):
+                self.tool("edit_harmony", revision=self.state["revision"], **fields)
+        self.assertEqual(len(self.calls("harmony.replace")), 2)
+
+    def test_harmony_preview_generation_configuration_audition_and_stamp(self):
+        part = {"start_beat": 4, "end_beat": 8, "style": "arp", "octave": 4, "velocity": 91, "step_beats": 0.5, "gate": 0.75}
+        wire = {"startBeat": 4, "endBeat": 8, **self.harmony_part}
+        preview = self.tool("preview_harmony_part", part=part)
+        self.assertEqual(self.calls("harmony.preview")[-1].args, ("harmony.preview", wire))
+        self.assertEqual(preview["revision"], self.state["revision"])
+        self.assertEqual(preview["notes"], [{"pitch": 65, "start_beat": 0, "length_beats": 0.375, "velocity": 91}])
+        self.assertEqual(self.mutations(), [])
+        generated = self.tool("generate_harmony_part", track_id="t1", part=part, midi_channel=3, revision=preview["revision"])
+        self.assertEqual((generated["clip_id"], generated["linked"], generated["note_count"]), ("c2", True, 8))
+        self.assert_request("harmony.generate", {**wire, "trackId": "t1", "midiChannel": 3, "linked": True})
+        self.tool("edit_harmony_part", clip_id="c2", action="configure", settings={"style": "bass", "step_beats": 1})
+        self.assert_request("harmony.part_set", {"clipId": "c2", "style": "bass", "stepBeats": 1})
+        self.tool("edit_harmony_part", clip_id="c2", action="detach")
+        self.assert_request("harmony.detach", {"clipId": "c2"})
+        audition = self.tool("audition_chord", track_id="t1", chord={"root": "Bb", "quality": "major7", "bass": "F"})
+        self.assertEqual(audition["pitches"], [65, 69, 70, 74])
+        self.assert_request("harmony.audition", {"trackId": "t1", "root": 10, "quality": "major7", "inversion": 0,
+                                                "bass": 5, "octave": 4, "velocity": 92})
+        self.tool("stamp_chord", clip_id="c1", start_beat=0.5, length_beats=1, pitch=70)
+        self.assert_request("harmony.stamp", {"clipId": "c1", "startBeat": 0.5, "lengthBeats": 1, "pitch": 70, "velocity": 100})
 
     def test_playback_order_mix_and_stems_reject_conflicting_ranges(self):
         chain_id = self.chain["id"]
@@ -1177,7 +1242,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 75)
+                self.assertEqual(len(tools.tools), 82)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

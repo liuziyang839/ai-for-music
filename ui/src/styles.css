@@ -203,6 +203,10 @@ select.input { padding: 0 4px; }
 .lanes { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--lane); }
 .lanes canvas, .roll canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .map-band { position: absolute; left: 0; right: 0; pointer-events: none; overflow: hidden; border-bottom: 1px solid var(--seam); background: color-mix(in srgb, var(--ruler) 80%, var(--panel)); }
+.harmony-chip { position: absolute; top: 2px; bottom: 2px; pointer-events: auto; padding: 0 6px; border: 0; border-left: 2px solid var(--accent); border-radius: 2px; background: var(--accent-soft); color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; cursor: pointer; font: 620 11px/1 var(--font); }
+.harmony-chip:hover { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }
+.harmony-key-band .map-meter { color: var(--accent); }
+.roll-stamp { width: 78px; height: 22px; }
 .map-range { position: absolute; top: 3px; height: 14px; opacity: .28; border-radius: 2px; }
 .map-chip, .map-meter { position: absolute; top: 1px; pointer-events: auto; border: 0; border-radius: 2px; color: var(--text); font-size: 11px; line-height: 16px; }
 .map-chip { border-left: 3px solid var(--marker-color); padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: color-mix(in srgb, var(--marker-color) 25%, var(--panel-3)); cursor: grab; }
@@ -487,6 +491,27 @@ select.input { padding: 0 4px; }
 .stem-dialog { width: min(610px, calc(100vw - 32px)); }
 .app:has(.map-dialog) .menu { z-index: 160; }
 .map-dialog { width: min(580px, calc(100vw - 32px)); }
+.harmony-dialog { width: min(750px, calc(100vw - 32px)); }
+.harmony-body { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.harmony-tabs { display: flex; gap: 6px; padding: 7px 14px; border-top: 1px solid var(--seam); }
+.harmony-layout { display: grid; grid-template-columns: minmax(145px, .8fr) minmax(0, 2fr); min-height: 260px; }
+.harmony-list { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 10px 14px; border-right: 1px solid var(--seam); overflow-y: auto; max-height: 49vh; }
+.harmony-list > .btn { align-self: flex-start; margin-bottom: 4px; }
+.harmony-list-item { display: flex; flex-direction: column; gap: 3px; text-align: left; background: var(--panel-2); border: 1px solid transparent; border-radius: var(--r); padding: 6px 8px; cursor: pointer; }
+.harmony-list-item > span { color: var(--text-3); font-size: 10px; }
+.harmony-list-item:hover, .harmony-list-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.harmony-editor-form { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; min-width: 0; }
+.harmony-hero { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.harmony-hero strong { font-size: 18px; color: var(--accent); }
+.harmony-hero span { color: var(--text-2); font-size: 11px; }
+.harmony-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.harmony-fields .input { width: 100%; }
+.harmony-actions, .harmony-audition { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.harmony-actions { justify-content: flex-end; }
+.harmony-audition .input { max-width: 180px; }
+.harmony-check { display: flex; align-items: center; gap: 5px; color: var(--text-2); }
+.harmony-midi-preview { padding: 8px; border: 1px solid var(--seam); border-radius: var(--r); background: var(--inset); }
+.harmony-midi-preview svg { width: 100%; height: 66px; display: block; margin-top: 5px; background: var(--lane); fill: var(--accent); }
 .order-dialog { width: min(720px, calc(100vw - 32px)); }
 .order-content { padding: 12px 14px; overflow: auto; }
 .order-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
