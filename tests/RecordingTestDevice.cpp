@@ -8,7 +8,16 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
     scriptedMidi = script.existsAsFile();
     if (scriptedMidi) {
         const auto data = juce::JSON::parse(script);
-        if (const auto* events = data.getArray()) for (const auto& event : *events) {
+        const bool clockSettings = data.getDynamicObject() != nullptr;
+        if (clockSettings) {
+            const auto clock = data["clock"].toString();
+            if (clock == "manual") scriptClock = ScriptClock::manual;
+            if (clock == "playing") scriptClock = ScriptClock::playing;
+            scriptStartBeat = (double)data["startBeat"];
+        }
+        const auto& entries = clockSettings ? data["events"] : data;
+        const auto* events = entries.getArray();
+        if (events) for (const auto& event : *events) {
             const auto kind = event["kind"].toString();
             const auto channel = juce::jlimit(1, 16, (int)event.getProperty("channel", 1));
             const auto number = juce::jlimit(0, 127, (int)event["number"]);
@@ -79,15 +88,23 @@ void RecordingTestDevice::hiResTimerCallback() {
     frames += buffer.getNumSamples();
 }
 void RecordingTestDevice::timerCallback() {
-    if (scriptedMidi) {
+    if (scriptedMidi && scriptClock == ScriptClock::manual) {
+        const auto next = session.root.getChildFile(".runtime/test-midi-trigger.txt").loadFileAsString().trim();
+        if (next.isNotEmpty() && next != trigger) {
+            trigger = next;
+            midiOrigin.store(frames.load() + 480);
+        }
+    } else if (scriptedMidi) {
         auto& transport = session.edit->getTransport();
-        const bool recording = transport.isRecording();
-        if (const auto* context = transport.getCurrentPlaybackContext(); recording && !wasRecording && context) {
-            const auto start = transport.midiPunchRange ? transport.midiPunchRange->getStart() : transport.getLoopRange().getStart();
+        const bool playingClock = scriptClock == ScriptClock::playing;
+        const bool active = playingClock ? transport.isPlaying() : transport.isRecording();
+        if (const auto* context = transport.getCurrentPlaybackContext(); active && !wasScriptActive && context) {
+            const auto start = playingClock ? session.edit->tempoSequence.toTime(te::BeatPosition::fromBeats(scriptStartBeat))
+                : transport.midiPunchRange ? transport.midiPunchRange->getStart() : transport.getLoopRange().getStart();
             const auto offset = context->getUnloopedPosition() - start;
             midiOrigin.store(frames.load() - (juce::int64)std::llround(offset.inSeconds() * 48000.0));
-        } else if (!recording && wasRecording) midiOrigin.store(-1);
-        wasRecording = recording;
+        } else if (!active && wasScriptActive) midiOrigin.store(-1);
+        wasScriptActive = active;
     }
     juce::Array<juce::var> routes;
     for (auto* input : session.edit->getAllInputDevices()) for (auto id : input->getTargets()) {

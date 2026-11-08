@@ -18,7 +18,11 @@ private:
     juce::AudioBuffer<float> buffer{2, 480};
     juce::MidiBuffer midi;
     struct TimedMidi { juce::int64 frame; juce::MidiMessage message; };
-    bool scriptedMidi = false, wasRecording = false;
+    bool scriptedMidi = false, wasScriptActive = false;
+    enum class ScriptClock { recording, playing, manual };
+    ScriptClock scriptClock = ScriptClock::recording;
+    double scriptStartBeat = 0;
+    juce::String trigger;
     std::vector<TimedMidi> midiScript;
     std::atomic<juce::int64> midiOrigin{-1};
     std::atomic<float> peak{0};

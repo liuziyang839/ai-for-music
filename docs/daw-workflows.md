@@ -18,7 +18,7 @@
 
 - **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化、打开原厂界面和保存单个设备预设。鼓组采样器已经可用，并联设备链和宏映射还待补齐。宏映射适合让一个旋钮或一条 AI 命令同时驱动多项已绑定参数。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Send 和 Return。** 多个源轨可共享同一条处理链，各自决定送入多少。我们的返回轨使用独立推子和插入效果，发送量能画自动化，也可从混音台和检查器访问。 [Live 混音](https://www.ableton.com/en/live-manual/12/mixing/)
-- **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验组合，再把演奏写回时间线。本项目的网格已接通单元和整行启动、每轨播放来源、场景演奏写回及 MCP。未按下录音键时从输入回溯即兴 MIDI 的 Capture MIDI 是另一项待实现的功能。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/) · [Capture MIDI](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
+- **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验组合，再把演奏写回时间线。本项目的网格已接通单元和整行启动、每轨播放来源、场景演奏写回及 MCP。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
 - **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。本项目的单个音频片段可手动设置 Warp 锚点，另用录次面板划选多遍录音。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 
 ## Logic Pro
@@ -167,6 +167,13 @@
 - **Ableton Live** 的 Groove Pool 把参考网格、时序和力度分开，并能写入 MIDI 或 Warp。我们将这些设置接到同一份工程模板，可以批量预览多个 MIDI，音频则预览将移动的起音。实时挂载和全局强度待扩展。 [Using Grooves](https://www.ableton.com/en/live-manual/12/using-grooves/)
 - **Logic Pro** 可把音频区域的起音用于 MIDI，也可从 MIDI 生成量化模板。我们允许两种素材作参考，周期按拍重复，模板保存独立的偏移和力度数据。工程重开或删除源片段后仍可调用。 [Create groove templates](https://support.apple.com/en-me/guide/logicpro/lgcp3fe6a76e/mac)
 
+### 回溯刚才弹过的 MIDI
+
+- **Cubase Pro** 可按轨找回 MIDI。停止时从当前游标插入，播放时回到原时间位置。我们保留这两种落点，并把循环里的多圈放入可选段的录次。 [Inserting a Retrospective Track Recording](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/recording/recording_recovering_a_track_specific_midi_recording_t.html)
+- **FL Studio** 的 Score Logger 可按演奏对象和回看范围取回音符。我们按监听轨显示最近的多段演奏，便于在写入前选中想要的那一句。 [Tools Menu](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_tools.htm)
+- **Ableton Live** 的 Capture MIDI 收集已准备或在监听的轨道，空工程可从演奏推算速度。我们先沿用工程速度，预览的目标为编曲时间线。自动推算速度和回溯到场景槽待接入。 [Recording New Clips](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
+- **Logic Pro** 的 Capture Recording 可恢复音符和控制事件。我们同样保留踏板等控制信息，并在写入前显示落点和重叠，桌面与 MCP 都使用同一份预览。 [Capture your most recent MIDI performance](https://support.apple.com/en-euro/guide/logicpro/lgcpdc0bf889/mac)
+
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
@@ -174,9 +181,9 @@
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可搜索和收藏的单个插件预设、效果链和轨道音色 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
-| MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、合成音符可编辑、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
+| MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
+| 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器、向场景槽回溯 MIDI。扩大实时性能验收 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 

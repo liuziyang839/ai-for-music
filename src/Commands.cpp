@@ -60,6 +60,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
     if (method.startsWith("midi_takes.")) return executeMidiTakes(method, p);
+    if (method == "midi.recall_preview" || method == "midi.recall_apply") return executeMidiRecall(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.")) return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"

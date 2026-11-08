@@ -10,6 +10,7 @@ import { addPlugin, editorLabel, openPluginEditor, type PluginChoice } from "../
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openGroove } from "./Groove";
+import { openMidiRecall } from "./MidiRecall";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
@@ -1024,6 +1025,7 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
     ...(instrument ? [{ label: `打开 ${instrument.name} 界面`, icon: <I.Window />,
       disabled: !instrument.hasEditor || !instrument.ready || !!instrument.error, action: () => openPluginEditor(instrument) }] : []),
     { label: "显示设备链", icon: <I.Chain />, action: showDevices },
+    ...(t.kind === "instrument" ? [{ label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall(t.id) }] : []),
     ...(t.frozen ? [{ label: "解冻轨道", icon: <I.Freeze />, action: unfreeze }] : !isMixTrack(t.kind) ? [{
       label: "冻结轨道…", icon: <I.Freeze />, disabled: !canBounce || t.canFreeze === false, action: () => openTrackRender(t.id, "freeze"),
     }] : []),

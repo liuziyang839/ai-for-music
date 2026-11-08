@@ -149,6 +149,13 @@ class ToolTests(unittest.TestCase):
             result = self.take_stack
         elif method == "midi_takes.get":
             result = self.midi_takes
+        elif method == "midi.recall_preview":
+            result = {"trackId": params["trackId"], "revision": self.state["revision"], "droppedEvents": False,
+                      "performances": [{"id": "19", "mode": "cursor", "noteCount": 1, "ageSeconds": 2.1}],
+                      "selectedId": "19", "previewId": "9" * 32, "mode": "cursor", "closedNotes": False,
+                      "clips": [{"channel": 1, "startBeat": 8.0, "endBeat": 8.5, "overlapClipIds": ["c1"],
+                                 "passes": [{"lap": 1, "noteCount": 1, "controllerCount": 2,
+                                             "notes": [{"pitch": 60, "beat": 8.0, "length": .5, "velocity": 100}]}]}]}
         elif method == "warp.get":
             result = self.warp
         elif method == "audio.transients":
@@ -236,6 +243,8 @@ class ToolTests(unittest.TestCase):
             if method == "chain.save" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
+            if method == "midi.recall_apply" and expected_revision != self.state["revision"]:
+                return {"id": request_id, "ok": False, "revision": self.state["revision"], "error": "Project changed; read state again"}
             if method.startswith(("scene.", "harmony.", "drum.")) and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
@@ -250,6 +259,7 @@ class ToolTests(unittest.TestCase):
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
                       "midi_takes.choose": self.midi_takes, "midi_takes.rename": self.midi_takes,
+                      "midi.recall_apply": {"trackId": "t1", "clipIds": ["c2"], "mode": "cursor"},
                       "warp.enable": self.warp, "warp.disable": {**self.warp, "enabled": False, "anchors": []},
                       "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
@@ -305,10 +315,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_102_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_104_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 102)
+        self.assertEqual(len(tools), 104)
         self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
+        self.assertTrue(tools["preview_midi_recall"].annotations.readOnlyHint)
         self.assertEqual(tools["edit_midi_take"].inputSchema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
@@ -512,7 +523,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 102)
+                self.assertEqual(len(tools), 104)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1457,6 +1468,19 @@ class ToolTests(unittest.TestCase):
         self.tool("edit_midi_take", command={"action": "rename", "clip_id": "c1", "take_id": 1, "name": "Verse"})
         self.assert_request("midi_takes.rename", {"clipId": "c1", "takeId": 1, "name": "Verse"})
 
+    def test_midi_recall_uses_the_reviewed_preview_revision(self):
+        preview = self.tool("preview_midi_recall", track_id="t1", performance_id="19", anchor_beat=8.0)
+        self.assertEqual(self.calls("midi.recall_preview")[-1].args,
+                         ("midi.recall_preview", {"trackId": "t1", "performanceId": "19", "anchorBeat": 8.0}))
+        self.assertEqual(preview["clips"][0]["passes"][0]["notes"][0]["length_beats"], .5)
+        self.assertEqual(preview["clips"][0]["overlap_clip_ids"], ["c1"])
+        self.assertEqual(self.mutations(), [])
+        applied = self.tool("apply_midi_recall", preview_id=preview["preview_id"], revision=preview["revision"])
+        self.assertEqual(applied["clip_ids"], ["c2"])
+        self.assert_request("midi.recall_apply", {"previewId": "9" * 32})
+        with self.assertRaisesRegex(Exception, "Project changed"):
+            self.tool("apply_midi_recall", preview_id=preview["preview_id"], revision=preview["revision"])
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1552,7 +1576,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 102)
+                self.assertEqual(len(tools.tools), 104)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

@@ -10,6 +10,7 @@ import { Devices } from "./components/Devices";
 import { Drums } from "./components/Drums";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
+import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { Steps } from "./components/Steps";
 import { Settings } from "./components/Settings";
 import { openStemExport, StemExport } from "./components/StemExport";
@@ -128,7 +129,7 @@ function HintBar() {
 const SHORTCUTS: [string, [string, string][]][] = [
   ["场景", [["F10", "打开 / 收起场景网格"]]],
   ["和弦", [["F11", "打开和弦轨与调号"]]],
-  ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
+  ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Shift+R", "MIDI 回溯录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
   ["工具", [["1", "选择"], ["2", "画笔"], ["3", "剪刀"], ["4", "橡皮"], ["5", "静音"]]],
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
@@ -184,6 +185,10 @@ function useShortcuts() {
         if (e.key === "Escape") st.set({ grooveView: null });
         return;
       }
+      if (st.midiRecallTrackId) {
+        if (e.key === "Escape") st.set({ midiRecallTrackId: null });
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target.matches("input, textarea, select, [contenteditable=true]")) return;
       if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible")) return;
@@ -227,7 +232,7 @@ function useShortcuts() {
       if (k === "h") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1.25) : arrangerApi.zoomH?.(1.3)));
       if (k === "z") return go(() => arrangerApi.zoomToFit?.());
       if (k === "x" && st.selectedClipIds.length === 2) return go(() => openCrossfade());
-      if (k === "r") return go(() => cmd("transport.record"));
+      if (k === "r") return go(e.shiftKey ? () => openMidiRecall() : () => cmd("transport.record"));
       if (k === "a" && s && st.selectedTrackId) {
         const t = s.tracks.find((x) => x.id === st.selectedTrackId);
         if (t) return go(() => toggleLane(t));
@@ -292,6 +297,7 @@ export function App() {
       <SongMapDialog />
       <CrossfadeDialog />
       <GrooveDialog />
+      <MidiRecallDialog />
     </div>
   );
 }

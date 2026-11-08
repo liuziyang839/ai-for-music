@@ -285,6 +285,12 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `midi_takes.choose` {clipId, takeId, startBeat?, endBeat?} chooses a range in one undoable edit. Supply both absolute beat bounds or omit both to choose the available part of the take. Outside material and source takes are retained. `midi_takes.rename` {clipId, takeId, name} changes one lane label.
 - `midi_takes.audition` takes the same range parameters. With the transport stopped, it plays the source through the original track and returns `{clipId, takeId}`. `midi_takes.audition_stop` {} stops audition and restores the cursor and loop state. Audition preserves the project revision and undo history. `session.get.midiTakePreview` is the active preview or null.
 
+### MIDI input recall
+
+- Read-only `midi.recall_preview {trackId, performanceId?, anchorBeat?}` lists up to 12 recent performances on the track and prepares one placement. Choose an ID from `performances` or omit it for the latest. An empty history has no `previewId`. `anchorBeat` overrides the cursor only for stopped input. Playback input keeps its performed beat positions and loop passes. Each proposed clip contains its MIDI channel, absolute beat range, overlaps, and a per-pass count and preview of notes and controls.
+- `midi.recall_apply {previewId}` writes the reviewed placement in one undo step and returns `{clipIds, trackId, mode}`. Pass the preview's exact revision. The preview can expire and can be applied once. New input can be previewed independently of an existing plan. Existing material is preserved. Multiple loop passes use the editable MIDI take stack.
+- History retains up to three minutes of monitored input and 32,768 recent channel messages across tracks. It resets when opening or creating a project. Recording and arrangement playback do not feed the history. Ordinary notes and controls are retained. An open note gets an ending at preview time and the preview reports `closedNotes`. `droppedEvents` reports recent input overload.
+
 ### Plugins
 - `plugins.list` {} → adds ★`category` (descriptor category string) and `instrument`
 - `plugins.scan` {path} (single .vst3, existing) · ★`plugins.scan_folder` {path?} — default `C:\Program Files\Common Files\VST3`; one worker job that scans every `.vst3` under the folder **each in its own child process sequentially** (so one crashing plugin doesn't kill the scan); job result includes `{added, failed: [{path, error}]}`.

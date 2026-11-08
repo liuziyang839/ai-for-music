@@ -5,6 +5,7 @@ import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../s
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openGroove } from "./Groove";
+import { openMidiRecall } from "./MidiRecall";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
@@ -240,6 +241,7 @@ function Menus() {
       { label: "删除所选片段", kbd: "Del", disabled: !st.selectedClipIds.length, action: () => cmd("clip.delete", { clipIds: st.selectedClipIds }) },
       { label: "全选片段", kbd: "Ctrl+A", action: () => st.selectClips(st.session?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []) },
       { label: "工程律动库…", icon: <I.Note />, action: () => openGroove() },
+      { label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall() },
       { sep: true },
       ...trackCreationItems,
     ];
@@ -298,8 +300,12 @@ export function TopBar() {
           <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
           <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
           <button className={"rec" + (s?.recording ? " active" : "")}
-            title={s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
-              ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道"}
+            title={(s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
+              ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道")
+              + " · 右键回溯演奏"}
+            onContextMenu={(e) => openMenu(e, [
+              { label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall() },
+            ])}
             onClick={() => cmd("transport.record")}><I.Record /></button>
         </div>
         <div className="tp">

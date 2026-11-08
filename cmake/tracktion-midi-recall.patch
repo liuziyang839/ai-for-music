@@ -1,0 +1,150 @@
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.h
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.h
+@@ -402,6 +402,19 @@
+     // Read on the message thread when preparing each arrangement MIDI input.
+     std::optional<TimeRange> midiPunchRange;
+ 
++    struct MidiRecallPosition
++    {
++        int64_t deviceKey;
++        uint64_t playbackRun;
++        size_t tempoKey;
++        double streamSeconds, wallSeconds, beat, loopStart, loopEnd;
++        int channelOverride;
++        bool playing, noteExpression;
++    };
++    using MidiRecallInput = std::function<void (EditItemID, const MidiRecallPosition&, const juce::MidiMessage&)>;
++    MidiRecallInput midiRecallInput;
++    std::atomic<uint64_t> midiRecallRun { 0 };
++
+     struct MidiTakeAudition
+     {
+         EditItemID clipID;
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
+@@ -1376,6 +1376,7 @@
+         if (transportState->justSendMMCIfEnabled && sendMMCStartPlay())
+             return;
+ 
++        ++midiRecallRun;
+         if (looping)
+         {
+             const auto cursorPos = position.get();
+@@ -1656,6 +1657,7 @@
+ void TransportControl::performStop()
+ {
+     CRASH_TRACER
++    ++midiRecallRun;
+ 
+     const juce::ScopedValueSetter<bool> svs (isStopInProgress, true);
+     screenSaverDefeater.reset();
+@@ -1717,6 +1719,7 @@
+ void TransportControl::performPositionChange()
+ {
+     CRASH_TRACER
++    ++midiRecallRun;
+ 
+     sectionPlayer.reset();
+     edit.getAutomationRecordManager().punchOut (false);
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.h
+@@ -39,6 +39,10 @@
+     tracktion::graph::PlayHeadState& playHeadState;
+     const EditItemID targetID;
+     const bool hostedInput;
++    const int64_t recallDeviceKey;
++    TransportControl::MidiRecallInput recallInput;
++    std::optional<tempo::Sequence> recallTempo;
++    size_t recallTempoKey = 0;
+     const size_t nodeID = hash ((size_t) midiSourceID, targetID);
+ 
+     unsigned int maxExpectedMsPerBuffer = 0;
+@@ -81,6 +85,7 @@
+     //==============================================================================
+     void processSection (ProcessContext&, juce::Range<int64_t> timelineRange);
+     void createProgramChanges (MidiMessageArray&);
++    void rememberMidiInput (const juce::MidiMessage&, int channelToUse);
+     bool isLivePlayOverActive();
+     void updateLoopOverdubs();
+ };
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.cpp
+@@ -17,7 +17,8 @@
+       midiSourceID (msi),
+       playHeadState (phs),
+       targetID (targetID_),
+-      hostedInput (hostedInput_)
++      hostedInput (hostedInput_),
++      recallDeviceKey (owner.getDeviceID().hashCode64())
+ {
+ }
+ 
+@@ -60,6 +61,13 @@
+         state->numLiveMessagesToPlay = 0;
+     }
+ 
++    recallInput = instance.context.transport.midiRecallInput;
++    if (recallInput && targetID.isValid())
++    {
++        recallTempo.emplace (instance.edit.tempoSequence.getInternalSequence());
++        recallTempoKey = recallTempo->hash();
++    }
++
+     instance.addConsumer (this);
+     loopOverdubsChecker.startTimerHz (1);
+ }
+@@ -85,6 +93,8 @@
+         return;
+ 
+     auto channelToUse = midiInputDevice.getChannelToUse().getChannelNumber();
++    if (recallTempo)
++        rememberMidiInput (message, channelToUse);
+ 
+     {
+         const std::lock_guard sl (state->incomingMessagesMutex);
+@@ -250,6 +260,45 @@
+     }
+ }
+ 
++void MidiInputDeviceNode::rememberMidiInput (const juce::MidiMessage& message, int channelToUse)
++{
++    if (message.getChannel() == 0 || message.getRawDataSize() > 3 || instance.isRecording (targetID))
++        return;
++
++    const auto& playHead = playHeadState.playHead;
++    if (playHead.isUserDragging())
++        return;
++
++    TransportControl::MidiRecallPosition position {
++        recallDeviceKey, instance.context.transport.midiRecallRun.load(), recallTempoKey,
++        message.getTimeStamp(), juce::Time::getMillisecondCounterHiRes() * 0.001,
++        0.0, 0.0, 0.0, channelToUse, playHead.isPlaying(), midiInputDevice.recordToNoteAutomation
++    };
++
++    if (position.playing)
++    {
++        const auto reference = tracktion::graph::timeToSample (message.getTimeStamp(), sampleRate);
++        auto sample = playHead.referenceSamplePositionToTimelinePositionUnlooped (reference)
++                        - instance.context.getLatencySamples();
++        const auto toBeat = [this] (int64_t n) { return recallTempo->toBeats (TimePosition::fromSamples (n, sampleRate)).inBeats(); };
++        const auto loop = playHead.getLoopRange();
++        if (playHead.isLooping() && ! playHead.isRollingIntoLoop() && loop.getLength() > 0)
++        {
++            const auto elapsed = std::max (int64_t (0), sample - loop.getStart());
++            position.loopStart = toBeat (loop.getStart());
++            position.loopEnd = toBeat (loop.getEnd());
++            position.beat = toBeat (loop.getStart() + elapsed % loop.getLength())
++                            + (elapsed / loop.getLength()) * (position.loopEnd - position.loopStart);
++        }
++        else
++        {
++            position.beat = toBeat (std::max (int64_t (0), sample));
++        }
++    }
++
++    recallInput (targetID, position, message);
++}
++
+ void MidiInputDeviceNode::createProgramChanges (MidiMessageArray& bufferForMidiMessages)
+ {
+     auto channelToUse = midiInputDevice.getChannelToUse();

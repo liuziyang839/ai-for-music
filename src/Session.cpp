@@ -201,6 +201,7 @@ void Session::prepareEdit() {
     if (!click.hasProperty(te::IDs::emphasiseBars)) click.setProperty(te::IDs::emphasiseBars, true, nullptr);
     auto& transport = edit->getTransport();
     auto* undo = &edit->getUndoManager();
+    prepareMidiRecall();
     transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
     transport.loopPoint2.referTo(transport.state, te::IDs::loopPoint2, undo);
     transport.looping.referTo(transport.state, te::IDs::looping, undo);
@@ -339,7 +340,8 @@ bool Session::isReadOnly(const String& method) {
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
-        || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview";
+        || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
+        || method == "midi.recall_preview";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its

@@ -47,7 +47,7 @@ mcp = FastMCP(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
-        "and get_grooves for captured timing and accents. "
+        "get_grooves for captured timing and accents, and preview_midi_recall for recent unrecorded MIDI input. "
         "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
@@ -1293,6 +1293,43 @@ def _midi_take_summary(stack: dict[str, Any]) -> dict[str, Any]:
 def get_midi_takes(clip_id: Id) -> dict[str, Any]:
     """Read each MIDI pass, its recorded coverage and the current comp. Lane ranges are absolute project beats. Note starts are relative to the visible clip."""
     return {"clip_id": clip_id, **_midi_take_summary(_read("midi_takes.get", {"clipId": clip_id}))}
+
+
+MidiRecallPreviewId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Preview ID from preview_midi_recall.")]
+MidiRecallRevision = Annotated[int, Field(strict=True, ge=0, description="Revision from the same preview_midi_recall result.")]
+MidiPerformanceId = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$", description="Performance ID from preview_midi_recall.")]
+
+
+@_tool(annotations=READ_ONLY)
+def preview_midi_recall(track_id: Id, performance_id: MidiPerformanceId | None = None,
+                        anchor_beat: Beat | None = None) -> dict[str, Any]:
+    """Inspect recent unrecorded MIDI on a monitored instrument track. Omit performance_id for the latest phrase. An anchor_beat may relocate stopped performances. Playback and cycle phrases keep their performed positions."""
+    params = {"trackId": track_id}
+    if performance_id is not None:
+        params["performanceId"] = performance_id
+    if anchor_beat is not None:
+        params["anchorBeat"] = anchor_beat
+    native = _read("midi.recall_preview", params)
+    result = {"track_id": track_id, "revision": native["revision"], "dropped_events": native["droppedEvents"],
+              "performances": [{"id": p["id"], "mode": p["mode"], "note_count": p["noteCount"],
+                                "age_seconds": p["ageSeconds"]} for p in native["performances"]]}
+    if "previewId" in native:
+        result.update(preview_id=native["previewId"], selected_id=native["selectedId"], mode=native["mode"],
+                      closed_notes=native["closedNotes"],
+                      clips=[{"channel": c["channel"], "start_beat": c["startBeat"], "end_beat": c["endBeat"],
+                              "overlap_clip_ids": c["overlapClipIds"],
+                              "passes": [{"lap": p["lap"], "note_count": p["noteCount"], "controller_count": p["controllerCount"],
+                                          "notes": [{"pitch": n["pitch"], "start_beat": n["beat"], "length_beats": n["length"],
+                                                     "velocity": n["velocity"]} for n in p["notes"]]}
+                                         for p in c["passes"]]} for c in native["clips"]])
+    return result
+
+
+@_tool()
+def apply_midi_recall(preview_id: MidiRecallPreviewId, revision: MidiRecallRevision) -> dict[str, Any]:
+    """Write the reviewed performance to the timeline as one undoable edit. Use the preview ID and revision together. Cycle passes remain available as takes."""
+    response = _mutate_at_revision("midi.recall_apply", {"previewId": preview_id}, revision)
+    return _result(response, "Recovered MIDI to the timeline.", mode=response["result"]["mode"])
 
 
 @_tool()

@@ -557,6 +557,20 @@ select.input { padding: 0 4px; }
 .groove-note-list li { display: grid; grid-template-columns: 48px minmax(100px, 1fr) minmax(96px, 1fr) 86px; padding: 3px 6px; background: var(--panel-2); }
 .groove-note-list small { color: var(--text-2); }
 .roll-groove { margin: 1px 4px; }
+.recall-modal { width: min(540px, calc(100vw - 24px)); }
+.recall-body { padding: 14px 16px; overflow: auto; display: grid; gap: 10px; }
+.recall-body p { margin: 0; }
+.recall-track { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 12px; font-weight: 700; }
+.recall-track span, .recall-hint, .recall-empty { color: var(--text-2); font-weight: 400; }
+.recall-picker { display: flex; gap: 8px; align-items: center; }
+.recall-picker select { flex: 1; min-width: 0; }
+.recall-lanes { display: grid; gap: 8px; }
+.recall-lane { display: grid; gap: 3px; padding: 7px 8px; border: 1px solid var(--seam); border-radius: 4px; background: var(--panel-2); }
+.recall-range { display: flex; justify-content: space-between; gap: 8px; color: var(--text-2); }
+.recall-range strong { color: var(--text); }
+.recall-pass { display: grid; grid-template-columns: minmax(58px, auto) 1fr minmax(54px, auto); align-items: center; gap: 7px; font-size: 10.5px; color: var(--text-2); }
+.recall-notes { display: block; width: 100%; height: 30px; background: var(--inset); color: var(--accent); }
+.recall-actions { display: flex; justify-content: space-between; gap: 8px; padding: 9px 16px; border-top: 1px solid var(--seam); flex: none; }
 .crossfade-modal { width: min(440px, calc(100vw - 24px)); }
 .crossfade-body { padding: 14px; display: grid; gap: 9px; overflow: auto; }
 .crossfade-labels, .crossfade-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

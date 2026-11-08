@@ -5,7 +5,7 @@ import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters,
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -55,6 +55,7 @@ interface State {
   stemChainId: string | null;
   songMapView: SongMapView | null;
   grooveView: GrooveView | null;
+  midiRecallTrackId: string | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
   drumTab: "pads" | "patterns";
@@ -103,6 +104,7 @@ export const useStore = create<State>((set, get) => ({
   stemChainId: null,
   songMapView: null,
   grooveView: null,
+  midiRecallTrackId: null,
   crossfadeIds: null,
   drumPatternId: null,
   drumTab: "patterns",
@@ -133,11 +135,12 @@ export const useStore = create<State>((set, get) => ({
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
       selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
       editClipId: st.editClipId && (clipIds.has(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
+      midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
       ...(s.scenePlayback ? { transport: { ...st.transport, scenePlayback: s.scenePlayback } } : {}),
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        songMapView: null, grooveView: null, midiRecallTrackId: null, crossfadeIds: null, drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
@@ -173,6 +176,9 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/MIDI (performance expired|recall preview expired)/i, "回溯预览已过期，请刷新演奏"],
+    [/MIDI recall placement exceeds/i, "回溯片段超出工程时间范围"],
+    [/Stop recording before recovering MIDI/i, "请先停止录音，再写入回溯演奏"],
     [/Audio source changed.*transient/i, "源文件已变更，请重新检测起音"],
     [/Leave at least 1 ms/i, "切片与相邻切点或片段边缘之间至少需要 1 ms"],
     [/Choose fewer transients|Choose 1 to 256 transient/i, "请选择更少的起音，Warp 锚点最多 256 个"],

@@ -15,6 +15,7 @@ using juce::var;
 var object(std::initializer_list<std::pair<juce::Identifier, var>> fields);
 void require(bool condition, const String& message);
 class TransientAnalysis;
+class MidiRecall;
 
 class Session : private juce::Timer, private te::TransportControl::Listener {
 public:
@@ -54,6 +55,10 @@ private:
     var executeRecording(const String&, const var&);
     var executeTakes(const String&, const var&);
     var executeMidiTakes(const String&, const var&);
+    void prepareMidiRecall();
+    void collectMidiRecall();
+    var executeMidiRecall(const String&, const var&);
+    std::shared_ptr<MidiRecall> midiRecall;
     void stopMidiTakePreview();
     String midiCycleMode() const;
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);
