@@ -19,11 +19,15 @@ private:
     juce::MidiBuffer midi;
     std::atomic<float> peak{0};
     std::atomic<juce::int64> frames{0};
-    struct Pulse { juce::int64 frame; float peak; };
+    struct Pulse {
+        juce::int64 frame = -1;
+        float peak = 0;
+        std::array<juce::int64, 2> channelFrames{-1, -1};
+        std::array<float, 2> channelPeaks{};
+    };
     std::array<Pulse, 64> pulses;
     juce::AbstractFifo pulseQueue{(int)pulses.size()};
     juce::Array<juce::var> recentPulses;
-    juce::int64 pulseStart = -1;
-    float pulsePeak = 0;
+    Pulse currentPulse;
 };
 }

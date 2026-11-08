@@ -109,6 +109,7 @@ std::unique_ptr<te::Edit> Session::makeChainEdit(const String& id, const File& d
     copy->playInStopEnabled = false;
     copy->clickTrackEnabled = false;
     for (auto* track : te::getAudioTracks(*copy)) {
+        track->playSlotClips = false;
         track->state.removeProperty("AFM_ARMED", nullptr);
         track->state.removeProperty("AFM_INPUT", nullptr);
     }
@@ -209,6 +210,7 @@ var Session::executeChain(const String& method, const var& p) {
         auto copy = makeChainEdit(id, scratch, te::Edit::forEditing, plan);
         stopTakePreview();
         stopChainPlayback();
+        returnSceneTracks();
         const auto hadContext = transport.isPlayContextActive();
         transport.freePlaybackContext();
         chainPlayback.emplace(ChainPlayback{std::move(copy), plan, hadContext});

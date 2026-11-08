@@ -188,6 +188,8 @@ void Session::openProject(File manifest) {
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
 void Session::prepareEdit() {
+    sceneCapture.reset();
+    returnSceneTracks();
     clearPunchPostRoll();
     prepareTrackOutputs(*edit);
     auto click = edit->state.getChildWithName(te::IDs::CLICKTRACK);
@@ -329,7 +331,7 @@ bool Session::isReadOnly(const String& method) {
     return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.peaks" || method == "takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
-        || method == "chain.preview";
+        || method == "chain.preview" || method == "scene.get";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -400,7 +402,9 @@ var Session::request(const var& envelope, Source source) {
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce";
         const bool chainStop = method == "chain.stop" || (chainPlayback
             && (method == "transport.stop" || method == "transport.toggle"));
-        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop" || chainStop;
+        const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"
+            || method == "scene.capture_begin" || method == "scene.capture_end" || method == "scene.capture_discard";
+        const bool isAudition = method == "takes.audition" || method == "takes.audition_stop" || chainStop || sceneLive;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         if (!readOnly) {
@@ -408,6 +412,13 @@ var Session::request(const var& envelope, Source source) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
             }
+            if (sceneCapture && sceneCapture->active)
+                require(method == "scene.launch" || method == "scene.stop" || method == "scene.return"
+                    || method == "scene.capture_end" || method == "scene.capture_discard" || method == "transport.stop"
+                    || method == "transport.toggle" || method == "project.save" || method == "plugin.editor",
+                    "Finish scene capture before changing the project");
+            if (method == "project.new" || method == "project.open" || method == "project.save_as")
+                require(!sceneCapture, "Write or discard the scene capture before changing projects");
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save")
                 stopChainPlayback();
             transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly;

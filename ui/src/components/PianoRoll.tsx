@@ -18,7 +18,7 @@ export const SCALES: Record<string, [string, number[]]> = {
   blues: ["布鲁斯", [0, 3, 5, 6, 7, 10]],
 };
 const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-import { cmd, transportRef, useStore } from "../store";
+import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 
@@ -35,7 +35,11 @@ export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
   const session = useStore((s) => s.session);
   const editClipId = useStore((s) => s.editClipId);
   const found = useMemo(() => {
-    for (const t of session?.tracks ?? []) for (const c of t.clips) if (c.id === editClipId && c.type === "midi") return { t, c };
+    for (const t of session?.tracks ?? []) for (const c of t.clips)
+      if (c.id === editClipId && c.type === "midi") return { t, c, scene: false };
+    const cell = findSceneCell(session, editClipId);
+    const track = cell && session?.tracks.find((t) => t.id === cell.trackId);
+    if (track && cell.clip.type === "midi") return { t: track, c: cell.clip, scene: true };
     return null;
   }, [session, editClipId]);
   if (!found) {
@@ -49,11 +53,14 @@ export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
       </div>
     );
   }
-  return <Editor key={found.c.id} track={found.t} clip={found.c} toolbar={toolbar} />;
+  return <Editor key={found.c.id} track={found.t} clip={found.c} toolbar={toolbar} scene={found.scene} />;
 }
 
-function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: HTMLElement | null }) {
+function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; toolbar: HTMLElement | null; scene: boolean }) {
   const session = useStore((s) => s.session);
+  const playhead = () => scene
+    ? transportRef.current.scenePlayback?.cells[clip.id]?.phaseBeat ?? -1
+    : transportRef.current.positionBeats - clip.startBeat;
   const snap = useStore((s) => s.snap);
   const grid = snap || 0.0625;
   const globalTool = useStore((s) => s.tool);
@@ -202,7 +209,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
       ctx.strokeRect(rx + 0.5, ry + 0.5, Math.abs(gst.x1 - gst.x0), Math.abs(gst.y1 - gst.y0));
     }
     // playhead
-    const pos = transportRef.current.positionBeats - clip.startBeat;
+    const pos = playhead();
     if (pos >= 0 && pos <= clip.lengthBeats) {
       const x = Math.round(b2x(pos)) + 0.5;
       ctx.fillStyle = T.playhead;
@@ -215,7 +222,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     const { list, sel } = preview();
     const active = new Set<number>();
     list.forEach((n, i) => sel.has(i) && active.add(n.pitch));
-    const pos = transportRef.current.positionBeats - clip.startBeat;
+    const pos = playhead();
     const sounding = new Set(transportRef.current.playing ? list.filter((n) => pos >= n.startBeat && pos < n.startBeat + n.lengthBeats).map((n) => n.pitch) : []);
     // white keys first (full width), then black keys on top
     ctx.fillStyle = T.seam; ctx.fillRect(0, 0, w, h);
@@ -276,7 +283,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     }
     const endX = b2x(clip.lengthBeats);
     if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
-    const pos = transportRef.current.positionBeats - clip.startBeat;
+    const pos = playhead();
     if (pos >= 0 && pos <= clip.lengthBeats) {
       const x = Math.round(b2x(pos));
       ctx.fillStyle = T.playhead;
@@ -284,6 +291,7 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
     }
   });
   const onRulerDown = (e: React.PointerEvent) => {
+    if (scene) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const seek = (cx: number) => cmd("transport.seek", { beat: clip.startBeat + Math.max(0, localSnap(x2b(cx - r.left), v.current.grid)) });
     seek(e.clientX);
@@ -543,10 +551,11 @@ function Editor({ track, clip, toolbar }: { track: Track; clip: Clip; toolbar: H
   const hz = Math.log(ppb / 8) / Math.log(600 / 8);
   const bar = toolbar && createPortal(
     <>
+      {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
       <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
       <span className="label">{notes.length} 音符</span>
       <div style={{ flex: 1 }} />
-      <span className="label">{tool === "draw" ? "画笔：点击画音符，拖动定长度，右键删除" : tool === "erase" ? "橡皮：点击或划过删除音符" : "选择：框选，拖动移动，双击添加"}</span>
+      <span className="label roll-tool-hint">{tool === "draw" ? "画笔：点击画音符，拖动定长度，右键删除" : tool === "erase" ? "橡皮：点击或划过删除音符" : "选择：框选，拖动移动，双击添加"}</span>
       <select className="input" style={{ height: 22, width: 54 }} value={scale.root} title="音阶主音" onChange={(e) => setScale({ root: parseInt(e.target.value) })}>
         {ROOTS.map((r, i) => <option key={r} value={i}>{r}</option>)}
       </select>

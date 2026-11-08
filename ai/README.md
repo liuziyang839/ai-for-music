@@ -12,6 +12,7 @@ The tools are:
 | Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
+| Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
@@ -61,6 +62,22 @@ revision with `get_arrangement_chain`. To replace an existing order, pass its
 can start at a zero-based occurrence or stop. Pass `chain_id` to
 `render_and_analyze` or `export_stems`, or use `save_arrangement_project` for a
 separate editable copy with its own audio assets.
+
+Use `get_scene_grid` for stable row, track and clip IDs. Create a row with
+`edit_scene_grid` and `action: "save"`. Use `action: "cell"` with a
+`source_clip_id` to copy a clip or `midi_length_beats` to create an empty
+MIDI cell. Edit the resulting clip with `write_notes` or `set_audio_clip`.
+A scene edit can use the exact revision from the grid read.
+
+Use `trigger_scene` with `action: "launch"` and a scene ID to play the row.
+Supply a track ID to play a single cell. Choose `bar`, `beat`, `half` or
+`immediate`. `stop` silences launched cells, and `return` restores the
+timeline source. Both can target one track or the entire grid.
+
+With the timeline loop off, call `capture_scene_performance` with `begin`,
+trigger clips, and then `end`. Stop transport before calling `write` to
+place the actual played runs as editable clips. Supply a clear `start_beat`
+or omit it to append. `discard` clears an unwanted pending take.
 
 Pass `beat` with `set_time_signature` to start a new meter at a position, or
 omit it to edit the opening signature. `from_beat` moves an existing change.

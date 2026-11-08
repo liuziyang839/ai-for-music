@@ -34,11 +34,9 @@ double signatureLength(const te::TimeSigSetting& setting) {
     return 4.0 * setting.numerator.get() / setting.denominator.get();
 }
 
-struct Bar {
-    double start, end;
-};
+}
 
-Bar barAt(const te::TempoSequence& sequence, double beat) {
+MeterBar meterBarAt(const te::TempoSequence& sequence, double beat) {
     const auto point = te::BeatPosition::fromBeats(beat);
     const auto& setting = sequence.getTimeSigAt(point);
     const auto start = setting.getStartBeat().inBeats();
@@ -48,6 +46,7 @@ Bar barAt(const te::TempoSequence& sequence, double beat) {
     return {bar, next ? jmin(bar + length, next->getStartBeat().inBeats()) : bar + length};
 }
 
+namespace {
 int signatureIndex(const te::TempoSequence& sequence, double beat) {
     for (int i = 0; i < sequence.getNumTimeSigs(); ++i)
         if (std::abs(sequence.getTimeSig(i)->getStartBeat().inBeats() - beat) < beatTolerance) return i;
@@ -141,11 +140,11 @@ Array<var> timeSignatureMap(const te::Edit& edit) {
 double offsetBars(const te::Edit& edit, double beat, int bars) {
     if (bars == 0) return beat;
     const auto& sequence = edit.tempoSequence;
-    auto bar = barAt(sequence, beat);
+    auto bar = meterBarAt(sequence, beat);
     const auto offset = jmax(0.0, beat - bar.start);
     for (int i = 0; i < std::abs(bars); ++i) {
         if (bars < 0 && bar.start <= 0) return 0;
-        bar = barAt(sequence, bars > 0 ? bar.end : bar.start - beatTolerance * 100);
+        bar = meterBarAt(sequence, bars > 0 ? bar.end : bar.start - beatTolerance * 100);
     }
     return jmin(bar.start + offset, bar.end);
 }

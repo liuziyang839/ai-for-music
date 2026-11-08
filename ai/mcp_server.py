@@ -26,19 +26,20 @@ if __package__:
     from .client import HostClient
     from .tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                              TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
+                              SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 else:
     from client import HostClient
     from tool_models import (AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                            TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
+                            SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand)
 
 mcp = FastMCP(
     "AI for Music",
     instructions=(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
-        "get_plugin_parameters. Revisions and request IDs are managed internally. "
+        "get_plugin_parameters. Use get_scene_grid for quantized audio and MIDI scenes. "
+        "Revisions and request IDs are managed internally. "
         "transport groups playback and musical settings; control_plugin groups "
         "remove, enable and editor operations; edit_history provides undo/redo."
     ),
@@ -145,12 +146,14 @@ def _result(response: dict[str, Any], summary: str, **details: Any) -> dict[str,
 
 
 def _clip(state: dict[str, Any], clip_id: str, *, midi: bool = False) -> dict[str, Any]:
-    for track in state.get("tracks", []):
-        for clip in track.get("clips", []):
-            if clip["id"] == clip_id:
-                if midi and clip.get("type") != "midi":
-                    raise ValueError(f"Clip {clip_id} is not a MIDI clip")
-                return clip
+    clips = [clip for track in state.get("tracks", []) for clip in track.get("clips", [])]
+    if midi:
+        clips.extend(cell["clip"] for row in state.get("scenes", []) for cell in row["cells"])
+    for clip in clips:
+        if clip["id"] == clip_id:
+            if midi and clip.get("type") != "midi":
+                raise ValueError(f"Clip {clip_id} is not a MIDI clip")
+            return clip
     raise ValueError(f"Clip not found: {clip_id}")
 
 
@@ -204,6 +207,23 @@ def _take_summary(stack: dict[str, Any]) -> dict[str, Any]:
             "sections": [segment(section) for section in stack["sections"]]}
 
 
+def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
+    item = {"id": clip["id"], "type": clip["type"], "name": clip["name"],
+            "start_beat": clip["startBeat"], "length_beats": clip["lengthBeats"], "mute": clip.get("muted", False)}
+    if clip["type"] == "midi":
+        item["note_count"] = len(clip.get("notes", []))
+        item["midi_channel"] = clip.get("midiChannel", 1)
+    else:
+        item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
+                     "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
+                     "fade_out_ms": clip.get("fadeOutMs", 0)})
+        if stack := clip.get("takeStack"):
+            item["take_stack"] = {"count": len(stack["takes"]), "crossfade_ms": stack["crossfadeMs"]}
+        if warp := clip.get("warp"):
+            item["warp"] = {"anchor_count": warp["anchorCount"]}
+    return item
+
+
 @_tool(annotations=READ_ONLY)
 def get_project() -> dict[str, Any]:
     """Compact project overview: mix, clip ranges (no notes), plugin chains and recent jobs. All times are quarter-note beats."""
@@ -212,20 +232,7 @@ def get_project() -> dict[str, Any]:
     for track in state.get("tracks", []):
         clips = []
         for clip in track.get("clips", []):
-            item = {"id": clip["id"], "type": clip["type"], "name": clip["name"],
-                    "start_beat": clip["startBeat"], "length_beats": clip["lengthBeats"], "mute": clip.get("muted", False)}
-            if clip["type"] == "midi":
-                item["note_count"] = len(clip.get("notes", []))
-                item["midi_channel"] = clip.get("midiChannel", 1)
-            else:
-                item.update({"file": clip.get("file"), "offset_beats": clip.get("offsetBeats", 0),
-                             "gain_db": clip.get("gainDb", 0), "fade_in_ms": clip.get("fadeInMs", 0),
-                             "fade_out_ms": clip.get("fadeOutMs", 0)})
-                if stack := clip.get("takeStack"):
-                    item["take_stack"] = {"count": len(stack["takes"]), "crossfade_ms": stack["crossfadeMs"]}
-                if warp := clip.get("warp"):
-                    item["warp"] = {"anchor_count": warp["anchorCount"]}
-            clips.append(item)
+            clips.append(_clip_summary(clip))
         output = track.get("instrumentOutput")
         frozen = track.get("frozen")
         tracks.append({"id": track["id"], "name": track["name"], "kind": track["kind"],
@@ -257,6 +264,7 @@ def get_project() -> dict[str, Any]:
             "markers": [_marker_summary(marker) for marker in state.get("markers", [])],
             "arrangement_chains": [_chain_summary(chain) for chain in state.get("chains", [])],
             "chain_playback": _chain_playback(state.get("chainPlayback")),
+            "scenes": [_scene_summary(row) for row in state.get("scenes", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "punch": {"enabled": punch["enabled"], "start_beat": punch["startBeat"], "end_beat": punch["endBeat"],
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
@@ -426,6 +434,81 @@ def save_arrangement_project(chain_id: ChainId, path: HostPath | None = None) ->
     params = {"chainId": chain_id, **({"path": path} if path is not None else {})}
     response = _mutate("chain.flatten", params)
     return _result(response, "Saved a separate arrangement project.", plan=_chain_plan(response["result"]["plan"]))
+
+
+def _scene_summary(row: dict[str, Any]) -> dict[str, Any]:
+    return {"id": row["id"], "name": row["name"], "color": row["color"], "stop_empty": row["stopEmpty"],
+            "cells": [{"track_id": cell["trackId"], "loop": cell["loop"], "clip": _clip_summary(cell["clip"])}
+                      for cell in row["cells"]]}
+
+
+def _scene_capture(capture: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {"state": capture["state"], "start_beat": capture["startBeat"], "length_beats": capture["lengthBeats"],
+            "clip_count": capture["clipCount"], "error": capture["error"]} if capture else None
+
+
+@_tool(annotations=READ_ONLY)
+def get_scene_grid() -> dict[str, Any]:
+    """Read scene and cell clip IDs, loop modes, live phase, queued launches/stops, and pending capture. Use get_clip_notes for cell MIDI."""
+    response = _check(_send("scene.get", {}), "scene.get")
+    result = response["result"]
+    playback = result["playback"]
+    return {"revision": response["revision"], "scenes": [_scene_summary(row) for row in result["scenes"]],
+            "overridden_track_ids": playback["overrides"], "capture": _scene_capture(playback["capture"]),
+            "playing_cells": {clip_id: {"playing": state["playing"], "queued": state["queued"], "phase_beat": state["phaseBeat"]}
+                              for clip_id, state in playback["cells"].items()}}
+
+
+@_tool()
+def edit_scene_grid(command: SceneCommand,
+                    revision: Annotated[int | None, Field(strict=True, ge=0, description="Use get_scene_grid's revision to apply against that exact grid.")] = None) -> dict[str, Any]:
+    """Create, name, reorder and remove scene rows, or copy, create, clear and configure their cells. Edit cell notes with write_notes."""
+    method = "scene.cell_set" if command.action == "cell" else "scene." + command.action
+    names = {"scene_id": "sceneId", "track_id": "trackId", "stop_empty": "stopEmpty",
+             "source_clip_id": "clipId", "midi_length_beats": "lengthBeats"}
+    params = {names.get(key, key): value for key, value in command.model_dump(exclude_none=True).items()
+              if key not in {"action", "clear"}}
+    if command.action == "cell" and command.clear:
+        params["clipId"] = None
+    if revision is None:
+        response = _mutate(method, params)
+    else:
+        with _mutation_lock:
+            response = _check(_send(method, params, revision=revision), method)
+    result = response["result"]
+    return _result(response, "Updated scene grid.", **({"scene_id": result["sceneId"]}
+                   if isinstance(result, dict) and "sceneId" in result else {}))
+
+
+@_tool()
+def trigger_scene(action: Literal["launch", "stop", "return"], scene_id: SceneId | None = None,
+                  track_id: TrackId | None = None, quantize: SceneQuantize | None = None) -> dict[str, Any]:
+    """Launch a row or one track's cell, stop scene clips on selected/all tracks, or restore arrangement playback immediately."""
+    if (action == "launch" and scene_id is None) or (action != "launch" and scene_id is not None):
+        raise ValueError("Supply scene_id for launch only")
+    if action == "return" and quantize is not None:
+        raise ValueError("Return to arrangement is immediate")
+    params = {key: value for key, value in (("sceneId", scene_id), ("trackId", track_id), ("quantize", quantize))
+              if value is not None}
+    response = _mutate("scene." + action, params)
+    result = response["result"]
+    return _result(response, "Updated live scene playback.", **({"scheduled_beat": result["beat"], "clip_count": result["clipCount"]}
+                   if isinstance(result, dict) else {}))
+
+
+@_tool()
+def capture_scene_performance(action: Literal["begin", "end", "write", "discard"],
+                              start_beat: Beat | None = None) -> dict[str, Any]:
+    """Capture actual scene playback, then write independent audio and MIDI clips to a clear timeline range while stopped. Default write appends at a bar boundary."""
+    if start_beat is not None and action != "write":
+        raise ValueError("Supply start_beat only when writing the capture")
+    params = {"startBeat": start_beat} if start_beat is not None else {}
+    response = _mutate("scene.capture_" + action, params)
+    result = response["result"]
+    details = {"capture": _scene_capture(result)} if action in ("begin", "end") else {}
+    if action == "write":
+        details["start_beat"] = result["startBeat"]
+    return _result(response, "Updated scene capture.", **details)
 
 
 def _warp_summary(response: dict[str, Any]) -> dict[str, Any]:

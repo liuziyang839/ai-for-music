@@ -315,6 +315,53 @@ class RemoveChain(InputModel):
 ChainCommand = Annotated[SaveChain | RemoveChain, Field(discriminator="action")]
 
 
+SceneId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Scene ID from get_scene_grid.")]
+SceneName = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$")]
+SceneQuantize = Literal["bar", "beat", "half", "immediate"]
+
+
+class SaveScene(InputModel):
+    action: Literal["save"]
+    name: SceneName
+    scene_id: SceneId | None = None
+    color: Color | None = None
+    stop_empty: Annotated[bool | None, Field(description="When the whole row launches, stop scene clips on its blank tracks.")] = None
+
+
+class RemoveScene(InputModel):
+    action: Literal["remove"]
+    scene_id: SceneId
+
+
+class MoveScene(InputModel):
+    action: Literal["move"]
+    scene_id: SceneId
+    index: Annotated[int, Field(strict=True, ge=0, le=63, description="Zero-based scene row index.")]
+
+
+class SetSceneCell(InputModel):
+    action: Literal["cell"]
+    scene_id: SceneId
+    track_id: TrackId
+    source_clip_id: Annotated[Id | None, Field(description="Copy an independent timeline or scene clip into this cell.")] = None
+    midi_length_beats: Annotated[ClipLength | None, Field(description="Create an empty editable MIDI clip in the cell.")] = None
+    clear: bool = False
+    name: SceneName | None = None
+    loop: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_cell(self) -> SetSceneCell:
+        sources = int(self.source_clip_id is not None) + int(self.midi_length_beats is not None) + int(self.clear)
+        if sources > 1 or (self.clear and (self.name is not None or self.loop is not None)):
+            raise ValueError("Choose one cell action: copy a clip, create empty MIDI, clear, or edit metadata")
+        if not sources and self.name is None and self.loop is None:
+            raise ValueError("Provide a clip source, length, name, loop mode or clear")
+        return self
+
+
+SceneCommand = Annotated[SaveScene | RemoveScene | MoveScene | SetSceneCell, Field(discriminator="action")]
+
+
 class CreateMarker(InputModel):
     action: Literal["create"]
     name: MarkerName

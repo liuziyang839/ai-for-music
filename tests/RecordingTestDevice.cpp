@@ -32,17 +32,27 @@ void RecordingTestDevice::hiResTimerCallback() {
         if (frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
     }
     device.processBlock(buffer, midi);
-    auto measured = std::max(buffer.getMagnitude(0, 0, buffer.getNumSamples()), buffer.getMagnitude(1, 0, buffer.getNumSamples()));
+    const std::array magnitudes{buffer.getMagnitude(0, 0, buffer.getNumSamples()), buffer.getMagnitude(1, 0, buffer.getNumSamples())};
+    const auto measured = std::max(magnitudes[0], magnitudes[1]);
     auto old = peak.load();
     while (measured > old && !peak.compare_exchange_weak(old, measured)) {}
     // Track the onset and level of each short output pulse for click tests.
     if (measured > 0.005f) {
-        if (pulseStart < 0) pulseStart = start;
-        pulsePeak = std::max(pulsePeak, measured);
-    } else if (pulseStart >= 0) {
-        pulseQueue.write(1).forEach([&](int index) { pulses[(size_t)index] = {pulseStart, pulsePeak}; });
-        pulseStart = -1;
-        pulsePeak = 0;
+        if (currentPulse.frame < 0) currentPulse.frame = start;
+        currentPulse.peak = std::max(currentPulse.peak, measured);
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+            auto& first = currentPulse.channelFrames[(size_t)channel];
+            const auto magnitude = magnitudes[(size_t)channel];
+            currentPulse.channelPeaks[(size_t)channel] = std::max(currentPulse.channelPeaks[(size_t)channel], magnitude);
+            if (first < 0 && magnitude > 0.005f) {
+                const auto* samples = buffer.getReadPointer(channel);
+                const auto* end = samples + buffer.getNumSamples();
+                first = start + (std::find_if(samples, end, [](float sample) { return std::abs(sample) > 0.005f; }) - samples);
+            }
+        }
+    } else if (currentPulse.frame >= 0) {
+        pulseQueue.write(1).forEach([&](int index) { pulses[(size_t)index] = currentPulse; });
+        currentPulse = {};
     }
     frames += buffer.getNumSamples();
 }
@@ -56,7 +66,9 @@ void RecordingTestDevice::timerCallback() {
     pulseQueue.read(pulseQueue.getNumReady()).forEach([&](int index) {
         const auto pulse = pulses[(size_t)index];
         if (recentPulses.size() >= (int)pulses.size()) recentPulses.remove(0);
-        recentPulses.add(object({{"frame", pulse.frame}, {"peak", pulse.peak}}));
+        recentPulses.add(object({{"frame", pulse.frame}, {"peak", pulse.peak},
+            {"leftFrame", pulse.channelFrames[0]}, {"rightFrame", pulse.channelFrames[1]},
+            {"leftPeak", pulse.channelPeaks[0]}, {"rightPeak", pulse.channelPeaks[1]}}));
     });
     auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses}});
     juce::TemporaryFile file(session.root.getChildFile(".runtime/test-inputs.json"));

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Clip } from "../bridge/types";
 import { barAt, formatBBT, noteName } from "../lib/music";
-import { cmd, transportRef, useStore } from "../store";
+import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { createClipAt, useSelectedTrack } from "./Arranger";
 
 const STEPS_PER_PAGE = 16;
@@ -11,10 +11,12 @@ const GRID_OPTIONS = [[0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"]] as const;
 export function Steps() {
   const session = useStore((s) => s.session);
   const selection = useStore((s) => s.selectedClipIds);
+  const editClipId = useStore((s) => s.editClipId);
   const track = useSelectedTrack();
+  const cell = selection.length === 0 ? findSceneCell(session, editClipId) : undefined;
   const clip = selection.length === 1
     ? session?.tracks.flatMap((t) => t.clips).find((c) => c.id === selection[0] && c.type === "midi")
-    : undefined;
+    : cell?.clip.type === "midi" ? cell.clip : undefined;
   if (!clip) return (
     <div className="roll-empty">
       <div>选择一个 MIDI 片段，用步进格输入节奏或旋律。
@@ -26,10 +28,10 @@ export function Steps() {
     </div>
   );
   if (clip.looped) return <div className="roll-empty">请选择一个未循环的 MIDI 片段。</div>;
-  return <StepGrid key={clip.id} clip={clip} />;
+  return <StepGrid key={clip.id} clip={clip} scene={!!cell} />;
 }
 
-function StepGrid({ clip }: { clip: Clip }) {
+function StepGrid({ clip, scene }: { clip: Clip; scene: boolean }) {
   const session = useStore((s) => s.session);
   const [grid, setGrid] = useState(0.25);
   const [page, setPage] = useState(0);
@@ -52,6 +54,7 @@ function StepGrid({ clip }: { clip: Clip }) {
   return (
     <div className="steps">
       <div className="steps-toolbar">
+        {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
         <strong>{clip.name}</strong>
         <label>分辨率 <select className="input" value={grid} onChange={(e) => { setGrid(Number(e.target.value)); setPage(0); }}>
           {GRID_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -1,13 +1,13 @@
 import { create } from "zustand";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
-import type { Activity, Backend, Meters, Session, Transport } from "./bridge/types";
+import type { Activity, Backend, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview"]);
+const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get"]);
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -35,6 +35,7 @@ interface State {
   dock: DockTab;
   dockOpen: boolean;
   dockHeight: number;
+  sceneQuantize: SceneQuantize;
   browserOpen: boolean;
   inspectorOpen: boolean;
   snap: Snap;
@@ -76,6 +77,7 @@ export const useStore = create<State>((set, get) => ({
   dock: "editor",
   dockOpen: true,
   dockHeight: 300,
+  sceneQuantize: "bar",
   browserOpen: true,
   inspectorOpen: true,
   snap: 1,
@@ -103,6 +105,7 @@ export const useStore = create<State>((set, get) => ({
     if (cur && s.revision < cur.revision) return;
     const ids = new Set(s.tracks.map((t) => t.id));
     const clipIds = new Set(s.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+    const sceneClips = new Set(s.scenes?.flatMap((row) => row.cells.map(({ clip }) => clip.id)));
     const st = get();
     const lastTrack = s.tracks.find((t) => t.id === st.selectedTrackId);
     const prevClips = cur?.tracks.find((t) => t.id === st.selectedTrackId)?.clips ?? [];
@@ -112,7 +115,8 @@ export const useStore = create<State>((set, get) => ({
       session: s,
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
       selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
-      editClipId: st.editClipId && clipIds.has(st.editClipId) ? st.editClipId : null,
+      editClipId: st.editClipId && (clipIds.has(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
+      ...(s.scenePlayback ? { transport: { ...st.transport, scenePlayback: s.scenePlayback } } : {}),
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
@@ -151,6 +155,15 @@ export async function cmd<T = any>(method: string, params: Record<string, unknow
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop playback before editing a scene|Stop playback before editing the scene/i, "停止播放后可以编辑场景"],
+    [/Stop input recording and turn off the timeline loop/i, "停止轨道录音并关闭编曲循环后，可以捕捉场景"],
+    [/Scene capture would overlap/i, "写入位置与原编曲有重叠，请选择追加或移动播放头"],
+    [/Scene capture contains no played clips/i, "没有捕捉到已播放的场景片段"],
+    [/Finish scene capture before changing/i, "请先结束场景捕捉"],
+    [/Write or discard the .*scene capture/i, "请先写入编曲或丢弃本次捕捉"],
+    [/Bounce the .*audio.* before adding/i, "请先把录次合成或处理过的音频转成单个音频片段"],
+    [/Scene audio source is unavailable/i, "场景的音频源文件不可用"],
+    [/Scene clip is too short for the current audio buffer/i, "这个片段短于当前音频缓冲区，请用较长的片段或调小缓冲区"],
     [/Plugin unavailable/i, "插件不可用，请先扫描"],
     [/Missing preset plugins; scan first:\s*(.*)/i, "请先安装并扫描预设所需的插件：" + (e.match(/scan first:\s*(.*)/i)?.[1] ?? "")],
     [/Preset belongs to a different plugin/i, "这个预设属于另一款插件"],
@@ -240,6 +253,14 @@ export function translateError(e: string): string {
   return e;
 }
 
+export function findSceneCell(session: Session | null, clipId: string | null) {
+  if (!clipId) return undefined;
+  for (const row of session?.scenes ?? []) {
+    const cell = row.cells.find(({ clip }) => clip.id === clipId);
+    if (cell) return cell;
+  }
+}
+
 // Wire engine events into the store.
 let meters: Meters = { master: [0, 0], tracks: {} };
 export const getMeters = () => meters;
@@ -254,7 +275,14 @@ backend.on("afm_transport", (t) => {
   const chainChanged = cur.chainPlayback?.chainId !== t.chainPlayback?.chainId
     || cur.chainPlayback?.occurrence !== t.chainPlayback?.occurrence
     || Math.floor((cur.chainPlayback?.positionSeconds ?? -1) * 5) !== Math.floor((t.chainPlayback?.positionSeconds ?? -1) * 5);
-  if (cur.playing !== t.playing || chainChanged || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
+  const before = cur.scenePlayback, after = t.scenePlayback;
+  const sceneChanged = before?.capture?.state !== after?.capture?.state
+    || before?.capture?.clipCount !== after?.capture?.clipCount
+    || before?.overrides.join(",") !== after?.overrides.join(",")
+    || Object.keys(before?.cells ?? {}).length !== Object.keys(after?.cells ?? {}).length
+    || Object.entries(after?.cells ?? {}).some(([id, cell]) => before?.cells[id]?.queued !== cell.queued
+      || before?.cells[id]?.playing !== cell.playing);
+  if (cur.playing !== t.playing || cur.recording !== t.recording || chainChanged || sceneChanged || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
       || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 });

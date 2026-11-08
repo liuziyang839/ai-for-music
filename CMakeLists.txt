@@ -16,7 +16,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-quarter-note-meter.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-tempo-map.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-section-splice.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-audio-warp.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-audio-warp.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-scene-launcher.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -41,7 +42,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/Commands.cpp
     src/CommandsClips.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp
-    src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp tests/RecordingTestDevice.cpp)
+    src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp tests/RecordingTestDevice.cpp)
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=0
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1

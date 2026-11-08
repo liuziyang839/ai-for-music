@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Activity, Clip } from "../bridge/types";
 import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { useTheme } from "../lib/theme";
-import { cmd, useStore } from "../store";
+import { cmd, findSceneCell, useStore } from "../store";
 import { addPlugin } from "../plugins";
 import { useSelectedTrack } from "./Arranger";
 import { BUILTINS, cachedPlugins, scanFolder, usePluginList } from "./Browser";
@@ -44,6 +44,9 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
 }
 
 export const METHOD_NAMES: Record<string, string> = {
+  "scene.save": "保存场景", "scene.move": "移动场景", "scene.remove": "删除场景", "scene.cell_set": "编辑场景单元",
+  "scene.launch": "启动场景片段", "scene.stop": "停止场景片段", "scene.return": "返回编曲",
+  "scene.capture_begin": "开始捕捉场景", "scene.capture_end": "结束捕捉场景", "scene.capture_write": "把场景写入编曲",
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",
@@ -125,7 +128,7 @@ function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; 
   );
 }
 
-function AudioClipSettings({ clip }: { clip: Clip }) {
+function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolean }) {
   const duration = (clip.lengthSeconds ?? 0) * 1000;
   const fields = [
     { key: "gainDb", label: "增益 (dB)", value: clip.gainDb ?? 0, min: -100, max: 12 },
@@ -135,13 +138,13 @@ function AudioClipSettings({ clip }: { clip: Clip }) {
   return (
     <Section title="音频片段" right={<span className="label" title={clip.name}>{duration.toFixed(0)} ms</span>}>
       <div className="sec-body">
-        <div className="freeze-actions">
+        {!scene && <div className="freeze-actions">
           {clip.takeStack && <button className="btn small" onClick={() => openTakes(clip.id)}>
             <I.Wave size={12} />录次 · {clip.takeStack.takes.length} 遍
           </button>}
           {!clip.warp && <button className="btn small" onClick={() => importTake(clip.id)}><I.Plus size={12} />添加录次…</button>}
           {!clip.takeStack && <button className="btn small" onClick={() => openWarp(clip.id)}><I.Wave size={12} />{clip.warp ? "编辑 Warp" : "Warp 对齐"}</button>}
-        </div>
+        </div>}
         <div className="kv clip-settings">
           {fields.map(({ key, label, value, min, max }) => {
             const shown = String(Number(value.toFixed(3)));
@@ -177,6 +180,7 @@ export function Inspector() {
   useTheme((s) => s.base);
   const t = useSelectedTrack();
   const canBounce = useStore((s) => !!t && canBounceTrack(t, s.session));
+  const sceneCell = useStore((s) => s.dock === "scenes" ? findSceneCell(s.session, s.editClipId) : undefined);
   const selectedClip = useStore((s) => {
     if (s.selectedClipIds.length !== 1) return undefined;
     for (const track of s.session?.tracks ?? []) {
@@ -193,6 +197,7 @@ export function Inspector() {
     <div className="side right inspector">
       <div className="phead"><span className="title">检查器</span></div>
       <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
+        {sceneCell?.clip.type === "audio" && !t?.frozen && <AudioClipSettings key={sceneCell.clip.id} clip={sceneCell.clip} scene />}
         {selectedClip?.type === "audio" && !frozenClip && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
         {selectedClip?.type === "midi" && <Section title="MIDI 片段">
           <div className="sec-body"><div className="kv route-pick">

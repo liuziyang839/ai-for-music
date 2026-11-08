@@ -47,6 +47,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("tempo.")) return executeTempo(method, p);
     if (method.startsWith("section.")) return executeArrangement(method, p);
     if (method.startsWith("chain.")) return executeChain(method, p);
+    if (method.startsWith("scene.")) return executeScenes(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);
     if (method.startsWith("takes.")) return executeTakes(method, p);
@@ -66,6 +67,10 @@ var Session::execute(const String& method, const var& p) {
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
         if (!play && transport.isRecording()) { stopRecordingPass(); return true; }
+        if (!play) {
+            collectSceneCapture(true);
+            returnSceneTracks();
+        }
         clearPunchPostRoll();
         auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
         edit->getUndoManager().perform(new CallbackAction([setPlaying, play] { setPlaying(play); }, [setPlaying, wasPlaying] { setPlaying(wasPlaying); }));

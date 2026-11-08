@@ -232,6 +232,8 @@ export interface TempoPoint {
 }
 
 export interface Session {
+  scenes?: Scene[];
+  scenePlayback?: ScenePlayback;
   revision: number;
   presetLibraryRevision?: number;
   projectName: string;
@@ -269,11 +271,21 @@ export interface Session {
   inputs?: { id: string; name: string; type: "audio" | "midi" }[];
 }
 
+export type SceneQuantize = "bar" | "beat" | "half" | "immediate";
+export interface SceneCell { trackId: string; loop: boolean; clip: Clip }
+export interface Scene { id: string; name: string; color: string; stopEmpty: boolean; cells: SceneCell[] }
+export interface ScenePlayback {
+  overrides: string[];
+  cells: Record<string, { queued: "play" | "stop" | null; playing: boolean; phaseBeat: number }>;
+  capture: { state: "recording" | "ready" | "invalid"; startBeat: number; lengthBeats: number; clipCount: number; error: string } | null;
+}
+
 export interface Transport {
   playing: boolean;
   recording: boolean;
   punchPhase?: PunchPhase;
   chainPlayback?: ChainPlayback | null;
+  scenePlayback?: ScenePlayback;
   positionBeats: number;
   positionSeconds: number;
   bpm: number;

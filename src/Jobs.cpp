@@ -75,6 +75,7 @@ void Session::updateJob(Job& job) {
 }
 void Session::timerCallback() {
     updatePunch();
+    if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
     if (chainPlayback && !chainPlayback->edit->getTransport().isPlaying()) stopChainPlayback();
     if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();
     if (!chainPlayback) {

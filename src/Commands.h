@@ -137,6 +137,8 @@ inline bool usesBeatSourceOffset(const te::Clip& clip) {
 juce::Array<var> songMarkers(const te::Edit&);
 var songMarker(const te::Edit&, const String& id);
 var exportMarkerRange(const te::Edit&, const var& params);
+struct MeterBar { double start, end; };
+MeterBar meterBarAt(const te::TempoSequence&, double beat);
 juce::Array<var> timeSignatureMap(const te::Edit&);
 juce::Array<var> tempoMap(const te::Edit&);
 juce::Array<var> arrangementChains(const te::Edit&);
@@ -145,6 +147,7 @@ inline double clipLength(const te::Clip& clip) {
     return timeBeat(clip.edit, clip.getPosition().getEnd()) - timeBeat(clip.edit, clip.getPosition().getStart());
 }
 juce::Array<var> visibleNotes(te::MidiClip&);
+var describeClip(te::Clip&);
 void settleClipOrder(te::Edit&);
 bool isInstrumentTrack(te::AudioTrack&);
 struct AutomationTarget {

@@ -84,6 +84,29 @@ private:
     var chainPlaybackSnapshot() const;
     void stopChainPlayback(bool restoreSource = true);
     var executeWarp(const String&, const var&);
+    var executeScenes(const String&, const var&);
+    var sceneLibrarySnapshot() const;
+    var scenePlaybackSnapshot() const;
+    te::Clip* sceneClip(const String&) const;
+    void returnSceneTracks(te::AudioTrack* only = nullptr);
+    void collectSceneCapture(bool finish = false);
+    var writeSceneCapture(const var&);
+    struct SceneCapture {
+        struct Cell {
+            String trackId;
+            juce::ValueTree state;
+            std::shared_ptr<te::LaunchHandle> handle;
+            double length, offset;
+            std::vector<te::BeatRange> runs;
+        };
+        bool active = true;
+        double start = 0, end = 0;
+        int count = 0;
+        String error;
+        std::vector<Cell> cells;
+        te::tempo::Sequence tempo;
+    };
+    std::optional<SceneCapture> sceneCapture;
     void assignInput(te::AudioTrack&, const String&, bool undoable = true);
     void enableMidiInputs();
     void restoreInputAssignments();

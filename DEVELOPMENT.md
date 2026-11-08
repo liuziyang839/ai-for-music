@@ -89,6 +89,7 @@ python tests/test_takes.py
 python tests/test_punch.py
 python tests/test_song_map.py
 python tests/test_warp.py
+python tests/test_scenes.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_chains.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_presets.py --instrument "C:\Program Files\Common Files\VST3\Serum.vst3" --effect "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
 python tests/test_sidechain.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"
@@ -130,6 +131,8 @@ python tests/test_multiout.py
 `test_presets.py` 验证重试、收藏、缺失插件、损坏状态校验和设备链的撤销、重做及跨工程载入。同时传入 Serum 和 Pro-Q 3 可逐采样比较原轨、当前实例恢复、新轨和工程重开后的 WAV。自动化报告在 `.runtime/presets-verification.json`，桌面验收在 `.runtime/presets-desktop.json`。
 
 `test_song_map.py` 检查标记、拍号、四分音符位置与插件用的 PPQ。它在测试声卡测量 4/4、7/8、3/4 和截短小节后的节拍器脉冲，实际录制一次跨拍号的补录，并比较段落与指定范围导出的 WAV。报告在 `.runtime/song-map-verification.json`，桌面验收在 `.runtime/song-map-desktop.json`。
+
+`test_scenes.py` 在 48 kHz 托管测试声卡验证整行和单元触发、7/8 拍、循环与单次、恢复编曲、可编辑的捕捉片段、保存重开以及实际 WAV。传入 Serum 和 Pro-Q 3 可测同一场景中实际 MIDI 和音频的起音。原生验收在 `.runtime/scene-verification.json`，桌面验收在 `.runtime/scene-desktop.json`。
 
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 

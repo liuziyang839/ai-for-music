@@ -14,6 +14,7 @@ import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
 import { Warp } from "./components/Warp";
+import { Scenes } from "./components/Scenes";
 import { PresetDialog } from "./components/Presets";
 import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/SongMap";
 import { useTheme } from "./lib/theme";
@@ -45,12 +46,14 @@ function Dock() {
           <button className={"btn" + (dock === "warp" ? " on" : "")} onClick={() => set({ dock: "warp", editClipId: null })} title="对齐音频到拍点并保持音高"><I.Wave size={13} />Warp</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
+          <button className={"btn" + (dock === "scenes" ? " on" : "")} onClick={() => set({ dock: "scenes" })} title="场景网格 (F10)"><I.Grid size={13} />场景</button>
         </div>
-        <div ref={setToolbar} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }} />
+        <div ref={setToolbar} className="dock-toolbar" />
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> :
+          dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );
 }
@@ -114,6 +117,7 @@ function HintBar() {
 }
 
 const SHORTCUTS: [string, [string, string][]][] = [
+  ["场景", [["F10", "打开 / 收起场景网格"]]],
   ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
   ["工具", [["1", "选择"], ["2", "画笔"], ["3", "剪刀"], ["4", "橡皮"], ["5", "静音"]]],
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
@@ -185,6 +189,7 @@ function useShortcuts() {
         else void openPluginEditor(instrument);
       });
       if (k === "f9") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "steps"), dock: "steps" }));
+      if (k === "f10") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "scenes"), dock: "scenes" }));
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);

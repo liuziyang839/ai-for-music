@@ -132,6 +132,7 @@ void WebHost::pushState() {
     if (auto* o = state.getDynamicObject()) {
         o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); o->removeProperty("meter"); o->removeProperty("currentBpm");
         o->removeProperty("chainPlayback");
+        o->removeProperty("scenePlayback");
     }
     auto json = JSON::toString(state, true);
     if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }

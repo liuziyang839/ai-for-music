@@ -134,6 +134,10 @@ class ToolTests(unittest.TestCase):
                       "splitClips": 2, "automationLanes": 1, "addedMarkers": 0}
         elif method == "chain.preview":
             result = self.chain_plan
+        elif method == "scene.get":
+            result = {"scenes": self.state.get("scenes", []),
+                      "playback": {"overrides": ["t1"], "cells": {"scene-midi": {"playing": True, "queued": None, "phaseBeat": 0.25}},
+                                   "capture": None}}
         elif method == "preset.list":
             result = {"presets": [self.sound, {**self.sound, "name": "Room FX", "kind": "effects", "favorite": False}], "unreadable": 0}
         elif method == "jobs.get":
@@ -145,6 +149,9 @@ class ToolTests(unittest.TestCase):
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
             if method == "chain.save" and expected_revision != self.state["revision"]:
+                return {"id": request_id, "ok": False, "revision": self.state["revision"],
+                        "error": "Project changed; read state again"}
+            if method.startswith("scene.") and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
                         "error": "Project changed; read state again"}
             self.assertEqual(expected_revision, self.state["revision"])
@@ -161,6 +168,11 @@ class ToolTests(unittest.TestCase):
                       "warp.set": {**self.warp, "anchors": params.get("anchors")},
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
                       "chain.play": self.chain_playback, "chain.flatten": {"path": "C:/Order/project.aimusic", "plan": self.chain_plan},
+                      "scene.save": {"sceneId": "3" * 32}, "scene.cell_set": {"clipId": "scene-midi"},
+                      "scene.launch": {"beat": 4, "clipCount": 1}, "scene.stop": {"beat": 5, "clipCount": 0},
+                      "scene.capture_begin": {"state": "recording", "startBeat": 4, "lengthBeats": 0, "clipCount": 0, "error": ""},
+                      "scene.capture_end": {"state": "ready", "startBeat": 4, "lengthBeats": 2, "clipCount": 1, "error": ""},
+                      "scene.capture_write": {"clipIds": ["written"], "startBeat": 24},
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
@@ -198,13 +210,14 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_71_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_75_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 71)
+        self.assertEqual(len(tools), 75)
         self.assertTrue(tools["list_sound_presets"].annotations.readOnlyHint)
         self.assertTrue(tools["convert_timeline"].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_warp"].annotations.readOnlyHint)
         self.assertTrue(tools["get_arrangement_chain"].annotations.readOnlyHint)
+        self.assertTrue(tools["get_scene_grid"].annotations.readOnlyHint)
         self.assertNotIn("edit_project", tools)
         self.assertNotIn("get_session", tools)
         for tool in tools.values():
@@ -384,7 +397,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 71)
+                self.assertEqual(len(tools), 75)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -498,6 +511,53 @@ class ToolTests(unittest.TestCase):
         self.assert_request("chain.flatten", {"chainId": chain_id, "path": "C:/Order"})
         self.tool("edit_arrangement_chain", command={"action": "remove", "chain_id": chain_id})
         self.assert_request("chain.remove", {"chainId": chain_id})
+
+    def test_scene_grid_discovery_and_editable_cells(self):
+        scene_id = "3" * 32
+        clip = {**self.state["tracks"][0]["clips"][0], "id": "scene-midi", "startBeat": 0}
+        self.state["scenes"] = [{"id": scene_id, "name": "Live", "color": "#fedcba", "stopEmpty": True,
+                                 "cells": [{"trackId": "t1", "loop": True, "clip": clip}]}]
+        state = self.tool("get_scene_grid")
+        self.assertEqual(state["scenes"][0]["cells"][0]["clip"]["note_count"], 1)
+        self.assertEqual(state["playing_cells"]["scene-midi"]["phase_beat"], 0.25)
+        self.assertEqual(self.tool("get_clip_notes", clip_id="scene-midi")["notes"][0]["pitch"], 60)
+        self.assertEqual(self.mutations(), [])
+        saved = self.tool("edit_scene_grid", command={"action": "save", "name": "Live", "stop_empty": True})
+        self.assertEqual(saved["scene_id"], scene_id)
+        self.assert_request("scene.save", {"name": "Live", "stopEmpty": True})
+        base = {"action": "cell", "scene_id": scene_id, "track_id": "t1"}
+        with self.assertRaisesRegex(ToolError, "Project changed"):
+            self.tool("edit_scene_grid", command={**base, "clear": True}, revision=state["revision"])
+        copied = self.tool("edit_scene_grid", command={**base, "source_clip_id": "c1", "loop": False})
+        self.assertEqual(copied["clip_id"], "scene-midi")
+        self.assert_request("scene.cell_set", {"sceneId": scene_id, "trackId": "t1", "clipId": "c1", "loop": False})
+        self.tool("write_notes", clip_id="scene-midi", notes=[{"pitch": "D4", "start_beat": 1, "length_beats": 0.5}])
+        self.assert_request("midi.set_notes", {"clipId": "scene-midi", "notes": [
+            {"pitch": 62, "startBeat": 1, "lengthBeats": 0.5, "velocity": 100}]})
+        self.tool("edit_scene_grid", command={**base, "clear": True})
+        self.assert_request("scene.cell_set", {"sceneId": scene_id, "trackId": "t1", "clipId": None})
+
+    def test_scene_transport_and_capture_commands(self):
+        scene_id = "3" * 32
+        for args in ({"action": "launch"}, {"action": "stop", "scene_id": scene_id}, {"action": "return", "quantize": "beat"}):
+            with self.assertRaises(ToolError):
+                self.tool("trigger_scene", **args)
+        with self.assertRaises(ToolError):
+            self.tool("capture_scene_performance", action="begin", start_beat=0)
+        with self.assertRaises(ToolError):
+            self.tool("edit_scene_grid", command={"action": "cell", "scene_id": scene_id, "track_id": "t1",
+                                                  "source_clip_id": "c1", "midi_length_beats": 4})
+        self.assertEqual(self.calls(), [])
+        triggered = self.tool("trigger_scene", action="launch", scene_id=scene_id, track_id="t1", quantize="half")
+        self.assertEqual((triggered["scheduled_beat"], triggered["clip_count"]), (4, 1))
+        self.assert_request("scene.launch", {"sceneId": scene_id, "trackId": "t1", "quantize": "half"})
+        self.tool("trigger_scene", action="return", track_id="t1")
+        self.assert_request("scene.return", {"trackId": "t1"})
+        self.assertEqual(self.tool("capture_scene_performance", action="begin")["capture"]["state"], "recording")
+        self.assertEqual(self.tool("capture_scene_performance", action="end")["capture"]["clip_count"], 1)
+        result = self.tool("capture_scene_performance", action="write", start_beat=24)
+        self.assertEqual((result["clip_ids"], result["start_beat"]), (["written"], 24))
+        self.assert_request("scene.capture_write", {"startBeat": 24})
 
     def test_playback_order_mix_and_stems_reject_conflicting_ranges(self):
         chain_id = self.chain["id"]
@@ -1117,7 +1177,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 71)
+                self.assertEqual(len(tools.tools), 75)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

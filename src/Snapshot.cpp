@@ -31,12 +31,38 @@ var Session::transportSnapshot() const {
     auto position = transport.getPosition();
     auto audition = chainPlaybackSnapshot();
     return object({{"playing", transport.isPlaying() || audition.isObject()}, {"recording", transport.isRecording()},
-        {"chainPlayback", audition},
+        {"chainPlayback", audition}, {"scenePlayback", scenePlaybackSnapshot()},
         {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"meter", meterSnapshot(*edit, position)},
         {"bpm", edit->tempoSequence.getBpmAt(position)}});
 }
+var describeClip(te::Clip& c) {
+    const auto pos = c.getPosition();
+    auto* mc = dynamic_cast<te::MidiClip*>(&c);
+    auto item = object({{"id", c.itemID.toString()}, {"name", c.getName()}, {"type", mc ? "midi" : "audio"},
+        {"color", colourString(c.getColour())}, {"startBeat", timeBeat(c.edit, pos.getStart())}, {"lengthBeats", clipLength(c)},
+        {"offsetBeats", c.getOffsetInBeats().inBeats()}, {"muted", c.isMuted()},
+        // Compatibility with pre-bridge clients.
+        {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
+    if (mc) {
+        item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
+        item.getDynamicObject()->setProperty("looped", mc->isLooping());
+        item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
+    } else {
+        item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
+        if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
+            item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
+            item.getDynamicObject()->setProperty("fadeInMs", ac->getFadeIn().inSeconds() * 1000.0);
+            item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
+        }
+        if (auto takes = takeStackSnapshot(c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
+        if (auto warp = warpState(c); warp.isValid())
+            item.getDynamicObject()->setProperty("warp", object({{"version", warp["version"]}, {"anchorCount", warp.getNumChildren()}}));
+    }
+    return item;
+}
+
 var Session::snapshot() {
     for (auto& job : jobs) updateJob(*job);
     auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
@@ -60,27 +86,7 @@ var Session::snapshot() {
             auto* mc = dynamic_cast<te::MidiClip*>(c);
             instrument |= mc != nullptr;
             length = jmax(length, timeBeat(*edit, pos.getEnd()));
-            auto item = object({{"id", c->itemID.toString()}, {"name", c->getName()}, {"type", mc ? "midi" : "audio"},
-                {"color", colourString(c->getColour())}, {"startBeat", timeBeat(*edit, pos.getStart())}, {"lengthBeats", clipLength(*c)},
-                {"offsetBeats", c->getOffsetInBeats().inBeats()}, {"muted", c->isMuted()},
-                // Compatibility with pre-bridge clients.
-                {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
-            if (mc) {
-                item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
-                item.getDynamicObject()->setProperty("looped", mc->isLooping());
-                item.getDynamicObject()->setProperty("midiChannel", jmax(1, mc->getMidiChannel().getChannelNumber()));
-            } else {
-                item.getDynamicObject()->setProperty("file", c->getCurrentSourceFile().getFullPathName());
-                if (auto* ac = dynamic_cast<te::AudioClipBase*>(c)) {
-                    item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
-                    item.getDynamicObject()->setProperty("fadeInMs", ac->getFadeIn().inSeconds() * 1000.0);
-                    item.getDynamicObject()->setProperty("fadeOutMs", ac->getFadeOut().inSeconds() * 1000.0);
-                }
-                if (auto takes = takeStackSnapshot(*c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
-                if (auto warp = warpState(*c); warp.isValid())
-                    item.getDynamicObject()->setProperty("warp", object({{"version", warp["version"]}, {"anchorCount", warp.getNumChildren()}}));
-            }
-            clips.add(item);
+            clips.add(describeClip(*c));
         }
         auto* volume = t->getVolumePlugin();
         const auto* destination = t->getOutput().getDestinationTrack();
@@ -115,6 +121,7 @@ var Session::snapshot() {
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()}, {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
+        {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},

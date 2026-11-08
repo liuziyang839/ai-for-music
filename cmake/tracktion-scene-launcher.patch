@@ -1,0 +1,707 @@
+diff --git a/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.cpp b/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.cpp
+index aa44369..2325288 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.cpp
+@@ -95,6 +95,9 @@ bool LaunchHandle::stopAtEndOfPlay (MonotonicBeat pos)
+     if (nextState && nextState->queuedState == QueueState::playQueued)
+         return false;
+ 
++    if (nextState && (! nextState->queuedPosition || nextState->queuedPosition->v <= pos.v))
++        return false;
++
+     // A stop queued for later happens here instead, without a follow action
+     const bool alreadyStopping = nextState.has_value();
+     nextState = NextState { QueueState::stopQueued, pos, std::nullopt };
+@@ -115,14 +118,6 @@ std::optional<BeatRange> LaunchHandle::getPlayedRange (const std::optional<Curre
+     return {};
+ }
+ 
+-std::optional<BeatRange> LaunchHandle::getMonotonicLengthPlayedRange (const std::optional<CurrentState>& c)
+-{
+-    if (c)
+-        return BeatRange (c->startBeat, c->duration);
+-
+-    return {};
+-}
+-
+ std::optional<MonotonicBeatRange> LaunchHandle::getPlayedMonotonicRange() const
+ {
+     if (auto c = currentState.load())
+@@ -136,6 +131,34 @@ std::optional<BeatRange> LaunchHandle::getLastPlayedRange() const
+     return previouslyPlayedRange.load();
+ }
+ 
++void LaunchHandle::recordCompletedPlay (BeatRange range) noexcept
++{
++    if (! collectPerformance.load (std::memory_order_acquire) || range.isEmpty())
++        return;
++
++    auto write = performanceQueue.write (1);
++    if (write.blockSize1 == 1)
++        completedPlays[(size_t) write.startIndex1] = range;
++    else
++        performanceOverflow.store (true, std::memory_order_release);
++}
++
++void LaunchHandle::completePlay (const CurrentState& state, BeatDuration additionalDuration) noexcept
++{
++    const BeatRange range (state.startBeat, state.duration + additionalDuration);
++    previouslyPlayedRange.store (range);
++    recordCompletedPlay (range);
++}
++
++std::optional<BeatRange> LaunchHandle::popCompletedPlay()
++{
++    auto read = performanceQueue.read (1);
++    if (read.blockSize1 == 1)
++        return completedPlays[(size_t) read.startIndex1];
++
++    return {};
++}
++
+ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+ {
+     const auto blockEditBeatRange = getBeatRange (syncRange);
+@@ -174,7 +197,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+             splitStatus.playing1 = false;
+ 
+             if (cs)
+-                previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                completePlay (*cs);
+ 
+             currentState.store (std::nullopt);
+             currentPlayState.store (PlayState::stopped, std::memory_order_release);
+@@ -235,16 +258,13 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+ 
+         if (auto ld = loopDuration.load())
+         {
+-            const auto elapsedBeats = blockEditBeatRange.getEnd() - *splitStatus.playStartTime1;
+-
++            const auto elapsedBeats = cs->duration;
+             if (elapsedBeats <= *ld)
+                 return;
+ 
+-            if (elapsedBeats > (*ld + duration))
+-                return;
+-
+-            const auto secondSplitLength    = BeatDuration::fromBeats (std::fmod (elapsedBeats.inBeats(), ld->inBeats()));
+-            const auto firstSplitLength     = duration - secondSplitLength;
++            const auto secondSplitLength = std::min (duration, elapsedBeats - *ld);
++            const auto firstSplitLength = duration - secondSplitLength;
++            recordCompletedPlay (BeatRange (cs->startBeat, *ld));
+ 
+             splitStatus.playing1 = true;
+             splitStatus.range1 = blockEditBeatRange.withLength (firstSplitLength);
+@@ -263,6 +283,30 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+         }
+     };
+ 
++    auto completeBeforeTimedEvent = [&] (BeatDuration firstLength)
++    {
++        if (! cs)
++            return;
++
++        if (auto loop = loopDuration.load(); loop && collectsPerformanceHistory()
++            && *loop - cs->duration < firstLength)
++        {
++            const auto tail = std::max (0_bd, *loop - cs->duration);
++            const auto wrap = blockEditBeatRange.getStart() + tail;
++            recordCompletedPlay (BeatRange (cs->startBeat, *loop));
++
++            splitStatus.precedingLoopTail = blockEditBeatRange.withLength (tail);
++            splitStatus.precedingLoopStart = cs->startBeat;
++            splitStatus.range1 = BeatRange (wrap, firstLength - tail);
++            splitStatus.playStartTime1 = wrap;
++            completePlay (CurrentState { wrap, { blockMonotonicBeatRange.v.getStart() + tail },
++                                         firstLength - tail, splitStatus.range1.getEnd() });
++            return;
++        }
++
++        completePlay (*cs, firstLength);
++    };
++
+     // Check if we need to change state
+     if (queuedState)
+     {
+@@ -294,7 +338,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                         else
+                         {
+                             if (cs)
+-                                previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                                completePlay (*cs);
+ 
+                             const auto numBeatsSinceLaunch = blockMonotonicBeatRange.v.getEnd() - queuedPosition->v;
+ 
+@@ -354,8 +398,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                             assert (! splitStatus.range1.isEmpty());
+                             assert (! splitStatus.range2.isEmpty());
+ 
+-                            if (cs)
+-                                previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                            completeBeforeTimedEvent (firstSplitLength);
+ 
+                             currentState.store (CurrentState
+                                                 {
+@@ -376,6 +419,9 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                 }
+                 else
+                 {
++                    if (cs)
++                        completePlay (*cs);
++
+                     splitStatus.playing1        = true;
+                     splitStatus.range1          = blockEditBeatRange;
+                     splitStatus.playStartTime1  = blockEditBeatRange.getStart();
+@@ -413,7 +459,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                         splitStatus.playStartTime1 = std::nullopt;
+ 
+                         if (cs)
+-                            previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                            completePlay (*cs);
+ 
+                         currentState.store (std::nullopt);
+                         currentPlayState.store (PlayState::stopped, std::memory_order_release);
+@@ -435,8 +481,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                         assert(! splitStatus.range1.isEmpty());
+                         assert(! splitStatus.range2.isEmpty());
+ 
+-                        if (cs)
+-                            previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                        completeBeforeTimedEvent (firstSplitLength);
+ 
+                         currentState.store (std::nullopt);
+                         currentPlayState.store (PlayState::stopped, std::memory_order_release);
+@@ -454,7 +499,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
+                     splitStatus.playStartTime1  = std::nullopt;
+ 
+                     if (cs)
+-                        previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
++                        completePlay (*cs);
+ 
+                     currentState.store (std::nullopt);
+                     currentPlayState.store (PlayState::stopped, std::memory_order_release);
+diff --git a/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.h b/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.h
+index 42bf578..8ccdb56 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.h
++++ b/modules/tracktion_engine/model/clips/tracktion_LaunchHandle.h
+@@ -90,6 +90,10 @@ public:
+ 
+         bool isSplit = false;
+         std::optional<BeatPosition> playStartTime1, playStartTime2;
++
++        // A loop can wrap just before a timed relaunch or stop within the same block.
++        std::optional<BeatRange> precedingLoopTail;
++        std::optional<BeatPosition> precedingLoopStart;
+     };
+ 
+     /** Advance the state.
+@@ -124,6 +128,12 @@ public:
+     */
+     std::optional<BeatRange> getLastPlayedRange() const;
+ 
++    /** Enables bounded audio-thread logging of completed play intervals. */
++    void enablePerformanceHistory() { collectPerformance.store (true, std::memory_order_release); }
++    bool collectsPerformanceHistory() const { return collectPerformance.load (std::memory_order_acquire); }
++    std::optional<BeatRange> popCompletedPlay();
++    bool takePerformanceOverflow() { return performanceOverflow.exchange (false, std::memory_order_acq_rel); }
++
+ private:
+     //==============================================================================
+     // audio-write, message-read
+@@ -148,6 +158,13 @@ private:
+     crill::seqlock_object<std::optional<CurrentState>> currentState;
+     crill::seqlock_object<std::optional<BeatDuration>> loopDuration;
+ 
++    std::array<BeatRange, 64> completedPlays;
++    juce::AbstractFifo performanceQueue { (int) completedPlays.size() };
++    std::atomic<bool> collectPerformance { false }, performanceOverflow { false };
++
++    void recordCompletedPlay (BeatRange) noexcept;
++    void completePlay (const CurrentState&, BeatDuration additionalDuration = {}) noexcept;
++
+     //==============================================================================
+     // message-write, audio-read/write
+     struct NextState
+@@ -169,7 +186,6 @@ private:
+     std::atomic<double> nudgeBeats { 0.0 };
+ 
+     static std::optional<BeatRange> getPlayedRange (const std::optional<CurrentState>&);
+-    static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&);
+ };
+ 
+ } // namespace tracktion::inline engine
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h b/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
+index 9e114e5..af4d3f2 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
++++ b/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
+@@ -49,6 +49,21 @@ public:
+     /** Determines if the track's arrange clips or clip slots should be audible. */
+     juce::CachedValue<AtomicWrapper<bool>> playSlotClips;
+ 
++    // The low bit is latched by the audio thread at a scene launch. The
++    // message thread increments the generation when returning to arrangement.
++    std::atomic<uint32_t> liveSceneRouting { 0 };
++
++    bool isSceneOverridingArrangement() const
++    {
++        return (liveSceneRouting.load (std::memory_order_acquire) & 1u) != 0;
++    }
++
++    void clearSceneRouting()
++    {
++        auto previous = liveSceneRouting.load (std::memory_order_acquire);
++        while (! liveSceneRouting.compare_exchange_weak (previous, (previous | 1u) + 1u)) {}
++    }
++
+     /** @internal Set on the audio thread by a "Return to arrangement" follow action,
+         and applied to playSlotClips on the message thread. */
+     std::atomic<bool> returnToArrangementRequested { false };
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
+index 9e120fa..6029589 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
+@@ -34,6 +34,10 @@ ArrangerLauncherSwitchingNode::ArrangerLauncherSwitchingNode (ProcessState& ps,
+     assert (! contains_v (launcherNodesCopy, nullptr));
+ 
+     rankedLauncherNodes.reserve (launcherNodes.size());
++    usesLiveSceneRouting = std::any_of (launcherNodes.begin(), launcherNodes.end(), [] (auto& slot)
++    {
++        return slot->getLaunchHandle().collectsPerformanceHistory();
++    });
+ }
+ 
+ //==============================================================================
+@@ -149,8 +153,10 @@ void ArrangerLauncherSwitchingNode::process (ProcessContext& pc)
+     //      - Play the arranger
+     //      - If we've just started playing the arranger, fade out the last slot samples and fade in the arranger
+     const auto editBeatRange = getEditBeatRange();
+-    const auto playArranger = ! track->playSlotClips.get();
+-    const auto slotStatus = getSlotsStatus (launcherNodes,
++    auto sceneRouting = track->liveSceneRouting.load (std::memory_order_acquire);
++    const auto playArranger = usesLiveSceneRouting ? (sceneRouting & 1u) == 0
++                                                    : ! track->playSlotClips.get();
++    auto slotStatus = getSlotsStatus (launcherNodes,
+                                             editBeatRange,
+                                             getProcessState().getSyncRange().start.monotonicBeat);
+ 
+@@ -159,7 +165,19 @@ void ArrangerLauncherSwitchingNode::process (ProcessContext& pc)
+ 
+     processLauncher (pc, slotStatus);
+ 
+-     if (playArranger)
++    if (usesLiveSceneRouting && playArranger && slotStatus.beatsUntilQueuedStartTrimmedToBlock)
++    {
++        const bool started = getPlayHead().isPlaying()
++            && std::any_of (launcherNodes.begin(), launcherNodes.end(), [] (auto& slot)
++            {
++                return slot->getLaunchHandle().getPlayingStatus() == LaunchHandle::PlayState::playing;
++            });
++
++        if (! started || ! track->liveSceneRouting.compare_exchange_strong (sceneRouting, sceneRouting | 1u))
++            slotStatus.beatsUntilQueuedStartTrimmedToBlock.reset();
++    }
++
++    if (playArranger)
+         processArranger (pc, slotStatus);
+ }
+ 
+@@ -215,12 +233,11 @@ void ArrangerLauncherSwitchingNode::processArranger (ProcessContext& pc, const S
+ 
+     if (slotStatus.beatsUntilQueuedStartTrimmedToBlock)
+     {
++        const auto endFrame = beatToSamplePosition (slotStatus.beatsUntilQueuedStartTrimmedToBlock,
++                                                    editBeatRange.getLength(), numFrames);
+         // Arranger about to stop so only use some of the buffer and trigger fade out
+         if (numSourceChannels > 0)
+         {
+-            const auto endFrame = beatToSamplePosition (slotStatus.beatsUntilQueuedStartTrimmedToBlock,
+-                                                        editBeatRange.getLength(), numFrames);
+-
+             auto destSubView = destAudioView.getFirstChannels (numSourceChannels).getStart (endFrame);
+             auto sourceSubView = sourceBuffers.audio.getStart (endFrame);
+             arrangerSampleFader->trigger (10);
+@@ -233,32 +250,32 @@ void ArrangerLauncherSwitchingNode::processArranger (ProcessContext& pc, const S
+                 launcherSampleFader->applyAt (destAudioView,  endFrame, SampleFader::FadeType::fadeOut);
+             }
+ 
+-            const auto endTime = TimePosition::fromSamples (endFrame, getSampleRate());
++        }
+ 
+-            if (sourceBuffers.midi.isNotEmpty())
+-            {
+-                pc.buffers.midi.isAllNotesOff = sourceBuffers.midi.isAllNotesOff;
++        const auto endTime = TimePosition::fromSamples (endFrame, getSampleRate());
++        if (sourceBuffers.midi.isNotEmpty())
++        {
++            pc.buffers.midi.isAllNotesOff = sourceBuffers.midi.isAllNotesOff;
+ 
+-                for (auto& m : sourceBuffers.midi)
+-                {
+-                    if (m.getTimeStamp() > endTime.inSeconds())
+-                        continue;
++            for (auto& m : sourceBuffers.midi)
++            {
++                if (m.getTimeStamp() >= endTime.inSeconds())
++                    continue;
+ 
+-                    pc.buffers.midi.add (m);
++                pc.buffers.midi.add (m);
+ 
+-                    if (m.isNoteOn())
+-                        arrangerActiveNoteList->startNote (m.getChannel(), m.getNoteNumber());
+-                    else if (m.isNoteOff())
+-                        arrangerActiveNoteList->clearNote (m.getChannel(), m.getNoteNumber());
+-                }
++                if (m.isNoteOn())
++                    arrangerActiveNoteList->startNote (m.getChannel(), m.getNoteNumber());
++                else if (m.isNoteOff())
++                    arrangerActiveNoteList->clearNote (m.getChannel(), m.getNoteNumber());
+             }
+-
+-            MidiNodeHelpers::createNoteOffs (*arrangerActiveNoteList,
+-                                             pc.buffers.midi,
+-                                             midiSourceID,
+-                                             endTime.inSeconds(),
+-                                             getPlayHead().isPlaying());
+         }
++
++        MidiNodeHelpers::createNoteOffs (*arrangerActiveNoteList,
++                                         pc.buffers.midi,
++                                         midiSourceID,
++                                         endTime.inSeconds(),
++                                         getPlayHead().isPlaying());
+     }
+     else
+     {
+@@ -378,8 +395,12 @@ ArrangerLauncherSwitchingNode::SlotClipStatus ArrangerLauncherSwitchingNode::get
+                 status.beatsUntilQueuedStart = 0_bd;
+             }
+ 
+-            if (queuedPos && blockRange.contains (queuedPos->v))
+-                status.beatsUntilQueuedStartTrimmedToBlock = queuedPos->v - blockRange.getStart();
++            if (queuedPos && queuedPos->v < blockRange.getEnd())
++            {
++                const auto offset = std::max (0_bd, queuedPos->v - blockRange.getStart());
++                auto& start = status.beatsUntilQueuedStartTrimmedToBlock;
++                start = start ? std::min (*start, offset) : offset;
++            }
+         }
+ 
+         if (lh.getQueuedStatus() == LaunchHandle::QueueState::stopQueued)
+@@ -403,7 +424,8 @@ void ArrangerLauncherSwitchingNode::sharedTimerCallback()
+         return;
+     }
+ 
+-    updatePlaySlotsState();
++    if (! usesLiveSceneRouting)
++        updatePlaySlotsState();
+ }
+ 
+ } // namespace tracktion::inline engine
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.h b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.h
+index f0730b2..5af502e 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.h
+@@ -141,6 +141,7 @@ private:
+     struct SlotClipStatus;
+ 
+     AudioTrack::Ptr track;
++    bool usesLiveSceneRouting = false;
+     std::unique_ptr<Node> arrangerNode;
+     std::vector<std::unique_ptr<SlotControlNode>> launcherNodes;
+     std::vector<SlotControlNode*> launcherNodesCopy;
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 4b9c2b5..c7ad013 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -34,7 +34,7 @@ namespace
+     */
+     BeatRange getLauncherContentRange (const Clip& clip)
+     {
+-        if (clip.isLooping())
++        if (clip.isLooping() && ! clip.state.hasProperty ("AFM_SCENE_LOOP"))
+             return { 0_bp, BeatPosition::fromBeats (std::numeric_limits<double>::max()) };
+ 
+         return { 0_bp, clip.getLengthInBeats() };
+@@ -612,11 +612,32 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
+             if (hasSourceWarp)
+             {
+                 const auto channels = clip.getActiveChannelConfiguration();
++                WaveNodeRealTime::LauncherFades fades;
++                if (role == ClipRole::launcher)
++                {
++                    const auto envelope = [&clip] (const char* start, const char* end, TimeRange fallback)
++                    {
++                        if (! clip.state.hasProperty (start) || ! clip.state.hasProperty (end))
++                            return fallback;
++
++                        return TimeRange (TimePosition::fromSeconds ((double) clip.state[start]),
++                                          TimePosition::fromSeconds ((double) clip.state[end]));
++                    };
++                    const auto in = clip.getFadeIn(), out = clip.getFadeOut();
++                    if (in > 0_td)
++                        fades.in = envelope ("AFM_FADE_IN_START", "AFM_FADE_IN_END", TimeRange (0_tp, in));
++                    if (out > 0_td)
++                        fades.out = envelope ("AFM_FADE_OUT_START", "AFM_FADE_OUT_END", TimeRange (0_tp - out, 0_tp));
++                    fades.inType = clip.getFadeInType();
++                    fades.outType = clip.getFadeOutType();
++                }
++
+                 WaveNodeRealTime::BeatConfig config
+                 {
+                     .processState = params.processState,
+                     .audioFile = playFile,
+-                    .editTime = toBeats (clipTimeRangeToUse, clip.edit.tempoSequence),
++                    .editTime = role == ClipRole::launcher ? getLauncherContentRange (clip)
++                                                          : toBeats (clipTimeRangeToUse, clip.edit.tempoSequence),
+                     .offset = clip.getOffsetInBeats(),
+                     .liveClipLevel = clip.getLiveClipLevel(),
+                     .sourceChannelsToUse = channels,
+@@ -627,7 +648,8 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
+                     .syncTempo = syncTempo,
+                     .pitchChangeSemitones = 0.0f,
+                     .playhead = params.forRendering ? nullptr : clip.getPlayhead(),
+-                    .warpEditTempo = clip.edit.tempoSequence.getInternalSequence()
++                    .warpEditTempo = clip.edit.tempoSequence.getInternalSequence(),
++                    .launcherFades = fades
+                 };
+                 node = makeNode<WaveNodeRealTime> (std::move (config));
+             }
+@@ -1156,7 +1178,16 @@ std::vector<std::unique_ptr<SlotControlNode>> createNodeForLauncherClips (const
+                 std::optional<BeatDuration> clipDuration = clip->isLooping() ? std::optional<BeatDuration>()
+                                                                              : clip->getLengthInBeats();
+ 
+-                switch (clip->followActionDurationType.get())
++                const bool managedScene = clip->state.hasProperty ("AFM_SCENE_LOOP");
++                if (managedScene)
++                {
++                    const auto length = clip->getLengthInBeats();
++                    const bool loop = (bool) clip->state["AFM_SCENE_LOOP"];
++                    launchHandle->setLooping (loop ? std::optional (length) : std::nullopt);
++                    launchHandle->enablePerformanceHistory();
++                    clipDuration = loop ? std::nullopt : std::optional (length);
++                }
++                else switch (clip->followActionDurationType.get())
+                 {
+                     case Clip::FollowActionDurationType::beats:
+                         if (auto afterBeats = clip->followActionBeats.get(); afterBeats > 0_bd)
+@@ -1179,7 +1210,7 @@ std::vector<std::unique_ptr<SlotControlNode>> createNodeForLauncherClips (const
+                 auto controlNode = std::make_unique<SlotControlNode> (params.processState,
+                                                                       std::move (launchHandle),
+                                                                       clipDuration,
+-                                                                      createFollowAction (*clip),
++                                                                      managedScene ? nullptr : createFollowAction (*clip),
+                                                                       slot->itemID,
+                                                                       std::move (clipNode));
+ 
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_SlotControlNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_SlotControlNode.cpp
+index 5beb171..8b44d63 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_SlotControlNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_SlotControlNode.cpp
+@@ -144,14 +144,14 @@ void SlotControlNode::process (ProcessContext& pc)
+                 const auto blockRange = MonotonicBeatRange { { syncRange.start.monotonicBeat.v, syncRange.end.monotonicBeat.v } };
+                 const auto stopPoint = MonotonicBeat { playedMonotonicRange->v.getStart() + *stopDuration };
+ 
+-                if (blockRange.v.contains (stopPoint.v))
++                if (stopPoint.v <= blockRange.v.getEnd())
+                     if (launchHandle->stopAtEndOfPlay (stopPoint) && stopFunction)
+                         stopFunction (stopPoint);
+             }
+         }
+ 
+         if (auto splitStatus = launchHandle->advance (syncRange);
+-            ! splitStatus.range1.isEmpty())
++            ! splitStatus.range1.isEmpty() || ! splitStatus.range2.isEmpty())
+         {
+             // If we've just started playing, we need to check if we should have actually stopped and just cancel if so
+             if (auto playedMonotonicRange = launchHandle->getPlayedMonotonicRange();
+@@ -179,9 +179,11 @@ void SlotControlNode::process (ProcessContext& pc)
+ //==============================================================================
+ void SlotControlNode::processSplitSection (ProcessContext& pc, LaunchHandle::SplitStatus status)
+ {
+-    const auto totalRange = status.range1.isEmpty() ? status.range2
+-                                                    : (status.range2.isEmpty() ? status.range1
+-                                                                               : status.range1.getUnionWith (status.range2));
++    auto totalRange = status.range1.isEmpty() ? status.range2
++                                             : (status.range2.isEmpty() ? status.range1
++                                                                        : status.range1.getUnionWith (status.range2));
++    if (status.precedingLoopTail && ! status.precedingLoopTail->isEmpty())
++        totalRange = totalRange.getUnionWith (*status.precedingLoopTail);
+     const juce::NormalisableRange blockRangeBeats (totalRange.getStart().inBeats(),
+                                                    totalRange.getEnd().inBeats());
+ 
+@@ -218,6 +220,9 @@ void SlotControlNode::processSplitSection (ProcessContext& pc, LaunchHandle::Spl
+         processSection (subSection, { startBeat, endBeat }, { startTime, endTime }, section, isPlaying, playStartTime);
+     };
+ 
++    if (status.precedingLoopTail && ! status.precedingLoopTail->isEmpty())
++        processSubSection (*status.precedingLoopTail, true, status.precedingLoopStart);
++
+     if (status.isSplit)
+     {
+         processSubSection (status.range1, status.playing1, status.playStartTime1);
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+index 176c8df..8696437 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+@@ -1426,10 +1426,13 @@ private:
+ class AnchoredWarpReader
+ {
+ public:
+-    AnchoredWarpReader (std::unique_ptr<AudioReader> input, const tempo::Sequence& edit,
+-                        const tempo::Sequence& file, BeatRange clip, BeatDuration offset)
+-        : source (std::move (input)), editPosition (edit), sourcePosition (file),
++    AnchoredWarpReader (std::unique_ptr<AudioReader> input, std::shared_ptr<const tempo::Sequence> edit,
++                        std::shared_ptr<const tempo::Sequence> file, BeatRange clip, BeatDuration offset,
++                        std::shared_ptr<BeatDuration> launchOffset, WaveNodeRealTime::LauncherFades fades)
++        : source (std::move (input)), editTempo (std::move (edit)), fileTempo (std::move (file)),
++          editPosition (*editTempo), sourcePosition (*fileTempo),
+           clipRange (clip), origin (clip.getStart() - offset),
++          dynamicOffset (std::move (launchOffset)), launcherFades (fades),
+           sampleRate (source->getSampleRate())
+     {
+         const auto channels = (int) getNumChannels();
+@@ -1452,7 +1455,8 @@ public:
+ 
+         const auto start = editTime.getStart();
+         const auto step = editTime.getLength() / frames;
+-        if (! valid || ! contiguous || std::abs ((start - lastEnd).inSeconds()) > 0.5 / sampleRate)
++        if (! valid || ! contiguous || lastOffset != *dynamicOffset
++            || std::abs ((start - lastEnd).inSeconds()) > 0.5 / sampleRate)
+         {
+             const auto preRoll = discard.getNumSamples();
+             const auto warmStart = start - step * preRoll;
+@@ -1476,27 +1480,60 @@ public:
+ 
+         valid = true;
+         lastEnd = editTime.getEnd();
+-        utils::zeroSamplesOutsideClipRange (output, editBeats, clipRange);
++        lastOffset = *dynamicOffset;
++        const auto audibleRange = clipRange + lastOffset;
++        utils::zeroSamplesOutsideClipRange (output, editBeats, audibleRange);
++        applyLaunchFade (output, editTime, audibleRange.getStart(), launcherFades.in, launcherFades.inType, true);
++        applyLaunchFade (output, editTime, audibleRange.getEnd(), launcherFades.out, launcherFades.outType, false);
+         return true;
+     }
+ 
+ private:
+     static constexpr int chunkSize = 256;
+     std::unique_ptr<AudioReader> source;
++    // Graph replacement can reuse the reader after destroying the old WaveNode.
++    // Keep both sequences alive for the lifetime of their Position iterators.
++    const std::shared_ptr<const tempo::Sequence> editTempo, fileTempo;
+     tempo::Sequence::Position editPosition, sourcePosition;
+     const BeatRange clipRange;
+     const BeatPosition origin;
++    const std::shared_ptr<BeatDuration> dynamicOffset;
++    const WaveNodeRealTime::LauncherFades launcherFades;
+     const double sampleRate;
+     signalsmith::stretch::SignalsmithStretch<float> stretch { 7243 };
+     juce::AudioBuffer<float> inputBuffer, discard;
+     SampleCount fed = 0;
+     TimePosition lastEnd;
++    BeatDuration lastOffset;
+     bool valid = false;
+ 
++    void applyLaunchFade (choc::buffer::ChannelArrayView<float>& output, TimeRange editTime,
++                          BeatPosition edge, TimeRange relative, AudioFadeCurve::Type curve, bool fadeIn)
++    {
++        if (relative.isEmpty())
++            return;
++
++        editPosition.set (edge);
++        const auto fade = relative + toDuration (editPosition.getTime());
++        if ((fadeIn && editTime.getStart() >= fade.getEnd())
++            || (! fadeIn && editTime.getEnd() <= fade.getStart()))
++            return;
++
++        const auto alphaStep = editTime.getLength() / fade.getLength() / output.getNumFrames();
++        const auto alphaStart = (editTime.getStart() - fade.getStart()) / fade.getLength();
++        for (choc::buffer::FrameCount frame = 0; frame < output.getNumFrames(); ++frame)
++        {
++            const auto alpha = std::clamp (alphaStart + frame * alphaStep, 0.0, 1.0);
++            const auto gain = AudioFadeCurve::alphaToGainForType (curve, (float) (fadeIn ? alpha : 1.0 - alpha));
++            for (choc::buffer::ChannelCount channel = 0; channel < output.getNumChannels(); ++channel)
++                output.getIterator (channel).sample[frame] *= gain;
++        }
++    }
++
+     SampleCount feedPosition (TimePosition time)
+     {
+         editPosition.set (time);
+-        sourcePosition.set (toPosition (editPosition.getBeats() - origin));
++        sourcePosition.set (toPosition (editPosition.getBeats() - origin - *dynamicOffset));
+         return toSamples (sourcePosition.getTime(), sampleRate) + stretch.inputLatency();
+     }
+ 
+@@ -2151,7 +2188,8 @@ WaveNodeRealTime::WaveNodeRealTime (BeatConfig c)
+       destChannels (c.destChannelsToFill),
+       pitchChangeSemitones (c.pitchChangeSemitones),
+       readAhead (c.readAhead),
+-      warpEditTempo (std::move (c.warpEditTempo)),
++      warpEditTempo (c.warpEditTempo ? std::make_shared<const tempo::Sequence> (std::move (*c.warpEditTempo)) : nullptr),
++      launcherFades (c.launcherFades),
+       syncTempo (c.syncTempo),
+       syncPitch (c.syncPitch)
+ {
+@@ -2189,6 +2227,13 @@ WaveNodeRealTime::WaveNodeRealTime (BeatConfig c)
+     hash_combine (stateHash, fileTempoSequence->hash());
+     if (warpEditTempo)
+         hash_combine (stateHash, warpEditTempo->hash());
++    for (const auto range : { launcherFades.in, launcherFades.out })
++    {
++        hash_combine (stateHash, range.getStart().inSeconds());
++        hash_combine (stateHash, range.getEnd().inSeconds());
++    }
++    hash_combine (stateHash, launcherFades.inType);
++    hash_combine (stateHash, launcherFades.outType);
+     hash_combine (stateHash, syncTempo);
+     hash_combine (stateHash, syncPitch);
+ 
+@@ -2372,8 +2417,9 @@ bool WaveNodeRealTime::buildAudioReaderGraph()
+         std::unique_ptr<AudioReader> reader = std::move (audioFileCacheReader);
+         if (reader->getSampleRate() != outputSampleRate)
+             reader = std::make_unique<HighQualityResamplerReader> (std::move (reader), outputSampleRate, ResamplingQuality::sincFast);
+-        auto warpReader = std::make_unique<AnchoredWarpReader> (std::move (reader), *warpEditTempo,
+-                                                               *fileTempoSequence, editPositionBeats, offsetBeats);
++        auto warpReader = std::make_unique<AnchoredWarpReader> (std::move (reader), warpEditTempo,
++                                                               fileTempoSequence, editPositionBeats, offsetBeats,
++                                                               dynamicOffsetBeats, launcherFades);
+         editReader = std::make_shared<SpeedFadeEditReader> (std::make_unique<EditReader> (std::move (warpReader)),
+                                                           SpeedFadeDescription(), std::nullopt);
+         if (! channelState)
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
+index a251655..9d14fa8 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.h
+@@ -136,6 +136,12 @@ public:
+     /** Represets whether the file should try and match Edit pitch changes. */
+     enum class SyncPitch : bool { no, yes };
+ 
++    struct LauncherFades
++    {
++        TimeRange in, out;  // Relative to the start and end of the launched clip.
++        AudioFadeCurve::Type inType = AudioFadeCurve::linear, outType = AudioFadeCurve::linear;
++    };
++
+     /** Options for a beat-based WaveNodeRealTime. */
+     struct BeatConfig
+     {
+@@ -163,6 +169,7 @@ public:
+         ReadAhead readAhead = ReadAhead::no;
+         std::shared_ptr<AudioClipPlayhead> playhead;
+         std::optional<tempo::Sequence> warpEditTempo;
++        LauncherFades launcherFades;
+     };
+ 
+     /** Constructs a beat-based WaveNodeRealTime. */
+@@ -240,7 +247,8 @@ private:
+     int outputBlockSize = 0;
+     bool isFirstBlock = false;
+     const ReadAhead readAhead;
+-    const std::optional<tempo::Sequence> warpEditTempo;
++    const std::shared_ptr<const tempo::Sequence> warpEditTempo;
++    const LauncherFades launcherFades {};
+ 
+     size_t stateHash = 0;
+     ResamplerReader* resamplerReader = nullptr;

@@ -1,6 +1,6 @@
 # 四款 DAW 的制作流程对照
 
-对照范围为 Cubase Pro 15、FL Studio、Ableton Live 12 和 Logic Pro for Mac 的官方手册，以及本项目已接通的桌面、音频引擎和 MCP 功能。工程仍使用同一条线性时间线、同一套轨道和片段。后续增加的设备链、步进、场景和录音视图应共享这些数据及撤销历史。
+对照范围为 Cubase Pro 15、FL Studio、Ableton Live 12 和 Logic Pro for Mac 的官方手册，以及本项目已接通的桌面、音频引擎和 MCP 功能。编曲、步进、场景与录音共用工程轨道、插件和撤销历史。
 
 ## Cubase Pro
 
@@ -18,7 +18,7 @@
 
 - **Device View 与 Racks。** 在同一个底部面板里看插入顺序、旁通和常用参数，切换轨道即可切换设备链。我们的设备面板已能调公开参数、跳到自动化、打开原厂界面和保存单个设备预设。并联设备链、鼓 Rack 和宏映射还待补齐。宏映射适合让一个旋钮或一条 AI 命令同时驱动多项已绑定参数。 [设备视图](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) · [Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Send 和 Return。** 多个源轨可共享同一条处理链，各自决定送入多少。我们的返回轨使用独立推子和插入效果，发送量能画自动化，也可从混音台和检查器访问。 [Live 混音](https://www.ableton.com/en/live-manual/12/mixing/)
-- **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验段落组合，再把演奏录进时间线。我们当前有时间线、循环范围和片段复制。场景网格、触发量化、轨道播放优先权、捕捉 MIDI 和演奏落地都待实现。场景素材和编曲片段应复用同一组工程对象，才能保存、撤销和由 AI 读写。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/) · [录制片段与 Capture MIDI](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
+- **Session View 与 Arrangement。** 场景按量化时点触发多个循环，适合先试验组合，再把演奏写回时间线。本项目的网格已接通单元和整行启动、每轨播放来源、场景演奏写回及 MCP。未按下录音键时从输入回溯即兴 MIDI 的 Capture MIDI 是另一项待实现的功能。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/) · [Capture MIDI](https://www.ableton.com/en/live-manual/12/recording-new-clips/)
 - **Warp 与录次。** Warp 标记把源音频中的锚点对到拍点，允许改变时长同时保留音高。Take Lanes 把备选录次保留在主轨下。本项目的单个音频片段可手动设置 Warp 锚点，另用录次面板划选多遍录音。 [Warp](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/) · [Comping](https://www.ableton.com/en/live-manual/12/comping/)
 
 ## Logic Pro
@@ -26,7 +26,7 @@
 - **插件插入与音色库。** 插入插件会打开窗口，也可单击插槽重新打开。Library 的 Patch 能保存通道的乐器、效果、路由和控制映射。我们的 VST3 原厂界面负责选择工厂音色，宿主音色库负责搜索和复用调好的单个设备、效果链或整轨音色，并显示缺失插件。整轨预设的目标工程路由和宏映射有待扩展。 [插件窗口](https://support.apple.com/en-nz/guide/logicpro/lgcpbc21a1fd/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
 - **发送的取样位置。** Logic 区分推子前、推子后声像前、推子及声像后。我们提供推子前和推子及声像后两种常用位置。需要把发送跟随音量而与声像分离的工作流仍待补充。 [Logic 发送信号流](https://support.apple.com/en-mo/guide/logicpro/lgcp8ea0091c/10.7/mac/11.0)
 - **录音整理和轨道管理。** Quick Swipe 可以从多个录次里快速划选所需句子，Track Stacks 可以折叠相关轨道，也可把子轨送入同一处理链。我们的音频录次已可在下方编辑器划选，合成片段保留在原轨。文件夹、可汇总混音的轨道组和 Flex Pitch 类音高编辑仍待补。 [录次合成](https://support.apple.com/guide/logicpro/comping-overview-lgcp317d758e/10.7/mac/11.0) · [Track Stacks](https://support.apple.com/en-mide/guide/logicpro/lgcpff35e7f2/mac) · [Flex Pitch](https://support.apple.com/guide/logicpro/edit-pitch-and-timing-with-flex-pitch-lgcpc53e6bef/10.7/mac/11.0)
-- **Step Sequencer 与 Live Loops。** 步进可以编辑 Pattern，网格演奏可以写回 Tracks 区域。我们的步进和线性 MIDI 已共享编辑结果。待补可重复使用的 Pattern、每行播放长度、逐格时值与力度，以及按拍触发、录制到编曲区的场景。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
+- **Step Sequencer 与 Live Loops。** 步进用于编辑 Pattern，网格演奏可写回 Tracks 区域。我们的步进同时编辑编曲或场景里的 MIDI，场景演奏也能落到线性轨道。跨轨共享 Pattern、每行长度和逐格时值仍待补齐。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac) · [录制 Live Loops](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
 ## 分轨交付
 
@@ -108,8 +108,15 @@
 
 - **Cubase Pro** 的 Arranger Chain 让乐手在同一工程保存不同的段落顺序和重复次数，并把试听满意的顺序展开到线性工程。我们让播放顺序引用同一份范围标记，预览逐遍列出顺序和实际时间。可从任一遍开始试听，也可以另存一份含原始音频的工程。 [Arranger Editor](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_track_arranger_editor_controls_r.html?contentId=bLqDx8mt6hwMuBoF~3oimQ) · [Flatten Options](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_editor_flattening_options_r.html)
 - **FL Studio** 的 Playlist Arrangements 可在同一项目保留多个命名的编曲版本，共享音源、Mixer 和素材，适合做短版、加长版或 DJ 版。我们的方案先共用原工程的素材和混音，确认版本后可独立导出，或把它另存成能继续剪辑的工程。逐片段独立排列可在另存出的时间线上完成。 [Playlist Arrangements](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
-- **Ableton Live** 的 Session View 用场景一起启动多条轨道，量化启动时点适合即兴试组合，还能把触发表演记录到 Arrangement。我们先接上每段跨所有轨道的播放与从任意段落起播，按计划保留段内速度、拍号和混音自动化。逐轨场景、量化触发和现场操作的录制仍待接入。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
-- **Logic Pro** 的 Arrangement Marker 用命名区块组织整首歌，Live Loops 的场景与单元表演也可以落到 Tracks 区继续剪辑。我们将组织段落和试听顺序放在同一处，应用同一套切分规则，剪切后仍可编辑录次、Warp 和 MIDI。当前从保存的顺序生成工程，现场触发记录是后续的独立工作流。 [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0) · [Record a Live Loops performance](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
+- **Ableton Live** 的 Session View 可以按拍启动多轨组合。我们的保存顺序适合按预定段落做版本，场景网格也可以边听边切换同一工程的各轨素材。两种工作流沿用已有速度、拍号和混音。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
+- **Logic Pro** 的 Arrangement Marker 适合用命名区块组织整首歌，Live Loops 适合用片段组合产生新编排。本项目可以从保存的顺序生成独立工程，也可以把实时场景演奏写回当前工程的空白区。 [Edit Arrangement Markers](https://support.apple.com/en-ae/guide/logicpro/lgcpf7c0a3d7/10.7/mac/11.0) · [Record a Live Loops performance](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
+
+### 场景演奏与写回
+
+- **Cubase Pro** 的 Jump Mode 能为演出指定何时从当前段跳到另一个编排事件。整首歌的结构变化适合保存在播放顺序里。场景网格也用工程拍点排队，不过允许只让某个轨道切到另一段素材，保留其余轨的来源。 [Jump Mode](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/arranger_track/arranger_track_live_mode_t.html)
+- **FL Studio** 的 Performance Mode 把 Playlist 划分为触发区，可以调同步方式和重触发行为，再把操作记录到 Playlist。我们的单元能直接复制编曲素材并设置循环或单次播放，乐器轨仍用原来的设备链。逐片段触发模式和控制器映射待接入。 [Playlist in Performance Mode](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist_performance.htm)
+- **Ableton Live** 在单轨上择一播放 Session 或 Arrangement，也允许移除空格的停止按钮。我们把场景轨覆盖做进同一播放图。点击单元可只替换一条轨，整行可设为空格延续或停止。启动拍点和捕捉区间取自音频引擎。逐空格停止配置、自动触发下一段和混音自动化捕捉待接入。 [Session View](https://www.ableton.com/en/live-manual/12/session-view/)
+- **Logic Pro** 可为单元选循环设置，并把场景演奏落到 Tracks 区。我们的写回会把每次实际播放放成独立时间线片段，保留音频锚点、MIDI 和截断时的源偏移。默认追加，也可指定无重叠的拍点。 [Cell Loop Settings](https://support.apple.com/guide/logicpro/change-loop-settings-for-cells-lgcp9be52ffd/mac) · [Record a Live Loops Performance](https://support.apple.com/guide/logicpro/record-a-live-loops-performance-lgcp1bc339cf/10.7/mac/11.0)
 
 ## 融合与验收顺序
 
@@ -119,7 +126,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段 | 让鼓采样、共享 Pattern、单格力度与律动可在同一片段中编辑。改变一个共享 Pattern 后确认所有引用更新，并验证独立复制可单独编辑 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形、片段增益与淡变、保音高 Warp、基础 MIDI 录制、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 瞬态检测、按素材选择 Warp 算法、任意片段交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段及 MIDI 补录和录次。用实体设备与长时录音验收 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
-| 创作视图 | 线性时间线、定位点、整段移动和复制、命名播放顺序、从段落试听、混音和分轨导出、另存可编辑版本、混合拍号和速度渐变 | 补和弦轨和场景网格。将按拍触发的演奏录回时间线，并验证音频与 MIDI 保持同步 |
+| 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 补和弦轨、片段级触发策略、外部控制器与输入回溯捕捉。扩大实时性能验收 |
 | 工程与 AI | 本地工程、资源复制、撤销重做、结构化 MCP、桌面与 AI 共享音色库 | 增加恢复、缺失素材定位、批量预览与原子应用。用界面和 AI 各走一遍同一制作任务，核对结果、保存恢复和版本冲突 |
 
 当前已经在真实 Windows 窗口验证 Serum 1 自动打开、在插件内换预设及重新打开。步进格写入后实际用 Serum 渲染，项目重开后核对了音色参数。片段增益和淡入淡出在导出的 WAV 中测量验证。设备与完整工作流仍按 [验证记录](../verification/README.md) 逐项覆盖。

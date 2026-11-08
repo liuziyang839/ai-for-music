@@ -116,7 +116,10 @@ var Session::executeClips(const String& method, const var& p) {
         for (auto c : clips) c->removeFromParent();
         return true;
     }
-    auto* c = clip(stringField(p, "clipId"));
+    const auto id = stringField(p, "clipId");
+    auto* cell = (method.startsWith("midi.") || method == "clip.audio_set") ? sceneClip(id) : nullptr;
+    if (cell) require(!edit->getTransport().isPlaying(), "Stop playback before editing a scene cell");
+    auto* c = cell ? cell : clip(id);
     if (auto* owner = dynamic_cast<te::AudioTrack*>(c->getTrack())) requireEditableClips(*owner);
     const auto start = timeBeat(*edit, c->getPosition().getStart());
     const auto length = clipLength(*c);
