@@ -164,6 +164,10 @@ class ToolTests(unittest.TestCase):
                                   "mappings": [{"instanceId": "p1", "parameterId": "cutoff", "device": "Serum", "name": "Cutoff",
                                                 "from": .8, "to": .2, "curve": "ease_out", "available": True, "valueText": "250 Hz"}]}],
                       "variations": [{"id": "c" * 32, "name": "Verse", "macros": 1}]}
+        elif method == "rack.preview_note":
+            result = {"rackId": params["rackId"], "position": params.get("position", 0), "revision": self.state["revision"],
+                      "routes": [{"branchId": "b1", "name": "Bass", "accepted": True,
+                                  "pitch": params["pitch"] - 12, "velocity": params["velocity"], "audible": True}]}
         elif method == "midi.recall_preview":
             result = {"trackId": params["trackId"], "revision": self.state["revision"], "droppedEvents": False,
                       "performances": [{"id": "19", "mode": "cursor", "noteCount": 1, "ageSeconds": 2.1}],
@@ -341,9 +345,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_110_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_111_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 110)
+        self.assertEqual(len(tools), 111)
         self.assertTrue(tools["get_midi_takes"].annotations.readOnlyHint)
         self.assertTrue(tools["preview_midi_recall"].annotations.readOnlyHint)
         self.assertTrue(tools["get_track_versions"].annotations.readOnlyHint)
@@ -352,6 +356,7 @@ class ToolTests(unittest.TestCase):
         self.assertIn("revision", tools["edit_track_macros"].inputSchema["required"])
         self.assertIn("revision", tools["edit_track_racks"].inputSchema["required"])
         self.assertTrue(tools["get_track_racks"].annotations.readOnlyHint)
+        self.assertTrue(tools["preview_rack_note"].annotations.readOnlyHint)
         self.assertEqual(tools["edit_midi_take"].inputSchema["properties"]["command"]["discriminator"]["propertyName"], "action")
         self.assertTrue(tools["preview_audio_crossfade"].annotations.readOnlyHint)
         self.assertIn("revision", tools["apply_audio_crossfade"].inputSchema["required"])
@@ -555,7 +560,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 110)
+                self.assertEqual(len(tools), 111)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1579,6 +1584,23 @@ class ToolTests(unittest.TestCase):
         self.tool("add_plugin", builtin_type="4osc", branch={"rack_id": "r1", "branch_id": "b2"})
         self.assert_request("plugin.builtin", {"rackId": "r1", "branchId": "b2", "type": "4osc"})
 
+    def test_rack_zone_edit_and_note_preview(self):
+        preview = self.tool("preview_rack_note", rack_id="r1", pitch="C4", velocity=72, position=31)
+        self.assertEqual((preview["position"], preview["routes"][0]["branch_id"], preview["routes"][0]["pitch"]), (31, "b1", 48))
+        self.assertEqual(self.mutations(), [])
+        command = {"action": "zones_set", "rack_id": "r1", "zones": [{"branch_id": "b1",
+                   "zone": {"keys": {"low": 0, "high": 65, "fade_out": 5}, "transpose": -12}}]}
+        self.tool("edit_track_racks", track_id="t1", revision=preview["revision"], command=command)
+        self.assert_request("rack.zones_set", {"trackId": "t1", "rackId": "r1", "zones": [{"branchId": "b1",
+                            "zone": {"keys": {"low": 0, "high": 65, "fadeIn": 0, "fadeOut": 5}, "transpose": -12}}]})
+        with self.assertRaisesRegex(Exception, "Project changed"):
+            self.tool("edit_track_racks", track_id="t1", revision=preview["revision"],
+                      command={"action": "selector_set", "rack_id": "r1", "position": 64})
+        with self.assertRaisesRegex(Exception, "contain both fades"):
+            self.tool("edit_track_racks", track_id="t1", revision=self.state["revision"],
+                      command={"action": "zones_set", "rack_id": "r1", "zones": [{"branch_id": "b1",
+                                "zone": {"velocity": {"low": 30, "high": 40, "fade_in": 12}}}]})
+
     def test_audio_takes_discovery_and_edits(self):
         self.state["tracks"][0]["clips"][1]["takeStack"] = self.take_stack
         self.assertEqual(self.tool("get_project")["tracks"][0]["clips"][1]["take_stack"]["count"], 2)
@@ -1674,7 +1696,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 110)
+                self.assertEqual(len(tools.tools), 111)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

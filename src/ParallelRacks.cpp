@@ -10,6 +10,7 @@ namespace {
 const Identifier kindProperty("AFM_PARALLEL_KIND"), branchKey("AFM_BRANCH_KEY"), branchName("AFM_BRANCH_NAME");
 const Identifier branchMute("AFM_BRANCH_MUTE"), branchSolo("AFM_BRANCH_SOLO"), branchRole("AFM_BRANCH_ROLE");
 const Identifier branchOrder("AFM_BRANCH_ORDER");
+const Identifier selectorMarker("AFM_RACK_SELECTOR");
 constexpr int maxBranches = 8, maxBranchDevices = 16, maxRackDevices = 32;
 
 String rackName(const var& p, const String& fallback = {}) {
@@ -63,6 +64,44 @@ ParallelBranch branchContaining(te::RackInstance& rack, te::Plugin& device) {
 void requireStopped(te::Edit& edit) {
     require(!edit.getTransport().isPlaying() && !edit.getTransport().isRecording(), "Stop playback before changing parallel routing");
 }
+
+te::MacroParameter& addRackSelector(te::RackInstance& rack) {
+    auto& list = rack.type->getMacroParameterListForWriting();
+    list.remapOnTempoChange = true;
+    auto* selector = list.createMacroParameter();
+    require(selector != nullptr, "Could not create the rack selector");
+    auto* undo = &rack.edit.getUndoManager();
+    selector->state.setProperty(selectorMarker, true, undo);
+    // Keep the stored knob position separate from its effective automation.
+    selector->state.setProperty("AFM_TRACK_MACRO", true, undo);
+    selector->macroName = String::fromUTF8("链选择");
+    selector->defaultValue = 0.0f;
+    selector->value = 0.0f;
+    selector->updateFromAttachedValue();
+    return *selector;
+}
+
+te::Plugin* addZoneFilter(te::RackInstance& rack, te::MacroParameter& selector, const var& key) {
+    auto device = rack.edit.getPluginCache().createNewPlugin(rackMidiZoneType, {});
+    require(device != nullptr, "Could not create the branch MIDI filter");
+    device->state.setProperty(branchRole, "zones", nullptr);
+    device->state.setProperty(branchKey, key, nullptr);
+    require(rack.type->addPlugin(device, { .12f, .5f }, false), "Could not attach the branch MIDI filter");
+    auto parameter = device->getAutomatableParameterByID("selection");
+    require(parameter && parameter->addModifier(selector, 1.0f, 0.0f, 0.0f, true), "Could not connect the rack selector");
+    return device.get();
+}
+
+te::MacroParameter& ensureRackZones(te::RackInstance& rack) {
+    if (auto* selector = rackSelector(rack)) return *selector;
+    // Older parallel-rack projects retain transparent routing until the first
+    // explicit zone edit or selector change.
+    requireStopped(rack.edit);
+    auto& selector = addRackSelector(rack);
+    for (const auto& branch : parallelBranches(rack)) addZoneFilter(rack, selector, branch.mix->state[branchKey]);
+    rebuildParallelRack(rack);
+    return selector;
+}
 }
 
 String ParallelBranch::id() const { return mix->itemID.toString(); }
@@ -76,6 +115,14 @@ te::RackInstance* parallelRack(te::Plugin& plugin) {
 }
 
 String parallelRackKind(const te::RackInstance& rack) { return rack.type->state[kindProperty].toString(); }
+
+te::MacroParameter* rackSelector(te::RackInstance& rack) {
+    for (auto selector : rack.type->getMacroParameters())
+        if ((bool)selector->state[selectorMarker]) return selector;
+    return nullptr;
+}
+
+String rackSelectorTarget(const te::RackInstance& rack) { return "rack:" + rack.itemID.toString() + ":selector"; }
 
 te::RackInstance* parallelRackForPlugin(te::Plugin& device) {
     if (!isParallelRackMember(device)) return nullptr;
@@ -115,6 +162,7 @@ std::vector<ParallelBranch> parallelBranches(te::RackInstance& rack) {
         auto& branch = result[row->second];
         const auto role = device->state[branchRole].toString();
         if (role == "gate") branch.gate = dynamic_cast<te::VolumeAndPanPlugin*>(device);
+        else if (role == "zones") branch.filter = device;
         else if (role.isEmpty()) branch.devices.add(device);
     }
     for (auto& branch : result)
@@ -148,6 +196,7 @@ te::RackInstance& insertParallelRack(te::PluginList& list, int slot, const Strin
     auto& rack = insertInstance(list, slot, te::RackInstance::create(*type));
     rack.setNumInputChannels(kind == "effect" ? 2 : 0);
     rack.setNumOutputChannels(2);
+    if (kind == "instrument") addRackSelector(rack);
     return rack;
 }
 
@@ -171,7 +220,9 @@ ParallelBranch addParallelBranch(te::RackInstance& rack, const String& name, flo
     mix->state.setProperty(branchMute, muted, undo);
     mix->state.setProperty(branchSolo, solo, undo);
     setMix(*mix, db, pan);
-    return {mix, gate};
+    auto* selector = rackSelector(rack);
+    auto* filter = selector ? addZoneFilter(rack, *selector, key) : nullptr;
+    return {mix, gate, {}, filter};
 }
 
 void validateParallelDevices(const String& kind, const juce::Array<te::Plugin*>& devices) {
@@ -216,6 +267,10 @@ void rebuildParallelRack(te::RackInstance& rack) {
         require(branch.gate != nullptr, "Parallel branch mixer is missing");
         te::EditItemID source;
         int outputs = effect ? 2 : 0;
+        if (branch.filter) {
+            wire({}, 0, branch.filter->itemID, 0);
+            source = branch.filter->itemID;
+        }
         auto audio = [&](te::EditItemID target) {
             if (outputs > 0) {
                 wire(source, 1, target, 1);
@@ -354,8 +409,54 @@ var Session::executeParallelRacks(const String& method, const var& p) {
     require(rack != nullptr, "Parallel rack not found");
     auto* owner = dynamic_cast<te::AudioTrack*>(rack->getOwnerTrack());
     require(!p.hasProperty("trackId") || (owner && owner->itemID.toString() == stringField(p, "trackId")), "Parallel rack is not on this track");
+    if (method == "rack.preview_note") {
+        require(parallelRackKind(*rack) == "instrument", "Choose an instrument rack");
+        const int pitch = integerField(p, "pitch", 0, 127);
+        const int velocity = integerField(p, "velocity", 1, 127);
+        const auto* selector = rackSelector(*rack);
+        const int position = p.hasProperty("position") ? integerField(p, "position", 0, 127)
+            : selector ? roundToInt(selector->getCurrentValue() * 127.0f) : 0;
+        const auto branches = parallelBranches(*rack);
+        const bool solo = std::any_of(branches.begin(), branches.end(), [](const auto& branch) { return branch.solo(); });
+        Array<var> routes;
+        for (const auto& branch : branches) {
+            const auto note = storedRackZones(branch.filter).route(pitch, velocity, position);
+            routes.add(object({{"branchId", branch.id()}, {"name", branch.name()}, {"accepted", note.velocity > 0},
+                {"pitch", note.velocity > 0 ? var(note.pitch) : var()}, {"velocity", note.velocity},
+                {"audible", rack->isEnabled() && (solo ? branch.solo() : !branch.muted()) && note.velocity > 0
+                    && !branch.devices.isEmpty() && branch.devices[0]->isSynth() && branch.devices[0]->isEnabled()}}));
+        }
+        return object({{"rackId", rack->itemID.toString()}, {"position", position}, {"routes", routes}, {"revision", revision}});
+    }
     require(!owner || (!isFrozenTrack(*owner) && !isFreezing(*owner)), "Unfreeze the track before changing parallel racks");
     require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
+    if (method == "rack.zones_set") {
+        require(parallelRackKind(*rack) == "instrument", "Choose an instrument rack");
+        auto* rows = p["zones"].getArray();
+        require(rows && !rows->isEmpty() && rows->size() <= maxBranches, "Choose one to eight branch zones");
+        std::map<String, RackZones> settings;
+        for (const auto& row : *rows) {
+            const auto id = findParallelBranch(*rack, stringField(row, "branchId")).id();
+            require(settings.emplace(id, parseRackZones(row["zone"])).second, "A branch can appear only once");
+        }
+        ensureRackZones(*rack);
+        for (const auto& branch : parallelBranches(*rack))
+            if (auto entry = settings.find(branch.id()); entry != settings.end()) {
+                require(branch.filter != nullptr, "The branch MIDI filter is missing");
+                setRackZones(*branch.filter, entry->second);
+            }
+        return true;
+    }
+    if (method == "rack.selector_set") {
+        require(parallelRackKind(*rack) == "instrument", "Choose an instrument rack");
+        const int position = integerField(p, "position", 0, 127);
+        auto& selector = ensureRackZones(*rack);
+        require(!selector.hasAutomationPoints(), "Edit the rack selector automation to change its position");
+        beginParameterEdit(*edit);
+        selector.value = (float)position / 127.0f;
+        selector.updateFromAttachedValue();
+        return true;
+    }
     if (method == "rack.remove") {
         requireStopped(*edit);
         removeParallelRack(*rack);
@@ -404,6 +505,7 @@ var Session::executeParallelRacks(const String& method, const var& p) {
         for (auto* device : branch.devices) device->deleteFromParent();
         branch.mix->deleteFromParent();
         if (branch.gate) branch.gate->deleteFromParent();
+        if (branch.filter) branch.filter->deleteFromParent();
         rebuildParallelRack(*rack);
         return true;
     }

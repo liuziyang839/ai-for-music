@@ -1,5 +1,6 @@
 #pragma once
 #include "Session.h"
+#include "RackZones.h"
 #include <cmath>
 
 namespace afm {
@@ -34,7 +35,8 @@ inline bool isInstrumentOutputSlot(const te::Plugin& p) {
 }
 inline bool isUserPlugin(te::Plugin* p) {
     return p && !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p)
-        && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p);
+        && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)
+        && p->state[te::IDs::type].toString() != rackMidiZoneType;
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
 inline bool isReturnTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "return"; }

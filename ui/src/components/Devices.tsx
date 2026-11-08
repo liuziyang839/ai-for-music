@@ -15,6 +15,7 @@ import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
 import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
+import { RackZonesButton } from "./RackZones";
 
 interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string }
 const PAGE = 16;
@@ -176,6 +177,7 @@ function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
       <I.Layers size={13} />
       <EditableText className="t" value={rack.name} onCommit={(name) => { if (editable) void cmd("rack.rename", { rackId: rack.id, name }); }} />
       <span className="rack-flow">{rack.type === "instrument" ? "MIDI" : "音频"} → {branches.length} 条支路 → 汇总</span>
+      {rack.type === "instrument" && <RackZonesButton track={track} rack={rack} branchId={branch?.id} />}
       <button className="btn flat icon small" title="机架菜单" onClick={(e) => openMenu(e, [
         { label: "向前移动", disabled: !topology || rackIndex <= 0, action: () => move(rackIndex - 1) },
         { label: "向后移动", disabled: !topology || rackIndex >= track.plugins.length - 1, action: () => move(rackIndex + 1) },

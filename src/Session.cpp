@@ -117,6 +117,7 @@ class HostUI final : public te::UIBehaviour {
 Session::Session(File folder, bool devices, bool initialiseProject)
     : engine("AIForMusic", std::make_unique<HostUI>(), std::make_unique<DeviceBehaviour>(devices)), root(folder) {
     registerDrumRack(engine);
+    registerRackMidiZone(engine);
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
     root.getChildFile(".runtime").createDirectory();
@@ -351,7 +352,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
-        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get";
+        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get" || method == "rack.preview_note";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -381,6 +382,8 @@ private:
                 send->gainLevel.setValue((float)p->state[staticSendProperty], nullptr);
             for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
             refreshMacroValues(*p);
+            if (auto* rack = parallelRack(*p))
+                if (auto* selector = rackSelector(*rack)) selector->updateFromAttachedValue();
         }
         for (auto p : plugins) refreshMappedParameters(*p);
         if (afterRefresh) afterRefresh();

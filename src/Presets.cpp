@@ -50,7 +50,7 @@ var readHeader(FileInputStream& input) {
     const int schema = header["schemaVersion"];
     require(header.isObject() && header["schemaVersion"].isInt()
         && ((schema == 1 && !header.hasProperty("rackLayout"))
-            || (schema == 2 && kind != "device" && layout && !layout->isEmpty() && layout->size() <= maxDevices))
+            || ((schema == 2 || schema == 3) && kind != "device" && layout && !layout->isEmpty() && layout->size() <= maxDevices))
         && validId(header["id"].toString()) && header["favorite"].isBool()
         && (kind == "device" || kind == "effects" || kind == "track")
         && devices && devices->size() <= maxDevices && (kind != "device" || devices->size() == 1)
@@ -118,7 +118,7 @@ var describePreset(var header, const Array<PluginDescription>& catalog) {
     return header;
 }
 
-void validateRackLayout(const Array<var>& layout, const te::Plugin::Array& devices, const String& trackKind) {
+void validateRackLayout(const Array<var>& layout, const te::Plugin::Array& devices, const String& trackKind, int schema) {
     int expected = 0;
     bool hasRack = false;
     const auto nextDevice = [&](const var& index) {
@@ -137,12 +137,21 @@ void validateRackLayout(const Array<var>& layout, const te::Plugin::Array& devic
         hasRack = true;
         const auto kind = stringField(row, "kind");
         require(kind == "effect" || (kind == "instrument" && trackKind == "instrument"), "Invalid preset rack type");
+        const bool allowZones = schema == 3 && kind == "instrument";
+        if (row.hasProperty("selector")) {
+            require(allowZones, "Invalid preset selector");
+            integerField(row, "selector", 0, 127);
+        }
         validName(row);
         boolField(row, "enabled");
         const auto* branches = row["branches"].getArray();
         require(branches && !branches->isEmpty() && branches->size() <= 8, "Invalid preset branch count");
         int count = 0;
         for (const auto& branch : *branches) {
+            if (branch.hasProperty("zone")) {
+                require(allowZones, "Invalid preset MIDI zones");
+                parseRackZones(branch["zone"]);
+            }
             validName(branch);
             numberField(branch, "gainDb", -100, 6);
             numberField(branch, "pan", -1, 1);
@@ -348,10 +357,13 @@ var Session::executePresets(const String& method, const var& p) {
             }
             Array<var> layout;
             bool hasRack = false;
+            bool hasZones = false;
             for (auto* slot : userPlugins(list)) {
                 if (kind == "effects" && isInstrumentSlot(*slot)) continue;
                 if (auto* rack = parallelRack(*slot)) {
                     hasRack = true;
+                    const auto* selector = rackSelector(*rack);
+                    hasZones |= selector != nullptr;
                     Array<var> branches;
                     for (const auto& branch : parallelBranches(*rack)) {
                         Array<var> indices;
@@ -359,11 +371,15 @@ var Session::executePresets(const String& method, const var& p) {
                             indices.add(devices.size());
                             addDevice(*device);
                         }
-                        branches.add(object({{"name", branch.name()}, {"gainDb", jlimit(-100.0f, 6.0f, staticGain(branch.mix))},
-                            {"pan", staticPan(branch.mix)}, {"muted", branch.muted()}, {"solo", branch.solo()}, {"devices", indices}}));
+                        auto entry = object({{"name", branch.name()}, {"gainDb", jlimit(-100.0f, 6.0f, staticGain(branch.mix))},
+                            {"pan", staticPan(branch.mix)}, {"muted", branch.muted()}, {"solo", branch.solo()}, {"devices", indices}});
+                        if (selector) entry.getDynamicObject()->setProperty("zone", describeRackZones(storedRackZones(branch.filter)));
+                        branches.add(entry);
                     }
-                    layout.add(object({{"kind", parallelRackKind(*rack)}, {"name", rack->getName()},
-                        {"enabled", rack->isEnabled()}, {"branches", branches}}));
+                    auto entry = object({{"kind", parallelRackKind(*rack)}, {"name", rack->getName()},
+                        {"enabled", rack->isEnabled()}, {"branches", branches}});
+                    if (selector) entry.getDynamicObject()->setProperty("selector", roundToInt((float)selector->value * 127.0f));
+                    layout.add(entry);
                 } else if (auto* device = displayedPlugin(*slot)) {
                     layout.add(object({{"deviceIndex", devices.size()}}));
                     addDevice(*device);
@@ -371,7 +387,7 @@ var Session::executePresets(const String& method, const var& p) {
             }
             if (hasRack) {
                 require(layout.size() <= maxDevices, "This device chain is too large for a preset");
-                metadata->setProperty("schemaVersion", 2);
+                metadata->setProperty("schemaVersion", hasZones ? 3 : 2);
                 metadata->setProperty("rackLayout", layout);
             }
             if (kind == "track" && !trackMacros(*owner).isEmpty()) payload.addChild(saveMacroBank(*owner), -1, nullptr);
@@ -504,7 +520,7 @@ var Session::executePresets(const String& method, const var& p) {
         prepared.add(instance);
     }
     validateMacroBank(bank, prepared);
-    if (layout) validateRackLayout(*layout, prepared, trackKind);
+    if (layout) validateRackLayout(*layout, prepared, trackKind, (int)header["schemaVersion"]);
     if (newTrack) {
         auto args = object({{"name", header["name"]}, {"kind", trackKind}, {"instrument", false}});
         if (kind == "track") args.getDynamicObject()->setProperty("color", header["color"]);
@@ -534,12 +550,17 @@ var Session::executePresets(const String& method, const var& p) {
         if (row.hasProperty("deviceIndex")) insert(*prepared[(int)row["deviceIndex"]]);
         else {
             auto& rack = insertParallelRack(*list, pluginInsertIndex(*list, index++), row["kind"].toString(), row["name"].toString());
+            if (auto* selector = rackSelector(rack); selector && row.hasProperty("selector")) {
+                selector->value = (float)(int)row["selector"] / 127.0f;
+                selector->updateFromAttachedValue();
+            }
             for (const auto& entry : *row["branches"].getArray()) {
                 const auto branch = addParallelBranch(rack, entry["name"].toString(), (float)entry["gainDb"], (float)entry["pan"],
                     (bool)entry["muted"], (bool)entry["solo"]);
                 Array<te::Plugin*> members;
                 for (const auto& member : *entry["devices"].getArray()) members.add(prepared[(int)member].get());
                 setParallelDevices(rack, branch, members);
+                if (branch.filter && entry.hasProperty("zone")) setRackZones(*branch.filter, parseRackZones(entry["zone"]));
             }
             rebuildParallelRack(rack);
             rack.setEnabled((bool)row["enabled"]);

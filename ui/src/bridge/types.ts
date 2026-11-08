@@ -226,6 +226,21 @@ export interface Plugin {
   sidechainSourceId?: string | null;
   outputBuses?: InstrumentBus[];
   branches?: RackBranch[];
+  selector?: { position: number; param: string | null; automated: boolean };
+}
+
+export interface RackRange {
+  low: number;
+  high: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+export interface RackZone {
+  keys: RackRange;
+  velocity: RackRange;
+  selector: RackRange;
+  transpose: number;
 }
 
 export interface RackBranch {
@@ -240,6 +255,7 @@ export interface RackBranch {
   panParam: string;
   gainAutomated: boolean;
   panAutomated: boolean;
+  zone?: RackZone;
 }
 
 export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output";

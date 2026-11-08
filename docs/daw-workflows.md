@@ -192,14 +192,21 @@
 
 - **Cubase Pro** 的 Direct Routing 可将同一个信号同时送往多个目的地，适合用不同通道分别处理后再汇总。本项目把较小的同轨并联任务放进设备插槽，在共同推子之前汇总，各支路可单独调电平、声像和自动化。多轨共享处理仍沿用发送、返回和分组。 [Direct Routing 的 Summing Mode](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/mixconsole/mixconsole_feeding_signals_to_multiple_destinations_t.html)
 - **FL Studio** 的 Patcher 通过 Map 显示设备连线，也可把整套连接做成可复用单元。本项目在机架顶部标出输入、支路数和汇总方向，选中支路即看到串联设备。常用的干声与处理声可用独立支路建立，主链上的设备也可保留原有参数移入。自由接线、额外端口与自定义控制面板仍待实现。 [Patcher 的 Map 与 Surface](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/Patcher.htm)
-- **Ableton Live** 的 Audio Effect Rack 和 Instrument Rack 把并联的链放进同一插槽。每条链串联处理后汇总，也可按区域和链选择器切换。本项目采用同轨支路、独奏、自动化和跨支路宏控。新添的效果支路默认静音，可先用独奏试听，避免增加一条干声副本时改变当前混音。音符与力度分区、链选择器和嵌套仍待接入。 [Instrument, Drum and Effect Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
+- **Ableton Live** 的 Audio Effect Rack 和 Instrument Rack 把并联的链放进同一插槽。每条链串联处理后汇总，也可按区域和链选择器切换。本项目采用同轨支路、独奏、自动化和跨支路宏控。新添的效果支路默认静音，可先用独奏试听，避免增加一条干声副本时改变当前混音。音源机架已接入键区、力度区和链选择，效果链选择与嵌套待扩展。 [Instrument, Drum and Effect Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Logic Pro** 的 Summing Stack 可从主轨的 MIDI 区域同时弹奏子轨音源，并共享总线处理。Patch 适合把这套分层带到别的工程。我们在一条轨的机架中保留同一段 MIDI、各音源窗口与汇总后的效果，可将支路、插件状态和宏映射保存为轨道音色。整套可折叠的子轨层级待接入。 [Track Stacks 概览](https://support.apple.com/nl-nl/guide/logicpro/lgcp9bc4b63d/mac) · [Patches](https://support.apple.com/en-mide/guide/logicpro/lgcp2bc4b02f/10.7/mac/11.0)
+
+### 按键位、力度与链位置演奏
+
+- **Cubase Pro** 的 MIDI Modifiers 可实时筛选音高和力度，也能移调。这样能试听不同响应方式，同时保留原始音符。我们把这些处理放在分层音源前，每层单独筛选并移调，编曲和录入仍使用原始演奏。八度折回和条件变换仍待接入。 [MIDI Modifiers](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/midi_realtime_parameters_and_effects/midi_realtime_parameters_midi_modifiers_section_r.html)
+- **FL Studio** 的 Layer 让多个子音源共享演奏，可把它们分到不同键位，也提供轮流触发。我们在同一个分区面板并排显示各支路键位，重叠时可用渐变控制两层收到的力度。同音轮流触发与鼓组映射模板待扩展。 [Layer](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings_layer.htm)
+- **Ableton Live** 的三种区域可共同决定音符进哪条链，边缘渐变和链选择自动化可把分层用于演奏。我们采用同样的三种输入条件，链位置变化作用于之后的音符。原来的发声支路仍收到配对的松键，踏板和通道控制会继续通过。 [Zones](https://www.ableton.com/en/manual/instrument-drum-and-effect-racks/#255-zones)
+- **Logic Pro** 的 Velocity Processor 可限制处理的音高区间，并缩放输入力度。我们把范围和边缘力度变化放在音源支路内，让同一段演奏可以同时驱动多个范围，也能随轨道音色复用。独立的通用 MIDI 效果链和从键盘学习端点待接入。 [Velocity Processor](https://support.apple.com/en-ca/guide/logicpro/lgce332342da/mac)
 
 ## 融合与验收顺序
 
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
-| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、同轨宏映射及位置快照 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听、分区与链切换、嵌套机架、硬件控制和素材依赖管理 |
+| 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、键区与力度渐变、链选择自动化、同轨宏映射及位置快照 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道和多输出。继续扩展音色试听、奏法映射、效果链切换、嵌套机架、硬件控制和素材依赖管理 |
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |

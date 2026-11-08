@@ -21,12 +21,15 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
                 targets.push_back({"send:" + send->itemID.toString(), "Send to " + destination->getName(), send->gain.get()});
         }
     }
-    for (auto* slot : userPlugins(track.pluginList)) if (auto* rack = parallelRack(*slot))
+    for (auto* slot : userPlugins(track.pluginList)) if (auto* rack = parallelRack(*slot)) {
+        if (auto* selector = rackSelector(*rack))
+            targets.push_back({rackSelectorTarget(*rack), rack->getName() + String::fromUTF8(" · 链选择"), selector});
         for (const auto& branch : parallelBranches(*rack)) {
             const auto label = rack->getName() + " / " + branch.name() + String::fromUTF8(" · ");
             targets.push_back({branch.id() + ":" + branch.mix->volParam->paramID, label + String::fromUTF8("音量"), branch.mix->volParam.get()});
             targets.push_back({branch.id() + ":" + branch.mix->panParam->paramID, label + String::fromUTF8("声像"), branch.mix->panParam.get()});
         }
+    }
     for (auto* plugin : soundDevices(track))
         for (auto* parameter : plugin->getAutomatableParameters())
             targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,

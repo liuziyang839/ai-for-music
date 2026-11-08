@@ -75,6 +75,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
   "rack.create": "新建并联机架", "rack.rename": "重命名机架", "rack.branch_add": "添加并联支路", "rack.branch_remove": "删除并联支路",
   "rack.branch_set": "调整支路混音", "rack.device_move": "移动支路设备",
+  "rack.zones_set": "编辑音源分区", "rack.selector_set": "设置链选择",
   "preset.save": "保存预设", "preset.apply": "载入预设", "preset.update": "管理预设",
   "tempo.set": "保存速度点", "tempo.remove": "删除速度点", "tempo.replace": "替换速度图",
   "timesig.set": "保存拍号", "timesig.remove": "删除拍号", "section.apply": "重排段落",

@@ -6,6 +6,7 @@ struct ParallelBranch {
     te::VolumeAndPanPlugin* mix = nullptr;
     te::VolumeAndPanPlugin* gate = nullptr;
     juce::Array<te::Plugin*> devices;
+    te::Plugin* filter = nullptr;
     String id() const;
     String name() const;
     bool muted() const;
@@ -18,6 +19,8 @@ bool isParallelRackMember(const te::Plugin&);
 te::AudioTrack* deviceOwnerTrack(te::Plugin&);
 bool isInstrumentSlot(te::Plugin&);
 String parallelRackKind(const te::RackInstance&);
+te::MacroParameter* rackSelector(te::RackInstance&);
+String rackSelectorTarget(const te::RackInstance&);
 std::vector<ParallelBranch> parallelBranches(te::RackInstance&);
 juce::Array<te::Plugin*> soundDevices(te::AudioTrack&);
 ParallelBranch findParallelBranch(te::RackInstance&, const String& branchId);

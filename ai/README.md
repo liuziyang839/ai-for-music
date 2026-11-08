@@ -1,4 +1,4 @@
-AI for Music exposes 110 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes 111 typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -286,6 +286,13 @@ then call `add_plugin` with `branch: {rack_id, branch_id}` and the second synth.
 Use `control_plugin` with an individual device ID to open its original editor.
 Track and effects sound presets can carry the branch layout to another project.
 
+For instrument layers, use `edit_track_racks` with `zones_set`. Each row takes a
+`branch_id` and `zone` with optional `keys`, `velocity`, `selector` ranges and
+`transpose`. Each range has `low`, `high` and optional `fade_in` and `fade_out`.
+`preview_rack_note` returns the destination layers, pitch, and adjusted velocity.
+Use `selector_set` with an integer position from 0 to 127, or pass the discovered
+`selector.param` to `write_automation` with normalized values from 0 to 1.
+
 `edit_midi_take` supports `choose`, `rename`, `audition` and `stop_audition`.
 For `choose` and `audition`, omit both bounds to use the available recording or
 pass both `start_beat` and `end_beat` in absolute project beats.
@@ -419,7 +426,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 110
+test launches the actual server, completes the MCP handshake, discovers the 111
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

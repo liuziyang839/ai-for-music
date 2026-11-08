@@ -38,15 +38,26 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
             for (const auto& branch : parallelBranches(*rack)) {
                 Array<var> devices;
                 for (auto* device : branch.devices) devices.add(deviceSnapshot(*device, nullptr));
-                branches.add(object({{"id", branch.id()}, {"name", branch.name()}, {"gainDb", staticGain(branch.mix)},
+                auto row = object({{"id", branch.id()}, {"name", branch.name()}, {"gainDb", staticGain(branch.mix)},
                     {"pan", staticPan(branch.mix)}, {"muted", branch.muted()}, {"solo", branch.solo()}, {"devices", devices},
                     {"gainParam", branch.id() + ":" + branch.mix->volParam->paramID},
                     {"panParam", branch.id() + ":" + branch.mix->panParam->paramID},
-                    {"gainAutomated", branch.mix->volParam->hasAutomationPoints()}, {"panAutomated", branch.mix->panParam->hasAutomationPoints()}}));
+                    {"gainAutomated", branch.mix->volParam->hasAutomationPoints()}, {"panAutomated", branch.mix->panParam->hasAutomationPoints()}});
+                if (parallelRackKind(*rack) == "instrument")
+                    row.getDynamicObject()->setProperty("zone", describeRackZones(storedRackZones(branch.filter)));
+                branches.add(row);
             }
-            plugins.add(object({{"id", rack->itemID.toString()}, {"name", rack->getName()}, {"manufacturer", "AI for Music"},
+            auto row = object({{"id", rack->itemID.toString()}, {"name", rack->getName()}, {"manufacturer", "AI for Music"},
                 {"type", parallelRackKind(*rack)}, {"builtin", true}, {"enabled", rack->isEnabled()},
-                {"ready", true}, {"error", ""}, {"hasEditor", false}, {"branches", branches}}));
+                {"ready", true}, {"error", ""}, {"hasEditor", false}, {"branches", branches}});
+            if (parallelRackKind(*rack) == "instrument") {
+                const auto* selector = rackSelector(*rack);
+                row.getDynamicObject()->setProperty("selector", object({
+                    {"position", selector ? roundToInt((float)selector->value * 127.0f) : 0},
+                    {"param", selector ? var(rackSelectorTarget(*rack)) : var()},
+                    {"automated", selector && selector->hasAutomationPoints()}}));
+            }
+            plugins.add(row);
         } else if (auto* device = displayedPlugin(*slot)) plugins.add(deviceSnapshot(*device, slot));
     }
     return plugins;

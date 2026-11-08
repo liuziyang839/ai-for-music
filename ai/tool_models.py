@@ -267,6 +267,8 @@ TrackMacroCommand = Annotated[ConfigureTrackMacro | SetTrackMacro | RemoveTrackM
 RackName = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$")]
 RackIndex = Annotated[int, Field(strict=True, ge=0, le=128)]
 RackGain = Annotated[float, Field(strict=True, ge=-100, le=6, allow_inf_nan=False)]
+RackMidiValue = Annotated[int, Field(strict=True, ge=0, le=127)]
+RackPitch = Annotated[RackMidiValue | str, AfterValidator(parse_note_pitch)]
 
 
 class ParallelRackTarget(InputModel):
@@ -325,8 +327,50 @@ class MoveParallelDevice(ParallelBranchTarget):
     index: RackIndex | None = None
 
 
+class RackRange(InputModel):
+    low: RackMidiValue
+    high: RackMidiValue
+    fade_in: Annotated[RackMidiValue, Field(serialization_alias="fadeIn")] = 0
+    fade_out: Annotated[RackMidiValue, Field(serialization_alias="fadeOut")] = 0
+
+    @model_validator(mode="after")
+    def validate_span(self):
+        if self.high < self.low or self.fade_in + self.fade_out > self.high - self.low:
+            raise ValueError("A zone must have ordered bounds and contain both fades")
+        return self
+
+
+class RackZoneSettings(InputModel):
+    keys: RackRange | None = None
+    velocity: RackRange | None = None
+    selector: RackRange | None = None
+    transpose: Annotated[int, Field(strict=True, ge=-48, le=48)] = 0
+
+    @model_validator(mode="after")
+    def validate_velocity(self):
+        if self.velocity is not None and self.velocity.low < 1:
+            raise ValueError("A velocity zone starts at 1 or higher")
+        return self
+
+
+class RackZoneEdit(InputModel):
+    branch_id: Annotated[Id, Field(serialization_alias="branchId")]
+    zone: RackZoneSettings
+
+
+class SetRackZones(ParallelRackTarget):
+    action: Literal["zones_set"]
+    zones: Annotated[list[RackZoneEdit], Field(min_length=1, max_length=8)]
+
+
+class SetRackSelector(ParallelRackTarget):
+    action: Literal["selector_set"]
+    position: RackMidiValue
+
+
 TrackRackCommand = Annotated[CreateParallelRack | RenameParallelRack | RemoveParallelRack | AddParallelBranch
-                            | MixParallelBranch | RemoveParallelBranch | MoveParallelDevice, Field(discriminator="action")]
+                            | MixParallelBranch | RemoveParallelBranch | MoveParallelDevice | SetRackZones
+                            | SetRackSelector, Field(discriminator="action")]
 
 
 TempoBpm = Annotated[float, Field(ge=20, le=300, allow_inf_nan=False,

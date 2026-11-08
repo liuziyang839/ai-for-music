@@ -30,7 +30,7 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
                               TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
@@ -40,7 +40,7 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
                               TrackVersionCommand, TrackVersionId, TransientEdit)
 
 mcp = FastMCP(
@@ -1042,7 +1042,7 @@ def edit_track_macros(track_id: TrackId, command: TrackMacroCommand, revision: M
 
 @_tool(annotations=READ_ONLY)
 def get_track_racks(track_id: TrackId) -> dict[str, Any]:
-    """Read parallel audio or instrument racks and their ordered branches, mix controls, automation targets and plugin IDs."""
+    """Read rack branches, mix controls, plugin IDs, instrument zones and the chain selector's automation target."""
     state, revision = _snapshot()
     track = next((t for t in state["tracks"] if t["id"] == track_id), None)
     if track is None:
@@ -1050,24 +1050,48 @@ def get_track_racks(track_id: TrackId) -> dict[str, Any]:
     racks = []
     for slot in track["plugins"]:
         if "branches" in slot:
-            racks.append({**_plugin_summary(slot), "branches": [
-                {"id": b["id"], "name": b["name"], "gain_db": b["gainDb"], "pan": b["pan"], "muted": b["muted"],
-                 "solo": b["solo"], "gain_param": b["gainParam"], "pan_param": b["panParam"],
-                 "gain_automated": b["gainAutomated"], "pan_automated": b["panAutomated"],
-                 "devices": [_plugin_summary(d) for d in b["devices"]]} for b in slot["branches"]]})
+            branches = []
+            for b in slot["branches"]:
+                branch = {"id": b["id"], "name": b["name"], "gain_db": b["gainDb"], "pan": b["pan"], "muted": b["muted"],
+                          "solo": b["solo"], "gain_param": b["gainParam"], "pan_param": b["panParam"],
+                          "gain_automated": b["gainAutomated"], "pan_automated": b["panAutomated"],
+                          "devices": [_plugin_summary(d) for d in b["devices"]]}
+                if "zone" in b:
+                    zone = b["zone"]
+                    branch["zone"] = {"transpose": zone["transpose"], **{
+                        key: {"low": zone[key]["low"], "high": zone[key]["high"],
+                              "fade_in": zone[key]["fadeIn"], "fade_out": zone[key]["fadeOut"]}
+                        for key in ("keys", "velocity", "selector")}}
+                branches.append(branch)
+            rack = {**_plugin_summary(slot), "branches": branches}
+            if "selector" in slot:
+                rack["selector"] = slot["selector"]
+            racks.append(rack)
     return {"track_id": track_id, "revision": revision, "editable": not bool(track.get("frozen")), "racks": racks}
 
 
 @_tool()
 def edit_track_racks(track_id: TrackId, command: TrackRackCommand,
                      revision: Annotated[int, Field(strict=True, ge=0, description="Revision from get_track_racks.")]) -> dict[str, Any]:
-    """Create or edit a rack on one track. Group adjacent main-chain devices with instance_ids, or start empty. Each branch is serial and branches sum in parallel. Stop playback to rewire. Add new devices using add_plugin with branch."""
+    """Edit one track's racks. Use zones_set to replace the selected branches' key, velocity and selector ranges, or selector_set to switch future notes. Stop playback to rewire or to initialise zones in an older rack."""
     params = {"trackId": track_id, **command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)}
     response = _mutate_at_revision("rack." + command.action, params, revision)
     data = response["result"]
     fields = {"rackId": "rack_id", "branchId": "branch_id"}
     details = {name: data[key] for key, name in fields.items() if isinstance(data, dict) and key in data}
     return _result(response, "Updated parallel rack.", track_id=track_id, **details)
+
+
+@_tool(annotations=READ_ONLY)
+def preview_rack_note(rack_id: Id, pitch: RackPitch, velocity: MidiVelocity = 100,
+                      position: RackMidiValue | None = None) -> dict[str, Any]:
+    """Plan one note through the current zones without playing it. Omit position to use the effective chain selector. Pitches accept MIDI 0..127 or names such as C4."""
+    params = {"rackId": rack_id, "pitch": pitch, "velocity": velocity}
+    if position is not None:
+        params["position"] = position
+    data = _read("rack.preview_note", params)
+    return {"rack_id": rack_id, "position": data["position"], "revision": data["revision"], "routes": [
+        {("branch_id" if k == "branchId" else k): v for k, v in route.items()} for route in data["routes"]]}
 
 
 @_tool()

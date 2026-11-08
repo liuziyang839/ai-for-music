@@ -500,6 +500,28 @@ select.input { padding: 0 4px; }
 .rack-add-device { min-height: 45px; width: 84px; }
 .rack-add-device > span { display: grid; justify-items: center; gap: 3px; }
 .rack-empty { align-self: center; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+.zone-open { flex: none; white-space: nowrap; }
+.modal.rack-zone-dialog { width: min(690px, 94vw); }
+.rack-zone-content { padding: 12px 14px; overflow: auto; display: grid; gap: 8px; }
+.zone-toolbar, .zone-position, .zone-tabs, .zone-fields, .zone-footer { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.zone-toolbar, .zone-footer { justify-content: space-between; }
+.zone-position label, .zone-fields label { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; color: var(--text-2); }
+.zone-position input, .zone-fields input { width: 53px; height: 24px; border: 1px solid var(--panel-3); border-radius: 3px; background: var(--inset); padding: 2px 4px; }
+.zone-scale, .zone-row { display: grid; grid-template-columns: minmax(82px, 20%) 1fr minmax(65px, 15%); align-items: center; gap: 8px; }
+.zone-scale { font-size: 10px; color: var(--text-3); padding: 3px 7px 0; }
+.zone-scale > div { position: relative; height: 13px; }
+.zone-scale > div span { position: absolute; transform: translateX(-50%); }
+.zone-rows { display: grid; gap: 3px; max-height: 190px; overflow: auto; }
+.zone-row { min-height: 27px; width: 100%; background: var(--inset); border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; color: var(--text); cursor: pointer; text-align: left; }
+.zone-row.selected { border-color: var(--accent); background: var(--raised); }
+.zone-row span { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zone-bar { width: 100%; height: 20px; display: block; }
+.zone-bar polygon { fill: var(--accent); opacity: .72; }
+.zone-tick { stroke: var(--text-3); stroke-width: .15; opacity: .45; }
+.zone-playline { stroke: var(--text); stroke-width: .42; }
+.zone-fields { background: var(--inset); padding: 6px; border-radius: 4px; }
+.zone-fields strong { font-size: 11px; flex: 0 0 86px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zone-footer span { font-size: 11px; color: var(--text-2); }
 .chain-arrow { flex: none; align-self: center; color: var(--text-3); }
 
 /* ---------- inspector ---------- */
