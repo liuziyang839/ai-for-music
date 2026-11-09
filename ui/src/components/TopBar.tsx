@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import { barAt, formatBBT, formatTime } from "../lib/music";
-import { backend, cmd, getMeters, transportRef, useStore, type Tool } from "../store";
+import { backend, cmd, getMeters, togglePlayback, transportRef, useStore, type Tool } from "../store";
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openAudioSettings } from "./AudioSettings";
@@ -260,7 +260,7 @@ function Menus() {
       { label: mark(st.follow) + "播放时跟随", action: () => set({ follow: !st.follow }) },
       { sep: true },
       { label: "音频设置…", icon: <I.Wave />, action: openAudioSettings },
-      { label: "外观与配色…", icon: <I.Palette />, action: () => set({ showSettings: true }) },
+      { label: "播放与外观设置…", icon: <I.Gear />, action: () => set({ showSettings: true }) },
     ];
   };
   return (
@@ -300,7 +300,7 @@ export function TopBar() {
         <div className="tp">
           <button title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
           <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
-          <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={() => cmd("transport.toggle")}><I.Play /></button>
+          <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={togglePlayback}><I.Play /></button>
           <button className={"rec" + (s?.recording ? " active" : "")}
             title={(s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
               ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道")
@@ -338,7 +338,7 @@ export function TopBar() {
         <button className={"btn icon" + (ui.editor ? " on" : "")} title="钢琴卷帘 (F7)" onClick={() => set({ dockOpen: !ui.editor, dock: "editor" })}><I.Piano size={15} /></button>
         <button className={"btn icon" + (ui.mixer ? " on" : "")} title="混音台 (F3)" onClick={() => set({ dockOpen: !ui.mixer, dock: "mixer" })}><I.Sliders size={15} /></button>
         <button className={"btn icon" + (ui.inspector ? " on" : "")} title="检查器 (F6)" onClick={() => set({ inspectorOpen: !ui.inspector })}><I.SidebarRight size={15} /></button>
-        <button className="btn icon" title="外观与配色：预设方案和自定义颜色" onClick={() => set({ showSettings: true })}><I.Palette size={15} /></button>
+        <button className="btn icon" title="播放与外观设置" onClick={() => set({ showSettings: true })}><I.Gear size={15} /></button>
       </div>
     </div>
   );

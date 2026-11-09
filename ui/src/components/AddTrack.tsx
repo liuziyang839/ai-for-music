@@ -4,10 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { TrackKind } from "../bridge/types";
 import { trackColors } from "../lib/music";
-import { addPlugin, type PluginChoice } from "../plugins";
+import { groupPlugins, pluginCatalog } from "../lib/pluginGroups";
+import { usePreferences } from "../lib/preferences";
+import { addPlugin } from "../plugins";
 import { cmd, useStore } from "../store";
-import { BUILTINS, scanFolder, usePluginList } from "./Browser";
+import { scanFolder, usePluginList } from "./Browser";
 import * as I from "./Icons";
+import { PluginGrouping } from "./PluginGrouping";
 
 type DialogKind = "instrument" | "audio" | "group" | "return";
 
@@ -33,16 +36,6 @@ export function openAddTrack(kind: DialogKind = "instrument") {
   useStore.getState().set({ addTrackKind: kind });
 }
 
-function choiceFromKey(key: string, plugins: ReturnType<typeof usePluginList>): PluginChoice | null {
-  if (key === NONE) return null;
-  if (key.startsWith("builtin:")) {
-    const b = BUILTINS.find((x) => x.type === key.slice(8));
-    return b ? { builtin: b.type, instrument: true, name: b.name } : null;
-  }
-  const p = plugins.find((x) => x.id === key);
-  return p ? { id: p.id, instrument: true, name: p.name } : null;
-}
-
 export function AddTrackDialog() {
   const kind = useStore((s) => s.addTrackKind);
   if (!kind) return null;
@@ -53,6 +46,7 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const session = useStore((s) => s.session);
   const selectedTrackId = useStore((s) => s.selectedTrackId);
   const plugins = usePluginList();
+  const grouping = usePreferences((s) => s.pluginGrouping);
   const memo = useMemo(remembered, []);
   const [kind, setKind] = useState<DialogKind>(initial);
   const [instrument, setInstrument] = useState(memo.instrument);
@@ -69,14 +63,15 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const nameRef = useRef<HTMLInputElement>(null);
   const close = () => useStore.getState().set({ addTrackKind: null });
 
-  const instruments = plugins.filter((p) => p.instrument);
-  const builtinInstruments = BUILTINS.filter((b) => b.instrument);
-  const choice = choiceFromKey(instrument, plugins);
+  const instruments = useMemo(() => pluginCatalog(plugins).filter((p) => p.instrument), [plugins]);
+  const instrumentGroups = useMemo(() => groupPlugins(instruments, grouping, query), [instruments, grouping, query]);
+  const choice = instruments.find((p) => p.key === instrument);
   const tracks = session?.tracks ?? [];
   const groups = tracks.filter((t) => t.kind === "group");
   const inputs = (session?.inputs ?? []).filter((i) => (kind === "instrument" ? i.type === "midi" : i.type === "audio"));
   const selectedIndex = tracks.findIndex((t) => t.id === selectedTrackId);
-  const autoName = kind === "instrument" && choice ? choice.name : `${DEFAULT_NAMES[kind]} ${tracks.filter((t) => t.kind === kind).length + 1}`;
+  const defaultName = `${DEFAULT_NAMES[kind]} ${tracks.filter((t) => t.kind === kind).length + 1}`;
+  const autoName = (kind === "instrument" && choice?.name) || defaultName;
   const palette = trackColors();
   const autoColor = palette[tracks.length % palette.length];
   const recordable = kind === "instrument" || kind === "audio";
@@ -85,17 +80,13 @@ function Dialog({ initial }: { initial: DialogKind }) {
   useEffect(() => { setInput(inputs[0]?.id ?? ""); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [kind, session?.inputs?.length]);
   useEffect(() => { nameRef.current?.focus(); }, [kind]);
 
-  const filtered = (list: { key: string; name: string; sub: string }[]) =>
-    query ? list.filter((x) => (x.name + x.sub).toLowerCase().includes(query.toLowerCase())) : list;
-  const vstItems = filtered(instruments.map((p) => ({ key: p.id, name: p.name, sub: p.manufacturer })));
-  const builtinItems = filtered(builtinInstruments.map((b) => ({ key: `builtin:${b.type}`, name: b.name, sub: "内置 · " + b.desc })));
-
-  const create = async () => {
+  const create = async (instrumentKey = instrument) => {
     if (busy) return;
     setBusy(true);
     try {
-      try { localStorage.setItem(STORAGE, JSON.stringify({ instrument, openEditor, arm })); } catch { /* ignore */ }
-      const base = name.trim() || autoName;
+      try { localStorage.setItem(STORAGE, JSON.stringify({ instrument: instrumentKey, openEditor, arm })); } catch { /* ignore */ }
+      const selectedInstrument = kind === "instrument" ? instruments.find((p) => p.key === instrumentKey) : undefined;
+      const base = name.trim() || selectedInstrument?.name || defaultName;
       const created: string[] = [];
       let index = placeAfterSelection && selectedIndex >= 0 ? selectedIndex + 1 : tracks.length;
       for (let i = 0; i < count; i++) {
@@ -111,10 +102,11 @@ function Dialog({ initial }: { initial: DialogKind }) {
         index++;
       }
       if (!created.length) return;
-      if (kind === "instrument" && choice) {
+      if (selectedInstrument) {
         for (let i = 0; i < created.length; i++) {
-          if (i === 0 && openEditor) await addPlugin(choice, created[0]); // opens the plugin window when it is ready
-          else await cmd(choice.builtin ? "plugin.builtin" : "plugin.load", { trackId: created[i], ...(choice.builtin ? { type: choice.builtin } : { pluginId: choice.id }) });
+          const { builtin, id } = selectedInstrument;
+          if (i === 0 && openEditor) await addPlugin(selectedInstrument, created[0]);
+          else await cmd(builtin ? "plugin.builtin" : "plugin.load", { trackId: created[i], ...(builtin ? { type: builtin } : { pluginId: id }) });
         }
       }
       if (output !== "master" && kind !== "return") await cmd("routing.output_set", { trackIds: created, outputId: output });
@@ -153,29 +145,29 @@ function Dialog({ initial }: { initial: DialogKind }) {
               <div className="addtrack-section">
                 <div className="addtrack-row-head">
                   <span className="label">音源</span>
+                  <PluginGrouping />
                   <div className="addtrack-search"><I.Search size={12} />
                     <input className="input" placeholder="搜索音源" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
                 </div>
                 <div className="addtrack-list" role="listbox" aria-label="音源">
-                  {vstItems.length > 0 && <div className="addtrack-group">VST3 音源</div>}
-                  {vstItems.map((x) => (
-                    <button key={x.key} role="option" aria-selected={instrument === x.key} className={"addtrack-item" + (instrument === x.key ? " on" : "")}
-                      onClick={() => setInstrument(x.key)} onDoubleClick={() => { setInstrument(x.key); void create(); }}>
-                      <I.Note size={13} /><span className="n">{x.name}</span><span className="m">{x.sub}</span>
-                    </button>
-                  ))}
-                  {builtinItems.length > 0 && <div className="addtrack-group">内置</div>}
-                  {builtinItems.map((x) => (
-                    <button key={x.key} role="option" aria-selected={instrument === x.key} className={"addtrack-item" + (instrument === x.key ? " on" : "")}
-                      onClick={() => setInstrument(x.key)} onDoubleClick={() => { setInstrument(x.key); void create(); }}>
-                      <I.Note size={13} /><span className="n">{x.name}</span><span className="m">{x.sub}</span>
-                    </button>
+                  {instrumentGroups.map(({ label, plugins }) => (
+                    <div key={label} role="group" aria-label={label}>
+                      <div className="addtrack-group">{label}</div>
+                      {plugins.map((p) => (
+                        <button key={p.key} role="option" aria-selected={instrument === p.key}
+                          className={"addtrack-item" + (instrument === p.key ? " on" : "")}
+                          onClick={() => setInstrument(p.key)} onDoubleClick={() => void create(p.key)}>
+                          <I.Note size={13} /><span className="n">{p.name}</span>
+                          <span className="m">{grouping === "manufacturer" ? p.category : p.manufacturer}</span>
+                        </button>
+                      ))}
+                    </div>
                   ))}
                   <div className="addtrack-group">其他</div>
                   <button role="option" aria-selected={instrument === NONE} className={"addtrack-item" + (instrument === NONE ? " on" : "")} onClick={() => setInstrument(NONE)}>
                     <I.X size={13} /><span className="n">不加音源</span><span className="m">稍后从浏览器拖入</span>
                   </button>
-                  {!instruments.length && (
+                  {!plugins.some((p) => p.instrument) && (
                     <div className="addtrack-empty">还没扫描到第三方音源。<button className="btn small" onClick={scanFolder}><I.Scan size={12} />扫描 VST3 目录</button></div>
                   )}
                 </div>

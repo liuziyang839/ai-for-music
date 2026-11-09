@@ -1,11 +1,17 @@
 import { create } from "zustand";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
-import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, SceneQuantize, Session, Transport } from "./bridge/types";
+import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Response, SceneQuantize, Session, Transport } from "./bridge/types";
+import { usePreferences } from "./lib/preferences";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
 const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const PLAYBACK_CONTROLS = new Set(["transport.play", "transport.stop", "transport.toggle", "transport.seek"]);
+
+let playbackStart: { projectPath: string; beat: number } | undefined;
+let pendingPlaybackState: { projectPath: string; revision: number } | undefined;
+let togglingPlayback = false;
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
@@ -131,6 +137,7 @@ export const useStore = create<State>((set, get) => ({
   applySession: (s) => {
     const cur = get().session;
     if (cur && s.revision < cur.revision) return;
+    if (cur?.projectPath !== s.projectPath) playbackStart = undefined;
     const ids = new Set(s.tracks.map((t) => t.id));
     const clipIds = new Set(s.tracks.flatMap((t) => t.clips.map((c) => c.id)));
     const sceneClips = new Set(s.scenes?.flatMap((row) => row.cells.map(({ clip }) => clip.id)));
@@ -169,21 +176,87 @@ export const useStore = create<State>((set, get) => ({
 
 /** Send a command through the shared engine command layer. Throws nothing; reports errors as toasts. */
 export async function cmd<T = any>(method: string, params: Record<string, unknown> = {}, expectedRevision?: number): Promise<T | undefined> {
+  return (await submitCommand<T>(method, params, expectedRevision))?.result;
+}
+
+function arrangementPlayback(session: Session | null, live: Transport): session is Session {
+  if (!session || session.recording || live.recording || live.punchPhase && live.punchPhase !== "idle"
+    || session.takePreview || session.midiTakePreview || session.chainPlayback || live.chainPlayback) return false;
+  return ![session.scenePlayback, live.scenePlayback].some((scene) =>
+    scene?.capture || scene?.overrides?.length || Object.keys(scene?.cells ?? {}).length);
+}
+
+function simplePlayback(session: Session | null, live: Transport): session is Session {
+  return arrangementPlayback(session, live) && !session.loop.enabled && !session.punch?.enabled;
+}
+
+function playbackFields(t: Transport) {
+  return { playing: t.playing, positionBeats: t.positionBeats, positionSeconds: t.positionSeconds, currentBpm: t.bpm };
+}
+
+function acceptPlaybackReply(projectPath: string, revision: number) {
+  const session = useStore.getState().session;
+  const live = transportRef.current;
+  if (!session || session.projectPath !== projectPath) return false;
+  if (session.revision >= revision) return true;
+  // A skipped revision can include an edit that transport telemetry cannot carry.
+  if (session.revision + 1 !== revision || !simplePlayback(session, live)) return false;
+  pendingPlaybackState = { projectPath, revision };
+  useStore.setState({ session: { ...session, ...playbackFields(live), revision } });
+  return true;
+}
+
+async function submitCommand<T>(method: string, params: Record<string, unknown>, expectedRevision?: number): Promise<Response<T> | undefined> {
   try {
+    const { session } = useStore.getState();
+    const live = transportRef.current;
+    const fast = backend.native && PLAYBACK_CONTROLS.has(method) && simplePlayback(session, live);
     const r = await backend.request<T>(method, params, expectedRevision);
     if (!r.ok) {
       useStore.getState().toast(translateError(r.error ?? "未知错误"), "error");
       return undefined;
     }
-    if (!READ_ONLY.has(method)) {
+    if (!READ_ONLY.has(method) && !(fast && acceptPlaybackReply(session.projectPath, r.revision))) {
       // Pull the new state right away so drags don't snap back while waiting for the 5 Hz push.
       const s = await backend.request<Session>("session.get");
       if (s.ok && s.result) useStore.getState().applySession(s.result);
     }
-    return r.result;
+    // A play click can follow a ruler click before the next 30 Hz transport event.
+    if (method === "transport.seek" && typeof params.beat === "number" && !live.playing && transportRef.current === live
+      && session?.projectPath === useStore.getState().session?.projectPath) {
+      transportRef.current = { ...live, positionBeats: params.beat };
+    }
+    return r;
   } catch (e) {
     useStore.getState().toast(String(e), "error");
     return undefined;
+  }
+}
+
+/** Main transport and Space share one pause preference. */
+export async function togglePlayback() {
+  const { session } = useStore.getState();
+  if (!session || togglingPlayback) return;
+  const live = transportRef.current;
+  const arranging = arrangementPlayback(session, live);
+  const rewind = arranging && live.playing && usePreferences.getState().returnToPlayStart
+    && playbackStart?.projectPath === session.projectPath ? playbackStart.beat : undefined;
+  togglingPlayback = true;
+  try {
+    const reply = await submitCommand("transport.toggle", {});
+    const current = useStore.getState().session;
+    if (!reply || !current || current.projectPath !== session.projectPath || current.revision !== reply.revision) return;
+    const latest = transportRef.current;
+    if (arranging && arrangementPlayback(current, latest) && latest.playing === live.playing) {
+      // The command has completed. Reflect its play state while waiting for the next position tick.
+      receiveTransport({ ...latest, playing: !live.playing });
+    }
+    if (rewind !== undefined && !transportRef.current.playing && arrangementPlayback(current, transportRef.current)) {
+      if (await submitCommand("transport.seek", { beat: rewind }, reply.revision) && useStore.getState().follow)
+        arrangerApi.revealBeat?.(rewind);
+    }
+  } finally {
+    togglingPlayback = false;
   }
 }
 
@@ -382,9 +455,17 @@ let meters: Meters = { master: [0, 0], tracks: {} };
 export const getMeters = () => meters;
 
 backend.on("afm_state", (s) => useStore.getState().applySession(s));
-backend.on("afm_transport", (t) => {
+function receiveTransport(t: Transport) {
   const { transport: cur, session } = useStore.getState();
-  // Only trigger React renders for coarse changes; canvases read transport via getState() each frame.
+  const previous = transportRef.current;
+  if (!t.playing || t.recording) playbackStart = undefined;
+  else if (!previous.playing && arrangementPlayback(session, t)) {
+    const { loop } = session;
+    const from = previous.positionBeats;
+    const beat = loop.enabled && (from < loop.startBeat || from >= loop.endBeat) ? loop.startBeat : from;
+    playbackStart = { projectPath: session.projectPath, beat };
+  }
+  // Canvases use the live position. React gets only coarse transport changes.
   transportRef.current = t;
   const crossedSignature = session?.timeSignatureMap?.some((signature) =>
     (cur.positionBeats >= signature.beat) !== (t.positionBeats >= signature.beat));
@@ -401,6 +482,14 @@ backend.on("afm_transport", (t) => {
   if (cur.playing !== t.playing || cur.recording !== t.recording || chainChanged || sceneChanged || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
       || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
+}
+backend.on("afm_transport", (t) => {
+  receiveTransport(t);
+  const pending = pendingPlaybackState;
+  pendingPlaybackState = undefined;
+  const session = useStore.getState().session;
+  if (pending && session?.projectPath === pending.projectPath && session.revision === pending.revision && !t.recording)
+    useStore.setState({ session: { ...session, ...playbackFields(t) } });
 });
 backend.on("afm_meters", (m) => { meters = m; });
 backend.on("afm_activity", (a) => useStore.setState((st) => ({ activity: [a, ...st.activity].slice(0, 200) })));

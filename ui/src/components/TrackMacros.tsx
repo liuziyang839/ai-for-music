@@ -55,7 +55,7 @@ function useBank(trackId: string) {
 }
 
 function MacroKnob({ macro, track, disabled }: { macro: Macro; track: Track; disabled: boolean }) {
-  const set = (value: number) => void cmd("macro.set", { trackId: track.id, macroId: macro.id, value });
+  const set = (value: number) => cmd("macro.set", { trackId: track.id, macroId: macro.id, value });
   return <div className="macro-knob" title={macro.automated ? "自动化控制 · 右键显示曲线" : `${macro.mappings.length} 个参数 · 右键编辑映射`}
     onContextMenu={(e) => openMenu(e, [
       { label: "编辑宏映射…", action: () => openTrackMacros(track.id, macro.id) },

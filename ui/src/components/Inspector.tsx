@@ -2,14 +2,16 @@ import { useState, type ReactNode } from "react";
 import type { Activity, Clip } from "../bridge/types";
 import { fadeNames } from "../lib/fades";
 import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
+import { pluginCatalog } from "../lib/pluginGroups";
 import { useTheme } from "../lib/theme";
 import { cmd, findSceneCell, useStore } from "../store";
 import { addPlugin, createParallelRack } from "../plugins";
 import { useSelectedTrack } from "./Arranger";
-import { BUILTINS, cachedPlugins, scanFolder, usePluginList } from "./Browser";
+import { cachedPlugins, scanFolder, usePluginList } from "./Browser";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { type MenuItem } from "./Menu";
+import { pluginSelectionMenu } from "./PluginGrouping";
 import { MasterStrip, Strip } from "./Mixer";
 import { RoutingPanel } from "./Routing";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
@@ -21,35 +23,29 @@ import { openTrackMacros } from "./TrackMacros";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
-  const list = cachedPlugins();
   const session = useStore.getState().session;
   const track = session?.tracks.find((t) => t.id === trackId);
   const chain = trackId === "master" ? session?.master.plugins : track?.plugins;
   if (track?.frozen?.mode === "pre_fader")
     return [{ label: "解冻轨道", icon: <I.Freeze />, action: () => cmd("track.unfreeze", { trackId }) }];
   const onNewTrack = track?.kind !== "instrument" || track.plugins.some((p) => p.type === "instrument");
-  const inst = list.filter((p) => p.instrument && !track?.frozen), fx = list.filter((p) => !p.instrument);
-  return [
-    ...(track && !track.frozen ? [
+  const plugins = pluginCatalog(cachedPlugins()).filter((p) => !p.instrument || (trackId !== "master" && !track?.frozen));
+  return pluginSelectionMenu(plugins, (plugin) => addPlugin(plugin, trackId), {
+    instrumentCreatesTrack: onNewTrack,
+    above: track && !track.frozen ? [
       { label: "并联效果机架", icon: <I.Layers />, disabled: !!session?.playing, action: () => createParallelRack(trackId, "effect") },
       { label: "音源分层机架", icon: <I.Layers />, disabled: !!session?.playing || isMixTrack(track.kind) || track.plugins.some((p) => p.type === "instrument"),
         action: () => createParallelRack(trackId, "instrument") },
-      { sep: true } as MenuItem,
-    ] : []),
-    ...(fx.length ? [{ header: "VST3 效果器" } as MenuItem, ...fx.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
-    ...(inst.length && trackId !== "master" ? [{ header: onNewTrack ? "VST3 音源 · 新建轨道" : "VST3 音源" } as MenuItem,
-      ...inst.map((p) => ({ label: p.name, action: () => addPlugin(p, trackId) }))] : []),
-    { header: "内置" },
-    ...BUILTINS.filter((b) => !b.instrument || (trackId !== "master" && !track?.frozen)).map((b) => ({
-      label: b.instrument && onNewTrack ? `${b.name} · 新建轨道` : b.name,
-      action: () => addPlugin({ ...b, builtin: b.type }, trackId),
-    })),
-    { sep: true },
-    ...(!track?.frozen && chain?.some((p) => p.type === "effect") ? [{
-      label: "保存效果链…", action: () => openPresetSave({ kind: "effects", trackId, name: track?.name ?? "主输出" }),
-    }] : []),
-    { label: "扫描插件目录…", action: scanFolder },
-  ];
+      { sep: true },
+    ] : [],
+    below: [
+      { sep: true },
+      ...(!track?.frozen && chain?.some((p) => p.type === "effect") ? [{
+        label: "保存效果链…", action: () => openPresetSave({ kind: "effects", trackId, name: track?.name ?? "主输出" }),
+      }] : []),
+      { label: "扫描插件目录…", action: scanFolder },
+    ],
+  });
 }
 
 export const METHOD_NAMES: Record<string, string> = {
@@ -288,7 +284,7 @@ export function Inspector() {
         {t && <Section title="混音路由"><RoutingPanel key={t.id} track={t} /></Section>}
         <Section title="通道条">
           <div className="strips-pair">
-            {t ? <Strip t={t} index={index} selected={false} /> : <div style={{ flex: 1, background: "var(--panel)" }} />}
+            {t ? <Strip key={t.id} t={t} index={index} selected={false} /> : <div style={{ flex: 1, background: "var(--panel)" }} />}
             <MasterStrip />
           </div>
         </Section>

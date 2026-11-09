@@ -1,0 +1,23 @@
+diff --git a/modules/juce_gui_extra/misc/juce_WebBrowserComponent.cpp b/modules/juce_gui_extra/misc/juce_WebBrowserComponent.cpp
+--- a/modules/juce_gui_extra/misc/juce_WebBrowserComponent.cpp
++++ b/modules/juce_gui_extra/misc/juce_WebBrowserComponent.cpp
+@@ -416,15 +416,10 @@ public:
+     {
+-        // The object parameter is serialised into a string and used as a parameter to a Javascript
+-        // function call. During this JS parameter substitution, control character escape sequences
+-        // would be interpreted as the control characters themselves. So we need to escape anything
+-        // that was escaped.
+-        //
+-        // We also need to escape the ' character since we use this to delimit the parameter string
+-        // to emitByBackend.
++        // Encode the JSON payload as a JavaScript string in one pass.
++        // Repeated String::replace copies the rest of the payload for each escape.
+         const auto objectAsString = JSON::toString (object, true);
+-        const auto escaped = objectAsString.replace ("\\", "\\\\").replace ("'", "\\'");
++        const auto escaped = JSON::toString (var (objectAsString), true);
+ 
+         evaluateJavascript ("window.__JUCE__.backend.emitByBackend(" + eventId.toString().quoted() + ", "
+-                                + escaped.quoted ('\'')
++                                + escaped
+                                 + ");", evaluationHandler);
+     }

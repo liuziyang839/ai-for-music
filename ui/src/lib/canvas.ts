@@ -1,34 +1,68 @@
 import { useEffect, useRef } from "react";
 
-/**
- * DPR-aware canvas that redraws every animation frame while mounted.
- * `draw` receives a context already scaled to CSS pixels.
- */
-export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
+type CanvasOptions = {
+  signature?: () => readonly unknown[] | null;
+  pauseOffscreen?: boolean;
+};
+
+/** DPR-aware canvas. A signature lets a painter skip frames with the same contents. */
+export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, {
+  signature, pauseOffscreen = false,
+}: CanvasOptions = {}) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const drawRef = useRef(draw);
-  drawRef.current = draw;
+  const painter = useRef({ draw, signature });
+  painter.current = { draw, signature };
+  const observeSize = !!signature || pauseOffscreen;
   useEffect(() => {
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
     let raf = 0;
     let w = 0, h = 0, dpr = 0;
+    let needsMeasure = true;
+    let lastSignature: readonly unknown[] | null | undefined;
+    let lastDraw: typeof draw | undefined;
+    const resize = observeSize && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => { needsMeasure = true; }) : null;
+    resize?.observe(canvas);
+
     const frame = () => {
-      const rect = canvas.getBoundingClientRect();
+      raf = requestAnimationFrame(frame);
       const d = window.devicePixelRatio || 1;
-      if (rect.width !== w || rect.height !== h || d !== dpr) {
-        w = rect.width; h = rect.height; dpr = d;
-        canvas.width = Math.max(1, Math.round(w * d));
-        canvas.height = Math.max(1, Math.round(h * d));
+      let resized = false;
+      if (!resize || needsMeasure || d !== dpr) {
+        const rect = canvas.getBoundingClientRect();
+        resized = rect.width !== w || rect.height !== h || d !== dpr;
+        if (resized) {
+          w = rect.width; h = rect.height; dpr = d;
+          canvas.width = Math.max(1, Math.round(w * d));
+          canvas.height = Math.max(1, Math.round(h * d));
+        }
+        needsMeasure = false;
       }
+      const current = painter.current;
+      const key = current.signature?.();
+      if (!resized && lastDraw === current.draw && key && lastSignature && key.length === lastSignature.length
+        && key.every((part, index) => Object.is(part, lastSignature![index]))) return;
+      lastSignature = key;
+      lastDraw = current.draw;
+      if (w <= 0 || h <= 0) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      drawRef.current(ctx, w, h);
-      raf = requestAnimationFrame(frame);
+      current.draw(ctx, w, h);
     };
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    const intersection = pauseOffscreen && typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting && !raf) raf = requestAnimationFrame(frame);
+        if (!entry.isIntersecting && raf) { cancelAnimationFrame(raf); raf = 0; }
+      }) : null;
+    if (intersection) intersection.observe(canvas);
+    else raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      resize?.disconnect();
+      intersection?.disconnect();
+    };
+  }, [observeSize, pauseOffscreen]);
   return ref;
 }
 

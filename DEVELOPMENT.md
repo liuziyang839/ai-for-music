@@ -22,6 +22,10 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 
 Bootstrap 还会幂等下载并解压 Microsoft.Web.WebView2 **1.0.3485.44** 到 `.deps/webview2/Microsoft.Web.WebView2.1.0.3485.44`。CMake 通过 `JUCE_WEBVIEW2_PACKAGE_LOCATION` 使用 SDK，静态链接 WebView2 loader。`scripts/build.ps1` 在原生编译后尝试在 `ui/` 运行 `npm ci`（没有 lockfile 时用 `npm install`）和 `npm run build`，将 `ui/dist` 复制到 `app/ui`；UI 尚未就绪或构建失败时只给出警告，原生构建仍成功。
 
+CMake 会为锁定版本的 JUCE 应用 `cmake/juce-webview-linear-escaping.patch`。工程状态和命令结果共用这条 WebView 桥接路径，补丁将大消息的转义改为顺序写入。
+
+只构建界面时，在 `ui/` 中执行 `npm ci` 和 `npm run build`。生成的 `ui/dist` 可与同一原生接口版本的便携程序配合使用。更新便携版时先备份 `app/ui/index.html`，复制新资源，再替换入口文件并重启。
+
 成功构建的程序放在 `app/AIForMusic.exe`。双击项目根目录的 `Start Music.vbs` 启动，或运行：
 
 ```powershell

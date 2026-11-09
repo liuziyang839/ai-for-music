@@ -31,7 +31,7 @@ import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar
 import { dragPointer } from "./lib/canvas";
 import { snapTo } from "./lib/music";
 import { leafPlugins, openPluginEditor } from "./plugins";
-import { arrangerApi, backend, cmd, openDrums, translateError, transportRef, useStore } from "./store";
+import { arrangerApi, backend, cmd, openDrums, togglePlayback, translateError, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
 function Dock() {
@@ -182,6 +182,10 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
+      if (st.showSettings) {
+        if (e.key === "Escape") st.set({ showSettings: false });
+        return;
+      }
       if (st.presetAction) {
         if (e.key === "Escape") st.set({ presetAction: null });
         return;
@@ -217,7 +221,7 @@ function useShortcuts() {
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
       const go = (fn: () => void) => { e.preventDefault(); fn(); };
-      if (e.code === "Space" || e.key === " ") return go(() => cmd("transport.toggle"));
+      if (e.code === "Space" || e.key === " ") return go(() => { if (!e.repeat) void togglePlayback(); });
       if (k === "f1") return go(() => st.set({ showHelp: !st.showHelp }));
       if (k === "f4") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "devices"), dock: "devices" }));
       if (k === "f3") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "mixer"), dock: "mixer" }));

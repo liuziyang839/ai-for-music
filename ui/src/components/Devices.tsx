@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Plugin, RackBranch, Track } from "../bridge/types";
 import { dbToFaderPos, faderPosToDb, formatDb, formatPan, isMixTrack } from "../lib/music";
+import { pluginCatalog } from "../lib/pluginGroups";
 import { addPlugin, createParallelRack, editorLabel, openPluginEditor } from "../plugins";
 import { backend, cmd, useStore } from "../store";
 import { toggleLane, useSelectedTrack } from "./Arranger";
@@ -10,7 +11,8 @@ import { EditableText, Knob } from "./Controls";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
-import { BUILTINS, cachedPlugins } from "./Browser";
+import { cachedPlugins } from "./Browser";
+import { pluginSelectionMenu } from "./PluginGrouping";
 import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
@@ -136,16 +138,8 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
 function branchPlugins(trackId: string, rack: Plugin, branch: RackBranch): MenuItem[] {
   const destination = { rackId: rack.id, branchId: branch.id };
   const allowInstrument = rack.type === "instrument" && !branch.devices.some((d) => d.type === "instrument");
-  const available = cachedPlugins().filter((p) => !p.instrument || allowInstrument);
-  return [
-    { header: "内置设备" },
-    ...BUILTINS.filter((p) => !p.instrument || (allowInstrument && p.type !== "drum_rack")).map((p) => ({
-      label: p.name, action: () => addPlugin({ ...p, builtin: p.type }, trackId, destination),
-    })),
-    ...(available.length ? [{ header: "VST3" }, ...available.map((p) => ({
-      label: p.name, action: () => addPlugin(p, trackId, destination),
-    }))] : []),
-  ];
+  const available = pluginCatalog(cachedPlugins()).filter((p) => !p.instrument || (allowInstrument && p.builtin !== "drum_rack"));
+  return pluginSelectionMenu(available, (plugin) => addPlugin(plugin, trackId, destination));
 }
 
 function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
@@ -203,12 +197,12 @@ function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
         <div className="rack-mix">
           <EditableText className="rack-branch-title" value={branch.name} onCommit={(name) => { if (editable) void mix(branch.id, { name }); }} />
           <div className="rack-mix-value" title="支路音量 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
-            <Knob value={dbToFaderPos(branch.gainDb)} min={0} max={1} size={22} disabled={!editable || branch.gainAutomated}
+            <Knob key={branch.id} value={dbToFaderPos(branch.gainDb)} min={0} max={1} size={22} disabled={!editable || branch.gainAutomated}
               onCommit={(v) => mix(branch.id, { gainDb: Math.max(-100, Math.min(6, faderPosToDb(v))) })} />
             <span>{branch.gainAutomated ? "音量自动化" : formatDb(branch.gainDb)}</span>
           </div>
           <div className="rack-mix-value" title="支路声像 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
-            <Knob value={branch.pan} min={-1} max={1} size={22} bipolar disabled={!editable || branch.panAutomated}
+            <Knob key={branch.id} value={branch.pan} min={-1} max={1} size={22} bipolar disabled={!editable || branch.panAutomated}
               onCommit={(pan) => mix(branch.id, { pan })} />
             <span>{branch.panAutomated ? "声像自动化" : formatPan(branch.pan)}</span>
           </div>

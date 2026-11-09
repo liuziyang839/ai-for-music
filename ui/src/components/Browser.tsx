@@ -2,19 +2,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AvailablePlugin } from "../bridge/types";
 import { backend, cmd, useStore } from "../store";
 import { addPlugin, type PluginChoice } from "../plugins";
+import { groupPlugins, pluginCatalog } from "../lib/pluginGroups";
+import { usePreferences } from "../lib/preferences";
 import { importAudio } from "./Arranger";
 import * as I from "./Icons";
+import { PluginGrouping } from "./PluginGrouping";
 import { openPresetBrowser, PresetPanel } from "./Presets";
-
-export const BUILTINS: { type: string; name: string; desc: string; instrument: boolean }[] = [
-  { type: "4osc", name: "4OSC 合成器", desc: "合成器", instrument: true },
-  { type: "drum_rack", name: "鼓组采样器", desc: "鼓垫", instrument: true },
-  { type: "eq", name: "均衡器", desc: "EQ", instrument: false },
-  { type: "compressor", name: "压缩器", desc: "动态", instrument: false },
-  { type: "reverb", name: "混响", desc: "空间", instrument: false },
-  { type: "delay", name: "延迟", desc: "空间", instrument: false },
-  { type: "chorus", name: "合唱", desc: "调制", instrument: false },
-];
 
 let pluginCache: AvailablePlugin[] = [];
 export const cachedPlugins = () => pluginCache;
@@ -57,16 +50,15 @@ function Item({ name, sub, instrument, payload }: { name: string; sub: string; i
   );
 }
 
-function Folder({ name, count, children, open: initial = true }: { name: string; count: number; children: ReactNode; open?: boolean }) {
+function Folder({ name, count, children, open: initial }: { name: string; count: number; children: ReactNode; open: boolean }) {
   const [open, setOpen] = useState(initial);
-  if (count === 0) return null;
   return (
     <>
-      <div className={"folder" + (open ? " open" : "")} onClick={() => setOpen(!open)}>
+      <button type="button" className={"folder" + (open ? " open" : "")} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="chev"><I.Chevron size={11} /></span>
         <I.Folder size={13} style={{ color: "#c9a25c" }} />
         {name}<span className="count">{count}</span>
-      </div>
+      </button>
       {open && children}
     </>
   );
@@ -76,28 +68,15 @@ export function Browser() {
   const list = usePluginList();
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | "inst" | "fx">("all");
+  const grouping = usePreferences((s) => s.pluginGrouping);
   const presets = useStore((s) => s.presetsOpen);
   const scanning = useStore((s) => s.session?.jobs.some((j) => j.kind === "scan" && j.running) ?? false);
 
-  const f = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const ok = (name: string, sub: string, inst: boolean) =>
-      (tab === "all" || (tab === "inst") === inst) && (!needle || name.toLowerCase().includes(needle) || sub.toLowerCase().includes(needle));
-    const byMaker = (inst: boolean) => {
-      const m = new Map<string, AvailablePlugin[]>();
-      for (const p of list) if (p.instrument === inst && ok(p.name, p.manufacturer, inst)) {
-        const k = p.manufacturer || "其他";
-        m.set(k, [...(m.get(k) ?? []), p]);
-      }
-      return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    };
-    return {
-      builtinInst: BUILTINS.filter((b) => b.instrument && ok(b.name, b.desc, true)),
-      builtinFx: BUILTINS.filter((b) => !b.instrument && ok(b.name, b.desc, false)),
-      inst: byMaker(true), fx: byMaker(false),
-    };
-  }, [list, q, tab]);
-  const n = (groups: [string, AvailablePlugin[]][]) => groups.reduce((a, [, v]) => a + v.length, 0);
+  const catalog = useMemo(() => pluginCatalog(list), [list]);
+  const groups = useMemo(() => groupPlugins(
+    catalog.filter((p) => tab === "all" || p.instrument === (tab === "inst")), grouping, q,
+  ), [catalog, tab, grouping, q]);
+  const searching = !!q.trim();
 
   return (
     <div className="side left browser">
@@ -118,21 +97,17 @@ export function Browser() {
       {presets ? <PresetPanel /> : <>
       <div className="search">
         <I.Search size={13} />
-        <input className="input" placeholder="搜索插件或厂商" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+        <input className="input" placeholder="搜索插件、厂家或功能" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
       </div>
+      <PluginGrouping />
       <div className="scroll">
-        <Folder name="VST3 音源" count={n(f.inst)}>
-          {f.inst.map(([maker, ps]) => ps.map((p) => <Item key={p.id} name={p.name} sub={maker} instrument payload={{ id: p.id, instrument: true, name: p.name }} />))}
-        </Folder>
-        <Folder name="VST3 效果器" count={n(f.fx)}>
-          {f.fx.map(([maker, ps]) => ps.map((p) => <Item key={p.id} name={p.name} sub={maker} instrument={false} payload={{ id: p.id, instrument: false, name: p.name }} />))}
-        </Folder>
-        <Folder name="内置音源" count={f.builtinInst.length}>
-          {f.builtinInst.map((b) => <Item key={b.type} name={b.name} sub={b.desc} instrument payload={{ builtin: b.type, instrument: true, name: b.name }} />)}
-        </Folder>
-        <Folder name="内置效果器" count={f.builtinFx.length}>
-          {f.builtinFx.map((b) => <Item key={b.type} name={b.name} sub={b.desc} instrument={false} payload={{ builtin: b.type, instrument: false, name: b.name }} />)}
-        </Folder>
+        {groups.map(({ label, plugins }) => (
+          <Folder key={grouping + label + searching} name={label} count={plugins.length} open={searching}>
+            {plugins.map((plugin) => <Item key={plugin.key} name={plugin.name}
+              sub={grouping === "manufacturer" ? plugin.category : plugin.manufacturer} instrument={plugin.instrument} payload={plugin} />)}
+          </Folder>
+        ))}
+        {groups.length === 0 && <div className="empty">没有匹配的插件</div>}
         {list.length === 0 && !q && <div className="empty">还没有扫描第三方插件。<br />点下方按钮扫描 VST3 目录。</div>}
       </div>
       <div className="browser-foot">

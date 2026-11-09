@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
+import { beginWaveformFrame, getWaveform, waveformVersion } from "../lib/arrangerWaveforms";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
 import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
@@ -38,27 +39,6 @@ type Drag =
   | null;
 
 interface Row { t: Track; i: number; y: number; h: number; lane: string | null }
-
-const peakCache = new Map<string, number[] | "loading">();
-const peakSignatures = new WeakMap<Clip, string>();
-function getPeaks(c: Clip, tempoKey: string): number[] | null {
-  let key = peakSignatures.get(c);
-  if (!key) {
-    key = `${c.id}:${c.file}:${c.startBeat}:${c.offsetBeats}:${c.lengthBeats}:${c.warp?.version ?? ""}:${JSON.stringify(c.takeStack?.sections ?? [])}`;
-    peakSignatures.set(c, key);
-  }
-  key += tempoKey;
-  const hit = peakCache.get(key);
-  if (hit === "loading") return null;
-  if (hit) return hit;
-  peakCache.set(key, "loading");
-  backend.request<{ peaks: number[] }>("audio.peaks", { clipId: c.id, points: 1024 }).then((r) => {
-    if (peakCache.size > 96) peakCache.delete(peakCache.keys().next().value!);
-    if (r.ok && r.result) peakCache.set(key, r.result.peaks);
-    else peakCache.delete(key);
-  });
-  return null;
-}
 
 /** Automatable parameter lists per track, fetched on demand. */
 const paramCache = new Map<string, AutomationParam[]>();
@@ -99,6 +79,7 @@ export function Arranger() {
   const hoverX = useRef<number | null>(null);
   const drag = useRef<Drag>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
   const tracks = session?.tracks ?? [];
   const rows = useMemo(() => layout(tracks, th, lanes), [tracks, th, lanes]);
   const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
@@ -182,20 +163,37 @@ export function Arranger() {
   };
 
   useEffect(() => {
-    if (!follow) return;
+    const lanes = lanesRef.current!;
+    const playhead = playheadRef.current!;
+    let width = lanes.clientWidth;
     let raf = 0;
+    let lastPixel: number | undefined;
+    let lastVisible: boolean | undefined;
+    const resize = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => { width = lanes.clientWidth; }) : null;
+    resize?.observe(lanes);
     const tick = () => {
+      if (!resize) width = lanes.clientWidth;
       const t = transportRef.current;
-      const w = laneW();
       const { scrollX: sx, ppb: p } = view.current;
-      if (t.playing && w > 0 && !drag.current) {
-        const x = (t.positionBeats - sx) * p;
-        if (x > w * 0.9 || x < 0) setScrollX(Math.max(0, t.positionBeats - (w * 0.08) / p));
+      const x = (t.positionBeats - sx) * p;
+      if (follow && t.playing && width > 0 && !drag.current && (x > width * 0.9 || x < 0)) {
+        setScrollX(Math.max(0, t.positionBeats - (width * 0.08) / p));
+      }
+      const pixel = Math.round(x);
+      const visible = pixel >= -6 && pixel <= width + 6;
+      if (visible !== lastVisible) {
+        playhead.style.visibility = visible ? "visible" : "hidden";
+        lastVisible = visible;
+      }
+      if (visible && pixel !== lastPixel) {
+        playhead.style.transform = "translate3d(" + pixel + "px, 0, 0)";
+        lastPixel = pixel;
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); resize?.disconnect(); };
   }, [follow]);
 
   // Fetch parameter lists for open lanes.
@@ -219,6 +217,7 @@ export function Arranger() {
     const lastBeat = sx + w / p;
     const bars = barsBetween(sx, lastBeat, s);
     const endY = rulerHeight + (R.length ? R[R.length - 1].y + R[R.length - 1].h : 0) - sy;
+    beginWaveformFrame(s?.projectPath);
 
     // lanes + alternating bars
     ctx.fillStyle = T.lane;
@@ -261,6 +260,8 @@ export function Arranger() {
     ctx.beginPath(); ctx.rect(0, rulerHeight, w, h - rulerHeight); ctx.clip();
     // regions
     for (const r of R) {
+      const top = rulerHeight + r.y - sy;
+      if (d?.kind !== "move" && (top > h || top + TH < rulerHeight)) continue;
       for (const c of r.t.clips) {
         let start = c.startBeat, len = c.lengthBeats, row = r.i;
         if (d?.kind === "move" && d.ids.includes(c.id)) {
@@ -345,11 +346,13 @@ export function Arranger() {
           ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
         }
       } else if (c.type === "audio" && chh > 4) {
-        const peaks = getPeaks(c, tempoKey);
+        const peaks = getWaveform(c, tempoKey, cw);
         const mid = cy + chh / 2;
         if (peaks) {
           const scale = peaks.length / 2 / Math.max(1, cw);
-          for (let px = 0; px < cw; px++) {
+          const first = Math.max(0, Math.floor(-x));
+          const last = Math.min(cw, Math.ceil(w - x));
+          for (let px = first; px < last; px++) {
             const i = Math.floor(px * scale);
             const lo = peaks[i * 2] ?? 0, hi2 = peaks[i * 2 + 1] ?? 0;
             const y0 = mid - (hi2 * chh) / 2, y1 = mid - (lo * chh) / 2;
@@ -469,13 +472,13 @@ export function Arranger() {
       }
     }
 
-    // playhead
-    const px = Math.round(b2x(transportRef.current.positionBeats)) + 0.5;
-    if (px >= -6 && px <= w + 6) {
-      ctx.fillStyle = T.playhead;
-      ctx.fillRect(px - 0.5, barTop, 1, h - barTop);
-      ctx.beginPath(); ctx.moveTo(px - 5, barTop); ctx.lineTo(px + 5, barTop); ctx.lineTo(px, barTop + 7); ctx.closePath(); ctx.fill();
-    }
+  }, {
+    signature: () => {
+      if (drag.current) return null;
+      const st = useStore.getState();
+      return [st.session, st.selectedTrackId, st.selectedClipIds, st.tool, st.snap,
+        st.tool === "split" ? hoverX.current : null, T, waveformVersion];
+    },
   });
 
   // ---------- pointer handling ----------
@@ -940,6 +943,7 @@ export function Arranger() {
           onDragOver={onDragOver} onDragLeave={() => setDropTrack(null)} onDrop={onDrop}
           title={tool === "pointer" ? "中键拖动平移视图 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放 · 双击空白处新建片段" : undefined}>
           <canvas ref={canvas} />
+          <div ref={playheadRef} className="arr-playhead" style={{ top: barTop }} aria-hidden="true" />
           {session && <SongMapBands session={session} scroll={scrollX} ppb={ppb} top={LOOP_BAND} />}
           {tracks.length === 0 && (
             <div className="roll-empty" style={{ top: rulerHeight }}>
@@ -1012,6 +1016,12 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
     grad.addColorStop(0, "#2fbf6a"); grad.addColorStop(0.75, "#9be15d"); grad.addColorStop(0.88, "#f2c94c"); grad.addColorStop(0.95, "#ff4d4f");
     ctx.fillStyle = grad;
     ctx.fillRect(0, h - lit, w, lit);
+  }, {
+    pauseOffscreen: true,
+    signature: () => {
+      const v = getMeters().tracks[t.id] ?? [0, 0];
+      return [Math.max(v[0], v[1])];
+    },
   });
   const instruments = leafPlugins(t.plugins).filter((p) => p.type === "instrument");
   const instrument = instruments[0];

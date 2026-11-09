@@ -1,4 +1,5 @@
 import { PRESETS, useTheme, type ThemeBase } from "../lib/theme";
+import { updatePreferences, usePreferences } from "../lib/preferences";
 import { useStore } from "../store";
 import * as I from "./Icons";
 
@@ -11,15 +12,26 @@ export function Settings() {
   const show = useStore((s) => s.showSettings);
   const set = useStore((s) => s.set);
   const theme = useTheme();
+  const returnToPlayStart = usePreferences((s) => s.returnToPlayStart);
   if (!show) return null;
   const base = theme.base;
   return (
     <div className="modal-back" onPointerDown={() => set({ showSettings: false })}>
-      <div className="modal" style={{ width: 720 }} onPointerDown={(e) => e.stopPropagation()}>
-        <div className="phead"><span className="title">外观</span><button className="btn flat icon small" onClick={() => set({ showSettings: false })}><I.X size={13} /></button></div>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="播放与外观设置"
+        style={{ width: "min(720px, calc(100vw - 32px))" }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="phead"><span className="title">设置</span><button className="btn flat icon small" aria-label="关闭设置" onClick={() => set({ showSettings: false })}><I.X size={13} /></button></div>
         <div className="settings">
           <div>
-            <div className="label" style={{ marginBottom: 8 }}>预设方案</div>
+            <div className="label" style={{ marginBottom: 8 }}>播放</div>
+            <label className="addtrack-check">
+              <input type="checkbox" checked={returnToPlayStart}
+                onChange={(e) => updatePreferences({ returnToPlayStart: e.target.checked })} />
+              暂停后返回本次播放起点
+            </label>
+            <div className="settings-hint">关闭后，播放头停在按下暂停时的位置。</div>
+          </div>
+          <div>
+            <div className="label" style={{ marginBottom: 8 }}>外观预设</div>
             <div className="presets">
               {PRESETS.map((p) => (
                 <div key={p.id} className={"preset" + (theme.preset === p.id ? " on" : "")} onClick={() => theme.setPreset(p.id)}>

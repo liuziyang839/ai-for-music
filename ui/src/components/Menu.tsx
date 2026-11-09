@@ -13,12 +13,17 @@ export function openMenu(e: { clientX: number; clientY: number; preventDefault?:
   useMenu.setState({ x: e.clientX, y: e.clientY, items });
 }
 
+export function replaceMenuItems(items: MenuItem[]) {
+  useMenu.setState({ items });
+}
+
 export function MenuHost() {
   const { x, y, items } = useMenu();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   useLayoutEffect(() => {
     if (!ref.current) return;
+    ref.current.scrollTop = 0;
     const r = ref.current.getBoundingClientRect();
     setPos({ x: Math.min(x, window.innerWidth - r.width - 8), y: Math.min(y, window.innerHeight - r.height - 8) });
   }, [x, y, items]);
