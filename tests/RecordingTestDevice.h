@@ -38,6 +38,7 @@ private:
     juce::Array<juce::var> recentPulses;
     Pulse currentPulse;
     const bool captureOutput;
+    const bool pairedInputs;
     struct OutputEvent { juce::int64 frame; int size, status, number, value; };
     std::array<OutputEvent, 512> outputEvents;
     juce::AbstractFifo outputQueue{(int)outputEvents.size()};

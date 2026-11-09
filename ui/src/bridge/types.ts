@@ -416,6 +416,13 @@ export interface TempoPoint {
   endBpm?: number;
 }
 
+export interface SessionInput {
+  id: string;
+  name: string;
+  type: "audio" | "midi";
+  channels?: number[];
+}
+
 export interface Session {
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
@@ -458,7 +465,7 @@ export interface Session {
   takePreview?: { clipId: string; takeId: number } | null;
   midiTakePreview?: { clipId: string; takeId: number } | null;
   midiCycleMode?: "takes" | "overdub";
-  inputs?: { id: string; name: string; type: "audio" | "midi" }[];
+  inputs?: SessionInput[];
 }
 
 export interface ChordVoicing {

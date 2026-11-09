@@ -173,6 +173,8 @@ bool isInstrumentTrack(te::AudioTrack& track) {
 
 Array<te::InputDevice*> Session::availableInputs() const {
     auto& manager = engine.getDeviceManager();
+    const auto* hardware = manager.deviceManager.getCurrentAudioDevice();
+    const auto activeChannels = hardware ? hardware->getActiveInputChannels() : BigInteger();
     Array<te::InputDevice*> inputs;
     bool hasPhysicalMidi = false;
     for (auto device : manager.getMidiInDevices())
@@ -180,6 +182,12 @@ Array<te::InputDevice*> Session::availableInputs() const {
     for (int i = 0; i < manager.getNumInputDevices(); ++i) {
         auto* device = manager.getInputDevice(i);
         if (!device || device->isTrackDevice()) continue;
+        if (auto* wave = dynamic_cast<te::WaveInputDevice*>(device)) {
+            const auto& channels = wave->getChannels();
+            if (std::any_of(channels.begin(), channels.end(), [&](const auto& channel) {
+                return channel.indexInDevice < 0 || !activeChannels[channel.indexInDevice];
+            })) continue;
+        }
         if (auto* virtualMidi = dynamic_cast<te::VirtualMidiInputDevice*>(device)) {
             // An aggregate without a physical source cannot record anything.
             if (virtualMidi->useAllInputs) {

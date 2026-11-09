@@ -81,7 +81,12 @@ function initialSession(): Session {
     ],
     jobs: [],
     recording: false,
-    inputs: [{ id: "audio-in-1", name: "麦克风 (Realtek)", type: "audio" }, { id: "midi-in-1", name: "MIDI 键盘", type: "midi" }],
+    inputs: [
+      { id: "audio-in-1", name: "Input 1 + 2", type: "audio", channels: [1, 2] },
+      { id: "audio-in-mono-1", name: "Input 1", type: "audio", channels: [1] },
+      { id: "audio-in-mono-2", name: "Input 2", type: "audio", channels: [2] },
+      { id: "midi-in-1", name: "MIDI 键盘", type: "midi" },
+    ],
   };
 }
 
@@ -500,6 +505,24 @@ export function createMockBackend(): Backend {
     },
     "track.rename": (p) => { findTrack(p.trackId).name = p.name; },
     "track.color": (p) => { findTrack(p.trackId).color = p.color; },
+    "track.color_batch": (p) => {
+      if (s.recording) throw new Error("Stop recording before recoloring tracks");
+      if (!Array.isArray(p.tracks) || !p.tracks.length || p.tracks.length > 128) throw new Error("Supply 1 to 128 track colors");
+      const seen = new Set<string>();
+      const colors = p.tracks.map(({ trackId, color }: { trackId: string; color: unknown }) => {
+        const track = findTrack(trackId);
+        if (seen.has(trackId)) throw new Error("Track color batch contains a duplicate track");
+        if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) throw new Error("color must be #rrggbb");
+        seen.add(trackId);
+        return { track, color: color.toLowerCase() };
+      });
+      let changed = 0;
+      for (const { track, color } of colors) if (track.color.toLowerCase() !== color) {
+        track.color = color;
+        changed++;
+      }
+      return { changed };
+    },
     "track.move": (p) => {
       const t = findTrack(p.trackId);
       s.tracks = s.tracks.filter((x) => x !== t);
@@ -707,7 +730,7 @@ export function createMockBackend(): Backend {
       s.tracks.splice(s.tracks.indexOf(t) + 1, 0, copy);
       return { trackId: copy.id };
     },
-    "track.input": (p) => { findTrack(p.trackId).input = p.inputId; },
+    "track.input": (p) => { findTrack(p.trackId).input = p.inputId; return true; },
     "transport.record": () => {
       if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
       s.recording = !s.recording; s.playing = s.recording; lastTick = performance.now();

@@ -357,6 +357,7 @@ export function translateError(e: string): string {
     [/Out of range: fade/i, "淡变长度必须在片段时长内"],
     [/feedback loop/i, "这条路由会形成反馈回路，请选择其他目标"],
     [/Stop recording before changing routing/i, "请先停止录音，再更改混音路由"],
+    [/Stop recording before recoloring tracks/i, "请先停止录音，再为轨道配色"],
     [/plugin and send slots are full/i, "这条通道的插件和发送插槽已满"],
     [/Track not found/i, "找不到这条轨道"],
     [/This route would create a feedback loop/i, "这条路由会形成反馈回路，请选择其他来源或输出"],

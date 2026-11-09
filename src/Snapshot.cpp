@@ -161,8 +161,16 @@ var Session::snapshot() {
     auto volume = edit->getMasterVolumePlugin();
     auto manifest = projectFolder.getChildFile("project.aimusic").getFullPathName();
     Array<var> inputs;
-    for (auto* input : availableInputs()) inputs.add(object({{"id", input->getDeviceID()}, {"name", input->getName()},
-        {"type", input->isMidi() ? "midi" : "audio"}}));
+    for (auto* input : availableInputs()) {
+        auto description = object({{"id", input->getDeviceID()}, {"name", input->getName()},
+            {"type", input->isMidi() ? "midi" : "audio"}});
+        if (auto* wave = dynamic_cast<te::WaveInputDevice*>(input)) {
+            Array<var> channels;
+            for (const auto& channel : wave->getChannels()) channels.add(channel.indexInDevice + 1);
+            description.getDynamicObject()->setProperty("channels", channels);
+        }
+        inputs.add(description);
+    }
     return object({{"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
         {"audioDevice", audioDevice ? audioDevice->getName() : String()},
         {"audioDeviceType", audioDevice ? audioDevice->getTypeName() : String()},

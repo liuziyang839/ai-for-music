@@ -1,0 +1,81 @@
+diff --git a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -804,14 +804,28 @@
+     juce::OwnedArray<WaveOutputDevice> newWaveOutputs;
+     std::vector<int> newActiveOutChannels;
+ 
+-    for (auto& d : deviceDescriptionList.inputs)
+-    {
+-        auto wi = new WaveInputDevice (engine, d, InputDevice::waveDevice);
++    const auto addWaveInput = [&] (const WaveDeviceDescription& description)
++    {
++        auto wi = new WaveInputDevice (engine, description, InputDevice::waveDevice);
+         newWaveInputs.add (wi);
+ 
+         TRACKTION_LOG_DEVICE ("Wave In: " + wi->getName() + (wi->isEnabled() ? " (enabled): " : ": ")
+                                + wi->getChannels().getDescription());
+-    }
++    };
++
++    for (const auto& description : deviceDescriptionList.inputs)
++        addWaveInput (description);
++
++    // Keep saved groups and their IDs intact. Add single-channel choices for each grouped input.
++    for (const auto& description : deviceDescriptionList.inputs)
++        if (description.getNumChannels() > 1)
++            for (const auto& channel : description.channels)
++                if (channel.indexInDevice >= 0)
++                {
++                    const auto index = static_cast<uint32_t> (channel.indexInDevice);
++                    auto name = "Input channel " + juce::String (index + 1) + " (mono)";
++                    addWaveInput (WaveDeviceDescription::withNumChannels (name, index, 1, description.enabled));
++                }
+ 
+     for (auto& d : deviceDescriptionList.outputs)
+     {
+@@ -1344,7 +1358,7 @@
+         const auto numThisTime = std::min (numSamples, maxBlockSize);
+ 
+         for (int i = 0; i < numInputChannels; ++i)
+-            inputChannelsScratch[i] = inputChannelData[i] + sampleStartIndex;
++            inputChannelsScratch[i] = inputChannelData[i] != nullptr ? inputChannelData[i] + sampleStartIndex : nullptr;
+ 
+         for (int i = 0; i < totalNumOutputChannels; ++i)
+             outputChannelsScratch[i] = outputChannelData[i] + sampleStartIndex;
+diff --git a/modules/tracktion_engine/playback/devices/tracktion_WaveInputDevice.cpp b/modules/tracktion_engine/playback/devices/tracktion_WaveInputDevice.cpp
+--- a/modules/tracktion_engine/playback/devices/tracktion_WaveInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_WaveInputDevice.cpp
+@@ -1182,16 +1182,13 @@
+ 
+         for (const auto& ci : wi.getChannels())
+         {
+-            if (juce::isPositiveAndBelow (ci.indexInDevice, numChannels))
+-            {
+-                auto inputIndex = channelSet.getChannelIndexForType (ci.channel);
+-                juce::FloatVectorOperations::copy (inputBuffer.getWritePointer (inputIndex),
+-                                                   allChannels[ci.indexInDevice], numSamples);
+-            }
++            auto inputIndex = channelSet.getChannelIndexForType (ci.channel);
++            const auto* source = juce::isPositiveAndBelow (ci.indexInDevice, numChannels) ? allChannels[ci.indexInDevice] : nullptr;
++
++            if (source != nullptr)
++                juce::FloatVectorOperations::copy (inputBuffer.getWritePointer (inputIndex), source, numSamples);
+             else
+-            {
+-                jassertfalse; // Is an input device getting created with more channels than the total number of device channels?
+-            }
++                inputBuffer.clear (inputIndex, 0, numSamples);
+         }
+     }
+ 
+@@ -1790,8 +1787,8 @@
+             buf.clear();
+ 
+             for (const auto& ci : getChannels())
+-                if (juce::isPositiveAndBelow (ci.indexInDevice, numChannels))
++                if (juce::isPositiveAndBelow (ci.indexInDevice, numChannels) && allChannels[ci.indexInDevice] != nullptr)
+                     juce::FloatVectorOperations::copy (buf.getWritePointer (groupChannelSet.getChannelIndexForType (ci.channel)),
+                                                        allChannels[ci.indexInDevice], numSamples);
+ 
+             if (inputGainDb > 0.01f || inputGainDb < -0.01f)

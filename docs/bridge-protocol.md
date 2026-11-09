@@ -213,6 +213,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - ★`track.delete` {trackId}
 - ★`track.rename` {trackId, name}
 - ★`track.color` {trackId, color "#rrggbb"}
+- `track.color_batch {tracks: [{trackId, color}]}` — validate all track IDs and colors before applying them in one undo step. Returns `{changed}`.
 - ★`track.move` {trackId, index}
 - `track.gain` {trackId | "master", db -100..12}
 - ★`track.pan` {trackId | "master", pan -1..1}
@@ -395,6 +396,7 @@ Commands (each mutating one is a single undo transaction):
 - Session gains `recording: boolean` and `inputs: {id, name, type: "audio"|"midi"}[]` (available input devices).
 - Track gains `input: string | null` (assigned input device id).
 - `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
+- Audio entries in `session.get.inputs` include one-based `channels`. A stereo group and its mono inputs have distinct input IDs and can be assigned to different tracks at the same time.
 - `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). Arming an instrument track also enables MIDI monitoring through its instrument.
 - `transport.record {}` toggles recording. Loop recording starts at the left marker. With an armed audio input, the loop must be at least two seconds and captures separate audio passes. A subsequent audio recording can add takes to an existing untrimmed stack at the same range. Stopping commits available recordings in the "Record" undo transaction.
 - `transport.midi_cycle {mode: "takes"|"overdub"}` saves the project's mode, exposed as `session.get.midiCycleMode`. The default is `overdub`. MIDI-only cycles can be as short as 100 ms or two audio buffers, whichever is greater. `takes` keeps each nonempty pass and selects the latest complete take if available. `overdub` replays previous passes as the loop wraps and merges their notes into one independent clip. An existing untrimmed, unlinked MIDI clip can be reused when its range and channel match.

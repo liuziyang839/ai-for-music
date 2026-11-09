@@ -213,6 +213,25 @@ var Session::execute(const String& method, const var& p) {
         }
         return true;
     }
+    if (method == "track.color_batch") {
+        require(!transport.isRecording(), "Stop recording before recoloring tracks");
+        const auto* changes = p["tracks"].getArray();
+        require(changes && !changes->isEmpty() && changes->size() <= 128, "Supply 1 to 128 track colors");
+        std::vector<std::pair<te::AudioTrack*, Colour>> colors;
+        std::set<te::AudioTrack*> seen;
+        for (const auto& item : *changes) {
+            auto* target = track(stringField(item, "trackId"));
+            require(seen.insert(target).second, "Track color batch contains a duplicate track");
+            colors.emplace_back(target, colourField(item));
+        }
+        int changed = 0;
+        for (const auto& [target, color] : colors) {
+            if (target->getColour() == color) continue;
+            target->setColour(color);
+            ++changed;
+        }
+        return object({{"changed", changed}});
+    }
     if (method.startsWith("track.")) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.unfreeze") return unfreezeTrack(*t);

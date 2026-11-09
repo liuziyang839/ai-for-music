@@ -6,6 +6,7 @@ import { rgba } from "../lib/color";
 import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
+import { automaticTrackColors } from "../lib/trackRoles";
 import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
 import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
 import { EditableText } from "./Controls";
@@ -76,6 +77,7 @@ export function Arranger() {
   const [scrollY, setScrollY] = useState(0);
   const [cursor, setCursor] = useState("default");
   const [dropTrack, setDropTrack] = useState<string | null>(null);
+  const [applyingColors, setApplyingColors] = useState(false);
   const hoverX = useRef<number | null>(null);
   const drag = useRef<Drag>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -899,12 +901,29 @@ export function Arranger() {
   const thumbW = Math.min(100, Math.max(6, (laneW() / (contentBeats * ppb)) * 100));
   const hSlider = Math.log(ppb / PPB_MIN) / Math.log(PPB_MAX / PPB_MIN);
 
+  const autoColorTracks = async () => {
+    const { session, toast } = useStore.getState();
+    if (!session || session.recording || applyingColors) return;
+    const colors = automaticTrackColors(session.tracks);
+    if (colors.length === 0) { toast("轨道已按用途配色"); return; }
+    setApplyingColors(true);
+    try {
+      const result = await cmd<{ changed: number }>("track.color_batch", { tracks: colors }, session.revision);
+      if (result) toast(`已按用途为 ${result.changed} 条轨道配色 · 可撤销`);
+    } finally {
+      setApplyingColors(false);
+    }
+  };
+
   return (
     <div className="arranger">
       <div className="arr-toolbar">
         <button className="btn small" onClick={() => openAddTrack("instrument")} title="添加乐器轨：选择音源和设置 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
         <button className="btn small" onClick={() => openAddTrack("audio")} title="添加音频轨：选择输入和设置 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
         <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
+        <button className="btn small" onClick={autoColorTracks}
+          disabled={!tracks.length || !!session?.recording || applyingColors}
+          title="按用途给所有轨道配色，可一次撤销"><I.Palette size={13} />自动配色</button>
         <span className="vsep" />
         <span className="label">网格</span>
         <SnapPicker />

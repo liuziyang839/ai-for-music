@@ -4,7 +4,8 @@
 namespace afm {
 RecordingTestDevice::RecordingTestDevice(Session& owner)
     : session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()),
-      captureOutput(session.root.getChildFile(".runtime/test-midi-output").existsAsFile()) {
+      captureOutput(session.root.getChildFile(".runtime/test-midi-output").existsAsFile()),
+      pairedInputs(session.root.getChildFile(".runtime/test-paired-inputs").existsAsFile()) {
     const auto script = session.root.getChildFile(".runtime/test-midi.json");
     scriptedMidi = script.existsAsFile();
     if (scriptedMidi) {
@@ -35,10 +36,16 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
     parameters.inputNames = {"Test sine", "Test silence"};
     parameters.useMidiDevices = false;
     device.initialise(parameters);
+    auto& manager = session.engine.getDeviceManager();
+    if (pairedInputs) {
+        const auto inputs = manager.getWaveInputDevices();
+        if (!inputs.empty()) manager.setDeviceNumChannels(*inputs.front(), 2);
+        manager.dispatchPendingUpdates();
+    }
     device.prepareToPlay(48000, 480);
     // Hosted-only initialise disables the hardware scan timer, including its
     // initial pending MIDI scan. Explicitly request the first hosted MIDI scan.
-    session.engine.getDeviceManager().rescanMidiDeviceList();
+    manager.rescanMidiDeviceList();
     session.edit->getTransport().ensureContextAllocated();
     juce::HighResolutionTimer::startTimer(10);
     juce::Timer::startTimer(100);
@@ -53,7 +60,7 @@ void RecordingTestDevice::hiResTimerCallback() {
     for (int i = 0; i < buffer.getNumSamples(); ++i) {
         auto frame = start + i;
         buffer.setSample(0, i, 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 220.0 / 48000.0));
-        buffer.setSample(1, i, 0);
+        buffer.setSample(1, i, pairedInputs ? 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 330.0 / 48000.0) : 0.0f);
         if (!scriptedMidi && frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
         if (!scriptedMidi && frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
     }

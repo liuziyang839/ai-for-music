@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Activity, Clip } from "../bridge/types";
 import { fadeNames } from "../lib/fades";
-import { isMixTrack, trackColors, trackKindNames } from "../lib/music";
+import { inputLabel, isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { pluginCatalog } from "../lib/pluginGroups";
 import { useTheme } from "../lib/theme";
 import { cmd, findSceneCell, useStore } from "../store";
@@ -54,7 +54,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "scene.save": "保存场景", "scene.move": "移动场景", "scene.remove": "删除场景", "scene.cell_set": "编辑场景单元",
   "scene.launch": "启动场景片段", "scene.stop": "停止场景片段", "scene.return": "返回编曲",
   "scene.capture_begin": "开始捕捉场景", "scene.capture_end": "结束捕捉场景", "scene.capture_write": "把场景写入编曲",
-  "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.move": "移动轨道",
+  "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.color_batch": "按用途配色", "track.move": "移动轨道",
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",
   "midi_takes.choose": "选择 MIDI 录次", "midi_takes.rename": "MIDI 录次名称", "transport.midi_cycle": "MIDI 循环录音方式",
@@ -129,14 +129,17 @@ function History() {
 
 function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; input?: string | null }) {
   const inputs = useStore((s) => s.session?.inputs ?? []);
+  const recording = useStore((s) => s.session?.recording);
   const usable = inputs.filter((i) => (kind === "instrument" ? i.type === "midi" : i.type === "audio"));
   return (
     <div className="kv" style={{ gridTemplateColumns: "34px 1fr" }}>
       <span className="label">输入</span>
-      <select className="input" value={input ?? ""} title={kind === "instrument" ? "MIDI 输入（键盘）" : "音频输入（麦克风 / 声卡）"}
+      <select className="input" value={input ?? ""} disabled={recording}
+        title={kind === "instrument" ? "MIDI 输入（键盘）" : "音频输入（麦克风 / 声卡）"}
         onChange={(e) => cmd("track.input", { trackId, inputId: e.target.value || null })}>
         <option value="">{usable.length ? "无" : kind === "instrument" ? "未检测到 MIDI 设备" : "未检测到音频输入"}</option>
-        {usable.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        {input && !usable.some((i) => i.id === input) && <option value={input} disabled>已分配的输入不可用</option>}
+        {usable.map((i) => <option key={i.id} value={i.id} title={i.name}>{inputLabel(i)}</option>)}
       </select>
     </div>
   );

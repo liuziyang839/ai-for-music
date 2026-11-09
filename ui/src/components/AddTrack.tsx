@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { TrackKind } from "../bridge/types";
-import { trackColors } from "../lib/music";
+import { inputLabel, trackColors } from "../lib/music";
 import { groupPlugins, pluginCatalog } from "../lib/pluginGroups";
 import { usePreferences } from "../lib/preferences";
 import { addPlugin } from "../plugins";
@@ -69,6 +69,8 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const tracks = session?.tracks ?? [];
   const groups = tracks.filter((t) => t.kind === "group");
   const inputs = (session?.inputs ?? []).filter((i) => (kind === "instrument" ? i.type === "midi" : i.type === "audio"));
+  const defaultInput = inputs[0]?.id ?? "";
+  const selectedInput = inputs.some((device) => device.id === input) ? input : "";
   const selectedIndex = tracks.findIndex((t) => t.id === selectedTrackId);
   const defaultName = `${DEFAULT_NAMES[kind]} ${tracks.filter((t) => t.kind === kind).length + 1}`;
   const autoName = (kind === "instrument" && choice?.name) || defaultName;
@@ -76,12 +78,15 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const autoColor = palette[tracks.length % palette.length];
   const recordable = kind === "instrument" || kind === "audio";
 
-  // Default the input to the first device of the right type whenever the type changes.
-  useEffect(() => { setInput(inputs[0]?.id ?? ""); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [kind, session?.inputs?.length]);
+  useEffect(() => { setInput(defaultInput); }, [kind, defaultInput]);
   useEffect(() => { nameRef.current?.focus(); }, [kind]);
 
   const create = async (instrumentKey = instrument) => {
     if (busy) return;
+    if (recordable && input && !selectedInput) {
+      useStore.getState().toast("所选输入已断开，请重新选择", "error");
+      return;
+    }
     setBusy(true);
     try {
       try { localStorage.setItem(STORAGE, JSON.stringify({ instrument: instrumentKey, openEditor, arm })); } catch { /* ignore */ }
@@ -110,8 +115,10 @@ function Dialog({ initial }: { initial: DialogKind }) {
         }
       }
       if (output !== "master" && kind !== "return") await cmd("routing.output_set", { trackIds: created, outputId: output });
-      if (recordable && input) for (const id of created) await cmd("track.input", { trackId: id, inputId: input });
-      if (recordable && arm) for (const id of created) await cmd("track.arm", { trackId: id, enabled: true });
+      if (recordable) for (const id of created) {
+        if (selectedInput && !await cmd<boolean>("track.input", { trackId: id, inputId: selectedInput })) continue;
+        if (arm) await cmd("track.arm", { trackId: id, enabled: true });
+      }
       useStore.getState().selectTrack(created[0]);
       close();
     } finally {
@@ -190,9 +197,9 @@ function Dialog({ initial }: { initial: DialogKind }) {
               </label>
               {recordable && (
                 <label>{kind === "instrument" ? "MIDI 输入" : "音频输入"}
-                  <select className="input" value={input} onChange={(e) => setInput(e.target.value)}>
+                  <select className="input" value={selectedInput} onChange={(e) => setInput(e.target.value)}>
                     <option value="">{inputs.length ? "无" : kind === "instrument" ? "未检测到 MIDI 键盘" : "未检测到音频输入"}</option>
-                    {inputs.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                    {inputs.map((i) => <option key={i.id} value={i.id} title={i.name}>{inputLabel(i)}</option>)}
                   </select>
                 </label>
               )}
