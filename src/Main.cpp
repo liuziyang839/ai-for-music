@@ -1,4 +1,6 @@
 #include "Commands.h"
+#include "RemotePluginInstance.h"
+#include "../tests/isolation/EngineGate.h"
 #include "ControlServer.h"
 #include "AudioDriverProbe.h"
 #include "SlicePads.h"
@@ -15,6 +17,9 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        if (args.size() == 2 && args[0] == "--plugin-host") {
+            setApplicationReturnValue(isolationGate::child(args[1])); quit(); return;
+        }
         File settingsDirectory;
         for (int i = 0; i < args.size(); ++i) if (args[i] == "--settings-dir") {
             if (i + 1 >= args.size() || args[i + 1].startsWith("--")) {
@@ -66,6 +71,13 @@ public:
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
             session = std::make_unique<Session>(workspace,
                 (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
+            if (args.contains("--isolation-gate")) {
+                require(testInputs && args.contains("--headless"), "Gate requires --headless --test-inputs");
+                auto index = args.indexOf("--isolation-gate");
+                require(index + 1 < args.size(), "Missing gate config");
+                gate = std::make_unique<EngineGate>(*session, File(args[index + 1]));
+                return;
+            }
             if (testInputs) testDevices = std::make_unique<RecordingTestDevice>(*session);
             server = std::make_unique<ControlServer>(*session);
             if (!args.contains("--headless")) {
@@ -79,7 +91,7 @@ public:
         }
     }
     void shutdown() override {
-        stopTimer(); window.reset(); web.reset(); server.reset(); testDevices.reset(); session.reset(); worker.reset();
+        stopTimer(); window.reset(); web.reset(); server.reset(); testDevices.reset(); gate.reset(); session.reset(); worker.reset();
         if (lock) { lock->exit(); lock.reset(); }
     }
     void systemRequestedQuit() override {
@@ -116,6 +128,7 @@ private:
     StringArray args;
     std::unique_ptr<InterProcessLock> lock;
     std::unique_ptr<Session> session;
+    std::unique_ptr<EngineGate> gate;
     std::unique_ptr<RecordingTestDevice> testDevices;
     std::unique_ptr<ControlServer> server;
     std::unique_ptr<WebHost> web;
