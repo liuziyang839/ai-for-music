@@ -74,6 +74,17 @@ if(MSVC)
 endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
+option(AFM_BUILD_ISOLATION_PROBE "Build the standalone phase 0 isolation probe" OFF)
+if(AFM_BUILD_ISOLATION_PROBE AND WIN32)
+    juce_add_console_app(AFMIsolationProbe PRODUCT_NAME "AFM Isolation Probe")
+    target_sources(AFMIsolationProbe PRIVATE tests/isolation/Probe.cpp tests/isolation/PluginProbe.cpp)
+    target_compile_definitions(AFMIsolationProbe PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0
+        JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(AFMIsolationProbe PRIVATE juce::juce_audio_utils juce::juce_audio_processors avrt)
+    if(MSVC)
+        target_compile_options(AFMIsolationProbe PRIVATE /utf-8 /bigobj /W3)
+    endif()
+endif()
 if(AFM_BUILD_MULTI_OUT_TEST)
     juce_add_plugin(AFMMultiOutTest COMPANY_NAME "AI for Music" BUNDLE_ID "music.aiformusic.multiout-test" PLUGIN_MANUFACTURER_CODE Afmu
         PLUGIN_CODE Mtst FORMATS VST3 PRODUCT_NAME "AFM Multi Out Test"
