@@ -65,6 +65,7 @@ var Session::executeRecovery(const String& method, const var& p) {
         auto loaded = te::Edit::createEdit(std::move(options));
         require(loaded != nullptr, "Cannot load autosave");
         edit->getTransport().removeListener(this);
+        detachStateListeners();
         commandTransactions.reset();
         edit = std::move(loaded);
         commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);

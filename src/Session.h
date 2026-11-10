@@ -20,7 +20,8 @@ class MidiRecall;
 class AudioTestTone;
 class ProjectRecovery;
 
-class Session : private juce::Timer, private te::TransportControl::Listener {
+class Session : private juce::Timer, private te::TransportControl::Listener,
+                private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
 public:
     explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true,
                      juce::File settingsDirectory = {});
@@ -30,6 +31,8 @@ public:
     var request(const var& envelope, Source source = Source::ai);
     static bool isReadOnly(const String& method);
     var snapshot();
+    // Independent stream revision: command revisions do not cover devices/jobs/native edits.
+    var syncState(juce::int64 baseRevision = -1);
     var transportSnapshot() const;
     te::Edit& monitoredEdit() const;
     juce::Array<te::InputDevice*> availableInputs() const;
@@ -54,6 +57,32 @@ public:
     juce::int64 revision = 0;
     int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
+    var snapshotHeader(double length, bool incremental = false);
+    void attachStateListeners();
+    void detachStateListeners();
+    void markStateDirty(juce::ValueTree, bool structure = false);
+    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
+    void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override;
+    void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override;
+    void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void pollStateSources();
+    void selectableObjectChanged(te::Selectable*) override;
+    void selectableObjectAboutToBeDeleted(te::Selectable*) override;
+    std::set<te::Plugin*> observedPlugins;
+    bool syncPluginsDirty = true;
+    juce::ValueTree observedState;
+    bool syncReset = true, syncTopology = true, syncHeaderDirty = true;
+    bool syncGlobalsDirty = true;
+    juce::int64 syncRevision = 0, syncedCommandRevision = -1;
+    std::set<String> dirtyTracks, dirtyClips, dirtyClipLists;
+    struct CachedTrack { te::AudioTrack* source = nullptr; int index = 0; var value; juce::Array<var> clipOrder; };
+    struct CachedClip { te::Clip* source = nullptr; String trackId; var value; double end = 0; };
+    std::map<String, CachedTrack> syncTracks;
+    std::map<String, CachedClip> syncClips;
+    std::multiset<double> syncEnds;
+    juce::Array<var> syncTrackOrder;
+    var syncHeader, syncLastPatch, syncSourceStamp;
     struct Job;
     var executeRecovery(const String&, const var&);
     void updateAutosave();

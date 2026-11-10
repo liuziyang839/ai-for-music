@@ -214,6 +214,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
 }
 Session::~Session() {
     stopTimer();
+    detachStateListeners();
     audioTestTone.reset();
     stopChainPlayback(false);
     stopTakePreview();
@@ -245,6 +246,7 @@ void Session::newProject() {
     require(projectFolder.createDirectory().wasOk(), "Cannot create project folder");
     recovery = std::make_unique<ProjectRecovery>(projectFolder);
     if (edit) edit->getTransport().removeListener(this);
+    detachStateListeners();
     commandTransactions.reset();
     edit = te::createEmptyEdit(engine, projectFolder.getChildFile("session.tracktionedit"));
     pendingNativeRestores.clear();
@@ -274,6 +276,7 @@ void Session::openProject(File manifest) {
     auto loaded = te::loadEditFromFile(engine, source);
     require(loaded != nullptr, "Cannot load session");
     if (edit) edit->getTransport().removeListener(this);
+    detachStateListeners();
     commandTransactions.reset();
     edit = std::move(loaded);
     pendingNativeRestores.clear();
@@ -312,6 +315,7 @@ void Session::prepareEdit() {
     inputRestorePending = true;
     restoreInputAssignments();
     undo->clearUndoHistory();
+    attachStateListeners();
 }
 void Session::finishRecording(bool keepPlaying) {
     if (edit && edit->getTransport().isRecording()) {
@@ -443,7 +447,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
+    return method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -511,6 +515,7 @@ var Session::request(const var& envelope, Source source) {
     String id, method = envelope["method"].toString();
     bool transaction = false;
     auto report = [&](var response) {
+        if (!isReadOnly(method)) syncHeaderDirty = true;
         if (!isReadOnly(method) && method.isNotEmpty() && onActivity) {
             auto event = object({{"source", source == Source::ui ? "ui" : "ai"}, {"method", method},
                 {"ok", response["ok"]}, {"revision", response["revision"]}, {"at", Time::currentTimeMillis()}});

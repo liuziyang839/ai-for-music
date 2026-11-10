@@ -108,53 +108,63 @@ var describeClip(te::Clip& c) {
     return item;
 }
 
+var describeTrack(te::AudioTrack& track, int index) {
+    auto* t = &track;
+    static const uint32 palette[] = {0xffe8913a, 0xff5a7fe0, 0xff8cc84b, 0xff3fa9d8, 0xffd86cb4, 0xffe5c443, 0xff9b6ee0, 0xff3fbf9a};
+    const auto trackColour = t->getColour().isTransparent() || t->getColour().getBrightness() < 0.05f
+        ? Colour(palette[index % 8]) : t->getColour();
+    bool instrument = isInstrumentTrack(*t);
+    for (auto* c : t->getClips()) instrument |= dynamic_cast<te::MidiClip*>(c) != nullptr;
+    auto* volume = t->getVolumePlugin();
+    const auto* destination = t->getOutput().getDestinationTrack();
+    const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
+        : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
+    auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
+        {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
+        {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
+        {"instrumentOutput", instrumentOutputSource(*t)},
+        {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
+        {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
+        {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
+        {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
+    if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
+    if (auto versions = trackVersionIndicator(*t); versions.isObject())
+        trackState.getDynamicObject()->setProperty("trackVersions", versions);
+    if (const auto count = trackMacros(*t).size(); count > 0)
+        trackState.getDynamicObject()->setProperty("macroCount", count);
+    if (auto map = articulationMap(*t); !map.isEmpty())
+        trackState.getDynamicObject()->setProperty("articulationMap", map);
+    return trackState;
+}
+
 var Session::snapshot() {
     for (auto& job : jobs) updateJob(*job);
-    auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
-    Array<var> tracks, jobList;
+    Array<var> tracks;
     double length = 0;
-    const auto markers = songMarkers(*edit);
+    int index = 0;
+    for (auto* t : te::getAudioTracks(*edit)) {
+        auto row = describeTrack(*t, index++);
+        Array<var> clips;
+        for (auto* c : t->getClips()) {
+            clips.add(describeClip(*c));
+            length = jmax(length, timeBeat(*edit, c->getPosition().getEnd()));
+        }
+        row.getDynamicObject()->setProperty("clips", clips);
+        tracks.add(row);
+    }
+    auto state = snapshotHeader(length);
+    state.getDynamicObject()->setProperty("tracks", tracks);
+    return state;
+}
+var Session::snapshotHeader(double length, bool incremental) {
+    const bool globals = !incremental || syncGlobalsDirty || !syncHeader.isObject();
+    Array<var> jobList;
+    for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));
+    const auto markers = globals ? songMarkers(*edit) : *syncHeader["markers"].getArray();
     if ((bool)edit->state["AFM_MARKERS_EXTEND_LENGTH"])
         for (const auto& marker : markers)
             if (!marker["endBeat"].isVoid()) length = std::max(length, (double)marker["endBeat"]);
-    static const uint32 palette[] = {0xffe8913a, 0xff5a7fe0, 0xff8cc84b, 0xff3fa9d8, 0xffd86cb4, 0xffe5c443, 0xff9b6ee0, 0xff3fbf9a};
-    int trackIndex = 0;
-    for (auto* t : te::getAudioTracks(*edit)) {
-        // Tracks from older projects have no stored colour; give them a stable palette colour.
-        const auto trackColour = t->getColour().isTransparent() || t->getColour().getBrightness() < 0.05f
-            ? Colour(palette[trackIndex % 8]) : t->getColour();
-        ++trackIndex;
-        Array<var> clips;
-        bool instrument = isInstrumentTrack(*t);
-        for (auto* c : t->getClips()) {
-            const auto pos = c->getPosition();
-            auto* mc = dynamic_cast<te::MidiClip*>(c);
-            instrument |= mc != nullptr;
-            length = jmax(length, timeBeat(*edit, pos.getEnd()));
-            clips.add(describeClip(*c));
-        }
-        auto* volume = t->getVolumePlugin();
-        const auto* destination = t->getOutput().getDestinationTrack();
-        const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
-            : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
-        auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
-            {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
-            {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
-            {"instrumentOutput", instrumentOutputSource(*t)},
-            {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
-            {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
-            {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
-            {"automation", automationSnapshot(*t)}, {"clips", clips}, {"plugins", pluginSnapshot(t->pluginList)}});
-        if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
-        if (auto versions = trackVersionIndicator(*t); versions.isObject())
-            trackState.getDynamicObject()->setProperty("trackVersions", versions);
-        if (const auto count = trackMacros(*t).size(); count > 0)
-            trackState.getDynamicObject()->setProperty("macroCount", count);
-        if (auto map = articulationMap(*t); !map.isEmpty())
-            trackState.getDynamicObject()->setProperty("articulationMap", map);
-        tracks.add(trackState);
-    }
-    for (auto& job : jobs) jobList.add(object({{"jobId", job->id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}}));
+    auto* audioDevice = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
     auto& transport = edit->getTransport();
     auto loop = transport.getLoopRange();
     auto* ts = edit->tempoSequence.getTimeSig(0);
@@ -180,16 +190,16 @@ var Session::snapshot() {
         {"revision", revision}, {"bpm", edit->tempoSequence.getTempo(0)->getBpm()},
         {"presetLibraryRevision", presetLibraryRevision},
         {"timeSig", object({{"numerator", ts->numerator.get()}, {"denominator", ts->denominator.get()}})},
-        {"timeSignatureMap", timeSignatureMap(*edit)}, {"tempoMap", tempoMap(*edit)}, {"markers", markers},
+        {"timeSignatureMap", globals ? var(timeSignatureMap(*edit)) : syncHeader["timeSignatureMap"]}, {"tempoMap", globals ? var(tempoMap(*edit)) : syncHeader["tempoMap"]}, {"markers", markers},
         {"currentBpm", edit->tempoSequence.getBpmAt(transport.getPosition())},
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()}, {"midiCycleMode", midiCycleMode()},
-        {"chains", arrangementChains(*edit)}, {"chainPlayback", chainPlaybackSnapshot()},
-        {"scenes", sceneLibrarySnapshot()}, {"scenePlayback", scenePlaybackSnapshot()},
-        {"harmony", harmonySnapshot(*edit)},
-        {"drumPatterns", drumPatternsSnapshot(*edit)},
-        {"grooves", grooveSummaries(*edit)},
+        {"chains", globals ? var(arrangementChains(*edit)) : syncHeader["chains"]}, {"chainPlayback", chainPlaybackSnapshot()},
+        {"scenes", globals ? var(sceneLibrarySnapshot()) : syncHeader["scenes"]}, {"scenePlayback", scenePlaybackSnapshot()},
+        {"harmony", globals ? var(harmonySnapshot(*edit)) : syncHeader["harmony"]},
+        {"drumPatterns", globals ? var(drumPatternsSnapshot(*edit)) : syncHeader["drumPatterns"]},
+        {"grooves", globals ? var(grooveSummaries(*edit)) : syncHeader["grooves"]},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
@@ -199,6 +209,6 @@ var Session::snapshot() {
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},
         {"positionBeats", timeBeat(*edit, transport.getPosition())}, {"lengthBeats", length},
         {"master", object({{"gainDb", staticGain(volume.get())}, {"pan", staticPan(volume.get())},
-            {"plugins", pluginSnapshot(edit->getMasterPluginList())}})}, {"tracks", tracks}, {"jobs", jobList}});
+            {"plugins", pluginSnapshot(edit->getMasterPluginList())}})}, {"jobs", jobList}});
 }
 }

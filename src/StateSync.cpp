@@ -1,0 +1,259 @@
+#include "Commands.h"
+
+namespace afm {
+using namespace juce;
+namespace {
+// var objects compare by address. Compare only dirty entities, without serialising.
+bool equalState(const var& a, const var& b) {
+    if (auto* x = a.getDynamicObject()) {
+        auto* y = b.getDynamicObject();
+        if (x == y) return true;
+        if (!y || x->getProperties().size() != y->getProperties().size()) return false;
+        for (const auto& p : x->getProperties())
+            if (!y->hasProperty(p.name) || !equalState(p.value, y->getProperty(p.name))) return false;
+        return true;
+    }
+    if (auto* x = a.getArray()) {
+        auto* y = b.getArray();
+        if (x == y) return true;
+        if (!y || x->size() != y->size()) return false;
+        for (int i = 0; i < x->size(); ++i) if (!equalState((*x)[i], (*y)[i])) return false;
+        return true;
+    }
+    return a == b;
+}
+void omitTelemetry(var& state) {
+    for (const auto* key : {"positionSeconds", "positionBeats", "meter", "currentBpm", "chainPlayback", "scenePlayback"})
+        state.getDynamicObject()->removeProperty(key);
+}
+bool updateEntity(var& cached, var next) {
+    // Versions are output metadata and must not affect content equality.
+    auto content = cached.isObject() ? var(cached.getDynamicObject()->clone().release()) : var();
+    if (content.isObject()) content.getDynamicObject()->removeProperty("version");
+    if (equalState(content, next)) return false;
+    next.getDynamicObject()->setProperty("version", cached.isObject() ? (int64)cached["version"] + 1 : int64(1));
+    cached = std::move(next);
+    return true;
+}
+}
+
+void Session::detachStateListeners() {
+    if (observedState.isValid()) {
+        observedState.removeListener(this);
+        if (edit) edit->getUndoManager().removeChangeListener(this);
+    }
+    engine.getDeviceManager().deviceManager.removeChangeListener(this);
+    for (auto* plugin : observedPlugins) plugin->removeSelectableListener(this);
+    observedPlugins.clear();
+    observedState = {};
+}
+void Session::attachStateListeners() {
+    observedState = edit->state;
+    observedState.addListener(this);
+    edit->getUndoManager().addChangeListener(this);
+    engine.getDeviceManager().deviceManager.addChangeListener(this);
+    syncReset = syncTopology = syncHeaderDirty = syncPluginsDirty = syncGlobalsDirty = true;
+    dirtyTracks.clear(); dirtyClips.clear(); dirtyClipLists.clear();
+    syncTracks.clear(); syncClips.clear(); syncEnds.clear(); syncTrackOrder.clear();
+    syncHeader = var(); syncLastPatch = var(); syncSourceStamp = var();
+}
+void Session::changeListenerCallback(ChangeBroadcaster*) { syncHeaderDirty = true; }
+void Session::selectableObjectChanged(te::Selectable* item) {
+    if (auto* plugin = dynamic_cast<te::Plugin*>(item)) markStateDirty(plugin->state);
+}
+void Session::selectableObjectAboutToBeDeleted(te::Selectable* item) {
+    // Selectable destruction can occur after the Plugin derived destructor.
+    for (auto it = observedPlugins.begin(); it != observedPlugins.end(); ++it)
+        if (static_cast<te::Selectable*>(*it) == item) { observedPlugins.erase(it); break; }
+}
+void Session::markStateDirty(ValueTree node, bool structure) {
+    for (auto state = node; state.isValid(); state = state.getParent()) {
+        if (state.hasType(te::IDs::CLIPSLOTS)) syncGlobalsDirty = syncHeaderDirty = true;
+        if (te::Clip::isClipState(state)) {
+            dirtyClips.insert(state[te::IDs::id].toString());
+            // Scene cells are embedded in the global scene library, rather than
+            // the arrangement clip list.
+            for (auto parent = state.getParent(); parent.isValid(); parent = parent.getParent())
+                if (parent.hasType(te::IDs::CLIPSLOTS)) syncGlobalsDirty = syncHeaderDirty = true;
+            // Inactive track versions also contribute to linked-pattern counts.
+            if (!state.getParent().hasType(te::IDs::TRACK)) syncGlobalsDirty = syncHeaderDirty = true;
+            return;
+        }
+        if (state.hasType(te::IDs::TRACK)) {
+            const auto id = state[te::IDs::id].toString();
+            dirtyTracks.insert(id);
+            if (structure) { dirtyClipLists.insert(id); syncGlobalsDirty = syncHeaderDirty = true; }
+            return;
+        }
+    }
+    syncHeaderDirty = true;
+    syncGlobalsDirty = true;
+    if (structure && node == observedState) syncTopology = true;
+    // Tempo alters every clip's beat coordinates; racks may be shared by tracks.
+    auto branch = node;
+    while (branch.getParent().isValid() && branch.getParent() != observedState) branch = branch.getParent();
+    if (branch.hasType(te::IDs::TEMPOSEQUENCE) || branch.hasType(te::IDs::RACKS)) {
+        for (const auto& [id, unused] : syncTracks) dirtyTracks.insert(id);
+        for (const auto& [id, unused] : syncClips) dirtyClips.insert(id);
+    }
+}
+void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& property) {
+    // Engine bookkeeping and live playhead are telemetry, not project state.
+    if (state == observedState && (property == te::IDs::lastSignificantChange || property == te::IDs::modifiedBy)) return;
+    if (state.hasType(te::IDs::TRANSPORT) && property == te::IDs::position) return;
+    if (property == Identifier("AFM_DRUM_PATTERN_ID")) syncGlobalsDirty = syncHeaderDirty = true;
+    if (state.hasType(te::IDs::TRACK) && property == Identifier("AFM_ARTICULATIONS")) {
+        if (auto track = syncTracks.find(state[te::IDs::id].toString()); track != syncTracks.end())
+            for (const auto& clipId : track->second.clipOrder) dirtyClips.insert(clipId.toString());
+        syncGlobalsDirty = syncHeaderDirty = true; // scene articulation lanes inherit the same map
+    }
+    markStateDirty(state);
+}
+void Session::valueTreeChildAdded(ValueTree& parent, ValueTree& child) {
+    if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
+    markStateDirty(parent, true);
+    if (te::Clip::isClipState(child)) dirtyClips.insert(child[te::IDs::id].toString());
+}
+void Session::valueTreeChildRemoved(ValueTree& parent, ValueTree& child, int) {
+    if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
+    markStateDirty(parent, true);
+}
+void Session::valueTreeChildOrderChanged(ValueTree& parent, int, int) { markStateDirty(parent, true); }
+
+void Session::pollStateSources() {
+    if (!edit) return;
+    // Bounded non-ValueTree sources: at most ten jobs, one recovery writer and
+    // transport/audition flags. No track/clip/note traversal and no JSON here.
+    Array<var> statuses;
+    for (const auto& job : jobs) statuses.add(object({{"id", job->id}, {"done", job->collected}, {"result", job->result}}));
+    const auto& transport = edit->getTransport();
+    auto stamp = object({{"jobs", statuses}, {"recovery", recoveryStatus()}, {"notice", recordingNotice},
+        {"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
+        {"takePreview", takePreview.isPlaying()}, {"midiPreview", midiTakePreview.has_value()},
+        {"presets", presetLibraryRevision}, {"endpoint", aiEndpoint}});
+    if (!equalState(stamp, syncSourceStamp)) { syncSourceStamp = stamp; syncHeaderDirty = true; }
+}
+
+var Session::syncState(int64 baseRevision) {
+    jassert(MessageManager::getInstance()->isThisTheMessageThread());
+    pollStateSources();
+    const bool reset = syncReset;
+    if (!reset && !syncTopology && !syncHeaderDirty && !syncPluginsDirty && dirtyTracks.empty()
+        && dirtyClips.empty() && dirtyClipLists.empty() && syncedCommandRevision == revision && baseRevision == syncRevision)
+        return object({{"kind", "unchanged"}, {"revision", syncRevision}});
+    if (syncedCommandRevision != revision) syncHeaderDirty = true;
+    std::set<String> membershipCandidates;
+    if (syncTopology) {
+        Array<var> order;
+        std::set<String> live;
+        int index = 0;
+        for (auto* t : te::getAudioTracks(*edit)) {
+            const auto id = t->itemID.toString();
+            live.insert(id); order.add(id);
+            auto& cached = syncTracks[id];
+            if (!cached.value.isObject() || cached.index != index) dirtyTracks.insert(id);
+            if (!cached.value.isObject()) dirtyClipLists.insert(id);
+            cached.source = t; cached.index = index++;
+        }
+        for (auto it = syncTracks.begin(); it != syncTracks.end();) {
+            if (!live.count(it->first)) {
+                for (const auto& clipId : it->second.clipOrder) membershipCandidates.insert(clipId.toString());
+                dirtyClipLists.insert(it->first); it = syncTracks.erase(it);
+            }
+            else ++it;
+        }
+        syncTrackOrder = std::move(order);
+        syncTopology = false;
+    }
+    if (syncPluginsDirty) {
+        for (auto plugin : te::getAllPlugins(*edit, true))
+            if (observedPlugins.insert(plugin).second) plugin->addSelectableListener(this);
+        syncPluginsDirty = false;
+    }
+    Array<var> removedTracks, removedClips, clipOrders, changedTracks, changedClips;
+    std::set<String> relocatedClips;
+    std::map<String, std::set<String>> memberships;
+    // Membership is revisited only for tracks whose clip list changed.
+    for (const auto& id : dirtyClipLists) {
+        auto& live = memberships[id];
+        Array<var> order;
+        auto found = syncTracks.find(id);
+        if (found != syncTracks.end()) {
+            for (const auto& clipId : found->second.clipOrder) membershipCandidates.insert(clipId.toString());
+            for (auto* c : found->second.source->getClips()) {
+                const auto clipId = c->itemID.toString();
+                live.insert(clipId); order.add(clipId);
+                auto& cached = syncClips[clipId];
+                if (cached.value.isObject() && cached.trackId != id) relocatedClips.insert(clipId);
+                if (!cached.value.isObject() || cached.trackId != id) dirtyClips.insert(clipId);
+                cached.source = c; cached.trackId = id;
+            }
+            if (found->second.clipOrder != order || reset) {
+                found->second.clipOrder = order;
+                clipOrders.add(object({{"trackId", id}, {"clipIds", order}}));
+            }
+        } else removedTracks.add(id);
+    }
+    // Only prior members of changed owners can have disappeared. Moving a clip
+    // has already updated its owner above, so it is not reported as a deletion.
+    for (const auto& id : membershipCandidates) {
+        auto it = syncClips.find(id); if (it == syncClips.end()) continue;
+        const auto owner = memberships.find(it->second.trackId);
+        if (owner != memberships.end() && !owner->second.count(id)) {
+            if (it->second.value.isObject()) {
+                const auto end = syncEnds.find(it->second.end); if (end != syncEnds.end()) syncEnds.erase(end);
+            }
+            removedClips.add(id); syncClips.erase(it);
+        }
+    }
+    for (const auto& id : dirtyTracks) {
+        auto found = syncTracks.find(id); if (found == syncTracks.end()) continue;
+        if (updateEntity(found->second.value, describeTrack(*found->second.source, found->second.index)))
+            changedTracks.add(found->second.value);
+    }
+    for (const auto& id : dirtyClips) {
+        auto found = syncClips.find(id); if (found == syncClips.end()) continue;
+        auto& cached = found->second;
+        if (cached.value.isObject()) { const auto end = syncEnds.find(cached.end); if (end != syncEnds.end()) syncEnds.erase(end); }
+        cached.end = timeBeat(*edit, cached.source->getPosition().getEnd()); syncEnds.insert(cached.end);
+        if (updateEntity(cached.value, describeClip(*cached.source)) || relocatedClips.count(id))
+            changedClips.add(object({{"trackId", cached.trackId}, {"clip", cached.value}}));
+    }
+    var fields = object({});
+    if (syncHeaderDirty || !dirtyClips.empty() || !dirtyClipLists.empty()) {
+        auto next = snapshotHeader(syncEnds.empty() ? 0.0 : *syncEnds.rbegin(), true);
+        omitTelemetry(next);
+        for (const auto& p : next.getDynamicObject()->getProperties())
+            if (!equalState(syncHeader[p.name], p.value)) fields.getDynamicObject()->setProperty(p.name, p.value);
+        syncHeader = next;
+    }
+    const bool orderChanged = reset || !equalState(syncLastPatch["_trackOrder"], var(syncTrackOrder));
+    if (reset || fields.getDynamicObject()->getProperties().size() || !changedTracks.isEmpty() || !changedClips.isEmpty()
+        || !removedTracks.isEmpty() || !removedClips.isEmpty() || !clipOrders.isEmpty() || orderChanged) {
+        auto patch = object({{"baseRevision", syncRevision}, {"revision", syncRevision + 1}, {"fields", fields},
+            {"tracks", changedTracks}, {"clips", changedClips}, {"removedTrackIds", removedTracks},
+            {"removedClipIds", removedClips}, {"clipOrder", clipOrders}});
+        if (orderChanged) patch.getDynamicObject()->setProperty("trackOrder", syncTrackOrder);
+        patch.getDynamicObject()->setProperty("_trackOrder", syncTrackOrder);
+        syncLastPatch = patch; ++syncRevision;
+    }
+    syncReset = syncHeaderDirty = syncGlobalsDirty = false; syncedCommandRevision = revision;
+    dirtyTracks.clear(); dirtyClips.clear(); dirtyClipLists.clear();
+    if (baseRevision == syncRevision) return object({{"kind", "unchanged"}, {"revision", syncRevision}});
+    if (!reset && baseRevision >= 0 && baseRevision == (int64)syncLastPatch["baseRevision"]) {
+        auto patch = var(syncLastPatch.getDynamicObject()->clone().release()); patch.getDynamicObject()->removeProperty("_trackOrder");
+        return object({{"kind", "patch"}, {"state", patch}});
+    }
+    Array<var> tracks;
+    for (const auto& id : syncTrackOrder) {
+        const auto& t = syncTracks.at(id.toString());
+        auto row = var(t.value.getDynamicObject()->clone().release()); Array<var> clips;
+        for (const auto& clipId : t.clipOrder) clips.add(syncClips.at(clipId.toString()).value);
+        row.getDynamicObject()->setProperty("clips", clips); tracks.add(row);
+    }
+    auto full = var(syncHeader.getDynamicObject()->clone().release());
+    full.getDynamicObject()->setProperty("tracks", tracks);
+    full.getDynamicObject()->setProperty("syncRevision", syncRevision);
+    return object({{"kind", "full"}, {"state", full}});
+}
+}
