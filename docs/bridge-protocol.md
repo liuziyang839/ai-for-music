@@ -632,3 +632,114 @@ beside their result file, including when launched from the GUI.
 
 MCP exposes `get_audio_devices`, `set_audio_device` (`device_type`, `output`,
 `input`, `sample_rate`, `buffer_size`) and `play_test_tone` (`seconds`, `frequency`).
+
+
+## Optional per-instance VST3 isolation
+
+Ordinary external plugins use the native factory by default. `plugin.load` accepts
+`isolationMode?: "in_process" | "per_instance"`; this choice is persisted on the
+individual plugin before its first instantiation. The saved VST3 description stays
+original, so older hosts ignore the optional setting and load the native plugin.
+
+- `plugin.isolation.status {instanceId}` is read-only. It returns `mode`,
+  `status` (`running`, `crashed`, `unresponsive` or `loading`), plugin `name` and
+  `version`, `generation`, `crashCount`, `pid`, `latencySamples`,
+  `previousCrashCount`, `automaticReload`, `autoReloadBlocked` and optional
+  `lastCrash`/diagnostic fields. External plugin snapshot rows include the same
+  `isolation` object, including native mode. Fault/reload notifications invalidate
+  affected rows without rebuilding every track on each timer tick.
+- `plugin.isolation.set {instanceId, mode}` requires the current revision on TCP
+  and uses ordinary request-ID retry/activity rules. Mode switching is one undoable
+  hosting-preference action. It recreates the processor in the same ExternalPlugin
+  and preserves instance ID, native state, parameter identities, automation and
+  routing. Undo/redo changes the mode while retaining the current coherent native
+  state. Playback and recording must stop before switching mode. If a new
+  checkpoint cannot be validated, switching back to native remains available
+  using the preceding accepted state and returns `checkpointWarning`.
+- `plugin.isolation.reload {instanceId}` requires the current revision for request
+  validation and deduplication, emits activity, and creates neither an undo entry
+  nor a project-revision increment. It restores the coherent cached state in a new
+  child generation. Other tracks can continue recording. If initial loading failed
+  before a proxy existed, retry recreates that processor in place while retaining
+  its requested mode and saved cache; this initial-load retry requires recording
+  to stop and returns the actual load error if creation still fails.
+- `plugin.editor {instanceId}` opens an isolated plugin's own child window, owned
+  by the main application window. `open:false` closes that child editor. No extra
+  host plugin-editor wrapper is created for an isolated instance.
+
+The first product transport carries the main stereo input/output and MIDI.
+Descriptor totals alone do not prohibit plugins advertising auxiliary buses.
+Switching to isolated mode rejects a connected external sidechain or enabled
+additional instrument outputs before changing state. Connecting a new sidechain
+or enabling additional outputs likewise requires main-process hosting. Native
+routing remains available for those configurations.
+
+The host automatically retries the first two observed crashes of the same plugin
+binary during a run, using an idle control-operation boundary. The third crash
+sets `autoReloadBlocked:true`; automatic recovery stops. Explicit reload remains
+available. Plugin history is local under `.runtime/plugin-isolation`, with at most
+256 detailed events (identity, version, timestamp, generation, reason and actual
+exit code). A timeout discovered before process reaping stores a null exit code
+with `exitCodePending:true`; the existing event is finalized after reaping without
+incrementing its count or changing its timestamp. Catalog entries with prior
+faults include `isolationSuggested` and `previousCrashCount` for the next-load
+choice; the default stays native.
+
+Version-scoped acceptance exceptions include optional `mainProcessReason` in
+`plugins.list`. The load dialog displays that reason and starts with main-process
+hosting selected. The user can still explicitly select per-instance hosting.
+An isolated load or runtime failure displays its error/reason and a main-process
+recommendation alongside reload controls.
+
+Instrument children retain the native enabled auxiliary output buses in bounded,
+preallocated scratch buffers. Only the main stereo pair is transported. This
+matches the native Tracktion instrument bus activation used by the tested
+Omnisphere version while keeping the phase-1 public routing surface.
+
+Parameter IPC carries a value and its host revision in one 64-bit atomic
+snapshot. Plugin-origin updates are adopted with a matching-revision CAS so a
+concurrent host automation write wins. Host acknowledgements and native listener
+events use separate notification semantics.
+
+Native loading/DSP attribution uses a crash-only private journal: a preallocated
+thread-local context identifies the active native call, and the Windows unhandled
+exception handler writes that context only for an actual fatal exception. The
+next launch merges it into history once. Forced termination and a generic unclean
+project marker do not imply a plugin crash. The current journal scopes cover
+native factory creation and host DSP dispatch. State/editor calls outside those
+scopes and independent plugin worker threads without an active host call context
+remain unattributed.
+
+Stop, explicit save, stopped autosave and editor close establish recovery-cache
+boundaries. The source takes a brief processing barrier to produce an original
+candidate state/parameter tuple. An unpublished validator restores that original
+candidate once; its state is not fed back through repeated serialization/restore
+roundtrips. Source processing resumes while validation loads/runs. Raw state and
+native normalized parameters are exported from one immutable accepted point,
+pinned through later engine serialization without holding processing locks.
+Restoring saved native values synchronously refreshes Tracktion's automation
+parameter caches before macro mappings are reapplied. The first curve block then
+compares against the actual restored value.
+During recording, the host retains the preceding accepted recovery point. Live autosave continues copying a detached engine tree; it does
+not stop playback/recording or request native plugin state. Failed processing
+triggers cannot replace the coherent recovery cache. The authoritative global
+recording policy also covers disabled/suspended isolated instances. A validator
+startup/resource/timeout error leaves a healthy source running and exposes
+`checkpointError`. Explicit save, render and preset exports then fail rather than
+silently claiming to export fresh state. Stop/autosave may retain the preceding
+accepted point. An explicitly rejected state faults only the isolated source;
+saving its last accepted safe point remains available.
+
+Remote control waits keep the native message loop responsive. Session rejects
+actual reentrant requests while an operation owns edit/processor state. TCP
+requests arriving during that interval remain pending with bounded timer backoff,
+subject to the existing cancellation/deadline rules; their envelope and request
+ID stay unchanged. Background autosave, UI snapshot pushes and automatic reload
+wait for an idle boundary.
+
+MCP tools are `read_plugin_isolation`, `set_plugin_isolation` and `reload_plugin`;
+`add_plugin` accepts optional `isolation_mode`. Repeatable product verification is
+`tests/test_isolation_phase1.py`. `tests/test_isolation_native_history.py` checks an
+expected native AV in a private hosted process, one-time history import and absence
+of attribution after a forced kill. Presence of these scripts is not a claim that
+all checks have passed for a particular build.

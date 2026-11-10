@@ -184,7 +184,7 @@ def _validate_notes(notes: list[dict[str, Any]], length: float) -> None:
 
 
 def _plugin_summary(plugin: dict[str, Any]) -> dict[str, Any]:
-    result = {key: plugin[key] for key in ("id", "name", "manufacturer", "type", "builtin", "enabled", "ready") if key in plugin}
+    result = {key: plugin[key] for key in ("id", "name", "manufacturer", "type", "builtin", "enabled", "ready", "isolation") if key in plugin}
     if "hasEditor" in plugin:
         result["has_editor"] = plugin["hasEditor"]
     if plugin.get("sidechainChannels") or plugin.get("sidechainSourceId"):
@@ -1342,6 +1342,26 @@ def record() -> dict[str, Any]:
 
 
 @_tool(annotations=READ_ONLY)
+def read_plugin_isolation(instance_id: Id) -> dict[str, Any]:
+    """Read an external plugin's process mode, running/fault status, child generation and local crash history."""
+    return {"instance_id": instance_id, **_read("plugin.isolation.status", {"instanceId": instance_id})}
+
+
+@_tool()
+def set_plugin_isolation(instance_id: Id, mode: Literal["in_process", "per_instance"]) -> dict[str, Any]:
+    """Switch one VST3 plugin's process mode, preserving state and automation. Undoable; stop recording first."""
+    return _result(_mutate("plugin.isolation.set", {"instanceId": instance_id, "mode": mode}),
+                   "Updated plugin isolation mode.", instance_id=instance_id)
+
+
+@_tool()
+def reload_plugin(instance_id: Id) -> dict[str, Any]:
+    """Reload an isolated plugin from its coherent recovery cache. Other tracks may keep recording; no undo entry."""
+    return _result(_mutate("plugin.isolation.reload", {"instanceId": instance_id}),
+                   "Reloaded isolated plugin.", instance_id=instance_id)
+
+
+@_tool(annotations=READ_ONLY)
 def get_plugin_state(instance_id: Id) -> dict[str, Any]:
     """Read non-automatable numeric/boolean properties of 4OSC, EQ, compressor, reverb, delay or chorus built-ins, with the native XML type. Names are exact ValueTree keys; FourOsc delayValue is stored as 'delay'. For external VST3 use get_plugin_parameters/set_plugin_parameters."""
     return {"instance_id": instance_id, **_read("plugin.state", {"instanceId": instance_id})}
@@ -1791,7 +1811,7 @@ def list_available_plugins(filter: Annotated[str | None, Field(description="Case
         kind = "instrument" if plugin["instrument"] else "effect"
         haystack = " ".join(str(plugin.get(key, "")) for key in ("id", "name", "manufacturer", "category"))
         if (type is None or kind == type) and (filter is None or filter.casefold() in haystack.casefold()):
-            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version") if key in plugin} | {"type": kind})
+            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version", "isolationSuggested", "previousCrashCount") if key in plugin} | {"type": kind})
     return {"count": len(plugins), "plugins": plugins}
 
 
@@ -1808,7 +1828,8 @@ def add_plugin(track_id: MixTrackId | None = None,
                 plugin_id: Annotated[str | None, Field(min_length=1, description="Scanned VST3 ID from list_available_plugins; supply this OR builtin_type.")] = None,
                 builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None,
                 new_track_name: Name | None = None,
-                branch: ParallelBranchTarget | None = None) -> dict[str, Any]:
+                branch: ParallelBranchTarget | None = None,
+                isolation_mode: Literal["in_process", "per_instance"] | None = None) -> dict[str, Any]:
     """Insert a scanned VST3 or built-in into a track, a parallel branch, or a new track. For branch IDs, read get_track_racks."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
@@ -1819,11 +1840,15 @@ def add_plugin(track_id: MixTrackId | None = None,
     else:
         target = {"trackId": track_id} if track_id is not None else {"newTrack": True, "name": new_track_name}
     if builtin_type is not None:
+        if isolation_mode is not None:
+            raise ValueError("isolation_mode applies to external VST3 plugins only")
         if track_id == "master":
             raise ValueError("The bridge documents master support for external VST3s only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
         method, params = "plugin.load", {**target, "pluginId": plugin_id}
+        if isolation_mode is not None:
+            params["isolationMode"] = isolation_mode
     return _result(_mutate(method, params), "Added plugin; inspect readiness with get_project.")
 
 
