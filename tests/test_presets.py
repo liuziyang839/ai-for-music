@@ -154,7 +154,7 @@ def main():
                 wait_for_job(host.client, host.edit("plugins.scan", {"path": str(vst.resolve())})["jobId"])
             catalog = host.read("plugins.list")
             serum = next(p for p in catalog if p["name"] == "Serum")
-            proq = next(p for p in catalog if p["name"] == "Pro-Q 3")
+            proq = next(p for p in catalog if p["manufacturer"] == "FabFilter" and p["name"] in ("Pro-Q 3", "FabFilter Pro-Q 3"))
             result = host.edit("plugin.load", {"pluginId": serum["id"], "newTrack": True})
             track, instrument = result["trackId"], result["instanceId"]
             effect = host.edit("plugin.load", {"pluginId": proq["id"], "trackId": track})["instanceId"]
