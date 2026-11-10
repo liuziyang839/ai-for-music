@@ -21,7 +21,16 @@ def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-    temporary.replace(path)
+    # Readers/virus scanners on Windows can transiently deny DELETE sharing.
+    # Retry only publication, without rerunning an expensive measurement row.
+    for attempt in range(100):
+        try:
+            temporary.replace(path)
+            break
+        except PermissionError:
+            if attempt == 99:
+                raise
+            time.sleep(.05)
 
 def execute(mode, config, label, timeout=120):
     source, result = WORK / f'{label}-config.json', WORK / f'{label}-result.json'
