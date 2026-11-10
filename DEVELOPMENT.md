@@ -8,7 +8,7 @@
 
 CMake 配置时给锁定的 Tracktion 源码应用 `cmake/tracktion-quarter-note-meter.patch`。补丁校正固定四分音符坐标下的节拍器、拍位和插件 PPQ，并保留相距不足一拍的拍号事件。重复配置会识别已应用的补丁。
 
-原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组、发送返回、外部侧链、混音电平、撤销、工程保存、离线 WAV 渲染和 MCP 控制。
+原生引擎通过 WebView2 与 `ui/` 中的 React 界面通信。当前实现按拍编辑轨道、片段和 MIDI，支持音频与 MIDI 录制、自动化、轨道复制、VST3、分组、发送返回、外部侧链、混音电平、撤销、工程保存、MIDI 文件交换、离线 WAV/FLAC 渲染和 MCP 控制。
 
 ## 构建
 
@@ -48,7 +48,7 @@ ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该
 
 `Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 以 5 Hz 对比并推送状态，以 30 Hz 推送传输和播放中的电平。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。
 
-`Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`StemExport.cpp` 从同一工程快照用独立进程逐份渲染 WAV，校验格式和帧数后一次发布整套文件。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
+`Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`StemExport.cpp` 从同一工程快照用独立进程逐份渲染 WAV/FLAC，校验格式和帧数后一次发布整套文件。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
 
 引擎边界：Tracktion 的 split 操作不接受距片段边缘约 1 ms 内的切点；音频片段也不能通过负 offset 扩展到源文件开头之前，此时命令明确报错。另存为要求目标文件夹为空，避免覆盖其他工程。
 
@@ -79,6 +79,16 @@ ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该
 工程级进程锁防止同时打开；`.autosave/active` 标识异常退出。恢复文件比两个正式文件都新时，打开工程先选择恢复自动保存或上次保存版本。选择前阻止编辑、保存和切换工程；选择后保留恢复副本 `offered.tracktionedit`，直到明确保存或正常关闭才清理。设置中可关闭自动保存或调整 1–3600 秒间隔，偏好保存在隔离的引擎设置目录，恢复选择和定时写入不进入音乐撤销历史。MCP 提供 `get_recovery_status`、`set_autosave`、`choose_recovery_version`。
 
 运行 `python tests/test_autosave_p0.py` 验证真实进程强制结束与重启、正式文件 SHA-256、两种选择、恢复 MIDI、请求重试、录音继续和设置持久化；报告在 `.runtime/autosave-verification.json`。
+
+## MIDI 与音频文件交换
+
+`MidiExchange.*` 通过统一 `midi.import` / `midi.export` 命令读写标准 MIDI。导入支持 PPQ 时间的 type 0/1、最多 1 MiB / 128 个文件轨道 / 200000 个事件。每个含通道事件的文件轨道创建一条带内置音源的乐器轨，同轨不同通道拆成片段；音符、力度、离键力度、CC、音高弯音等进入引擎 MIDI 序列。菜单和编曲区文件拖放共用同一命令，拖放发送受大小限制的 Base64 文件数据。全部轨道、片段以及可选速度/拍号图在一个撤销事务内发布。
+
+速度与拍号默认沿用工程；勾选采用时从插入拍起替换对应图，之前的点保留，使用现有重映射逻辑保留其他内容的拍位置。BPM 支持 20–300，拍号分子 1–32、分母 1/2/4/8/16，最多各 512 个点。导出可选片段、单轨或全工程，保留绝对拍位置，带全曲速度/拍号，循环与裁剪展开。导出分辨率 9600 PPQ；速度渐变每 1/16 拍采样成 SMF 离散事件。导出不改变工程版本或撤销历史，使用新文件名并原子发布，不覆盖已有 MIDI。
+
+`ExportFormat.h` 统一混音与分轨参数：`format: wav|flac`、44100/48000/96000 Hz；WAV 支持 24 位 PCM / 32 位浮点，FLAC 支持 24 位 PCM。混音默认 WAV 24 位，分轨默认 WAV 32 位；FLAC 默认 24 位。渲染仍由独立进程执行，分轨清单新增 `audioFormat`，全部分轨及参考混音扩展名随格式变化。菜单、段落与播放顺序导出均有格式选项。没有增加 MP3：当前 JUCE 的 LAME 编码适配需要外部 LAME 可执行文件，不满足本批约束。
+
+验证：先 `python -m pip install --target .tools/python -r tests/requirements-exchange.txt`，再运行 `python tests/test_file_exchange.py`。测试生成多轨/多通道 MIDI，逐音符比较含离键力度的往返，覆盖速度与拍号、单步撤销重做、保存重开、拖放数据路径、循环/裁剪、渐变、MCP，以及三种采样率的 WAV/FLAC 解码逐采样一致和浮点 WAV。报告为 `.runtime/file-exchange-verification.json`。
 
 ## 连接 AI
 
@@ -173,5 +183,6 @@ python tests/test_multiout.py
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
 - 音频分析当前提供样本峰值和 RMS；不能把它们称为 LUFS、真峰值或完整音质评价。
 - 关闭程序会保存已选择的当前工程；异常退出可选择较新的自动保存。自动保存不是素材备份，也不保证尚未结束的录音文件或插件内部未同步状态可恢复；安装升级流程尚未完成。
+- 文件交换支持 PPQ type-0/1 MIDI 与 WAV/FLAC；SMPTE、type-2 MIDI、完整 MPE 逐音表达及其他宿主工程格式不在本批范围。速度渐变导出为离散近似，MP3 未加入。随机插件的独立渲染不能保证两次波形相同；逐采样一致测试使用确定性音频源。
 
 依赖保留各自许可，JUCE 与 Tracktion 分别授权。当前是本地开发验证；在对外分发前，需要按拟采用的开源或商业发行方式确认依赖许可。[JUCE 9 条款](https://juce.com/legal/juce-9-licence/)、[Tracktion 许可](https://github.com/Tracktion/tracktion_engine/blob/develop/LICENSE.md)

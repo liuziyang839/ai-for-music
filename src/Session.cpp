@@ -498,7 +498,7 @@ void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
     edit.getUndoManager().perform(new ParameterRefreshAction(edit, false, std::move(afterRefresh)));
 }
 static bool editsMusicalState(const String& method) {
-    return method.startsWith("track.") || method.startsWith("clip.") || method.startsWith("midi.")
+    return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
@@ -558,10 +558,10 @@ var Session::request(const var& envelope, Source source) {
                     "Finish scene capture before changing the project");
             if (method == "project.new" || method == "project.open" || method == "project.save_as")
                 require(!sceneCapture, "Write or discard the scene capture before changing projects");
-            if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save")
+            if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
-            if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop) stopMidiTakePreview();
-            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose";
+            if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
+            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -583,7 +583,7 @@ var Session::request(const var& envelope, Source source) {
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit);
-            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot) ++revision;
+            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export") ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

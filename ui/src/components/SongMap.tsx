@@ -7,6 +7,7 @@ import { arrangerApi, backend, cmd, translateError, transportRef, useStore, type
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
+import { openMixExport } from "./FileExchange";
 import { PlaybackOrders } from "./PlaybackOrders";
 import { BeatField } from "./Controls";
 import { HarmonyBands, HarmonyEditor, openHarmony } from "./Harmony";
@@ -54,10 +55,8 @@ function markerMenu(event: MouseEvent, marker: SongMarker) {
     { label: "跳到终点", disabled: locked, action: () => void jumpMarker({ markerId: marker.id, edge: "end" }).then((r) => r && close()) },
     { label: "循环此段", icon: <I.Loop />, disabled: locked, action: () => void loopMarker(marker) },
     { label: "导出此段主混音", icon: <I.Export />, disabled: locked, action: async () => {
-      if (await cmd("render.start", { markerId: marker.id })) {
         close();
-        useStore.getState().toast(`正在导出「${marker.name}」…`);
-      }
+        openMixExport({ markerId: marker.id });
     } },
     { label: "分轨导出此段…", disabled: locked, action: () => { close(); openStemExport(marker.id); } },
     { sep: true },

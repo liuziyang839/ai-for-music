@@ -794,7 +794,7 @@ select.input { padding: 0 4px; }
 .freeze-info { color: var(--muted); line-height: 1.45; margin: 4px 0 2px; }
 .freeze-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .freeze-actions .btn { display: inline-flex; gap: 4px; align-items: center; }
-.stem-settings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.stem-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .stem-field { display: flex; flex-direction: column; gap: 5px; }
 .stem-explainer { margin: 7px 0 12px; line-height: 1.5; color: var(--text-2); }
 .stem-tracks-head { display: flex; align-items: center; gap: 6px; margin-top: 12px; }

@@ -5,6 +5,7 @@ import { backend, cmd, getMeters, togglePlayback, transportRef, useStore, type T
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openAudioSettings } from "./AudioSettings";
+import { openMidiImport, openMidiExport, openMixExport } from "./FileExchange";
 import { openGroove } from "./Groove";
 import { openMidiRecall } from "./MidiRecall";
 import { openMenu, type MenuItem } from "./Menu";
@@ -20,13 +21,7 @@ export async function saveAs() {
   if (path) cmd("project.save_as", { path });
 }
 export async function exportMix() {
-  const s = useStore.getState().session;
-  if (!s) return;
-  const useLoop = s.loop.enabled && s.loop.endBeat > s.loop.startBeat;
-  const startBeat = useLoop ? s.loop.startBeat : 0;
-  const endBeat = useLoop ? s.loop.endBeat : Math.max(4, s.lengthBeats + 4);
-  const r = await cmd("render.start", { startBeat, endBeat });
-  if (r) useStore.getState().toast(useLoop ? "正在导出循环区间…" : "正在导出整首…");
+  openMixExport();
 }
 export const save = () => cmd("project.save").then((r) => r && useStore.getState().toast("工程已保存"));
 
@@ -229,8 +224,10 @@ function Menus() {
     { label: "另存为…", action: saveAs },
     { sep: true },
     { label: "导入音频…", icon: <I.Wave />, kbd: "Ctrl+I", action: () => importAudio(useStore.getState().selectedTrackId ?? undefined) },
-    { label: "导出混音 (WAV)", icon: <I.Export />, kbd: "Ctrl+E", action: exportMix },
-    { label: "分轨导出 (WAV)…", icon: <I.Export />, kbd: "Ctrl+Shift+E", action: openStemExport },
+    { label: "导入 MIDI…", action: () => openMidiImport(transportRef.current.positionBeats) },
+    { label: "导出 MIDI…", action: openMidiExport },
+    { label: "导出混音 (WAV / FLAC)…", icon: <I.Export />, kbd: "Ctrl+E", action: exportMix },
+    { label: "分轨导出 (WAV / FLAC)…", icon: <I.Export />, kbd: "Ctrl+Shift+E", action: openStemExport },
   ];
   const edit = (): MenuItem[] => {
     const st = useStore.getState();

@@ -206,12 +206,14 @@ private:
                 }
             worker->restoreNativeParameterState();
             WavAudioFormat wav;
+            FlacAudioFormat flac;
             te::Renderer::Parameters params(*worker->edit);
             const File destination(args[2]);
+            const bool isFlac = destination.hasFileExtension("flac");
             const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
             const bool needsPreroll = args.size() == 11 && args[7].startsWith("track_") && startSeconds > 0.0;
             params.destFile = needsPreroll ? destination.getSiblingFile(destination.getFileNameWithoutExtension() + ".preroll.wav") : destination;
-            params.audioFormat = &wav;
+            params.audioFormat = isFlac ? static_cast<AudioFormat*>(&flac) : static_cast<AudioFormat*>(&wav);
             params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
             params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
             params.blockSizeForAudio = offlineRenderBlockSize;
@@ -244,7 +246,8 @@ private:
             for (const auto& name : missingPlugins) missing.add(name);
             finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
-                {"floatingPoint", reader->usesFloatingPointData}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
+                {"floatingPoint", reader->usesFloatingPointData}, {"audioFormat", isFlac ? "flac" : "wav"},
+                {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
                 {"missingPlugins", missing}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }

@@ -59,6 +59,9 @@ interface State {
   addTrackKind: "instrument" | "audio" | "group" | "return" | null;
   showAudio: boolean;
   showStemExport: boolean;
+  midiImport: { path?: string; dataBase64?: string; name?: string; startBeat: number } | null;
+  showMidiExport: boolean;
+  mixExport: Record<string, unknown> | null;
   stemMarkerId: string | null;
   stemChainId: string | null;
   songMapView: SongMapView | null;
@@ -114,6 +117,9 @@ export const useStore = create<State>((set, get) => ({
   addTrackKind: null,
   showAudio: false,
   showStemExport: false,
+  midiImport: null,
+  showMidiExport: false,
+  mixExport: null,
   stemMarkerId: null,
   stemChainId: null,
   songMapView: null,
@@ -161,6 +167,7 @@ export const useStore = create<State>((set, get) => ({
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
         songMapView: null, grooveView: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
         drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        midiImport: null, showMidiExport: false, mixExport: null,
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });

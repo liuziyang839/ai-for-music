@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ExportFormat.h"
 #include <filesystem>
 
 namespace afm {
@@ -36,10 +37,9 @@ var Session::startStemExport(const var& p) {
     const auto end = chain.isObject() ? te::TimePosition::fromSeconds((double)chain["seconds"]) : beatTime(*edit, batch.endBeat);
     batch.seconds = end.inSeconds() - batch.startSeconds + batch.tailSeconds;
     require(batch.seconds >= 0.1 && batch.seconds <= 1800, "Stem export duration must be 0.1..1800 seconds");
-    if (p.hasProperty("sampleRate")) batch.sampleRate = integerField(p, "sampleRate", 44100, 96000);
-    require(batch.sampleRate == 44100 || batch.sampleRate == 48000 || batch.sampleRate == 96000, "Unsupported stem sample rate");
-    if (p.hasProperty("bitDepth")) batch.bitDepth = integerField(p, "bitDepth", 24, 32);
-    require(batch.bitDepth == 24 || batch.bitDepth == 32, "Stem bit depth must be 24 or 32");
+    const auto format = audioExportFormat(p, 32, "stem");
+    batch.sampleRate = format.sampleRate;
+    batch.bitDepth = format.bitDepth;
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
     auto eligible = [&](te::AudioTrack& t) {
         if (isInstrumentOutputTrack(t) && !activeInstrumentOutput(t)) return false;
@@ -56,7 +56,7 @@ var Session::startStemExport(const var& p) {
             selected.insert(item.toString());
         }
     }
-    if (includeMix) batch.targets.push_back({"master", "Main Mix", "master", "00-Main Mix.wav"});
+    if (includeMix) batch.targets.push_back({"master", "Main Mix", "master", "00-Main Mix." + format.name});
     int order = 0;
     for (auto* t : te::getAudioTracks(*edit)) {
         ++order;
@@ -67,7 +67,7 @@ var Session::startStemExport(const var& p) {
         if (!eligible(*t) || (!selected.empty() && !selected.contains(id))) continue;
         const auto name = t->getName();
         const auto legal = File::createLegalFileName(name).trim().substring(0, 64);
-        const auto file = String(order).paddedLeft('0', 3) + "-" + (legal.isEmpty() ? "Track" : legal) + ".wav";
+        const auto file = String(order).paddedLeft('0', 3) + "-" + (legal.isEmpty() ? "Track" : legal) + "." + format.name;
         const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
             : isReturnTrack(*t) ? "return" : isInstrumentTrack(*t) ? "instrument" : "audio";
         batch.targets.push_back({id, name, kind, file});
@@ -138,6 +138,7 @@ void Session::collectStem(Job& job, const var& result) {
     const auto frames = (int64)result["frames"];
     const bool matching = (int)result["sampleRate"] == batch.sampleRate && (int)result["bitDepth"] == batch.bitDepth
         && (int)result["channels"] == 2 && (bool)result["floatingPoint"] == (batch.bitDepth == 32)
+        && result["audioFormat"].toString() == (target.fileName.endsWithIgnoreCase(".flac") ? "flac" : "wav")
         && frames > 0 && (batch.frames == 0 || batch.frames == frames);
     if (!matching || !batch.stage.getChildFile(target.fileName).existsAsFile()) {
         fail("Stem format or length did not match the batch");
@@ -151,6 +152,7 @@ void Session::collectStem(Job& job, const var& result) {
         return;
     }
     auto manifest = object({{"format", "ai-for-music-stems"}, {"version", 1}, {"mode", batch.mode},
+        {"audioFormat", target.fileName.endsWithIgnoreCase(".flac") ? "flac" : "wav"},
         {"startBeat", batch.startBeat}, {"endBeat", batch.endBeat}, {"tailSeconds", batch.tailSeconds},
         {"startSeconds", batch.startSeconds}, {"sampleRate", batch.sampleRate}, {"bitDepth", batch.bitDepth},
         {"floatingPoint", batch.bitDepth == 32}, {"channels", 2}, {"frames", batch.frames}, {"files", batch.files}});

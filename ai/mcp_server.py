@@ -1385,6 +1385,31 @@ def set_mix(track_id: MixTrackId, gain_db: Gain | None = None, pan: Pan | None =
 
 
 @_tool()
+def import_midi(path: HostPath, start_beat: Beat = 0, adopt_tempo: bool = False,
+                adopt_time_signatures: bool = False) -> dict[str, Any]:
+    """Import a PPQ type-0/1 MIDI file (max 1 MiB) as instrument tracks, one undo action. Optional maps replace the timeline from start_beat onward."""
+    return _mutate("midi.import", {"path": path, "startBeat": start_beat, "adoptTempo": adopt_tempo,
+                                   "adoptTimeSignatures": adopt_time_signatures})["result"]
+
+
+@_tool()
+def export_midi(scope: Literal["project", "track", "clips"] = "project", path: HostPath | None = None,
+                track_id: TrackId | None = None,
+                clip_ids: Annotated[list[Id] | None, Field(min_length=1, max_length=128)] = None) -> dict[str, Any]:
+    """Write a standard MIDI file with full tempo/meter maps and absolute arrangement positions. Exports one track, selected MIDI clips, or the project; never overwrites an existing file."""
+    if scope == "track" and track_id is None or scope == "clips" and not clip_ids:
+        raise ValueError("Supply track_id for track scope or clip_ids for clips scope")
+    params = {"scope": scope}
+    if path is not None:
+        params["path"] = path
+    if track_id is not None:
+        params["trackId"] = track_id
+    if clip_ids is not None:
+        params["clipIds"] = clip_ids
+    return _mutate("midi.export", params)["result"]
+
+
+@_tool()
 def create_midi_clip(track_id: TrackId, start_beat: Beat, length_beats: ClipLength,
                      notes: Notes, name: Name | None = None, midi_channel: MidiChannel | None = None) -> dict[str, Any]:
     """Create a MIDI clip. Clip position/duration and clip-relative notes use quarter-note beats. Return the new clip ID."""
@@ -1877,13 +1902,17 @@ def export_stems(
     end_beat: Beat | None = None,
     track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=128, description="Optional track IDs. Omit for all channels eligible in this mode.")] = None,
     sample_rate: Literal[44100, 48000, 96000] = 48000,
-    bit_depth: Literal[24, 32] = 32,
+    bit_depth: Literal[24, 32] | None = None,
     tail_seconds: TailSeconds = 0,
     include_mix: Annotated[bool, Field(strict=True)] = True,
     marker_id: Annotated[MarkerId | None, Field(description="Export the bounds of this range marker. Omit start_beat and end_beat.")] = None,
     chain_id: Annotated[ChainId | None, Field(description="Export this saved playback order. Omit marker and beat bounds.")] = None,
+    format: Literal["wav", "flac"] = "wav",
 ) -> dict[str, Any]:
-    """Start an aligned WAV batch from a frozen project snapshot. Returns a job ID. Poll get_stem_export for progress and output paths."""
+    """Start aligned WAV/FLAC stems. Defaults: WAV 32-bit float; FLAC 24-bit PCM. Returns a job ID; poll get_stem_export."""
+    bits = bit_depth if bit_depth is not None else (24 if format == "flac" else 32)
+    if format == "flac" and bits != 24:
+        raise ValueError("FLAC supports 24-bit PCM")
     if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
         raise ValueError("Choose chain_id or a render range")
     if marker_id is not None and (start_beat is not None or end_beat is not None):
@@ -1891,7 +1920,7 @@ def export_stems(
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
         fields = {"mode": mode, "sampleRate": sample_rate,
-                  "bitDepth": bit_depth, "tailSeconds": tail_seconds, "includeMix": include_mix}
+                  "bitDepth": bits, "format": format, "tailSeconds": tail_seconds, "includeMix": include_mix}
         if chain_id is not None:
             fields["chainId"] = chain_id
         elif marker_id is None:
@@ -1928,8 +1957,12 @@ def cancel_stem_export(job_id: Id) -> dict[str, Any]:
 @_tool()
 async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None,
                              marker_id: MarkerId | None = None, chain_id: ChainId | None = None,
-                             tail_seconds: TailSeconds = 0) -> dict[str, Any]:
-    """Render a beat range, named marker, or saved playback order. Optional tail_seconds applies to playback orders. Returns WAV path and peak/RMS dBFS."""
+                             tail_seconds: TailSeconds = 0, format: Literal["wav", "flac"] = "wav",
+                             sample_rate: Literal[44100, 48000, 96000] = 48000,
+                             bit_depth: Literal[24, 32] = 24) -> dict[str, Any]:
+    """Render a beat range, marker or playback order to WAV (24 PCM/32 float) or FLAC (24 PCM), with peak/RMS dBFS. Tails apply to playback orders."""
+    if format == "flac" and bit_depth != 24:
+        raise ValueError("FLAC supports 24-bit PCM")
     if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
         raise ValueError("Choose chain_id or a render range")
     if chain_id is None and tail_seconds:
@@ -1938,7 +1971,7 @@ async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | No
         raise ValueError("Choose a range marker_id or explicit beat bounds")
     rendered_range: dict[str, float] = {}
 
-    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+    def prepare_range(state: dict[str, Any]) -> dict[str, Any]:
         if chain_id is not None:
             return {"chainId": chain_id, "tailSeconds": tail_seconds}
         if marker_id is not None:
@@ -1954,10 +1987,14 @@ async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | No
         rendered_range.update({"start_beat": start, "end_beat": end})
         return {"startBeat": start, "endBeat": end}
 
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        return {**prepare_range(state), "format": format, "sampleRate": sample_rate, "bitDepth": bit_depth}
+
     response = await asyncio.to_thread(_mutate, "render.start", prepare)
     job_id = response["result"]["jobId"]
     rendered = await _wait_job(job_id)
     return _result(response, "Rendered and analyzed audio.", job_id=job_id, path=rendered["path"],
+                   format=rendered["audioFormat"], sample_rate=rendered["sampleRate"], bit_depth=rendered["bitDepth"],
                    peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]),
                    **({"chain_id": chain_id} if chain_id is not None else rendered_range))
 

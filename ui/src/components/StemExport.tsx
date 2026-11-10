@@ -22,6 +22,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
   const [range, setRange] = useState(chainId ? `chain:${chainId}` : markerId ? `marker:${markerId}` : "song");
   const [sampleRate, setSampleRate] = useState(48000);
   const [bitDepth, setBitDepth] = useState(32);
+  const [format, setFormat] = useState("wav");
   const [tailSeconds, setTailSeconds] = useState(0);
   const [includeMix, setIncludeMix] = useState(true);
   const [excluded, setExcluded] = useState(new Set<string>());
@@ -76,7 +77,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
     if (busy || blocked || trackIds.length === 0) return;
     setSubmitting(true);
     const bounds = rangeChainId ? { chainId: rangeChainId } : rangeMarkerId ? { markerId: rangeMarkerId } : { startBeat, endBeat };
-    const result = await cmd("render.stems", { mode, trackIds, ...bounds, sampleRate, bitDepth, tailSeconds: tail, includeMix },
+    const result = await cmd("render.stems", { mode, trackIds, ...bounds, format, sampleRate, bitDepth, tailSeconds: tail, includeMix },
       rangeChainId ? session.revision : undefined);
     setSubmitting(false);
     if (result) close();
@@ -86,7 +87,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
     <div className="modal-back" onPointerDown={close}>
       <div className="modal stem-dialog" role="dialog" aria-modal="true" aria-labelledby="stem-title" onPointerDown={(e) => e.stopPropagation()}>
         <div className="phead">
-          <I.Export size={14} /><span id="stem-title" className="title">分轨导出 WAV</span>
+          <I.Export size={14} /><span id="stem-title" className="title">分轨导出 WAV / FLAC</span>
           <button className="btn flat icon small" title="关闭导出设置" onClick={close}><I.X size={13} /></button>
         </div>
         <div className="stem-options">
@@ -100,8 +101,8 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
             </select>
           </div>
           <p className="stem-explainer">{mode === "mix_stems"
-            ? "每条直通主输出的通道各写一份 WAV。分组包含其源轨，返回包含发送效果。保留当前静音和独奏，省略主输出处理。"
-            : "每条素材轨各写一份 WAV，保留轨上效果、音量、声像和自动化。包含静音与独奏之外的素材轨，分组与返回留给后续混音。"}</p>
+            ? "每条直通主输出的通道各写一份音频。分组包含其源轨，返回包含发送效果。保留当前静音和独奏，省略主输出处理。"
+            : "每条素材轨各写一份音频，保留轨上效果、音量、声像和自动化。包含静音与独奏之外的素材轨，分组与返回留给后续混音。"}</p>
           <div className="stem-settings">
             <div className="stem-field">
               <label className="label" htmlFor="stem-range">范围</label>
@@ -122,13 +123,18 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
             <div className="stem-field">
               <label className="label" htmlFor="stem-bits">位深</label>
               <select id="stem-bits" className="input" value={bitDepth} onChange={(e) => setBitDepth(Number(e.target.value))}>
-                <option value={32}>32 位浮点</option><option value={24}>24 位 PCM</option>
+                {format === "wav" && <option value={32}>32 位浮点</option>}<option value={24}>24 位 PCM</option>
               </select>
             </div>
             <div className="stem-field">
               <label className="label" htmlFor="stem-tail">尾音</label>
               <select id="stem-tail" className="input" disabled={useLoop || !!marker} value={tail} onChange={(e) => setTailSeconds(Number(e.target.value))}>
                 {[0, 2, 5, 10].map((seconds) => <option key={seconds} value={seconds}>{seconds} 秒</option>)}
+              </select>
+            </div>
+            <div className="stem-field"><label className="label" htmlFor="stem-format">格式</label>
+              <select id="stem-format" className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBitDepth(24); }}>
+                <option value="wav">WAV</option><option value="flac">FLAC（无损）</option>
               </select>
             </div>
           </div>
@@ -157,7 +163,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
         <div className="stem-footer">
           <span title={chain?.name ?? (missingMarker ? undefined : `${formatBBT(startBeat, session)} 至 ${formatBBT(endBeat, session)}`)}>
             {missingMarker || missingChain ? "请重新选择导出范围" : rangeChainId && duration === null ? matchingPreview?.error ?? "正在核对播放顺序…"
-              : `${trackIds.length + Number(includeMix)} 个等长 WAV${duration === null ? "" : ` · 约 ${formatTime(duration + tail)}`}`}
+              : `${trackIds.length + Number(includeMix)} 个等长 ${format.toUpperCase()}${duration === null ? "" : ` · 约 ${formatTime(duration + tail)}`}`}
           </span>
           <button className="btn primary" onClick={start} disabled={busy || blocked || !trackIds.length}
             title={busy ? "等待当前扫描或导出任务完成" : "导出到工程的 Exports 文件夹"}>导出</button>

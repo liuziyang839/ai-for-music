@@ -3,6 +3,7 @@ import type { PlaybackOrder, PlaybackPlan, PlaybackStep, Session } from "../brid
 import { formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, translateError, useStore } from "../store";
 import { openStemExport } from "./StemExport";
+import { openMixExport } from "./FileExchange";
 import * as I from "./Icons";
 
 interface Draft {
@@ -184,7 +185,8 @@ export function PlaybackOrders({ session, initialChainId, initialMarkerId }: {
         <button className="btn small primary" disabled={!ready || session.playing} onClick={() => play()}><I.Play size={12} />从头试听</button>
         <button className="btn small" disabled={!audition || busy} onClick={() => void act("chain.stop")}><I.Stop size={12} />停止试听</button>
         <button className="btn small" disabled={!ready || exporting} onClick={async () => {
-          if (await act("render.start", { chainId: savedId })) useStore.getState().toast("正在导出播放顺序主混音…");
+            useStore.getState().set({ songMapView: null });
+            openMixExport({ chainId: savedId });
         }}><I.Export size={12} />导出混音</button>
         <button className="btn small" disabled={!ready || exporting} onClick={() => {
           useStore.getState().set({ songMapView: null });

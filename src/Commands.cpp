@@ -2,6 +2,7 @@
 #include "TrackVersions.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
+#include "MidiExchange.h"
 
 namespace afm {
 using namespace juce;
@@ -41,6 +42,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method == "midi.import" || method == "midi.export") return exchangeMidi(*this, method, p);
     if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
     if (method == "session.get") return snapshot();
     if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel")

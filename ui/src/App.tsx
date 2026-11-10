@@ -1,4 +1,5 @@
 import { Recovery } from "./components/Recovery";
+import { FileExchange } from "./components/FileExchange";
 import { useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
 import { Browser } from "./components/Browser";
@@ -115,7 +116,7 @@ function HintBar() {
         onClick={async () => {
           if (!await backend.revealExport(last.jobId)) useStore.getState().toast("无法打开导出位置", "error");
         }}>
-        {last.kind === "stems" ? `已导出 ${last.result.files.length} 个 WAV · 打开位置` : `已导出 ${String(last.result.path).split(/[\\/]/).pop()}`}
+        {last.kind === "stems" ? `已导出 ${last.result.files.length} 个 ${(last.result.audioFormat ?? "wav").toUpperCase()} · 打开位置` : `已导出 ${String(last.result.path).split(/[\\/]/).pop()}`}
       </button>}
       {!running.length && last?.result?.ok && last.result.missingPlugins?.length > 0 && (
         <span className="item audio-status warn" title={`这台电脑上没有安装或未激活：${last.result.missingPlugins.join("、")}。导出时这些插件被跳过（直通），对应音源轨没有声音。`}>
@@ -317,6 +318,7 @@ export function App() {
       <Help />
       <Settings />
       <Recovery />
+      <FileExchange />
       <AddTrackDialog />
       <AudioSettings />
       <StemExport />

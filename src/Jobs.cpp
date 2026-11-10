@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ExportFormat.h"
 
 namespace afm {
 using namespace juce;
@@ -133,6 +134,8 @@ var Session::startJob(const String& method, const var& p) {
         if (!job->scanPaths.isEmpty()) startScanWorker(*job);
         else { job->result = object({{"ok", true}, {"added", 0}, {"failed", Array<var>{}}}); job->collected = true; }
     } else {
+        require(!edit->getTransport().isRecording(), "Stop recording before exporting a mix");
+        const auto format = audioExportFormat(p, 24);
         double start = 0, seconds;
         var marker, chain;
         if (p.hasProperty("chainId")) {
@@ -155,7 +158,7 @@ var Session::startJob(const String& method, const var& p) {
         } else if (!chain.isObject()) seconds = numberField(p, "seconds", 0.1, 600);
         auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
         const auto label = File::createLegalFileName((chain.isObject() ? chain : marker)["name"].toString()).trim().substring(0, 60);
-        auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + ".wav");
+        auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + "." + format.name);
         job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
         try {
             if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
@@ -165,7 +168,8 @@ var Session::startJob(const String& method, const var& p) {
             }
             StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
                 "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
-                job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9)};
+                job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
+                "mix_stems", "master", String(format.sampleRate), String(format.bitDepth)};
             require(job->process.start(args, 0), "Could not start worker process");
         } catch (...) {
             job->snapshotFile.deleteFile();

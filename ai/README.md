@@ -20,6 +20,7 @@ The tools are:
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
 | MIDI / clips | `create_midi_clip`, `write_notes`, `set_midi_step`, `set_midi_channel`, `move_clip`, `resize_clip`, `duplicate_clip`, `split_clip`, `delete_clips`, `quantize` |
+| File exchange | `import_midi`, `export_midi`; `render_and_analyze` and `export_stems` accept WAV/FLAC, sample rate and bit depth |
 | Audio | `import_audio`, `set_audio_clip`, `preview_audio_crossfade`, `apply_audio_crossfade`, `render_and_analyze`, `export_stems`, `get_stem_export`, `cancel_stem_export` |
 | Audio Warp | `get_audio_warp`, `edit_audio_warp` |
 | Audio transients and slice-to-pads | `get_audio_transients`, `preview_transient_edit`, `apply_transient_edit` |
@@ -40,6 +41,16 @@ if opening fails. `play_test_tone(seconds=1, frequency=440)` starts a soft sine 
 the current output independently of the edit and transport. These operations do
 not change the project revision or undo history. Native tests pass an isolated
 `--settings-dir`; `AFM_SETTINGS_DIR` is also supported, with the flag taking precedence.
+
+`import_midi(path, start_beat=0, adopt_tempo=False, adopt_time_signatures=False)`
+imports PPQ type-0/1 files as instrument tracks in one undo action. Adopting a map
+replaces it from the insertion beat onward. `export_midi(scope="project")` also
+accepts track scope with track_id or clips scope with clip_ids; paths are optional
+and must be new `.mid` files. Export retains absolute beats and full tempo/meter
+maps without changing project revision/history. Ramps are sampled at 1/16 beat.
+`render_and_analyze` and `export_stems` accept `format="wav"|"flac"`, sample_rate
+44100/48000/96000, and bit_depth 24/32. FLAC is 24-bit PCM; WAV 32 is floating
+point. Omitted stem bit depth chooses WAV 32 or FLAC 24. MP3 is not bundled.
 
 Every musical position and duration is in **quarter-note beats**. A sixteenth note
 is `0.25` beats, regardless of the time signature. Clip positions are absolute;

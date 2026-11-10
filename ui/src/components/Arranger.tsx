@@ -22,6 +22,7 @@ import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 import { harmonyBandHeight } from "./Harmony";
 import { crossfadePair, openCrossfade } from "./Crossfade";
+import { dropMidiFile } from "./FileExchange";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -882,7 +883,7 @@ export function Arranger() {
   };
 
   const onDragOver = (e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes("application/x-afm-plugin")) return;
+    if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files")) return;
     e.preventDefault();
     const [, y] = local(e);
     setDropTrack(tracks[rowIndexAt(y)]?.id ?? "new");
@@ -890,6 +891,14 @@ export function Arranger() {
   const onDrop = async (e: React.DragEvent) => {
     const data = e.dataTransfer.getData("application/x-afm-plugin");
     setDropTrack(null);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length) {
+      e.preventDefault();
+      const [x] = local(e);
+      if (files.length !== 1) { useStore.getState().toast("每次请拖入一个 MIDI 文件", "error"); return; }
+      await dropMidiFile(files[0], snapBeat(Math.max(0, x2b(x)), snap || 1, session, true));
+      return;
+    }
     if (!data) return;
     e.preventDefault();
     const p = JSON.parse(data) as PluginChoice;

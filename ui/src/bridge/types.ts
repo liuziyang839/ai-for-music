@@ -579,6 +579,8 @@ export type DialogKind =
   | "open_project"
   | "save_project_as"
   | "import_audio"
+  | "import_midi"
+  | "export_midi"
   | "choose_plugin"
   | "choose_plugin_folder";
 

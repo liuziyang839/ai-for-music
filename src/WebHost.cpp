@@ -85,12 +85,15 @@ void WebHost::dialog(const Array<var>& args, Completion complete) {
     int flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles;
     if (kind == "open_project") filter = "*.aimusic";
     else if (kind == "import_audio") filter = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg";
+    else if (kind == "import_midi") filter = "*.mid;*.midi";
+    else if (kind == "export_midi") { filter = "*.mid"; flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles; }
     else if (kind == "choose_plugin") { filter = "*.vst3"; flags |= FileBrowserComponent::canSelectDirectories; }
     else if (kind == "choose_plugin_folder") flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories;
     else if (kind == "save_project_as") flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectDirectories;
     else { complete(var()); return; }
     if (title.isEmpty()) title = kind.replaceCharacter('_', ' ');
-    chooser = std::make_unique<FileChooser>(title, session.projectFolder, filter);
+    chooser = std::make_unique<FileChooser>(title, kind == "export_midi"
+        ? session.projectFolder.getNonexistentChildFile("MIDI", ".mid", false) : session.projectFolder, filter);
     SafePointer<WebHost> safe(this);
     chooser->launchAsync(flags, [safe, complete = std::move(complete)](const FileChooser& fc) {
         auto file = fc.getResult();
