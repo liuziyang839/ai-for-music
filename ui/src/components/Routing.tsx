@@ -1,10 +1,31 @@
-import type { Plugin, Send, Track } from "../bridge/types";
+import type { Plugin, Send, Session, Track } from "../bridge/types";
 import { cmd, useStore } from "../store";
 import { addTrack, toggleLane } from "./Arranger";
 import * as I from "./Icons";
 
+type RoutingTarget = Pick<Track, "id" | "name" | "kind">;
+const emptyTargets: RoutingTarget[] = [];
+const targetCache = new WeakMap<Track[], RoutingTarget[]>();
+let previousTargets = emptyTargets;
+// Routing menus depend on names/kinds, not clip arrays or fader values. Compute
+// once per immutable tracks array, and keep the result identical on clip edits.
+function routingTargets(state: { session: Session | null }): RoutingTarget[] {
+  const tracks = state.session?.tracks;
+  if (!tracks) return emptyTargets;
+  const cached = targetCache.get(tracks);
+  if (cached) return cached;
+  const previous = new Map(previousTargets.map((t) => [t.id, t]));
+  let next = tracks.map(({ id, name, kind }) => {
+    const old = previous.get(id);
+    return old?.name === name && old.kind === kind ? old : { id, name, kind };
+  });
+  if (next.length === previousTargets.length && next.every((t, i) => t === previousTargets[i])) next = previousTargets;
+  targetCache.set(tracks, next); previousTargets = next;
+  return next;
+}
+
 export function OutputPicker({ track }: { track: Track }) {
-  const tracks = useStore((s) => s.session?.tracks);
+  const tracks = useStore(routingTargets);
   const groups = tracks?.filter((t) => t.kind === "group" && t.id !== track.id) ?? [];
   const destination = tracks?.find((t) => t.id === track.outputId);
   return (
@@ -19,7 +40,7 @@ export function OutputPicker({ track }: { track: Track }) {
 }
 
 export function SidechainPicker({ plugin, trackId, compact = false }: { plugin: Plugin; trackId: string; compact?: boolean }) {
-  const tracks = useStore((s) => s.session?.tracks);
+  const tracks = useStore(routingTargets);
   const recording = useStore((s) => s.session?.recording);
   const sourceId = plugin.sidechainSourceId ?? "";
   if (!plugin.sidechainChannels && !sourceId) return null;
@@ -84,7 +105,7 @@ function SendRow({ track, send, name }: { track: Track; send: Send; name: string
 }
 
 export function RoutingPanel({ track }: { track: Track }) {
-  const tracks = useStore((s) => s.session?.tracks);
+  const tracks = useStore(routingTargets);
   const sends = track.sends ?? [];
   const source = tracks?.find((t) => t.id === track.instrumentOutput?.trackId);
   const available = tracks?.filter((t) => t.kind === "return" && t.id !== track.id &&

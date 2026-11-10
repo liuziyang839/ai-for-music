@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { applyPatch, reconcile, type StatePatch, type SyncReply } from "./bridge/sync";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
 import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Response, SceneQuantize, Session, Transport } from "./bridge/types";
@@ -6,11 +7,15 @@ import { usePreferences } from "./lib/preferences";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 
-const READ_ONLY = new Set(["session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
-const PLAYBACK_CONTROLS = new Set(["transport.play", "transport.stop", "transport.toggle", "transport.seek"]);
+const READ_ONLY = new Set(["session.sync", "session.get", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const clipMembership = new WeakMap<Session["tracks"][number], Set<string>>();
+function clipIdsFor(track: Session["tracks"][number]) {
+  let ids = clipMembership.get(track);
+  if (!ids) { ids = new Set(track.clips.map((c) => c.id)); clipMembership.set(track, ids); }
+  return ids;
+}
 
 let playbackStart: { projectPath: string; beat: number } | undefined;
-let pendingPlaybackState: { projectPath: string; revision: number } | undefined;
 let togglingPlayback = false;
 
 export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
@@ -142,10 +147,13 @@ export const useStore = create<State>((set, get) => ({
   set: (p) => set(p),
   applySession: (s) => {
     const cur = get().session;
+    s = reconcile(cur ?? undefined, s);
+    if (s === cur) return;
+    if (cur?.syncRevision !== undefined && s.syncRevision !== undefined && s.syncRevision < cur.syncRevision) return;
     if (cur && s.revision < cur.revision) return;
     if (cur?.projectPath !== s.projectPath) playbackStart = undefined;
     const ids = new Set(s.tracks.map((t) => t.id));
-    const clipIds = new Set(s.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+    const hasClip = (id: string) => s.tracks.some((t) => clipIdsFor(t).has(id));
     const sceneClips = new Set(s.scenes?.flatMap((row) => row.cells.map(({ clip }) => clip.id)));
     const st = get();
     const lastTrack = s.tracks.find((t) => t.id === st.selectedTrackId);
@@ -156,8 +164,8 @@ export const useStore = create<State>((set, get) => ({
     set({
       session: s,
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
-      selectedClipIds: st.selectedClipIds.filter((id) => clipIds.has(id)),
-      editClipId: st.editClipId && (clipIds.has(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
+      selectedClipIds: st.selectedClipIds.filter((id) => hasClip(id)),
+      editClipId: st.editClipId && (hasClip(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
       midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
       trackVersionsId: st.trackVersionsId && ids.has(st.trackVersionsId) ? st.trackVersionsId : null,
       macroView: st.macroView && ids.has(st.macroView.trackId) ? st.macroView : null,
@@ -193,41 +201,16 @@ function arrangementPlayback(session: Session | null, live: Transport): session 
     scene?.capture || scene?.overrides?.length || Object.keys(scene?.cells ?? {}).length);
 }
 
-function simplePlayback(session: Session | null, live: Transport): session is Session {
-  return arrangementPlayback(session, live) && !session.loop.enabled && !session.punch?.enabled;
-}
-
-function playbackFields(t: Transport) {
-  return { playing: t.playing, positionBeats: t.positionBeats, positionSeconds: t.positionSeconds, currentBpm: t.bpm };
-}
-
-function acceptPlaybackReply(projectPath: string, revision: number) {
-  const session = useStore.getState().session;
-  const live = transportRef.current;
-  if (!session || session.projectPath !== projectPath) return false;
-  if (session.revision >= revision) return true;
-  // A skipped revision can include an edit that transport telemetry cannot carry.
-  if (session.revision + 1 !== revision || !simplePlayback(session, live)) return false;
-  pendingPlaybackState = { projectPath, revision };
-  useStore.setState({ session: { ...session, ...playbackFields(live), revision } });
-  return true;
-}
-
 async function submitCommand<T>(method: string, params: Record<string, unknown>, expectedRevision?: number): Promise<Response<T> | undefined> {
   try {
     const { session } = useStore.getState();
     const live = transportRef.current;
-    const fast = backend.native && PLAYBACK_CONTROLS.has(method) && simplePlayback(session, live);
     const r = await backend.request<T>(method, params, expectedRevision);
     if (!r.ok) {
       useStore.getState().toast(translateError(r.error ?? "未知错误"), "error");
       return undefined;
     }
-    if (!READ_ONLY.has(method) && !(fast && acceptPlaybackReply(session.projectPath, r.revision))) {
-      // Pull the new state right away so drags don't snap back while waiting for the 5 Hz push.
-      const s = await backend.request<Session>("session.get");
-      if (s.ok && s.result) useStore.getState().applySession(s.result);
-    }
+    if (!READ_ONLY.has(method)) await refreshSession();
     // A play click can follow a ruler click before the next 30 Hz transport event.
     if (method === "transport.seek" && typeof params.beat === "number" && !live.playing && transportRef.current === live
       && session?.projectPath === useStore.getState().session?.projectPath) {
@@ -462,7 +445,36 @@ export function openDrums(trackId?: string, clip?: { id: string; drumPatternId?:
 let meters: Meters = { master: [0, 0], tracks: {} };
 export const getMeters = () => meters;
 
+// One recovery request at a time. Late full replies are rejected by stream revision.
+let refreshing: Promise<void> | undefined;
+let recoveryNeeded = false;
+export function refreshSession(force = false): Promise<void> {
+  recoveryNeeded ||= force;
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    do {
+      const full = recoveryNeeded; recoveryNeeded = false;
+      if (!backend.native) {
+        const r = await backend.request<Session>("session.get");
+        if (r.ok && r.result) useStore.getState().applySession(r.result);
+        return;
+      }
+      const r = await backend.request<SyncReply>("session.sync", { baseRevision: full ? -1 : useStore.getState().session?.syncRevision ?? -1 });
+      if (!r.ok || !r.result) throw new Error(r.error ?? "Session synchronization failed");
+      if (r.result.kind === "full") useStore.getState().applySession(r.result.state);
+      else if (r.result.kind === "patch") receivePatch(r.result.state);
+    } while (recoveryNeeded);
+  })().finally(() => { refreshing = undefined; });
+  return refreshing;
+}
+function receivePatch(patch: StatePatch) {
+  const current = useStore.getState().session;
+  const next = current && applyPatch(current, patch);
+  if (!next) { void refreshSession(true).catch((e) => useStore.getState().toast(String(e), "error")); return; }
+  if (next !== current) useStore.getState().applySession(next);
+}
 backend.on("afm_state", (s) => useStore.getState().applySession(s));
+backend.on("afm_state_patch", receivePatch);
 function receiveTransport(t: Transport) {
   const { transport: cur, session } = useStore.getState();
   const previous = transportRef.current;
@@ -493,18 +505,14 @@ function receiveTransport(t: Transport) {
 }
 backend.on("afm_transport", (t) => {
   receiveTransport(t);
-  const pending = pendingPlaybackState;
-  pendingPlaybackState = undefined;
-  const session = useStore.getState().session;
-  if (pending && session?.projectPath === pending.projectPath && session.revision === pending.revision && !t.recording)
-    useStore.setState({ session: { ...session, ...playbackFields(t) } });
+
 });
 backend.on("afm_meters", (m) => { meters = m; });
 backend.on("afm_activity", (a) => useStore.setState((st) => ({ activity: [a, ...st.activity].slice(0, 200) })));
 
 export const transportRef: { current: Transport } = { current: useStore.getState().transport };
 
-backend.request<Session>("session.get").then((r) => r.ok && r.result && useStore.getState().applySession(r.result));
+void refreshSession(true).catch((e) => useStore.getState().toast(String(e), "error"));
 
 /** Imperative hooks the arranger registers (used by global shortcuts / menus). */
 export const arrangerApi: { zoomToFit?: () => void; zoomH?: (f: number) => void; zoomV?: (f: number) => void; revealBeat?: (beat: number) => void } = {};

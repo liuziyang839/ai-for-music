@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
@@ -46,7 +47,7 @@ function Peak({ id }: { id: string }) {
   return <div className={"db peak" + (db > 0 ? " clip" : "")} title="峰值，点击复位" onClick={() => resetPeak(id)}>{db <= -99 ? "-∞" : db.toFixed(1)}</div>;
 }
 
-export function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
+export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   return (
     <div className={"strip" + (selected ? " selected" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
       <Slots plugins={t.plugins} trackId={t.id} />
@@ -80,22 +81,23 @@ export function Strip({ t, index, selected, showRouting }: { t: Track; index: nu
       </div>
     </div>
   );
-}
+}, (a, b) => a.index === b.index && a.selected === b.selected && a.showRouting === b.showRouting
+  && Object.keys(a.t).every((key) => key === "clips" || key === "version" || Object.is(a.t[key as keyof Track], b.t[key as keyof Track])));
 
 export function MasterStrip() {
-  const s = useStore((st) => st.session);
-  if (!s) return null;
+  const master = useStore((st) => st.session?.master);
+  if (!master) return null;
   return (
     <div className="strip master">
-      <Slots plugins={s.master.plugins} trackId="master" />
+      <Slots plugins={master.plugins} trackId="master" />
       <div className="panrow">
-        <Knob value={s.master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
+        <Knob value={master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
       </div>
-      <div className="panv">{formatPan(s.master.pan)}</div>
+      <div className="panv">{formatPan(master.pan)}</div>
       <div className="btns" style={{ height: 18 }} />
-      <div className="dbrow"><div className="db">{formatDb(s.master.gainDb)}</div><Peak id="master" /></div>
+      <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
       <div className="faderzone">
-        <Fader db={s.master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
+        <Fader db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
         <Meter trackId="master" width={14} />
       </div>
       <div className="name">

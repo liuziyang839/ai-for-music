@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Clip, Note, Track } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
@@ -59,8 +59,10 @@ export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
   return <Editor key={found.c.id} track={found.t} clip={found.c} toolbar={toolbar} scene={found.scene} />;
 }
 
-function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; toolbar: HTMLElement | null; scene: boolean }) {
-  const session = useStore((s) => s.session);
+const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; toolbar: HTMLElement | null; scene: boolean }) {
+  const signatures = useStore((s) => s.session?.timeSignatureMap);
+  const harmonyMap = useStore((s) => s.session?.harmony);
+  const session = useMemo(() => useStore.getState().session, [signatures, harmonyMap]);
   const playhead = () => scene
     ? transportRef.current.scenePlayback?.cells[clip.id]?.phaseBeat ?? -1
     : transportRef.current.positionBeats - clip.startBeat;
@@ -716,7 +718,7 @@ function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; too
       </div>
     </div>
   );
-}
+});
 
 function preview_apply(ns: Note[], sel: Set<string>, g: Extract<Gesture, { kind: "resize" }>): Note[] {
   return ns.map((n) => {

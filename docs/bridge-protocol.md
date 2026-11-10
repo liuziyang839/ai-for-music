@@ -80,6 +80,12 @@ or missing initial state, request one serialized `session.sync {baseRevision:-1}
 Reject stale full replies by `syncRevision`; continue normal pushes after recovery.
 Do not infer stream continuity from command reply revisions.
 
+An initial module-script handshake can precede WebView's page-load completion.
+Reset protocol/cursor state when navigation starts, preserve that handshake when
+loading finishes, and seed the initial push cursor from its successful full reply
+to avoid a duplicate large initial event. Subsequent pulls do not advance the push
+cursor. The production-App test asserts five initial edits emit patches, not fulls.
+
 Apply metadata upserts, clip upserts, deletions and explicit orders atomically.
 Entity upserts replace all metadata (so removed optional fields disappear).
 Unchanged tracks, clips and nested data retain their existing JS object identity;

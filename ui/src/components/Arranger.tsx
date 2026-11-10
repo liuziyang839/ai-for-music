@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
 import { beginWaveformFrame, getWaveform, waveformVersion } from "../lib/arrangerWaveforms";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
+import { midiThumbnail } from "../lib/midiThumbnail";
 import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
@@ -338,13 +339,14 @@ export function Arranger() {
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
-      if (c.type === "midi" && c.notes?.length && chh > 4) {
+      const thumbnail = c.type === "midi" ? midiThumbnail(c) : [];
+      if (thumbnail.length && chh > 4) {
         let lo = 127, hi = 0;
-        for (const n of c.notes) { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); }
+        for (const n of thumbnail) { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); }
         lo -= 1; hi += 1;
         const rowH = Math.max(1.5, Math.min(4, chh / (hi - lo + 1)));
         const top = cy + (chh - (hi - lo + 1) * rowH) / 2;
-        for (const n of c.notes) {
+        for (const n of thumbnail) {
           if (n.startBeat >= len) continue;
           ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
         }
@@ -1016,7 +1018,7 @@ export function toggleLane(t: Track, param?: string) {
   st.set({ autoLanes: lanes });
 }
 
-function LaneHeader({ track }: { track: Track }) {
+const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
   const lane = useStore((s) => s.autoLanes[track.id]);
   const [params, setParams] = useState<AutomationParam[]>(paramCache.get(track.id) ?? []);
   useEffect(() => { loadParams(track.id, true).then(setParams); }, [track.id, track.plugins.length, track.sends?.length, lane]);
@@ -1032,9 +1034,9 @@ function LaneHeader({ track }: { track: Track }) {
       <button className="btn flat icon small" title="收起自动化" onClick={() => toggleLane(track)}><I.X size={12} /></button>
     </div>
   );
-}
+});
 
-function TrackHeader({ track: t, index, top, height, lane, selected, count }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number }) {
+const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number }) {
   const meterRef = useCanvas((ctx, w, h) => {
     const v = getMeters().tracks[t.id] ?? [0, 0];
     const g = Math.max(v[0], v[1]);
@@ -1116,7 +1118,7 @@ function TrackHeader({ track: t, index, top, height, lane, selected, count }: { 
       {lane && <LaneHeader track={t} />}
     </div>
   );
-}
+});
 
 // ---------- shared actions ----------
 export const trackCreationItems: MenuItem[] = [
@@ -1175,7 +1177,5 @@ export async function importAudio(trackId?: string, beat = 0) {
 }
 
 export function useSelectedTrack() {
-  const s = useStore((st) => st.session);
-  const id = useStore((st) => st.selectedTrackId);
-  return useMemo(() => s?.tracks.find((t) => t.id === id) ?? null, [s, id]);
+  return useStore((st) => st.session?.tracks.find((t) => t.id === st.selectedTrackId) ?? null);
 }

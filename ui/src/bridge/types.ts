@@ -19,6 +19,7 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  version?: number;
   harmonyPart?: HarmonyPart;
   drumPatternId?: string;
   id: string;
@@ -293,6 +294,7 @@ export interface Send {
 }
 
 export interface Track {
+  version?: number;
   id: string;
   name: string;
   color: string;
@@ -424,6 +426,7 @@ export interface SessionInput {
 }
 
 export interface Session {
+  syncRevision?: number;
   recovery?: { enabled: boolean; intervalSeconds: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
@@ -589,6 +592,7 @@ export interface Backend {
   request<T = any>(method: string, params?: Record<string, unknown>, expectedRevision?: number): Promise<Response<T>>;
   dialog(kind: DialogKind, title?: string): Promise<string | null>;
   revealExport(jobId: string): Promise<boolean>;
+  on(event: "afm_state_patch", fn: (p: import("./sync").StatePatch) => void): () => void;
   on(event: "afm_state", fn: (s: Session) => void): () => void;
   on(event: "afm_transport", fn: (t: Transport) => void): () => void;
   on(event: "afm_meters", fn: (m: Meters) => void): () => void;

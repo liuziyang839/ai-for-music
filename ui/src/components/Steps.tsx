@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { Clip } from "../bridge/types";
 import { barAt, formatBBT, noteName } from "../lib/music";
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
@@ -33,8 +33,9 @@ export function Steps() {
   return <StepGrid key={clip.id} clip={clip} scene={!!cell} />;
 }
 
-function StepGrid({ clip, scene }: { clip: Clip; scene: boolean }) {
-  const session = useStore((s) => s.session);
+const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: boolean }) {
+  const signatures = useStore((s) => s.session?.timeSignatureMap);
+  const session = useMemo(() => useStore.getState().session, [signatures]);
   const [grid, setGrid] = useState(0.25);
   const [page, setPage] = useState(0);
   const [velocity, setVelocity] = useState(96);
@@ -99,4 +100,4 @@ function StepGrid({ clip, scene }: { clip: Clip; scene: boolean }) {
         : "点亮即写入 MIDI 音符。未落在网格上的音符可在钢琴卷帘中编辑。实际音色由当前音源决定。"}</div>
     </div>
   );
-}
+});

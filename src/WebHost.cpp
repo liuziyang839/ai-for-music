@@ -39,7 +39,16 @@ WebBrowserComponent::Options WebHost::options() {
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
             const auto request = args.size() == 1 ? args[0] : var();
             if (request["method"].toString() == "session.sync") incrementalState = true;
-            complete(session.request(request, Session::Source::ui));
+            const auto response = session.request(request, Session::Source::ui);
+            // A module script can complete the initial handshake before the page's
+            // load callback. Seed only that initial cursor, avoiding a second huge
+            // full state; later command pulls and event cursors stay independent.
+            if (incrementalState && stateRevision < 0 && (bool)response["ok"] && request["method"].toString() == "session.sync") {
+                const auto update = response["result"];
+                stateRevision = update["kind"].toString() == "full" ? (int64)update["state"]["syncRevision"]
+                    : update["kind"].toString() == "patch" ? (int64)update["state"]["revision"] : (int64)update["revision"];
+            }
+            complete(response);
             if (!Session::isReadOnly(request["method"].toString())) pushState();
         })
         .withNativeFunction("afm_dialog", [this](const Array<var>& args, Completion complete) { dialog(args, std::move(complete)); })
@@ -49,14 +58,18 @@ WebBrowserComponent::Options WebHost::options() {
                 + (URL(devUrl).getPort() != 0 ? ":" + String(URL(devUrl).getPort()) : "")});
 }
 void WebHost::Browser::pageFinishedLoading(const String&) {
-    host.loaded = true; host.stateRevision = -1; host.incrementalState = false; host.pushState();
+    host.loaded = true; host.pushState();
     SafePointer<WebHost> safe(&host);
     MessageManager::callAsync([safe] { if (safe) safe->focusBrowser(); });
 }
 bool WebHost::Browser::pageAboutToLoad(const String& url) {
-    return url == "about:blank" || url.startsWith(WebBrowserComponent::getResourceProviderRoot())
+    const bool allowed = url == "about:blank" || url.startsWith(WebBrowserComponent::getResourceProviderRoot())
         || (host.devUrl.isNotEmpty() && URL(url).getScheme() == URL(host.devUrl).getScheme()
             && URL(url).getDomain() == URL(host.devUrl).getDomain() && URL(url).getPort() == URL(host.devUrl).getPort());
+    if (allowed) {
+        host.loaded = false; host.stateRevision = -1; host.incrementalState = false;
+    }
+    return allowed;
 }
 std::optional<WebBrowserComponent::Resource> WebHost::resource(const String& requested) const {
     auto path = URL::removeEscapeChars(requested.upToFirstOccurrenceOf("?", false, false));
