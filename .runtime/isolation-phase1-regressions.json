@@ -1,0 +1,25 @@
+{
+  "executableSha256": "c7331ae92c8cd1368933452b610260bf03a2110c4001347294ade6b630a04613",
+  "checks": [
+    {
+      "test": "test_commands_v2.py",
+      "exitCode": 0
+    },
+    {
+      "test": "integration.py",
+      "exitCode": 0
+    },
+    {
+      "test": "test_sync_native.py",
+      "exitCode": 0
+    },
+    {
+      "test": "test_autosave_p0.py",
+      "exitCode": 0
+    },
+    {
+      "test": "test_presets.py",
+      "exitCode": 0
+    }
+  ]
+}

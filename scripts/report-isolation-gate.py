@@ -13,7 +13,7 @@ def main():
     lines = [
         '# 插件崩溃隔离：阶段 1 真实引擎门槛', '',
         f"**门槛：{'通过' if passed else '未通过'}。** "
-        + ('下一步仍需完整产品实现和验收。' if passed else '依照阶段门槛要求，停止在第一步，未进入第二步。'), '',
+        + ('该结论放行第二步，产品功能及验收另行记录。' if passed else '依照阶段门槛要求，停止在第一步，未进入第二步。'), '',
         '本报告由 `scripts/report-isolation-gate.py` 读取 '
         '`.runtime/isolation-phase1-gate.json` 生成。JSON 随本次报告显式提交；'
         '逐次运行的工程、输入 WAV 和配置保留在开发仓库 `.runtime/isolation-gate-*`。', '',
@@ -48,7 +48,7 @@ def main():
         '最后 150 μs 转自旋。一次请求超时就废弃该 generation，不重用共享槽。'
         '发生回退的测量不能作为完整 DSP 图通过的证据。',
         '- CPU 为 GetProcessTimes 的进程内核+用户时间/测量墙钟记账值，100%=一个逻辑核；子端为所有子进程之和。'
-        '短暂唤醒/自旋的 CPU 记账明显偏低，不能据此宣称 IPC 的实际 CPU 成本很低。'
+        '短暂唤醒/自旋的 CPU 时间记账与周期计数显著不相称，不能据此宣称 IPC 的实际 CPU 成本很低。'
         '另保存 QueryProcessCycleTime 的两端 CPU 周期增量作交叉诊断，未将变频周期擅自换算为时间。'
         '内存为每 1000 回调及结束时采样的工作集峰值（子端为同一采样时刻之和），'
         '不是完整生命周期的绝对峰值。资源采样在计时区外进行。',
@@ -87,6 +87,16 @@ def main():
                      f"{r['hostCpuPercent']:.2f} | {r['childCpuPercent']:.2f} | "
                      f"{r['peakHostWorkingSetBytes']/2**20:.1f} | {r['peakChildWorkingSetBytes']/2**20:.1f} | "
                      f"{r['callbacks']} | {r['calls']} | {r['wallSeconds']:.3f} |")
+    lines += ['', 'CPU 周期计数（QueryProcessCycleTime，保留原始增量于 JSON）：', '',
+              '| 工程 | 帧 | 模式 | 主端 Gcycle/s | 子端 Gcycle/s | 输入 AC 异常调用 | 输出 AC 异常块 | 丢弃节奏周期 |',
+              '|---|---:|---|---:|---:|---:|---:|---:|']
+    for r in data['rows']:
+        c=r['config']
+        lines.append(f"| {'A' if c['tracks']==35 else 'B'} | {c['frames']} | {'隔离' if c['remote'] else '主进程'} | "
+                     f"{r['hostCpuCycles']/r['wallSeconds']/1e9:.3f} | {r['childCpuCycles']/r['wallSeconds']/1e9:.3f} | "
+                     f"{r['missingInputCalls']} | {r['missingAcOutputBlocks']} | {r['droppedPeriods']} |")
+    lines += ['', '周期数没有换算为真实 CPU 时间或整机利用率；处理器变频会影响这种换算。'
+              'GetProcessTimes 百分比在本轮短暂唤醒负载下的精度未获得独立验证。', '']
     lines += ['', '## 逐组合判定', '',
               '| 工程 | 帧 | 数据完整且无回退 | p99.9 ≤ 50% | 隔离超时 ≤ 本地 |',
               '|---|---:|---|---|---|']
@@ -112,15 +122,15 @@ def main():
               '`test_presets.py --instrument Serum --effect Pro-Q 3` 36 项通过。'
               '后者修正了本机扫描名称为 FabFilter Pro-Q 3 的测试查找兼容。',
               '- 上述现有回归在正式压力测量开始前运行；不是第二步的隔离产品功能验收。', '',
-              '真实插件隔离验收尚未执行：', '',
+              '本次门槛未包含真实插件隔离验收；第二步结果另行记录：', '',
               '| 插件 | 本轮隔离验收 |', '|---|---|',
               '| Serum | 未验证；仅现有主进程预设回归通过 |',
               '| Pro-Q 3 | 未验证；仅现有主进程预设回归通过 |',
               '| Kontakt | 未验证 |', '| Omnisphere | 未验证 |', '| Nexus | 未验证 |',
               '| Ildaeil + AGML2 | 未验证 |', '',
-              '本次代理只支持指定计算效果器的立体声音频。参数、MIDI、播放头、状态缓存、'
+              '门槛测量时的代理只支持指定计算效果器的立体声音频。参数、MIDI、播放头、状态缓存、'
               '延迟变化、编辑器、模式切换/持久化、故障 UI/MCP、CrashTest 插件、录音连续性和'
-              '商业插件逐采样一致性都属于第二步，尚未实现或验收。'
+              '商业插件逐采样一致性都属于第二步，不由本次门槛证明；后续进展见 DEVELOPMENT.md。'
               '没有更新便携版，没有操作用户程序或用户工程，没有 push 或改写历史。', '']
     (ROOT / 'docs/plugin-isolation-phase1-gate.md').write_text('\n'.join(lines), encoding='utf-8')
 

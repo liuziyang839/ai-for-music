@@ -1,0 +1,199 @@
+{
+  "executableSha256": "828530fa316b85c0b1dbdb67c7a688070ce90a1e53478d1465dfdcb1342ec2a0",
+  "rows": [
+    {
+      "remoteDiagnosticsIncludingWarmup": {
+        "maxRemoteWaitUs": 0.0,
+        "remoteWaits": 0,
+        "remoteWaitSumUs": 0.0,
+        "quarantinedGenerations": 0,
+        "children": 0,
+        "childCpu100ns": 0,
+        "childWorkingSetBytes": 0
+      },
+      "config": {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 256,
+        "remote": false,
+        "seconds": 600
+      },
+      "callbacks": 112500,
+      "wallSeconds": 599.9913625,
+      "medianUs": 213.6,
+      "p99Us": 409.2,
+      "p999Us": 814.7,
+      "maxUs": 1607.0,
+      "periodUs": 5333.333333333333,
+      "overruns": 0,
+      "lateStarts": 0,
+      "discontinuities": 0,
+      "silentBlocks": 0,
+      "mmcssError": 0,
+      "calls": 11812500,
+      "fallbacks": 0,
+      "totalFallbacks": 0,
+      "processExits": 0,
+      "hostCpuPercent": 0.239586782384721,
+      "childCpuPercent": 0.0,
+      "peakHostWorkingSetBytes": 42221568,
+      "peakChildWorkingSetBytes": 0,
+      "children": 0,
+      "workspace": ".runtime\\isolation-gate-d7674eeb16"
+    },
+    {
+      "remoteDiagnosticsIncludingWarmup": {
+        "maxRemoteWaitUs": 1225.8,
+        "remoteWaits": 11871300,
+        "remoteWaitSumUs": 368220636.8,
+        "quarantinedGenerations": 0,
+        "children": 105,
+        "childCpu100ns": 13437500,
+        "childWorkingSetBytes": 1857040384
+      },
+      "config": {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 256,
+        "remote": true,
+        "seconds": 600
+      },
+      "callbacks": 112500,
+      "wallSeconds": 599.9910672999999,
+      "medianUs": 393.3,
+      "p99Us": 664.2,
+      "p999Us": 871.4,
+      "maxUs": 1719.5,
+      "periodUs": 5333.333333333333,
+      "overruns": 0,
+      "lateStarts": 0,
+      "discontinuities": 0,
+      "silentBlocks": 0,
+      "mmcssError": 0,
+      "calls": 11812500,
+      "fallbacks": 0,
+      "totalFallbacks": 0,
+      "processExits": 0,
+      "hostCpuPercent": 0.364588761270046,
+      "childCpuPercent": 0.208336435011455,
+      "peakHostWorkingSetBytes": 44150784,
+      "peakChildWorkingSetBytes": 1857040384,
+      "children": 105,
+      "workspace": ".runtime\\isolation-gate-e0be907633"
+    },
+    {
+      "remoteDiagnosticsIncludingWarmup": {
+        "maxRemoteWaitUs": 0.0,
+        "remoteWaits": 0,
+        "remoteWaitSumUs": 0.0,
+        "quarantinedGenerations": 0,
+        "children": 0,
+        "childCpu100ns": 0,
+        "childWorkingSetBytes": 0
+      },
+      "config": {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 512,
+        "remote": false,
+        "seconds": 600
+      },
+      "callbacks": 56250,
+      "wallSeconds": 599.985701,
+      "medianUs": 323.4,
+      "p99Us": 488.2,
+      "p999Us": 708.7,
+      "maxUs": 1047.7,
+      "periodUs": 10666.666666666666,
+      "overruns": 0,
+      "lateStarts": 0,
+      "discontinuities": 0,
+      "silentBlocks": 0,
+      "mmcssError": 0,
+      "calls": 5906250,
+      "fallbacks": 0,
+      "totalFallbacks": 0,
+      "processExits": 0,
+      "hostCpuPercent": 0.059897260784887,
+      "childCpuPercent": 0.0,
+      "peakHostWorkingSetBytes": 42979328,
+      "peakChildWorkingSetBytes": 0,
+      "children": 0,
+      "workspace": ".runtime\\isolation-gate-1cdec1afed"
+    },
+    {
+      "remoteDiagnosticsIncludingWarmup": {
+        "maxRemoteWaitUs": 832.6,
+        "remoteWaits": 5935650,
+        "remoteWaitSumUs": 230568141.6,
+        "quarantinedGenerations": 0,
+        "children": 105,
+        "childCpu100ns": 34843750,
+        "childWorkingSetBytes": 1847533568
+      },
+      "config": {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 512,
+        "remote": true,
+        "seconds": 600
+      },
+      "callbacks": 56250,
+      "wallSeconds": 599.9861114,
+      "medianUs": 531.2,
+      "p99Us": 769.3,
+      "p999Us": 933.7,
+      "maxUs": 1321.2,
+      "periodUs": 10666.666666666666,
+      "overruns": 0,
+      "lateStarts": 0,
+      "discontinuities": 0,
+      "silentBlocks": 0,
+      "mmcssError": 0,
+      "calls": 5906250,
+      "fallbacks": 0,
+      "totalFallbacks": 0,
+      "processExits": 0,
+      "hostCpuPercent": 1.289092339479777,
+      "childCpuPercent": 0.567721474760791,
+      "peakHostWorkingSetBytes": 45588480,
+      "peakChildWorkingSetBytes": 1851023360,
+      "children": 105,
+      "workspace": ".runtime\\isolation-gate-70d45aa20c"
+    }
+  ],
+  "gate": {
+    "pairs": [
+      {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 256,
+        "valid": true,
+        "latencyPass": true,
+        "overrunPass": true
+      },
+      {
+        "tracks": 35,
+        "depth": 3,
+        "frames": 512,
+        "valid": true,
+        "latencyPass": true,
+        "overrunPass": true
+      }
+    ],
+    "passed": false
+  },
+  "status": "rejected",
+  "rejection": {
+    "reason": "Playback started before JUCE startup updates drained; DC output masked missing AC input. Not valid gate evidence.",
+    "observedSlot": {
+      "pid": 38032,
+      "sequence": 55628,
+      "frames": 512,
+      "channelRanges": [
+        0.0,
+        0.0
+      ]
+    }
+  }
+}
