@@ -43,6 +43,7 @@ void Session::detachStateListeners() {
         if (edit) edit->getUndoManager().removeChangeListener(this);
     }
     engine.getDeviceManager().deviceManager.removeChangeListener(this);
+    engine.getDeviceManager().removeChangeListener(this);
     for (auto* plugin : observedPlugins) plugin->removeSelectableListener(this);
     observedPlugins.clear();
     observedState = {};
@@ -52,6 +53,7 @@ void Session::attachStateListeners() {
     observedState.addListener(this);
     edit->getUndoManager().addChangeListener(this);
     engine.getDeviceManager().deviceManager.addChangeListener(this);
+    engine.getDeviceManager().addChangeListener(this);
     syncReset = syncTopology = syncHeaderDirty = syncPluginsDirty = syncGlobalsDirty = true;
     dirtyTracks.clear(); dirtyClips.clear(); dirtyClipLists.clear();
     syncTracks.clear(); syncClips.clear(); syncEnds.clear(); syncTrackOrder.clear();

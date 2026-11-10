@@ -1,0 +1,44 @@
+--- a/src/WebHost.h
++++ b/src/WebHost.h
+@@ -34,5 +34,7 @@
+     Meters meters;
+     bool loaded = false, wasPlaying = false;
+     int ticks = 0;
++    double syncMilliseconds = 0;
++    juce::int64 syncCalls = 0, syncMessages = 0, syncBytes = 0;
+ };
+ }
+--- a/src/WebHost.cpp
++++ b/src/WebHost.cpp
+@@ -32,6 +32,10 @@
+             .withBackgroundColour(Colour(0xff0e1014)).withStatusBarDisabled())
+         .withKeepPageLoadedWhenBrowserIsHidden()
+         .withNativeIntegrationEnabled()
++        .withNativeFunction("afm_sync_stats", [this](const Array<var>&, Completion complete) {
++            complete(object({{"calls", syncCalls}, {"milliseconds", syncMilliseconds},
++                {"messages", syncMessages}, {"bytes", syncBytes}}));
++        })
+         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
+             complete(session.request(args.size() == 1 ? args[0] : var(), Session::Source::ui));
+         })
+@@ -129,6 +133,8 @@
+ }
+ void WebHost::pushState() {
+     if (!loaded || !browser->isShowing()) return;
++    const auto started = Time::getMillisecondCounterHiRes();
++    const ScopeGuard measure([&] { ++syncCalls; syncMilliseconds += Time::getMillisecondCounterHiRes() - started; });
+     auto state = session.snapshot();
+     // The playhead streams separately via afm_transport; leaving it out keeps the
+     // diff quiet during playback so the UI only re-renders on real changes.
+@@ -138,7 +144,10 @@
+         o->removeProperty("scenePlayback");
+     }
+     auto json = JSON::toString(state, true);
+-    if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }
++    if (json != lastState) {
++        ++syncMessages; syncBytes += (int64)JSON::toString(state, true).getNumBytesAsUTF8();
++        browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json);
++    }
+ }
+ void WebHost::timerCallback() {
+     auto transport = session.transportSnapshot();

@@ -240,7 +240,7 @@ var Session::execute(const String& method, const var& p) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.unfreeze") return unfreezeTrack(*t);
         if (method == "track.duplicate") {
-            require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
+            require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
             const int bus = isReturnTrack(*t) ? nextReturnBus(*edit) : -1;
             captureNativeParameterState();

@@ -59,7 +59,7 @@ void writeSlicePadFiles(AudioFormatReader& audio, const File& folder, const Stri
 var Session::startSlicePads(te::WaveAudioClip& source, const var& plan) {
     require(!edit->getTransport().isPlaying(), "Stop playback before rendering drum slices");
     for (const auto& job : jobs) require(job->collected, "Another scan or render is still running");
-    require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
+    require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
     auto job = std::make_unique<Job>();
     job->id = Uuid().toString();
     job->kind = "track_render";

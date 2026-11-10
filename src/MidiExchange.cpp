@@ -214,7 +214,7 @@ var importMidi(Session& session, const var& p) {
         if (!part.channels.empty()) parts.push_back(std::move(part));
     }
     require(!parts.empty(), "MIDI file contains no channel events");
-    require(te::getAudioTracks(edit).size() + (int)parts.size() <= 128, "MIDI import exceeds the 128-track project limit");
+    require(te::getAudioTracks(edit).size() + (int)parts.size() <= 512, "MIDI import exceeds the 512-track project limit");
     auto tempos = readTempoPoints(edit.tempoSequence);
     auto meters = readMeterPoints(edit.tempoSequence);
     if (tempo) {

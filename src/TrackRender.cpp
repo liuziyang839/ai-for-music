@@ -111,7 +111,7 @@ var Session::startTrackRender(const String& method, const var& p) {
     const bool mute = !freeze && (!p.hasProperty("muteSource") ? !hasRange : boolField(p, "muteSource"));
     require(!mute || (start <= first + 1e-6 && end >= last - 1e-6), "Keep the source when rendering part of a track");
     require(!mute || !(bool)source->state["AFM_ARMED"], "Disarm the track before muting the source");
-    if (!freeze) require(te::getAudioTracks(*edit).size() < 128, "Prototype track limit reached");
+    if (!freeze) require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
 
     auto job = std::make_unique<Job>();
     job->id = Uuid().toString();

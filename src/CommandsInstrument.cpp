@@ -156,7 +156,7 @@ var Session::setInstrumentOutputs(const var& p) {
     int toCreate = 0;
     for (int index : selected) if (!receivers.contains(index)) ++toCreate;
     auto tracks = te::getAudioTracks(*edit);
-    require(tracks.size() + toCreate <= 128, "Prototype track limit reached");
+    require(tracks.size() + toCreate <= 512, "Project track limit reached");
     if (!primary && selected.empty())
         return object({{"instanceId", instrument->itemID.toString()}, {"outputBuses", instrumentOutputBuses(*instrument, *instrument)}});
     if (!primary) {

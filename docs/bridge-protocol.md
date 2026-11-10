@@ -9,7 +9,7 @@ React UI ──(native function "afm_request")──┐
                                             ├─ Session::request(envelope) ─ Tracktion Engine
 MCP server ─(TCP loopback, ControlServer)───┘
              ▲
-Native ──(events "afm_state", "afm_transport", "afm_meters", "afm_activity")──▶ React UI
+Native ──(events "afm_state", "afm_state_patch", "afm_transport", "afm_meters", "afm_activity")──▶ React UI
 ```
 
 ## 1. Native functions (registered with `Options::withNativeFunction`)
@@ -94,7 +94,7 @@ objects by stable ID. Transport position, meter, current BPM and live scene/chai
 playback remain separate telemetry and are omitted from cached full states/patches.
 
 Invalidation observes the Edit ValueTree (including undo/redo and recording edits),
-UndoManager, native plugin Selectable notifications and audio device manager.
+UndoManager, native plugin Selectable notifications and both JUCE/Tracktion device managers.
 Bounded polling observes job/recovery/audition flags; it does not traverse project
 tracks, clips or notes. Track/clip membership and ID indexes are updated on structural
 changes. Tempo changes invalidate all affected beat coordinates. Shared-rack changes
@@ -108,6 +108,11 @@ notes. The arrangement renderer samples at most 128 thumbnail notes per immutabl
 clip object. The tradeoff is that editing a very dense clip still rebuilds/transmits
 that clip's notes; unrelated project notes have no synchronization cost. An editor
 subscription protocol can be added separately if dense-clip measurements warrant it.
+
+Project-capacity checks for adding/duplicating tracks, multi-output receivers,
+MIDI import, slice pads and bouncing accept up to 512 tracks, so ordinary commands
+remain usable in the 200-track target fixture. Per-request batch/input-file limits
+(for example 128 tracks in one MIDI file) are unchanged.
 
 `afm_sync_stats []` is a read-only bridge diagnostic native function returning
 cumulative `{calls,milliseconds,messages,bytes}`. Time covers `pushState` on the
