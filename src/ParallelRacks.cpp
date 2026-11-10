@@ -393,7 +393,7 @@ var Session::executeParallelRacks(const String& method, const var& p) {
         const auto position = pluginInsertIndex(list, index);
         te::Plugin::Array held;
         for (auto* device : wrapped) held.add(device);
-        captureNativeParameterState();
+        captureNativeParameterState(true);
         // Leave room for a rack when grouping a fully populated track.
         for (auto* device : held) device->removeFromParent();
         auto& rack = insertParallelRack(list, position, kind, name);
@@ -514,7 +514,7 @@ var Session::executeParallelRacks(const String& method, const var& p) {
     const int count = branch.devices.size() - int(branch.devices.contains(device));
     const int index = p.hasProperty("index") ? integerField(p, "index", 0, count) : device->isSynth() ? 0 : count;
     const bool fromTrack = !device->isInRack();
-    if (fromTrack) captureNativeParameterState();
+    if (fromTrack) captureNativeParameterState(true);
     moveParallelDevice(*rack, *device, branch.id(), index);
     if (fromTrack) queueNativeParameterRestore(*device);
     return true;

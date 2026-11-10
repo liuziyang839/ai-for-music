@@ -98,7 +98,13 @@ var Session::execute(const String& method, const var& p) {
         }
         clearPunchPostRoll();
         auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
-        edit->getUndoManager().perform(new CallbackAction([setPlaying, play] { setPlaying(play); }, [setPlaying, wasPlaying] { setPlaying(wasPlaying); }));
+        edit->getUndoManager().perform(new CallbackAction([this, setPlaying, play] {
+            setPlaying(play);
+            if (!play) captureNativeParameterState();
+        }, [this, setPlaying, wasPlaying] {
+            setPlaying(wasPlaying);
+            if (!wasPlaying) captureNativeParameterState();
+        }));
         return true;
     }
     if (method == "transport.seek") {
@@ -243,7 +249,7 @@ var Session::execute(const String& method, const var& p) {
             require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
             const int bus = isReturnTrack(*t) ? nextReturnBus(*edit) : -1;
-            captureNativeParameterState();
+            captureNativeParameterState(true);
             auto copy = edit->copyTrack(t, te::TrackInsertPoint(*t, false));
             auto* duplicate = dynamic_cast<te::AudioTrack*>(copy.get());
             require(duplicate != nullptr, "Could not duplicate track");

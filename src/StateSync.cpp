@@ -1,4 +1,6 @@
 #include "Commands.h"
+#include "PluginIsolation.h"
+#include "RemotePluginInstance.h"
 
 namespace afm {
 using namespace juce;
@@ -38,6 +40,9 @@ bool updateEntity(var& cached, var next) {
 }
 
 void Session::detachStateListeners() {
+    remotePlugin::setRecording(false);
+    recoveryExportPins.clear();
+    pendingIsolationReloads.clear();
     if (observedState.isValid()) {
         observedState.removeListener(this);
         if (edit) edit->getUndoManager().removeChangeListener(this);
@@ -49,6 +54,7 @@ void Session::detachStateListeners() {
     observedState = {};
 }
 void Session::attachStateListeners() {
+    isolationInitialHistoryPending = true;
     observedState = edit->state;
     observedState.addListener(this);
     edit->getUndoManager().addChangeListener(this);
@@ -58,10 +64,49 @@ void Session::attachStateListeners() {
     dirtyTracks.clear(); dirtyClips.clear(); dirtyClipLists.clear();
     syncTracks.clear(); syncClips.clear(); syncEnds.clear(); syncTrackOrder.clear();
     syncHeader = var(); syncLastPatch = var(); syncSourceStamp = var();
+    for (auto plugin : te::getAllPlugins(*edit, true)) {
+        if (observedPlugins.insert(plugin).second) plugin->addSelectableListener(this);
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
+    }
 }
 void Session::changeListenerCallback(ChangeBroadcaster*) { syncHeaderDirty = true; }
+void Session::updatePluginCrashHistory(te::ExternalPlugin& source) {
+    if (!edit || &source.edit != edit.get() || !notePluginIsolationChange(source)) return;
+    // A crash changes local per-plugin history for every instance of that binary.
+    // Invalidate those instances once on the event, without polling tracks per tick.
+    for (auto plugin : te::getAllPlugins(*edit, true))
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin);
+            external && external->desc.createIdentifierString() == source.desc.createIdentifierString())
+            markStateDirty(external->state);
+    const auto state = pluginIsolationStatus(source);
+    const auto id = source.itemID.toString();
+    if (!(bool)state["autoReloadBlocked"])
+        pendingIsolationReloads.try_emplace(id, source.getAudioPluginInstance());
+}
+void Session::collectIsolationReloads() {
+    if (requestActive || !edit || pendingIsolationReloads.empty()) return;
+    const ScopedValueSetter<bool> operation(requestActive, true);
+    auto pending = std::move(pendingIsolationReloads);
+    pendingIsolationReloads.clear();
+    for (const auto& [id, failedInstance] : pending) {
+        te::ExternalPlugin* target = nullptr;
+        for (auto plugin : te::getAllPlugins(*edit, true))
+            if (plugin->itemID.toString() == id) target = dynamic_cast<te::ExternalPlugin*>(plugin);
+        if (!target || target->getAudioPluginInstance() != failedInstance) continue;
+        const auto current = pluginIsolationStatus(*target);
+        if ((bool)current["autoReloadBlocked"] || current["status"].toString() == "running"
+            || current["status"].toString() == "loading") continue;
+        String error;
+        remotePlugin::reload(*failedInstance, error);
+        target->changed();
+    }
+}
 void Session::selectableObjectChanged(te::Selectable* item) {
-    if (auto* plugin = dynamic_cast<te::Plugin*>(item)) markStateDirty(plugin->state);
+    if (auto* plugin = dynamic_cast<te::Plugin*>(item)) {
+        if (!edit || &plugin->edit != edit.get()) return;
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
+        markStateDirty(plugin->state);
+    }
 }
 void Session::selectableObjectAboutToBeDeleted(te::Selectable* item) {
     // Selectable destruction can occur after the Plugin derived destructor.
@@ -137,6 +182,7 @@ void Session::pollStateSources() {
 }
 
 var Session::syncState(int64 baseRevision) {
+    const ScopedValueSetter<bool> operation(requestActive, true);
     jassert(MessageManager::getInstance()->isThisTheMessageThread());
     pollStateSources();
     const bool reset = syncReset;

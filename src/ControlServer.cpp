@@ -48,11 +48,24 @@ void ControlServer::run() {
             auto pending = std::make_shared<Pending>();
             auto guard = alive;
             auto* model = &session;
-            MessageManager::callAsync([guard, model, envelope, pending] {
+            // A remote control wait pumps JUCE messages while the Session owns
+            // its edit/processor transaction. Keep TCP requests pending until idle
+            // instead of turning ordinary sequential calls into transient errors.
+            auto dispatch = std::make_shared<std::function<void()>>();
+            const std::weak_ptr<std::function<void()>> weakDispatch = dispatch;
+            *dispatch = [guard, model, envelope, pending, weakDispatch, retryDelay = 5]() mutable {
                 if (!guard->load() || pending->cancelled.load()) { pending->done.signal(); return; }
+                if (model->isRequestActive()) {
+                    const int delay = retryDelay;
+                    retryDelay = std::min(50, retryDelay * 2);
+                    if (auto retry = weakDispatch.lock())
+                        Timer::callAfterDelay(delay, [retry] { (*retry)(); });
+                    return;
+                }
                 pending->result = model->request(envelope, Session::Source::ai);
                 pending->done.signal();
-            });
+            };
+            MessageManager::callAsync([dispatch] { (*dispatch)(); });
             bool finished = false;
             deadline = Time::getMillisecondCounterHiRes() + 30000;
             while (!threadShouldExit() && Time::getMillisecondCounterHiRes() < deadline)

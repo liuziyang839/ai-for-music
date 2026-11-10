@@ -11,7 +11,8 @@ var Session::recoveryStatus() const {
         {"savedAt", recovery && recovery->snapshot.existsAsFile() ? recovery->snapshot.getLastModificationTime().toMilliseconds() : int64(0)}});
 }
 void Session::updateAutosave() {
-    if (!recovery || !edit) return;
+    if (requestActive || !recovery || !edit) return;
+    const ScopedValueSetter<bool> operation(requestActive, true);
     recovery->poll();
     if (recovery->error.isNotEmpty()) { autosavedRevision = -1; autosavedChange = -1; }
     if (!autosaveEnabled || recovery->pending || recovery->writing

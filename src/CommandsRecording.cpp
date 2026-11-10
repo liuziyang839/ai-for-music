@@ -2,6 +2,7 @@
 #include "ParallelRacks.h"
 #include "AudioDevices.h"
 #include "AudioDriverProbe.h"
+#include "RemotePluginInstance.h"
 
 namespace afm {
 using namespace juce;
@@ -448,7 +449,10 @@ var Session::executeRecording(const String& method, const var& p) {
             if (midiArmed) transport.midiPunchRange = punchRange;
             transport.setPosition(preRollStart);
         }
-        transport.record(false);
+        remotePlugin::setRecording(true);
+        try { transport.record(false); }
+        catch (...) { remotePlugin::setRecording(transport.isRecording()); throw; }
+        remotePlugin::setRecording(transport.isRecording());
         if (punch.enabled) {
             auto* context = transport.getCurrentPlaybackContext();
             if (!transport.isRecording() || !context || context->getNumActivelyRecordingDevices() == 0) {
@@ -502,6 +506,8 @@ void Session::stopRecordingPass() {
     auto& transport = edit->getTransport();
     const bool tooEarly = punchCapture && recordingPosition(transport) <= punchCapture->range.getStart();
     transport.stop(tooEarly, false);
+    remotePlugin::setRecording(transport.isRecording());
+    captureNativeParameterState();
 }
 
 void Session::updatePunch() {
@@ -539,7 +545,9 @@ void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const 
     if (punchCapture) punchCapture->clips.addArray(clips);
 }
 
+void Session::recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) { remotePlugin::setRecording(true); }
 void Session::recordingStopped(te::SyncPoint, bool discard) {
+    remotePlugin::setRecording(false);
     if (auto punch = std::exchange(punchCapture, std::nullopt)) {
         edit->setClickTrackRange({});
         if (!punchPostRollEnd) startTimer(100);

@@ -2,6 +2,9 @@
 #include "TrackMacros.h"
 #include "DrumRack.h"
 #include "ParallelRacks.h"
+#include "PluginIsolation.h"
+#include "RemotePluginInstance.h"
+#include "RemotePluginRecovery.h"
 
 namespace afm {
 using namespace juce;
@@ -9,9 +12,21 @@ using namespace juce;
 var Session::executePlugins(const String& method, const var& p) {
     if (method == "plugins.list") {
         Array<var> list;
-        for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
-            list.add(object({{"id", d.createIdentifierString()}, {"name", d.name}, {"manufacturer", d.manufacturerName},
-                {"instrument", d.isInstrument}, {"category", d.category}, {"version", d.version}, {"path", d.fileOrIdentifier}}));
+        for (const auto& d : engine.getPluginManager().knownPluginList.getTypes()) {
+            auto row = object({{"id", d.createIdentifierString()}, {"name", d.name}, {"manufacturer", d.manufacturerName},
+                {"instrument", d.isInstrument}, {"category", d.category}, {"version", d.version}, {"path", d.fileOrIdentifier}});
+            const int previous = previousPluginCrashCount(d);
+            if (previous > 0) {
+                row.getDynamicObject()->setProperty("isolationSuggested", true);
+                row.getDynamicObject()->setProperty("previousCrashCount", previous);
+            }
+            // Version-scoped acceptance exceptions are advisory. Loading still
+            // uses the user's explicitly selected mode.
+            if (d.name == "Kontakt" && d.version == "6.6.0")
+                row.getDynamicObject()->setProperty("mainProcessReason", String::fromUTF8(
+                    "Kontakt 6.6.0 的隔离布局可运行，音色发声与恢复尚未完成验收，建议保持在主进程运行。"));
+            list.add(row);
+        }
         return list;
     }
     if (method == "plugin.load" || method == "plugin.builtin") {
@@ -55,9 +70,15 @@ var Session::executePlugins(const String& method, const var& p) {
             instance = edit->getPluginCache().createNewPlugin(xmlType, {});
         } else {
             auto pluginId = stringField(p, "pluginId");
+            const auto mode = p.hasProperty("isolationMode") ? stringField(p, "isolationMode") : String("in_process");
+            require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
             for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
-                if (d.createIdentifierString() == pluginId)
-                    instance = edit->getPluginCache().createNewPlugin(te::ExternalPlugin::xmlTypeName, d);
+                if (d.createIdentifierString() == pluginId) {
+                    require(mode != "per_instance" || d.pluginFormatName == "VST3", "Per-instance isolation currently supports VST3 plugins");
+                    auto state = te::ExternalPlugin::create(engine, d);
+                    state.setProperty(pluginIsolationModeProperty, mode, nullptr);
+                    instance = edit->getPluginCache().createNewPlugin(state);
+                }
         }
         require(instance != nullptr, "Plugin unavailable; scan it first");
         if (rack) {
@@ -89,6 +110,91 @@ var Session::executePlugins(const String& method, const var& p) {
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
+    if (method.startsWith("plugin.isolation.")) {
+        auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get());
+        require(external != nullptr, "Isolation is available for external VST3 plugins only");
+        if (method == "plugin.isolation.status") {
+            updatePluginCrashHistory(*external);
+            return pluginIsolationStatus(*external);
+        }
+        auto* instance = external->getAudioPluginInstance();
+        if (method == "plugin.isolation.reload") {
+            if (!instance && external->state[pluginIsolationModeProperty].toString() == "per_instance") {
+                require(!edit->getTransport().isRecording(),
+                    "Initial isolated plugin load failed; stop recording before retrying this instance");
+                // No proxy exists to restart after an initial factory failure.
+                // Recreate the processor in the same plugin and preserve the saved
+                // recovery chunk/parameter tree and the requested hosting mode.
+                external->recreatePluginInstance();
+                restoreNativeParameterState(external);
+                require(external->getAudioPluginInstance() || external->isInitialisingAsync(),
+                    "Initial isolated plugin load failed: " + external->getLoadError());
+                external->changed();
+                return pluginIsolationStatus(*external);
+            }
+            require(remotePlugin::isRemote(instance), "This plugin is running in the main process; enable per-instance isolation before reloading");
+            String error;
+            require(remotePlugin::reload(*instance, error), error.isNotEmpty() ? error : "Could not reload isolated plugin");
+            // Recovery is an operational action. It leaves transport, revision and undo untouched.
+            updatePluginCrashHistory(*external);
+            external->changed();
+            return pluginIsolationStatus(*external);
+        }
+        if (method == "plugin.isolation.set") {
+            auto mode = stringField(p, "mode");
+            require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
+            require(external->desc.pluginFormatName == "VST3", "Per-instance isolation currently supports VST3 plugins");
+            if (mode == "per_instance") {
+                require(!external->getSidechainSourceID().isValid(), "Disconnect the external sidechain before enabling plugin isolation; this mode carries the main stereo bus only");
+                if (auto* primary = instrumentRackForPlugin(*external))
+                    for (const auto& bus : instrumentOutputBuses(*external, *primary))
+                        require((int)bus["index"] == 0 || !(bool)bus["enabled"],
+                            "Disable additional instrument outputs before enabling plugin isolation; this mode carries the main stereo bus only");
+            }
+            require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback and recording before changing plugin isolation mode");
+            if (auto* owner = deviceOwnerTrack(*plug)) require(!isFrozenTrack(*owner) && !isFreezing(*owner), "Unfreeze the track before changing plugin isolation");
+            const auto before = external->state[pluginIsolationModeProperty].toString() == "per_instance" ? String("per_instance") : String("in_process");
+            if (before == mode) return pluginIsolationStatus(*external);
+            auto checkpointWarning = std::make_shared<String>();
+            auto switchMode = [this, keepAlive = plug, checkpointWarning](const String& next) {
+                auto* target = static_cast<te::ExternalPlugin*>(keepAlive.get());
+                // Only the hosting preference changes. Flush/recreate the processor in place,
+                // retaining plugin ID, automation children, native identities and routing.
+                recoveryExportPins.clear();
+                // Validate without excluding the entire graph. A failed healthy
+                // checkpoint still permits switching back using the accepted pair.
+                refreshPluginIsolationCache(*target);
+                if (auto* processor = target->getAudioPluginInstance()) {
+                    *checkpointWarning = remotePlugin::isRemote(processor)
+                        ? remotePlugin::status(*processor)["checkpointError"].toString() : String();
+                    auto point = remotePlugin::pinRecoveryExport(*processor);
+                    MemoryBlock chunk;
+                    processor->getStateInformation(chunk);
+                    if (chunk.getSize() > 0) target->state.setProperty(te::IDs::state, chunk.toBase64Encoding(), nullptr);
+                    if (auto old = target->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) target->state.removeChild(old, nullptr);
+                    target->state.addChild(captureNativeParameters(*target), -1, nullptr);
+                }
+                const auto previousMode = target->state[pluginIsolationModeProperty];
+                target->state.setProperty(pluginIsolationModeProperty, next, nullptr);
+                target->recreatePluginInstance();
+                resetPluginCrashObservation(target->itemID.toString());
+                if (!target->getAudioPluginInstance() && !target->isInitialisingAsync()) {
+                    const auto error = target->getLoadError();
+                    target->state.setProperty(pluginIsolationModeProperty, previousMode, nullptr);
+                    target->recreatePluginInstance();
+                    restoreNativeParameterState(target);
+                    throw std::runtime_error(("Could not change plugin isolation: " + error).toStdString());
+                }
+                restoreNativeParameterState(target);
+            };
+            edit->getUndoManager().perform(new CallbackAction([switchMode, mode] { switchMode(mode); },
+                [switchMode, before] { switchMode(before); }));
+            auto result = pluginIsolationStatus(*external);
+            if (checkpointWarning->isNotEmpty()) result.getDynamicObject()->setProperty("checkpointWarning", *checkpointWarning);
+            return result;
+        }
+        throw std::runtime_error("Unknown isolation method: " + method.toStdString());
+    }
     auto* parentRack = parallelRackForPlugin(*plug);
     auto* rack = parallelRack(*plug);
     if ((parentRack || rack) && method != "plugin.parameters") {
@@ -180,6 +286,17 @@ var Session::executePlugins(const String& method, const var& p) {
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get()))
             require(external->getLoadError().isEmpty(), external->getLoadError());
         require(isPluginReady(*plug), "Plugin is still loading");
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get())) {
+            auto* instance = external->getAudioPluginInstance();
+            if (remotePlugin::isRemote(instance)) {
+                require(remotePlugin::status(*instance)["status"].toString() == "running", "Reload the isolated plugin before opening its editor");
+                if (p.hasProperty("open") && !boolField(p, "open")) {
+                    remotePlugin::closeEditor(*instance);
+                    captureNativeParameterState();
+                } else remotePlugin::openEditor(*instance, pluginEditorOwner());
+                return true;
+            }
+        }
         auto& window = *plug->windowState;
         if (auto* existing = dynamic_cast<DocumentWindow*>(window.pluginWindow.get()))
             if (existing->isMinimised()) existing->setMinimised(false);

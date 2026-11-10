@@ -1,6 +1,9 @@
 #include "Commands.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
+#include "PluginIsolation.h"
+#include "RemotePluginInstance.h"
+#include "RemotePluginRecovery.h"
 
 namespace afm {
 using namespace juce;
@@ -188,7 +191,15 @@ ValueTree captureSound(te::Plugin& plugin) {
     if (external) {
         auto* processor = external->getAudioPluginInstance();
         require(processor != nullptr, "Cannot read the plugin sound");
-        ProcessorSuspension suspension(*processor);
+        const bool remote = remotePlugin::isRemote(processor);
+        std::unique_ptr<ProcessorSuspension> suspension;
+        if (remote) {
+            refreshPluginIsolationCache(*external);
+            const auto status = remotePlugin::status(*processor);
+            require(status["status"].toString() != "running" || status["checkpointError"].toString().isEmpty(),
+                "Could not checkpoint " + plugin.getName() + ": " + status["checkpointError"].toString());
+        } else suspension = std::make_unique<ProcessorSuspension>(*processor);
+        auto point = remotePlugin::pinRecoveryExport(*processor);
         MemoryBlock chunk;
         processor->getStateInformation(chunk);
         require((int64)chunk.getSize() <= maxPresetSize / 2, "Plugin sound is too large for a preset");

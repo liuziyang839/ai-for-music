@@ -93,7 +93,7 @@ std::unique_ptr<te::Edit> Session::makeChainEdit(const String& id, const File& d
     const auto occurrences = resolve(*edit, chain);
     // Validate the musical cuts before constructing another set of plugins.
     planFor(*edit, chain, occurrences, false);
-    captureNativeParameterState();
+    captureNativeParameterState(true);
     edit->flushState();
     auto state = edit->state.createCopy();
     state.removeChild(state.getChildWithName(libraryType), nullptr);

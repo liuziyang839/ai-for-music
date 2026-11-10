@@ -7,6 +7,9 @@
 #include "AudioDevices.h"
 #include "AudioDriverProbe.h"
 #include "ProjectRecovery.h"
+#include "PluginIsolation.h"
+#include "RemotePluginInstance.h"
+#include "RemotePluginRecovery.h"
 #include <cmath>
 
 namespace afm {
@@ -24,6 +27,17 @@ class DeviceBehaviour final : public te::EngineBehaviour {
 public:
     explicit DeviceBehaviour(bool useAudio) : audio(useAudio) {}
     bool autoInitialiseDeviceManager() override { return audio; }
+    juce::PluginDescription decoratePluginCreationDescription(te::ExternalPlugin& plugin, const juce::PluginDescription& desc) override {
+        return isolatedCreationDescription(plugin, desc);
+    }
+    void beginAudioBlock(double rate, int frames) override { remotePlugin::beginBlock(rate, frames); }
+    std::shared_ptr<void> createExternalPluginCallContext(te::ExternalPlugin& plugin) override { return createNativePluginCallContext(plugin); }
+    void* enterExternalPluginCall(void* context) noexcept override { return enterNativePluginCall(context); }
+    void leaveExternalPluginCall(void* previous) noexcept override { leaveNativePluginCall(previous); }
+    std::function<void(te::ExternalPlugin&)> onExternalPluginCreated;
+    void doAdditionalInitialisation(te::ExternalPlugin& plugin) override {
+        if (onExternalPluginCreated) onExternalPluginCreated(plugin);
+    }
     // The bridge and MIDI API consistently use quarter notes, including in 6/8.
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
     bool shouldProcessAuxSendWhenTrackIsMuted(te::AuxSendPlugin&) override { return false; }
@@ -84,7 +98,16 @@ public:
         centreWithSize(getWidth(), getHeight());
         setVisible(true);
     }
-    void closeButtonPressed() override { owner.closeWindowExplicitly(); }
+    void closeButtonPressed() override {
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(&owner.plugin)) {
+            refreshPluginIsolationCache(*external);
+            if (!external->edit.getTransport().isRecording()) {
+                if (auto old = external->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) external->state.removeChild(old, nullptr);
+                external->state.addChild(captureNativeParameters(*external), -1, nullptr);
+            }
+        }
+        owner.closeWindowExplicitly();
+    }
 private:
     te::Plugin::WindowState& owner;
 };
@@ -152,8 +175,13 @@ class HostUI final : public te::UIBehaviour {
     std::unique_ptr<Component> createPluginWindow(te::PluginWindowState& state) override {
         if (auto* s = dynamic_cast<te::Plugin::WindowState*>(&state)) {
             if (auto* p = dynamic_cast<te::ExternalPlugin*>(&s->plugin))
-                if (auto* instance = p->getAudioPluginInstance())
+                if (auto* instance = p->getAudioPluginInstance()) {
+                    if (remotePlugin::isRemote(instance)) {
+                        remotePlugin::openEditor(*instance, pluginEditorOwner());
+                        return {};
+                    }
                     return std::make_unique<EditorWindow>(*s, *instance);
+                }
             return std::make_unique<BuiltinWindow>(*s);
         }
         return {};
@@ -163,6 +191,13 @@ class HostUI final : public te::UIBehaviour {
 Session::Session(File folder, bool devices, bool initialiseProject, File settingsDirectory)
     : engine(std::make_unique<SettingsStorage>(settingsDirectory), std::make_unique<HostUI>(),
              std::make_unique<DeviceBehaviour>(devices)), root(folder) {
+    // Configure the private runtime before any edit is created, including --render sessions.
+    installPluginIsolation(engine, root.getChildFile(".runtime/plugin-isolation"));
+    static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).onExternalPluginCreated = [this](te::ExternalPlugin& plugin) {
+        // Creation may precede assigning Session::edit while loading a new edit.
+        // Observe immediately, but defer history/dirty-state work until it is ours.
+        if (observedPlugins.insert(&plugin).second) plugin.addSelectableListener(this);
+    };
     audioDevicesInitialised = devices;
     if (devices) {
         auto& manager = engine.getDeviceManager().deviceManager;
@@ -213,6 +248,8 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     newProject();
 }
 Session::~Session() {
+    remotePlugin::setRecording(false);
+    static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).onExternalPluginCreated = {};
     stopTimer();
     detachStateListeners();
     audioTestTone.reset();
@@ -237,6 +274,7 @@ Session::~Session() {
     edit.reset();
 }
 void Session::newProject() {
+    const ScopedValueSetter<bool> operation(requestActive, true);
     stopTakePreview();
     finishRecording();
     if (edit) save();
@@ -260,6 +298,7 @@ void Session::newProject() {
     save();
 }
 void Session::openProject(File manifest) {
+    const ScopedValueSetter<bool> operation(requestActive, true);
     auto data = JSON::parse(manifest.loadFileAsString());
     require(data["format"].toString() == "ai-for-music-project" && (int)data["schemaVersion"] == 1,
         "Unsupported project format");
@@ -302,6 +341,7 @@ void Session::prepareEdit() {
     auto click = edit->state.getChildWithName(te::IDs::CLICKTRACK);
     if (!click.hasProperty(te::IDs::emphasiseBars)) click.setProperty(te::IDs::emphasiseBars, true, nullptr);
     auto& transport = edit->getTransport();
+    remotePlugin::setRecording(transport.isRecording());
     auto* undo = &edit->getUndoManager();
     prepareMidiRecall();
     transport.loopPoint1.referTo(transport.state, te::IDs::loopPoint1, undo);
@@ -317,20 +357,29 @@ void Session::prepareEdit() {
     undo->clearUndoHistory();
     attachStateListeners();
 }
+void Session::prepareForShutdown() {
+    require(!requestActive, "Wait for the current request before closing the project");
+    const ScopedValueSetter<bool> operation(requestActive, true);
+    if (!edit) return;
+    finishRecording();
+    if (!recovery || !recovery->pending) save();
+}
 void Session::finishRecording(bool keepPlaying) {
     if (edit && edit->getTransport().isRecording()) {
         edit->getUndoManager().beginNewTransaction("Record");
         if (keepPlaying) edit->getTransport().stopRecording(false);
         else stopRecordingPass();
+        remotePlugin::setRecording(edit->getTransport().isRecording());
         settleClipOrder(*edit);
         edit->getUndoManager().beginNewTransaction();
     }
 }
 void Session::save() {
+    const ScopedValueSetter<bool> operation(requestActive, true);
     require(edit != nullptr, "No project loaded");
     require(!recovery || !recovery->pending, "Choose a recovery version before saving");
     if (recovery) recovery->wait();
-    captureNativeParameterState();
+    captureNativeParameterState(true);
     auto editFile = projectFolder.getChildFile("session.tracktionedit");
     TemporaryFile tempEdit(editFile);
     require(te::EditFileOperations(*edit).writeToFile(tempEdit.getFile(), false), "Could not write session");
@@ -350,13 +399,16 @@ ValueTree captureNativeParameters(te::ExternalPlugin& plugin) {
     ValueTree values("AFM_NATIVE_PARAMETERS");
     values.setProperty("pluginVersion", plugin.desc.version, nullptr);
     if (auto* instance = plugin.getAudioPluginInstance()) {
+        const bool remote = remotePlugin::isRemote(instance);
+        const auto cached = remote ? remotePlugin::cachedParameterValues(*instance) : std::vector<float>{};
+        require(!remote || cached.size() == (size_t)instance->getParameters().size(), "Isolated recovery parameter snapshot is unavailable");
         int index = 0;
         for (auto* parameter : instance->getParameters()) {
             if (parameter->isAutomatable() && !parameter->isMetaParameter()) {
                 auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(parameter);
                 ValueTree value("PARAM");
                 value.setProperty("nativeId", hosted ? hosted->getParameterID() : "index:" + String(index), nullptr);
-                value.setProperty("normalized", parameter->getValue(), nullptr);
+                value.setProperty("normalized", remote ? cached[(size_t)index] : parameter->getValue(), nullptr);
                 values.addChild(value, -1, nullptr);
             }
             ++index;
@@ -383,20 +435,40 @@ void applyNativeParameters(te::ExternalPlugin& plugin, const ValueTree& values) 
         }
         ++index;
     }
+    // A native write queues listener delivery. Synchronise Tracktion's cached
+    // values now so the first automation block cannot skip its starting value
+    // while the processor still holds the restored stopped-transport value.
+    plugin.refreshParameterValues();
 }
 
-void Session::captureNativeParameterState() {
-    // The VST3 processor chunk can lag queued edits while the transport is stopped.
-    for (auto plug : te::getAllPlugins(*edit, true)) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
+void Session::captureNativeParameterState(bool requireFreshCheckpoint) {
+    const ScopedValueSetter<bool> operation(requestActive, true);
+    // Pins own immutable accepted state/parameter tuples. They remain on this
+    // export thread until the next capture or edit teardown, covering later TE
+    // flushState/writeToFile calls without holding any processing/control locks.
+    recoveryExportPins.clear();
+    const auto plugins = te::getAllPlugins(*edit, true);
+    for (auto plug : plugins) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
         if (pendingNativeRestores.contains(ext->itemID.toString())) {
             if (ext->isInitialising() || ext->isInitialisingAsync() || !ext->getAudioPluginInstance()) continue;
             restoreNativeParameterState(ext);
             pendingNativeRestores.erase(ext->itemID.toString());
         }
-        if (ext->getAudioPluginInstance()) {
+        if (auto* instance = ext->getAudioPluginInstance()) {
+            refreshPluginIsolationCache(*ext);
+            if (remotePlugin::isRemote(instance)) {
+                const auto status = remotePlugin::status(*instance);
+                const auto checkpointError = status["checkpointError"].toString();
+                require(!requireFreshCheckpoint || status["status"].toString() != "running" || checkpointError.isEmpty(),
+                    "Could not checkpoint " + ext->getName() + ": " + checkpointError);
+                recoveryExportPins.push_back(remotePlugin::pinRecoveryExport(*instance));
+            }
+            // Remote values come from the same pinned accepted tuple as its raw
+            // getStateInformation export, including during recording/faults.
+            auto values = captureNativeParameters(*ext);
             if (auto old = ext->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid())
                 ext->state.removeChild(old, nullptr);
-            ext->state.addChild(captureNativeParameters(*ext), -1, nullptr);
+            ext->state.addChild(values, -1, nullptr);
         }
     }
 }
@@ -447,7 +519,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
+    return method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -504,7 +576,7 @@ void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
-        || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor")
+        || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
@@ -512,6 +584,10 @@ static bool editsMusicalState(const String& method) {
 }
 
 var Session::request(const var& envelope, Source source) {
+    const bool nestedRequest = requestActive;
+    // Remote control waits pump JUCE messages. Keep this guard alive through the
+    // catch/rollback path too, so a nested request cannot replace its processor.
+    const ScopedValueSetter<bool> operation(requestActive, true);
     String id, method = envelope["method"].toString();
     bool transaction = false;
     auto report = [&](var response) {
@@ -528,6 +604,7 @@ var Session::request(const var& envelope, Source source) {
         id = stringField(envelope, "id");
         method = stringField(envelope, "method");
         require(envelope["params"].isObject(), "params must be an object");
+        require(!nestedRequest, "Session is busy with another request; retry after it completes");
         auto fingerprint = JSON::toString(object({{"method", method}, {"params", envelope["params"]},
             {"source", source == Source::ui ? "ui" : "ai"}, {"expectedRevision", envelope["expectedRevision"]}}), true);
         for (const auto& cached : responses) if (cached.first == id) {
@@ -566,7 +643,7 @@ var Session::request(const var& envelope, Source source) {
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
-            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export";
+            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -588,7 +665,7 @@ var Session::request(const var& envelope, Source source) {
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit);
-            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export") ++revision;
+            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

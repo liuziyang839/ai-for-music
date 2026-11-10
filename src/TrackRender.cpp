@@ -146,7 +146,7 @@ var Session::startTrackRender(const String& method, const var& p) {
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
     job->result = object({{"trackId", render.trackId.toString()}, {"trackName", render.trackName}, {"operation", freeze ? "freeze" : "bounce"}});
     try {
-        captureNativeParameterState();
+        captureNativeParameterState(true);
         require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save track render snapshot");
         for (auto* plugin : slots) if (dynamic_cast<te::ExternalPlugin*>(plugin)) {
             ValueTree chunk("CHUNK");

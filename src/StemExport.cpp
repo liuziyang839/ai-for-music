@@ -88,7 +88,7 @@ var Session::startStemExport(const var& p) {
     try {
         if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
         else {
-            captureNativeParameterState();
+            captureNativeParameterState(true);
             require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save export snapshot");
         }
         require(startStemWorker(*job), "Could not start stem worker");

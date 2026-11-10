@@ -83,7 +83,17 @@ void Session::updateJob(Job& job) {
     job.collected = true;
 }
 void Session::timerCallback() {
+    if (requestActive || !edit) return;
+    if (isolationInitialHistoryPending && !edit->isLoading()) {
+        isolationInitialHistoryPending = false;
+        // Tracktion intentionally ignores processor notifications while loading.
+        // Reconcile once after that phase, rather than polling plugins every tick.
+        for (auto plugin : observedPlugins)
+            if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
+    }
+    collectIsolationReloads();
     updateAutosave();
+    const ScopedValueSetter<bool> operation(requestActive, true);
     collectMidiRecall();
     updatePunch();
     if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
@@ -163,7 +173,7 @@ var Session::startJob(const String& method, const var& p) {
         try {
             if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
             else {
-                captureNativeParameterState();
+                captureNativeParameterState(true);
                 require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");
             }
             StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),

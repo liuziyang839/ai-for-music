@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "RemotePluginInstance.h"
+#include "PluginIsolation.h"
 #include "../tests/isolation/EngineGate.h"
 #include "ControlServer.h"
 #include "AudioDriverProbe.h"
@@ -17,6 +18,9 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        if (args.size() == 3 && args[0] == "--plugin-host" && args[1] == "--remote") {
+            setApplicationReturnValue(remotePlugin::runChild(args)); quit(); return;
+        }
         if (args.size() == 2 && args[0] == "--plugin-host") {
             setApplicationReturnValue(isolationGate::child(args[1])); quit(); return;
         }
@@ -84,20 +88,32 @@ public:
                 String devUrl;
                 for (int i = 0; i + 1 < args.size(); ++i) if (args[i] == "--dev-ui") devUrl = args[i + 1];
                 web = std::make_unique<WebHost>(*session, devUrl);
-                window = std::make_unique<Window>(*web, workspace.getChildFile(".runtime/window.txt")); window->setVisible(true); web->focusBrowser();
+                window = std::make_unique<Window>(*web, workspace.getChildFile(".runtime/window.txt")); window->setVisible(true);
+                if (auto* peer = window->getPeer()) setPluginEditorOwner(reinterpret_cast<uintptr_t>(peer->getNativeHandle()));
+                web->focusBrowser();
             }
         } catch (const std::exception& ex) {
             workspace.getChildFile("startup-error.log").replaceWithText(ex.what()); setApplicationReturnValue(1); quit();
         }
     }
     void shutdown() override {
-        stopTimer(); window.reset(); web.reset(); server.reset(); testDevices.reset(); gate.reset(); session.reset(); worker.reset();
+        stopTimer();
+        if (session && session->edit) for (auto* p : te::getAllPlugins(*session->edit, true))
+            if (auto* external = dynamic_cast<te::ExternalPlugin*>(p))
+                if (auto* instance = external->getAudioPluginInstance(); remotePlugin::isRemote(instance)) remotePlugin::closeEditor(*instance);
+        setPluginEditorOwner(0);
+        window.reset(); web.reset(); server.reset(); testDevices.reset(); gate.reset(); session.reset(); worker.reset();
         if (lock) { lock->exit(); lock.reset(); }
     }
     void systemRequestedQuit() override {
-        try { if (session) { session->finishRecording(); if (!(bool)session->recoveryStatus()["pending"]) session->save(); } }
+        if (session && session->isRequestActive()) {
+            quitDeferred = true;
+            if (!isTimerRunning()) startTimer(50);
+            return;
+        }
+        try { if (session) session->prepareForShutdown(); }
         catch (const std::exception& ex) { AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, String::fromUTF8("保存失败"), ex.what()); return; }
-        quit();
+        quitDeferred = false; stopTimer(); quit();
     }
 private:
     struct Window final : DocumentWindow {
@@ -136,6 +152,7 @@ private:
     std::unique_ptr<Session> worker;
     File resultFile;
     double started = 0;
+    bool quitDeferred = false;
     bool rendersSlicePads() const { return args.size() == 11 && args[7] == "clip_pads"; }
     void finish(var result) {
         resultFile.replaceWithText(JSON::toString(result, false));
@@ -202,6 +219,10 @@ private:
             "Could not trim rendered audio to the selected range");
     }
     void timerCallback() override {
+        if (quitDeferred) {
+            if (session && session->isRequestActive()) return;
+            quitDeferred = false; stopTimer(); systemRequestedQuit(); return;
+        }
         try {
             for (auto p : te::getAllPlugins(*worker->edit, true)) {
                 if (p->isInitialising() || (dynamic_cast<te::ExternalPlugin*>(p) && dynamic_cast<te::ExternalPlugin*>(p)->isInitialisingAsync())) {

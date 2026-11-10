@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "PluginIsolation.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include <algorithm>
@@ -139,6 +140,9 @@ void duplicateInstrumentRacks(te::AudioTrack& original, te::AudioTrack& duplicat
 var Session::setInstrumentOutputs(const var& p) {
     te::Plugin::Ptr instrument = plugin(stringField(p, "instanceId"));
     require(!parallelRackForPlugin(*instrument), "Use a track insert to activate additional instrument outputs");
+    if (auto* requested = p["busIndices"].getArray(); requested && !requested->isEmpty())
+        require(instrument->state[pluginIsolationModeProperty].toString() != "per_instance",
+            "Switch this instrument to main-process hosting before enabling additional outputs");
     auto* primary = instrumentRackForPlugin(*instrument);
     auto* owner = dynamic_cast<te::AudioTrack*>((primary ? primary : instrument.get())->getOwnerTrack());
     const auto buses = availableBuses(*instrument);

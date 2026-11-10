@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "PluginIsolation.h"
 #include "AudioDevices.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
@@ -24,12 +25,14 @@ static var meterSnapshot(const te::Edit& edit, te::TimePosition position) {
 }
 static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
     auto* external = dynamic_cast<te::ExternalPlugin*>(&device);
-    return object({{"id", device.itemID.toString()}, {"name", device.getName()}, {"manufacturer", external ? external->desc.manufacturerName : "Tracktion"},
+    auto result = object({{"id", device.itemID.toString()}, {"name", device.getName()}, {"manufacturer", external ? external->desc.manufacturerName : "Tracktion"},
         {"type", device.isSynth() ? "instrument" : "effect"}, {"builtin", external == nullptr}, {"enabled", device.isEnabled()},
         {"ready", isPluginReady(device)}, {"error", external ? external->getLoadError() : String()}, {"hasEditor", true},
         {"drumRack", isDrumRack(device)}, {"presetKey", presetDeviceKey(device)},
         {"sidechainChannels", slot ? sidechainChannels(device) : 0}, {"sidechainSourceId", device.getSidechainSourceID().isValid()
             ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
+    if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
+    return result;
 }
 
 static Array<var> pluginSnapshot(const te::PluginList& list) {
@@ -138,6 +141,9 @@ var describeTrack(te::AudioTrack& track, int index) {
 }
 
 var Session::snapshot() {
+    const ScopedValueSetter<bool> operation(requestActive, true);
+    for (auto plugin : te::getAllPlugins(*edit, true))
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
     for (auto& job : jobs) updateJob(*job);
     Array<var> tracks;
     double length = 0;

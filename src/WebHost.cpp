@@ -148,7 +148,7 @@ void WebHost::windowAction(const Array<var>& args, Completion complete) {
     }
 }
 void WebHost::pushState() {
-    if (!loaded || !browser->isShowing()) return;
+    if (session.isRequestActive() || !loaded || !browser->isShowing()) return;
     const auto started = Time::getMillisecondCounterHiRes();
     const ScopeGuard measure([&] { ++syncCalls; syncMilliseconds += Time::getMillisecondCounterHiRes() - started; });
     auto update = session.syncState(stateRevision);
@@ -161,6 +161,7 @@ void WebHost::pushState() {
     browser->emitEventIfBrowserIsVisible(patch ? "afm_state_patch" : "afm_state", state);
 }
 void WebHost::timerCallback() {
+    if (session.isRequestActive()) return;
     auto transport = session.transportSnapshot();
     const bool playing = transport["playing"];
     auto levels = meters.sample(session, playing);

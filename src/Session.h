@@ -41,10 +41,12 @@ public:
     void newProject();
     void openProject(juce::File manifest);
     void save();
+    bool isRequestActive() const noexcept { return requestActive; }
+    void prepareForShutdown();
     var recoveryStatus() const;
     void finishRecording(bool keepPlaying = false);
     void saveAs(juce::File folder);
-    void captureNativeParameterState();
+    void captureNativeParameterState(bool requireFreshCheckpoint = false);
     void restoreNativeParameterState(te::Plugin* instance = nullptr);
     te::AudioTrack* track(const String& id) const;
     te::MidiClip* midiClip(const String& id) const;
@@ -61,6 +63,12 @@ private:
     void attachStateListeners();
     void detachStateListeners();
     void markStateDirty(juce::ValueTree, bool structure = false);
+    void updatePluginCrashHistory(te::ExternalPlugin&);
+    std::map<String, juce::AudioPluginInstance*> pendingIsolationReloads;
+    std::vector<std::shared_ptr<void>> recoveryExportPins;
+    void collectIsolationReloads();
+    bool requestActive = false;
+    bool isolationInitialHistoryPending = true;
     void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override;
     void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override;
@@ -114,6 +122,7 @@ private:
     void adoptAudioTakes(te::AudioTrack&, te::WaveAudioClip&, double captureSeconds, bool keepCurrent = false);
     void applyAudioPunch(te::WaveAudioClip&, te::TimeRange);
     void restoreLegacyTakes();
+    void recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) override;
     void recordingStopped(te::SyncPoint, bool discard) override;
     void recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array&) override;
     void stopRecordingPass();
