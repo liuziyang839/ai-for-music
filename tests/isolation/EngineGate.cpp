@@ -40,9 +40,8 @@ EngineGate::EngineGate(Session& s, const File& file) : session(s), config(JSON::
     }
     prepareTrackOutputs(*s.edit);
     s.edit->initialiseAllPlugins();
-    s.edit->getTransport().ensureContextAllocated();
-    s.edit->getTransport().play(false);
-    audio = std::thread([this] { run(); });
+    s.root.getChildFile(".runtime/gate-fixture.xml").replaceWithText(s.edit->state.toXmlString());
+    startAfter = Time::getMillisecondCounterHiRes() + 1000;
     startTimer(100);
 }
 EngineGate::~EngineGate() { stopTimer(); stop = true; if (audio.joinable()) audio.join(); }
@@ -57,9 +56,11 @@ void EngineGate::run() {
         AudioBuffer<float> b(2, n); MidiBuffer midi;
         Handle pace{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
         auto& device = session.engine.getDeviceManager().getHostedAudioDeviceInterface();
-        int overruns = 0, lateStarts = 0, clicks = 0, silence = 0, captured = 0;
+        int overruns = 0, lateStarts = 0, clicks = 0, silence = 0, captured = 0, missingAc = 0, droppedPeriods = 0;
         float previous = 0;
-        int64_t wallStart = 0, cpuStart = 0, childCpuStart = 0, callStart = 0, fallbackStart = 0;
+        int64_t wallStart = 0, cpuStart = 0, childCpuStart = 0, callStart = 0, fallbackStart = 0, missingInputStart = 0;
+        ULONG64 hostCyclesStart = 0;
+        int64_t childCyclesStart = 0;
         int64_t next = ticks();
         int64_t peakHostMemory = 0, peakChildMemory = 0;
         auto sampleMemory = [&] {
@@ -78,7 +79,10 @@ void EngineGate::run() {
             }
             if (i == 0) {
                 wallStart = ticks(); cpuStart = cpu100ns(GetCurrentProcess());
+                QueryProcessCycleTime(GetCurrentProcess(), &hostCyclesStart);
+                childCyclesStart = (int64)isolationGate::resources()["childCpuCycles"];
                 childCpuStart = (int64)isolationGate::resources()["childCpu100ns"];
+                missingInputStart = isolationGate::missingInput;
                 callStart = isolationGate::calls; fallbackStart = isolationGate::fallbacks;
             }
             b.clear(); midi.clear();
@@ -94,16 +98,23 @@ void EngineGate::run() {
                 // Automated discontinuity indicators, not a human listening test.
                 if (std::abs(data[0] - previous) > 0.025f) ++clicks;
                 for (int k = 1; k < n; ++k) if (!std::isfinite(data[k]) || std::abs(data[k] - data[k-1]) > 0.025f) ++clicks;
+                const auto acRange = b.findMinMax(0, 0, n);
+                if (acRange.getLength() < 0.01f) ++missingAc;
                 if (b.getMagnitude(0, 0, n) < 0.0001f) ++silence;
                 previous = data[n - 1];
                 if (i % 1000 == 0) sampleMemory();
             } else previous = b.getSample(0, n-1);
             next += fromUs(period);
             // Do not replay a backlog of missed physical callbacks in a tight loop.
-            if (ticks() > next + fromUs(period)) next = ticks();
+            if (ticks() > next + fromUs(period)) {
+                const auto now = ticks();
+                if (i >= 0) droppedPeriods += (int)((now - next) / fromUs(period));
+                next = now;
+            }
         }
         const auto wall = micros(ticks() - wallStart) / 1.e6;
         const auto cpu = cpu100ns(GetCurrentProcess()) - cpuStart;
+        ULONG64 hostCyclesEnd = 0; QueryProcessCycleTime(GetCurrentProcess(), &hostCyclesEnd);
         auto childResources = isolationGate::resources();
         sampleMemory();
         durations.resize((size_t)captured); std::sort(durations.begin(), durations.end());
@@ -111,10 +122,14 @@ void EngineGate::run() {
         result = object({{"remoteDiagnosticsIncludingWarmup", childResources}, {"config", config}, {"callbacks", captured}, {"wallSeconds", wall},
             {"medianUs", quantile(.5)}, {"p99Us", quantile(.99)}, {"p999Us", quantile(.999)}, {"maxUs", quantile(1)},
             {"periodUs", period}, {"overruns", overruns}, {"lateStarts", lateStarts},
+            {"missingInputCalls", (int64)(isolationGate::missingInput.load() - missingInputStart)},
+            {"missingAcOutputBlocks", missingAc}, {"droppedPeriods", droppedPeriods},
             {"discontinuities", clicks}, {"silentBlocks", silence}, {"mmcssError", (int)mmcss.error},
             {"calls", (int64)(isolationGate::calls.load() - callStart)},
             {"fallbacks", (int64)(isolationGate::fallbacks.load() - fallbackStart)},
             {"totalFallbacks", (int64)isolationGate::fallbacks.load()}, {"processExits", (int64)isolationGate::exits.load()},
+            {"hostCpuCycles", (int64)(hostCyclesEnd - hostCyclesStart)},
+            {"childCpuCycles", (int64)childResources["childCpuCycles"] - childCyclesStart},
             {"hostCpuPercent", cpu / (wall * 1.e5)},
             {"childCpuPercent", ((int64)childResources["childCpu100ns"] - childCpuStart) / (wall * 1.e5)},
             {"peakHostWorkingSetBytes", (int64)peakHostMemory}, {"peakChildWorkingSetBytes", (int64)peakChildMemory},
@@ -123,6 +138,15 @@ void EngineGate::run() {
     done.store(true, std::memory_order_release);
 }
 void EngineGate::timerCallback() {
+    if (!audio.joinable()) {
+        if (session.edit->isLoading() || Time::getMillisecondCounterHiRes() < startAfter) return;
+        session.engine.getDeviceManager().dispatchPendingUpdates();
+        session.edit->getTransport().freePlaybackContext();
+        session.edit->getTransport().ensureContextAllocated();
+        session.edit->getTransport().play(false);
+        audio = std::thread([this] { run(); });
+        return;
+    }
     if (!done.load(std::memory_order_acquire)) return;
     stopTimer();
     session.root.getChildFile(".runtime/isolation-gate-result.json").replaceWithText(JSON::toString(result));

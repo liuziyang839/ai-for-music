@@ -5,7 +5,7 @@
 namespace afm::isolationGate {
 using namespace juce;
 using namespace isolation;
-std::atomic<int64_t> graphDeadline{0}, calls{0}, fallbacks{0}, exits{0};
+std::atomic<int64_t> graphDeadline{0}, calls{0}, fallbacks{0}, exits{0}, missingInput{0};
 namespace {
 std::atomic<int64_t> maxWaitTicks{0}, waitTicks{0}, waits{0}, timeouts{0};
 std::mutex registryMutex;
@@ -32,6 +32,9 @@ public:
     void setStateInformation(const void*, int) override {}
     void processBlock(AudioBuffer<float>& b, MidiBuffer&) override {
         ++calls;
+        bool hasAc = true;
+        for (int c = 0; c < 2; ++c) hasAc = hasAc && b.findMinMax(c, 0, b.getNumSamples()).getLength() >= 0.0005f;
+        if (!hasAc) ++missingInput;
         for (int c = 0; c < b.getNumChannels(); ++c) for (int i = 0; i < b.getNumSamples(); ++i) {
             auto x = b.getSample(c, i);
             for (int op = 0; op < 16; ++op) x = x * 0.99991f + 0.00001f;
@@ -62,6 +65,9 @@ public:
     }
     void processBlock(AudioBuffer<float>& b, MidiBuffer&) override {
         ++calls;
+        bool hasAc = true;
+        for (int c = 0; c < 2; ++c) hasAc = hasAc && b.findMinMax(c, 0, b.getNumSamples()).getLength() >= 0.0005f;
+        if (!hasAc) ++missingInput;
         if (quarantined) { ++fallbacks; return; }
         const auto waitStart = ticks();
         const auto end = graphDeadline.load(std::memory_order_acquire);
@@ -136,14 +142,17 @@ int child(const String& name) {
 }
 var resources() {
     std::lock_guard lock(registryMutex);
-    int64 cpu = 0, memory = 0;
+    int64 cpu = 0, memory = 0, cycles = 0;
     for (auto p : processes) {
         cpu += (int64)cpu100ns(p);
+        ULONG64 processCycles = 0;
+        check(QueryProcessCycleTime(p, &processCycles) != 0, "QueryProcessCycleTime");
+        cycles += (int64)processCycles;
         PROCESS_MEMORY_COUNTERS_EX info{}; info.cb = sizeof(info);
         if (GetProcessMemoryInfo(p, (PROCESS_MEMORY_COUNTERS*)&info, sizeof(info))) memory += (int64)info.WorkingSetSize;
     }
     return object({{"maxRemoteWaitUs", micros(maxWaitTicks.load())}, {"remoteWaits", (int64)waits.load()},
         {"remoteWaitSumUs", micros(waitTicks.load())}, {"quarantinedGenerations", (int64)timeouts.load()},
-        {"children", (int)processes.size()}, {"childCpu100ns", cpu}, {"childWorkingSetBytes", memory}});
+        {"children", (int)processes.size()}, {"childCpuCycles", cycles}, {"childCpu100ns", cpu}, {"childWorkingSetBytes", memory}});
 }
 }

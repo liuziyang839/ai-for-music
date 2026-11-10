@@ -12,6 +12,7 @@ private:
     Session& session;
     juce::var config, result;
     std::thread audio;
+    double startAfter = 0;
     std::atomic<bool> stop{false}, done{false};
 };
 }

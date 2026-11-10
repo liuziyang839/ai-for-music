@@ -1,5 +1,6 @@
 """Real Tracktion graph, paced hosted callbacks. No physical audio devices."""
 import argparse
+import datetime
 import hashlib
 import json
 import math
@@ -57,6 +58,7 @@ def evaluate(rows):
             remote = next(r for r in matched if r['config']['remote'])
             valid = all(r['config']['seconds'] == 600 and r['callbacks'] == math.ceil(600 * 48000 / frames)
                 and r['mmcssError'] == 0 and r['calls'] == r['callbacks'] * tracks * depth
+                and r['missingInputCalls'] == 0 and r['missingAcOutputBlocks'] == 0 and r['droppedPeriods'] == 0
                 and r['silentBlocks'] == 0 and r['totalFallbacks'] == 0 and r['processExits'] == 0
                 and r['children'] == (tracks * depth if r['config']['remote'] else 0) for r in [local, remote])
             pairs.append(dict(tracks=tracks, depth=depth, frames=frames, valid=valid,
@@ -71,10 +73,12 @@ def main():
     args = parser.parse_args()
     digest = hashlib.sha256(EXE.read_bytes()).hexdigest()
     output = OUT.with_name('isolation-phase1-gate-smoke.json') if args.smoke else OUT
-    data = dict(executableSha256=digest, rows=[], gate=dict(passed=False), status='running')
+    data = dict(schemaVersion=2, startedAtUtc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                rejectedMeasurement='isolation-phase1-gate-rejected-silent-input.json', executableSha256=digest, rows=[], gate=dict(passed=False), status='running')
     if args.resume and output.exists():
         data = json.loads(output.read_text(encoding='utf-8'))
         assert data['executableSha256'] == digest, 'Cannot mix builds'
+    publish(output, data)
     for tracks, depth in [(35, 3), (100, 1)]:
         for frames in [256, 512]:
             for remote in [False, True]:
@@ -86,7 +90,7 @@ def main():
                 data['rows'].append(row)
                 data['gate'] = evaluate(data['rows'])
                 publish(output, data)
-                print('DONE', {k: row[k] for k in ['p999Us','maxUs','overruns','calls','totalFallbacks','silentBlocks','children']}, flush=True)
+                print('DONE', {k: row[k] for k in ['p999Us','maxUs','overruns','calls','totalFallbacks','silentBlocks','missingInputCalls','missingAcOutputBlocks','droppedPeriods','children']}, flush=True)
     data['status'] = 'complete'
     publish(output, data)
     print(json.dumps(data['gate']), flush=True)

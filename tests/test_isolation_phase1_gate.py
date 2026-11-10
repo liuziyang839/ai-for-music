@@ -17,7 +17,7 @@ def complete_rows():
                 callbacks = 600 * 48000 // frames
                 rows.append(dict(config=dict(tracks=tracks, depth=depth, frames=frames, remote=remote, seconds=600),
                     callbacks=callbacks, mmcssError=0, calls=callbacks*tracks*depth, silentBlocks=0,
-                    totalFallbacks=0, processExits=0, children=tracks*depth if remote else 0,
+                    missingInputCalls=0, missingAcOutputBlocks=0, droppedPeriods=0, totalFallbacks=0, processExits=0, children=tracks*depth if remote else 0,
                     p999Us=1000, periodUs=frames*1e6/48000, overruns=0))
     return rows
 
@@ -28,7 +28,7 @@ class GateDecision(unittest.TestCase):
         self.assertFalse(gate.evaluate(complete_rows()[:-1])['passed'])
     def test_each_invalid_condition(self):
         for key, value in [('mmcssError',565), ('calls',0), ('silentBlocks',1),
-                           ('totalFallbacks',1), ('processExits',1), ('children',0),
+                           ('missingInputCalls',1), ('missingAcOutputBlocks',1), ('droppedPeriods',1), ('totalFallbacks',1), ('processExits',1), ('children',0),
                            ('p999Us',3000), ('overruns',1)]:
             with self.subTest(key=key):
                 rows=complete_rows(); rows[1][key]=value
