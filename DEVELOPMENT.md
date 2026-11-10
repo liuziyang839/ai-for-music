@@ -174,10 +174,37 @@ python tests/test_multiout.py
 
 《Neon Rain 霓虹雨》由 `scripts/make_demo.py` 通过宿主命令生成。脚本需要 NumPy、SciPy 和已构建的宿主。执行 `python -X utf8 scripts/make_demo.py` 会先保存并验证渲染，再写入 `Examples/Neon Rain 霓虹雨`。重新生成时应先移出已有示例目录。
 
+## 插件隔离的开发与验证
+
+产品代理在 `src/PluginHost.cpp`，原门槛夹具保留在 `src/RemotePluginInstance.cpp`。父端控制与回收在 supervisor，子端一个 MMCSS 音频工作线程，控制由子端消息循环处理。实时图共享半块截止，先自旋 5 μs、事件等待，截止前 150 μs 自旋；离线处理明确使用独立看门狗。超时代次立即作废，父端保留输入，不在音频线程终止或回收子进程。状态刷新先隔离处理，再经实际处理屏障，联合原生参数形成恢复点；录音期间不取新状态。
+
+模式切换进入工程撤销历史，因为它是持久的工程设置，用户需要能撤销一次误操作；处理实例原地重建，保留插件 ID、参数 ID 和自动化。重载属于恢复动作，不改变工程版本或音乐撤销栈。原生插件加载或 DSP 调用中的实际未处理异常通过预先分配的线程上下文写入本机崩溃记录；无法归属的插件自建线程异常不猜测归属，强制结束进程也不当作插件崩溃。
+
+复现顺序：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build-crash-test.ps1
+python tests/test_isolation_phase1.py
+python tests/test_isolation_first_block_restore.py
+python tests/test_isolation_editor.py
+python tests/test_isolation_native_history.py
+python tests/test_isolation_real_plugins.py --compare-ildaeil-native --compare-omnisphere-native
+python tests/run_isolation_regressions.py
+```
+
+故障插件目标为 `AFMCrashTest_VST3`，只留在 `build/AFMCrashTest_artefacts/Release/VST3/AFM Crash Test.vst3`，不复制到系统插件目录或便携版。所有原生隔离测试使用私有 workspace、settings 和托管测试声卡；窗口验证只对测试进程使用 HWND API，不点击桌面。五个旧回归套件在同一个最终可执行文件上运行，预设套件带 Serum 与 Pro-Q 3。报告和未验收范围见 [阶段 1 验证报告](docs/plugin-isolation-phase1-verification.md)。
+
+直接恢复 `AFM_NATIVE_PARAMETERS` 后同步调用 Tracktion 的 `refreshParameterValues()`，使原生处理器和自动化缓存先取得一致值，再恢复宏映射。首块回归在私有副本中保留原生 chunk、改变停止值，两种模式各渲染 10 次并逐采样比较。`test_isolation_phase1.py` 的 `automation-repeat` 组另在延迟 0、64、256 下各执行两种模式 10 次导出。
+
+子端音源沿用 Tracktion 的总线启用顺序，原生辅助输出写入预分配暂存区，IPC 只传主立体声。版本限定的主进程建议由 `plugins.list.mainProcessReason` 传给加载界面，当前 Kontakt 6.6.0 的发声与恢复尚待验收。故障卡显示加载错误、运行故障原因及主进程建议。
+
+最终构建 `a66dd281…` 完成连续 5 次 basic、功能全组 8 组、首块恢复 20 次、自动化重复 60 次、窗口／历史／控制器映射、五个既有回归和 UI 测试。六款隔离验收五款通过、Kontakt 一款未验证，真实插件脚本因此退出 1。Omnisphere 原生诊断的公开参数集合在重开后变化，状态连续性保留为未验证。八组 600 秒门槛沿用 `12f3760`，本轮验证对应产品构建。
+
 ## 目前的产品边界
 
 - 这是早期开发版本，尚未达到 Cubase 或 FL Studio 的功能量与稳定性。
-- 实时插件处理仍默认在主进程；扫描和渲染用独立进程，两者不等同于实时插件崩溃隔离。阶段 1 已添加仅供开发门槛测量的立体声计算效果器代理及 `--plugin-host` 子进程；它只在显式 `--headless --test-inputs --isolation-gate <config>` 下替换指定测试描述符的实例工厂，不为普通工程启用隔离。真实引擎测量与产品功能边界见 [阶段 1 门槛报告](docs/plugin-isolation-phase1-gate.md)。
+- 实时插件默认在主进程；单个 VST3 可选择每实例一个子进程（`--plugin-host --remote`）。阶段 1 覆盖主立体声效果器/音源、MIDI 输入、播放头、双向参数、状态、延迟及 owned 顶层编辑器。外部侧链、额外输出、MIDI 输出及分组隔离不在当前隔离范围。未选择隔离的工程走原有工厂；保存描述符仍是原始 VST3，旧版忽略 `AFM_ISOLATION_MODE`。门槛测量入口仍仅在显式 `--headless --test-inputs --isolation-gate <config>` 启用，见 [门槛报告](docs/plugin-isolation-phase1-gate.md) 及 [功能验证](docs/plugin-isolation-phase1-verification.md)。
 - 后续验收包括实体录音设备、MIDI 补录与录次、侧链推子前与多来源、商业多输出音源、多轨同时冻结及更完整的监听流程。
 - 延迟补偿等引擎能力需要在本产品的路由和目标插件组合中单独验收。
 - 钢琴卷帘、时间线滚动/缩放与快捷键由 React 界面实现；原生侧通过统一命令层接收编辑。
