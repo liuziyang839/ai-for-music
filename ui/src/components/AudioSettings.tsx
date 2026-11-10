@@ -36,9 +36,9 @@ function Dialog() {
   const [busy, setBusy] = useState(false);
   const [toneOk, setToneOk] = useState<boolean | null>(null);
 
-  const load = async () => {
+  const load = async (preserveError = false) => {
     const r = await backend.request<AudioDevices>("audio.devices");
-    if (r.ok && r.result) { setData(r.result); setError(r.result.error ?? ""); }
+    if (r.ok && r.result) { setData(r.result); if (!preserveError) setError(r.result.error ?? ""); }
     else setError(r.error?.includes("Unknown method") ? "当前引擎版本还不支持选择音频设备，请更新后重试" : r.error ?? "无法读取音频设备");
   };
   useEffect(() => { void load(); }, []);
@@ -47,9 +47,9 @@ function Dialog() {
     setBusy(true); setToneOk(null);
     const r = await backend.request<AudioCurrent>("audio.set", change);
     setBusy(false);
-    if (!r.ok) { setError(r.error ?? "设备无法打开"); useStore.getState().toast("设备无法打开，已保持原来的设置", "error"); }
+    if (!r.ok) { setError(r.error ?? "设备无法打开"); useStore.getState().toast("设备无法打开，请核对驱动占用或切回 Windows 音频", "error"); }
     else setError("");
-    await load();
+    await load(!r.ok);
     // Refresh the status bar device name right away.
     const s = await backend.request("session.get");
     if (s.ok && s.result) useStore.getState().applySession(s.result);
@@ -58,6 +58,13 @@ function Dialog() {
     setToneOk(null);
     const r = await cmd<{ played: boolean }>("audio.test_tone", { seconds: 1.2, frequency: 440 });
     setToneOk(!!r?.played);
+  };
+  const panel = async () => {
+    setBusy(true);
+    const r = await backend.request("audio.control_panel");
+    if (!r.ok) setError(r.error ?? "无法打开驱动控制面板");
+    await load(!r.ok);
+    setBusy(false);
   };
 
   const cur = data?.current;
@@ -74,6 +81,10 @@ function Dialog() {
         <div className="audio-body">
           {!data && !error && <div className="empty">正在读取音频设备…</div>}
           {error && <div className="audio-alert error">{error}</div>}
+          {(error || cur?.type === "ASIO") && <div className="audio-alert warn">
+            <span>ASIO 驱动可能独占设备。若设备断开、被其他程序占用或无法打开，可切回 WASAPI 共享模式继续工作。</span>
+            <button className="btn small" disabled={busy} onClick={() => apply({ type: "Windows Audio" })}>切回 Windows 音频（WASAPI）</button>
+          </div>}
           {cur && virtual && (
             <div className="audio-alert warn">
               <b>当前输出是虚拟设备「{cur.output}」</b>
@@ -116,6 +127,8 @@ function Dialog() {
               <div className="audio-latency">
                 <span className="label">延迟</span>
                 <span>输出 {cur.outputLatencyMs?.toFixed(1) ?? "—"} ms · 输入 {cur.inputLatencyMs?.toFixed(1) ?? "—"} ms</span>
+                <span>驱动报告往返 {((cur.outputLatencyMs ?? 0) + (cur.inputLatencyMs ?? 0)).toFixed(1)} ms</span>
+                {cur.type === "ASIO" && <button className="btn small" disabled={busy} onClick={panel}>驱动控制面板…</button>}
               </div>
             </div>
           )}
@@ -125,7 +138,8 @@ function Dialog() {
               <span>{toneOk === null ? "播放 1 秒 440 Hz 的提示音，确认能听到声音" : toneOk ? "已发出测试音。没听到？换一个输出设备再试，或检查系统音量。" : "测试音没有播放成功"}</span>
             </div>
           )}
-          <p className="audio-note">不需要外接声卡：电脑自带的 Realtek 声卡、显示器/电视的 HDMI 音频、USB 耳机都可以直接用。外接专业声卡（ASIO）主要是为了更低的录音延迟和更好的话放，后续会支持。</p>
+          <p className="audio-note">专业声卡可选择 ASIO 驱动以降低录音延迟；输入与输出使用同一个驱动。轨道输入支持单声道 1、单声道 2 和立体声 1+2。若驱动只公开当前缓冲，请在驱动控制面板调整后刷新。这里的延迟由驱动报告，实际模拟往返延迟需连接回环线测量。</p>
+          <button className="btn flat small" disabled={busy} onClick={() => void load()}>刷新设备与缓冲设置</button>
         </div>
       </section>
     </div>,

@@ -5,6 +5,7 @@
 #include "DrumRack.h"
 #include "Articulations.h"
 #include "AudioDevices.h"
+#include "AudioDriverProbe.h"
 #include "ProjectRecovery.h"
 #include <cmath>
 
@@ -50,6 +51,17 @@ public:
             xml && (xml->getStringAttribute("deviceType") == "Hosted Device"
                 || xml->getStringAttribute("audioOutputDeviceName") == "Hosted Device"))
             removeProperty(te::SettingID::audio_device_setup);
+        if (auto xml = getXmlProperty(te::SettingID::audio_device_setup);
+            xml && xml->getStringAttribute("deviceType") == "ASIO") {
+            auto probes = getAppPrefsFolder().getChildFile("DriverProbes");
+            const auto error = probes.createDirectory().wasOk() ? preflightAsio(probes, *xml) : "Cannot prepare ASIO probe directory";
+            if (error.isNotEmpty()) {
+                XmlElement fallback("DEVICESETUP");
+                fallback.setAttribute("deviceType", "Windows Audio");
+                setXmlProperty(te::SettingID::audio_device_setup, fallback);
+                getPropertiesFile().setValue("AFM_AUDIO_ERROR", "Saved ASIO driver could not open: " + error + "; using WASAPI shared");
+            }
+        }
     }
     File getAppPrefsFolder() override {
         if (folder == File()) return PropertyStorage::getAppPrefsFolder();
@@ -532,7 +544,7 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "audio.set" || method == "audio.test_tone" || method == "autosave.set";
+        const bool engineOnly = method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {

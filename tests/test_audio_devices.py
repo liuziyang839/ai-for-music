@@ -60,8 +60,8 @@ def main():
                   and isinstance(t["inputs"], list) for t in devices["types"]), "Device types contain input and output lists")
         if os.name == "nt":
             check({"Windows Audio", "Windows Audio (Exclusive Mode)", "Windows Audio (Low Latency Mode)", "DirectSound"}
-                  <= {t["name"] for t in devices["types"]}, "All four Windows backends are available; ASIO is disabled")
-            check(not any("ASIO" in t["name"] for t in devices["types"]), "ASIO remains disabled")
+                  <= {t["name"] for t in devices["types"]}, "All four Windows backends are available")
+            check(any("ASIO" == t["name"] for t in devices["types"]), "Bundled ASIO backend is enabled")
         check(all(isinstance(current[k], (int, float)) and math.isfinite(current[k]) and current[k] >= 0
                   for k in ("sampleRate", "bufferSize", "outputLatencyMs", "inputLatencyMs")), "Current rates and latencies are finite")
         state = host.read()
@@ -101,7 +101,7 @@ def main():
 
             # Try both an alternate endpoint and another backend. Unavailable/exclusive hardware may refuse to open.
             candidates = [(t["name"], output) for t in devices["types"] for output in t["outputs"]
-                          if (t["name"], output) != (current["type"], current["output"])]
+                          if t["name"] != "ASIO" and (t["name"], output) != (current["type"], current["output"])]
             endpoint_switched = backend_switched = False
             for device_type, output in candidates:
                 is_backend = device_type != current["type"]

@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "ControlServer.h"
+#include "AudioDriverProbe.h"
 #include "SlicePads.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
@@ -23,6 +24,18 @@ public:
             args.remove(i + 1); args.remove(i); --i;
         }
         if (args.size() == 3 && args[0] == "--scan") { scan(); quit(); return; }
+        if (args.size() == 3 && args[0] == "--probe-asio") {
+            String error = "Invalid ASIO probe setup";
+            if (auto setup = XmlDocument::parse(File(args[1])); setup && setup->getStringAttribute("deviceType") == "ASIO") {
+                AudioDeviceManager manager;
+                error = manager.initialise(2, 2, setup.get(), false);
+                auto* device = manager.getCurrentAudioDevice();
+                if (error.isEmpty() && (!device || !device->isOpen())) error = "ASIO output did not open";
+                manager.closeAudioDevice();
+            }
+            File(args[2]).replaceWithText(JSON::toString(object({{"error", error}})));
+            quit(); return;
+        }
         if ((args.size() == 6 || args.size() == 7 || args.size() == 11) && args[0] == "--render") {
             resultFile = File(args[4]);
             try {

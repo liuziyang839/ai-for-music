@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "ParallelRacks.h"
 #include "AudioDevices.h"
+#include "AudioDriverProbe.h"
 
 namespace afm {
 using namespace juce;
@@ -42,9 +43,11 @@ var Session::executeAudioDevice(const String& method, const var& p) {
             types.add(object({{"name", type->getTypeName()}, {"outputs", outputs}, {"inputs", inputs}}));
         }
         auto result = object({{"types", types}, {"current", currentAudioDevice(manager)}});
+        const auto savedError = engine.getPropertyStorage().getPropertiesFile().getValue("AFM_AUDIO_ERROR");
+        if (savedError.isNotEmpty()) result.getDynamicObject()->setProperty("error", savedError);
         auto* device = manager.getCurrentAudioDevice();
         if (!device || !device->isOpen() || !device->isPlaying() || device->getActiveOutputChannels().isZero())
-            result.getDynamicObject()->setProperty("error", "No audio output is open; select an available device with audio.set");
+            result.getDynamicObject()->setProperty("error", "No audio output is open; the device may be disconnected or in exclusive use. Select Windows Audio (WASAPI shared) with audio.set to recover.");
         return result;
     }
     if (method == "audio.test_tone") {
@@ -59,6 +62,20 @@ var Session::executeAudioDevice(const String& method, const var& p) {
         return object({{"played", true}, {"device", manager.getAudioDeviceSetup().outputDeviceName}});
     }
     require(!edit || !edit->getTransport().isRecording(), "Stop recording before changing the audio device");
+    if (method == "audio.control_panel") {
+        auto* device = manager.getCurrentAudioDevice();
+        require(device && device->isOpen(), "No audio device is open");
+        require(device->hasControlPanel(), "This audio driver has no control panel");
+        audioTestTone.reset();
+        require(device->showControlPanel(), "Audio driver control panel could not open");
+        refreshAudioDevices();
+        if (auto* current = manager.getCurrentAudioDevice(); current && current->isOpen()) {
+            auto actual = audioSetupXml(manager);
+            engine.getPropertyStorage().setXmlProperty(te::SettingID::audio_device_setup, *actual);
+            engine.getPropertyStorage().flushSettingsToDisk();
+        }
+        return currentAudioDevice(manager);
+    }
     require(!tracktion.isHostedAudioDeviceInterfaceInUse(), "Audio device selection is unavailable in hosted test-input mode");
     require(p.hasProperty("type") || p.hasProperty("output") || p.hasProperty("input")
         || p.hasProperty("sampleRate") || p.hasProperty("bufferSize"), "Supply at least one audio device setting");
@@ -80,6 +97,11 @@ var Session::executeAudioDevice(const String& method, const var& p) {
         require(p["input"].isString(), "input must be a device name or an empty string to disable capture");
         setup.inputDeviceName = p["input"].toString();
     }
+    if (typeName == "ASIO") {
+        if (!p.hasProperty("input")) setup.inputDeviceName = setup.outputDeviceName;
+        require(setup.inputDeviceName.isEmpty() || setup.inputDeviceName == setup.outputDeviceName,
+            "ASIO input and output must use the same driver");
+    }
     require(setup.outputDeviceName.isNotEmpty() && selected->getDeviceNames(false).contains(setup.outputDeviceName),
         "Audio output device not found for " + typeName + ": " + setup.outputDeviceName);
     require(setup.inputDeviceName.isEmpty() || selected->getDeviceNames(true).contains(setup.inputDeviceName),
@@ -95,7 +117,20 @@ var Session::executeAudioDevice(const String& method, const var& p) {
     const bool hadDevice = manager.getCurrentAudioDevice() && manager.getCurrentAudioDevice()->isOpen();
     audioTestTone.reset();
     String error;
-    if (changeType) {
+    if (typeName == "ASIO") {
+        // Release our own exclusive handle before probing the requested setup.
+        auto probe = std::make_unique<XmlElement>(*previous);
+        probe->setAttribute("deviceType", typeName);
+        probe->setAttribute("audioOutputDeviceName", setup.outputDeviceName);
+        probe->setAttribute("audioInputDeviceName", setup.inputDeviceName);
+        probe->setAttribute("audioDeviceRate", setup.sampleRate);
+        probe->setAttribute("audioDeviceBufferSize", setup.bufferSize);
+        probe->removeAttribute("audioDeviceInChans");
+        probe->removeAttribute("audioDeviceOutChans");
+        manager.closeAudioDevice();
+        error = preflightAsio(root.getChildFile(".runtime"), *probe);
+    }
+    if (error.isEmpty() && changeType) {
         auto candidate = std::make_unique<XmlElement>(*previous);
         candidate->setAttribute("deviceType", typeName);
         candidate->setAttribute("audioOutputDeviceName", setup.outputDeviceName);
@@ -107,7 +142,7 @@ var Session::executeAudioDevice(const String& method, const var& p) {
         manager.closeAudioDevice(); // Different backends can expose identical device names.
         error = manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
             te::DeviceManager::defaultNumChannelsToOpen, candidate.get(), false);
-    } else {
+    } else if (error.isEmpty()) {
         error = manager.setAudioDeviceSetup(setup, true);
     }
     auto* device = manager.getCurrentAudioDevice();
@@ -119,8 +154,16 @@ var Session::executeAudioDevice(const String& method, const var& p) {
         error = "Requested bufferSize is not supported by this device";
     if (error.isNotEmpty()) {
         manager.closeAudioDevice();
-        const auto restoreError = hadDevice ? manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
+        auto restoreError = hadDevice ? manager.initialise(te::DeviceManager::defaultNumChannelsToOpen,
             te::DeviceManager::defaultNumChannelsToOpen, previous.get(), false) : String();
+        String fallback;
+        if (hadDevice && restoreError.isNotEmpty()) {
+            XmlElement shared("DEVICESETUP");
+            shared.setAttribute("deviceType", "Windows Audio");
+            manager.closeAudioDevice();
+            const auto fallbackError = manager.initialise(2, 2, &shared, true);
+            fallback = fallbackError.isEmpty() ? "; switched to WASAPI shared" : "; WASAPI fallback failed: " + fallbackError;
+        }
         refreshAudioDevices();
         if (hadDevice) {
             tracktion.saveSettings();
@@ -130,7 +173,8 @@ var Session::executeAudioDevice(const String& method, const var& p) {
         }
         throw std::runtime_error(("Could not open audio device '" + setup.outputDeviceName + "' (" + typeName + "): "
             + error + (!hadDevice ? "; no previous audio output was open" : restoreError.isEmpty()
-                ? "; previous setup restored" : "; restoring previous setup failed: " + restoreError)).toStdString());
+                ? "; previous setup restored" : "; restoring previous setup failed: " + restoreError)
+            + fallback + "; ASIO may be disconnected or in exclusive use. Select Windows Audio (WASAPI shared) to continue.").toStdString());
     }
     if (!audioDevicesInitialised) {
         // A headless process may select hardware later through the bridge. Register
@@ -144,6 +188,7 @@ var Session::executeAudioDevice(const String& method, const var& p) {
     // Save the actual setup even if JUCE returned early for an unchanged selection.
     auto actual = audioSetupXml(manager);
     engine.getPropertyStorage().setXmlProperty(te::SettingID::audio_device_setup, *actual);
+    engine.getPropertyStorage().getPropertiesFile().removeValue("AFM_AUDIO_ERROR");
     require(engine.getPropertyStorage().getPropertiesFile().saveIfNeeded(), "Audio device opened but settings could not be saved");
     return currentAudioDevice(manager);
 }

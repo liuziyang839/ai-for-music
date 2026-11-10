@@ -43,7 +43,7 @@ void Session::saveAs(File folder) {
 var Session::execute(const String& method, const var& p) {
     if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
     if (method == "session.get") return snapshot();
-    if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone")
+    if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel")
         return executeAudioDevice(method, p);
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "render.stems") return startStemExport(p);

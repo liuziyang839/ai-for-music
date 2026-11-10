@@ -32,7 +32,13 @@ CMake 会为锁定版本的 JUCE 应用 `cmake/juce-webview-linear-escaping.patc
 .\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music"
 ```
 
-默认设备使用 JUCE 提供的设备类型，包括 WASAPI。音频和 MIDI 录制已通过测试输入设备验证。实体声卡、MIDI 键盘和 ASIO 低延迟监听仍需验收。
+默认设备使用 JUCE 提供的设备类型，包括 WASAPI 与 ASIO。构建启用 `JUCE_ASIO=1`，使用锁定 JUCE 内的 `native/asio` SDK，不额外安装 SDK。音频设置可选择驱动、采样率和缓冲，显示输入/输出及驱动报告往返延迟。ASIO 输入和输出必须来自同一驱动；录音轨支持独立输入 1、2 与立体声 1+2。
+
+ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该测试子进程并报告错误；保存的 ASIO 配置在引擎初始化前也会预检。打开失败先恢复先前设备，恢复失败尝试 WASAPI 共享模式，界面始终可切回 Windows 音频。录音期间禁止切换设备。预检降低驱动初始化崩溃或阻塞的风险，但实际实时驱动仍载入主进程；拔线、驱动运行期故障和长时间低延迟监听仍需实体验收。
+
+本机 UR22C 的 Yamaha ASIO 验证：48 kHz、512 样本，输入 15.17 ms、输出 18.15 ms，驱动报告往返 33.31 ms。测试音启动、工程播放推进、输入 1/2 与立体声录音及 WASAPI 回退通过；未做人耳听音、物理回环和拔线测试。该驱动只公开当前 512 样本，需在 **驱动控制面板** 调整固定缓冲；`audio.control_panel` 打开原厂面板，完成后刷新设备。此命令不改变工程版本或撤销历史，录音时拒绝打开面板。
+
+`python tests/test_asio.py` 使用私有设置枚举本机驱动，尝试 Yamaha ASIO 测试音、工程播放、三种输入录音与 WASAPI 回退，报告写到 `.runtime/asio-verification.json`。驱动占用时如实记录未能实测的部分，不关闭其他程序。驱动报告的输入与输出延迟之和不等于模拟回环实测；后者需要确认的回环连接。`python tests/test_audio_devices.py` 回归设置隔离与失败回滚，`python tests/test_input_channels_and_colors.py` 用托管双路信号验证通道分离。
 
 开发 React UI 时可运行 `.\app\AIForMusic.exe --workspace "D:\Workplace\AI for Music" --dev-ui http://localhost:5173`。不带该参数时，浏览器资源由原生 resource provider 从可执行文件旁的 `ui/` 提供；WebView 用户数据在工作目录的 `.runtime/webview`。`--headless` 不创建浏览器，`--scan`、`--render` 保留独立进程工作模式。
 

@@ -468,7 +468,7 @@ still wraps it in `result`):
 
 Windows includes every compiled JUCE backend: `Windows Audio` (WASAPI shared),
 `Windows Audio (Exclusive Mode)`, `Windows Audio (Low Latency Mode)` and
-`DirectSound`. ASIO remains disabled. `systemDefaultOutput` is the friendly name
+`DirectSound` and `ASIO` (bundled JUCE SDK). `systemDefaultOutput` is the friendly name
 of the default Windows render endpoint reported by WASAPI shared; it is an empty
 string if unavailable. Device names use the native strings unchanged, including
 Unicode. `isVirtual` checks the output name for virtual/虚拟, UU, VB-Audio,
@@ -486,6 +486,23 @@ and buffer size use the new device's defaults. Requested rate/buffer values must
 be supported exactly; JUCE rounding is treated as a failure. Failures return
 `ok: false` and a clear error, restoring the preceding working setup. Stop
 recording before selecting hardware. Hosted Device cannot be selected here.
+
+ASIO input and output must use the same driver (empty input disables capture).
+Changing the ASIO output follows it with the input unless input is explicit.
+ASIO setups are preflighted in a disposable `--probe-asio` child with an 8-second
+deadline, including saved setups before engine initialization. A hung/crashed
+probe does not load that driver in the host. The preceding device is restored;
+if restoration fails the host attempts WASAPI shared. `audio.devices.error`
+reports unavailable/disconnected outputs and saved-driver fallback. The UI
+offers an explicit Windows Audio fallback. Runtime driver processing remains
+in the host, so this is initialization protection rather than driver isolation.
+Input channels 1, 2 and stereo 1+2 use the same stable routing as WASAPI.
+The UI's driver round-trip estimate is inputLatencyMs + outputLatencyMs;
+physical loopback measurement requires an actual output-to-input connection.
+`audio.control_panel {}` opens the current driver's native panel on a user
+request, rejects recording, refreshes and persists the actual setup after return.
+It uses engine-command revision/undo semantics. A driver may expose only its
+current buffer in availableBufferSizes and require its panel to change it.
 
 The command uses Tracktion's own JUCE AudioDeviceManager, flushes pending wave
 input/output rebuilds, validates the default wave output, refreshes track outputs
