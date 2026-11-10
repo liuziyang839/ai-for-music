@@ -1,0 +1,315 @@
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -47,6 +47,19 @@
+ 
+     /// This will be called if the PluginManager doesn't know how to create a Plugin for the given info.
+     virtual Plugin::Ptr createCustomPlugin (PluginCreationInfo)                     { return {}; }
++
++    /// Decorates only the transient creation request; ExternalPlugin::desc and saved identity stay original.
++    virtual juce::PluginDescription decoratePluginCreationDescription (ExternalPlugin&, const juce::PluginDescription& d) { return d; }
++
++    /// Called once at the start of the complete device callback, before any graph work.
++    /// Must be realtime-safe and must not block.
++    virtual void beginAudioBlock (double /*sampleRate*/, int /*frames*/) {}
++
++    /// Optional transient host call context. Allocate it outside audio processing.
++    virtual std::shared_ptr<void> createExternalPluginCallContext (ExternalPlugin&) { return {}; }
++    /// Realtime-safe call scopes: implementations must not allocate, lock, or do I/O.
++    virtual void* enterExternalPluginCall (void*) noexcept { return nullptr; }
++    virtual void leaveExternalPluginCall (void*) noexcept {}
+ 
+     /// Gives the host a chance to do any extra configuration after a plugin is loaded
+     virtual void doAdditionalInitialisation (ExternalPlugin&)                       {}
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
+@@ -218,6 +218,9 @@
+ 
+     void timerCallback() override
+     {
++        if (recursive)
++            return;
++
+         if (plugins.isEmpty())
+         {
+             stopTimer();
+@@ -228,9 +231,6 @@
+             return;
+         }
+ 
+-        if (recursive)
+-            return;
+-
+         CRASH_TRACER_PLUGIN (plugins.getLast()->getName().toUTF8());
+ 
+         const juce::ScopedValueSetter<bool> setter (recursive, true, false);
+@@ -238,7 +238,9 @@
+         juce::Component modal;
+         modal.enterModalState (false);
+ 
+-        plugins.removeLast();
++        // Finish mutating the queue before destroying a processor: its teardown
++        // may pump GUI messages which enqueue another plugin for deletion.
++        std::unique_ptr<juce::AudioPluginInstance> deleting (plugins.removeAndReturn (plugins.size() - 1));
+     }
+ 
+ private:
+@@ -720,6 +722,41 @@
+         CRASH_TRACER_PLUGIN (getDebugName());
+         doFullInitialisation();
+     }
++}
++
++void ExternalPlugin::recreatePluginInstance()
++{
++    TRACKTION_ASSERT_MESSAGE_THREAD
++    jassert (! edit.getTransport().isRecording());
++    Edit::ScopedRenderStatus suspend (edit, true);
++    windowState->closeWindowExplicitly();
++    juce::ReferenceCountedArray<AutomatableParameter> retiredParameters;
++    for (auto* parameter : autoParamForParamNumbers)
++    {
++        if (parameter != nullptr)
++        {
++            retiredParameters.add (parameter);
++            parameter->disconnectFromPluginInstance();
++            removeActiveParameter (*parameter);
++        }
++    }
++    clearParameterList();
++    autoParamForParamNumbers.clear();
++    getParameterTree().clear();
++    deletePluginInstance();
++    // Preparation belongs to the old processor. Graph teardown deliberately
++    // preserves it for ordinary rebuilds, but a replacement must prepare anew.
++    isInstancePrepared = false;
++    lastSampleRate = 0;
++    lastBlockSizeSamples = 0;
++    latencySamples = 0;
++    latencySeconds = 0.0;
++    fullyInitialised = false;
++    initialiseFully();
++    for (auto* previous : retiredParameters)
++        if (auto replacement = getAutomatableParameterByID (previous->paramID))
++            edit.getParameterControlMappings().rebindParameter (*previous, *replacement);
++    changed();
+ }
+ 
+ void ExternalPlugin::forceFullReinitialise()
+@@ -1395,6 +1432,13 @@
+     CRASH_TRACER_PLUGIN (getDebugName());
+ 
+     const juce::ScopedLock sl (processMutex);
++    struct HostCallScope
++    {
++        EngineBehaviour& behaviour;
++        void* previous;
++        HostCallScope (EngineBehaviour& b, void* context) : behaviour (b), previous (b.enterExternalPluginCall (context)) {}
++        ~HostCallScope() { behaviour.leaveExternalPluginCall (previous); }
++    } hostCall (engine.getEngineBehaviour(), hostCallContext.get());
+     auto pi = getAudioPluginInstance();
+ 
+     if (playhead != nullptr)
+@@ -1863,14 +1907,15 @@
+    #endif
+ 
+     auto& dm = engine.getDeviceManager();
+-
+-    if (requiresAsyncInstantiation (engine, description))
++    const auto creationDescription = engine.getEngineBehaviour().decoratePluginCreationDescription (*this, description);
++
++    if (requiresAsyncInstantiation (engine, creationDescription))
+     {
+         isAsyncInitialising = true;
+ 
+         // The plugin might be deleted before the instance is created so use a weak-ref
+         engine.getPluginManager().pluginFormatManager
+-            .createPluginInstanceAsync (description, dm.getSampleRate(), dm.getBlockSize(),
++            .createPluginInstanceAsync (creationDescription, dm.getSampleRate(), dm.getBlockSize(),
+                                         [ep = makeSafeRef (*this)]
+                                         (auto instance, auto err)
+                                         {
+@@ -1893,7 +1938,7 @@
+     }
+     else
+     {
+-        if (auto newInstance = engine.getPluginManager().createPluginInstance (description,
++        if (auto newInstance = engine.getPluginManager().createPluginInstance (creationDescription,
+                                                                                dm.getSampleRate(), dm.getBlockSize(),
+                                                                                loadError))
+         {
+@@ -1930,6 +1975,7 @@
+     pi->setPlayHead (playhead.get());
+     supportsMPE = pi->supportsMPE();
+ 
++    hostCallContext = engine.getEngineBehaviour().createExternalPluginCallContext (*this);
+     engine.getEngineBehaviour().doAdditionalInitialisation (*this);
+ 
+     restorePluginStateFromValueTree (state);
+@@ -1940,6 +1986,7 @@
+ void ExternalPlugin::deletePluginInstance()
+ {
+     TRACKTION_ASSERT_MESSAGE_THREAD
++    hostCallContext.reset();
+     hasLoadedInstance = false;
+     isAsyncInitialising = false;
+     loadError = {};
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.h
+@@ -46,6 +46,13 @@
+ 
+     void initialiseFully() override;
+     void forceFullReinitialise();
++
++    /// Recreate only the native processor, retaining this plugin's identity and automation tree.
++    /// The caller must first flush plugin state and must not be recording.
++    void recreatePluginInstance();
++
++    /// Synchronise automation caches after direct native parameter restoration.
++    void refreshParameterValues();
+ 
+     /// Returns an error message if the plugin failed to load
+     juce::String getLoadError();
+@@ -207,6 +214,7 @@
+     class ProcessorChangedManager;
+     class LoadedInstance;
+     std::unique_ptr<LoadedInstance> loadedInstance;
++    std::shared_ptr<void> hostCallContext;
+     std::atomic<bool> hasLoadedInstance { false }, isInstancePrepared { false }, isAsyncInitialising { false };
+     bool deleteInstanceSynchronously = false;
+ 
+@@ -250,7 +258,6 @@
+     //==============================================================================
+     void doFullInitialisation();
+     void buildParameterList();
+-    void refreshParameterValues();
+     void updateDebugName();
+     void processPluginBlock (juce::AudioPluginInstance&, const PluginRenderContext&, bool processedBypass);
+ 
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -1329,6 +1329,7 @@
+ {
+     CRASH_TRACER
+     juce::FloatVectorOperations::disableDenormalisedNumberSupport();
++    engine.getEngineBehaviour().beginAudioBlock (currentSampleRate, numSamples);
+ 
+    #if JUCE_ANDROID
+     const ScopedSteadyLoad load (steadyLoadContext, numSamples);
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
+@@ -48,6 +48,18 @@
+         notifyListenersOfDeletion();
+     }
+ 
++    // A processor can be replaced while automation/undo still retains this
++    // parameter object. Retire its callbacks without changing automation state
++    // or external controller mappings in the owner plugin.
++    void disconnectFromPluginInstance()
++    {
++        auto* nativeParameter = getParam();
++        instanceDisconnected.store (true, std::memory_order_release);
++        if (nativeParameter != nullptr)
++            nativeParameter->removeListener (this);
++        cancelPendingUpdate();
++    }
++
+     void registerAsListener()
+     {
+         if (auto p = getParam())
+@@ -261,6 +273,7 @@
+ 
+ private:
+     const int parameterIndex;
++    std::atomic<bool> instanceDisconnected { false };
+     juce::String displayName;
+ 
+     const VSTXML::Param* param = nullptr;
+@@ -268,6 +281,8 @@
+ 
+     juce::AudioPluginInstance* getPlugin() const noexcept
+     {
++        if (instanceDisconnected.load (std::memory_order_acquire))
++            return nullptr;
+         jassert (plugin != nullptr);
+         return static_cast<ExternalPlugin&> (*plugin).getAudioPluginInstance();
+     }
+@@ -275,7 +290,11 @@
+     juce::AudioProcessorParameter* getParam() const noexcept
+     {
+         if (auto pi = getPlugin())
+-            return pi->getParameters()[parameterIndex];
++        {
++            auto& parameters = pi->getParameters();
++            if (juce::isPositiveAndBelow (parameterIndex, parameters.size()))
++                return parameters[parameterIndex];
++        }
+ 
+         return {};
+     }
+@@ -287,6 +306,8 @@
+ 
+     void parameterValueChanged (int index, float /*newValue*/) override
+     {
++        if (instanceDisconnected.load (std::memory_order_acquire))
++            return;
+         if (parameterIndex == index)
+             triggerAsyncUpdate();
+         else
+@@ -295,6 +316,8 @@
+ 
+     void parameterGestureChanged (int index, bool gestureIsStarting) override
+     {
++        if (instanceDisconnected.load (std::memory_order_acquire))
++            return;
+         if (! juce::MessageManager::existsAndIsCurrentThread())
+             return;
+ 
+@@ -318,6 +341,8 @@
+ 
+     void handleAsyncUpdate() override
+     {
++        if (instanceDisconnected.load (std::memory_order_acquire))
++            return;
+         // Some plugins send spurious parameter value changes (e.g. when their UI is opened)
+         // which can reset modifier base values so disable these from coming through if there
+         // are active modifiers etc.
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h
+@@ -33,6 +33,8 @@
+     bool isParameterMapped (AutomatableParameter& param) const  { return parameters.contains (&param); }
+     bool getParameterMapping (AutomatableParameter&, int& channel, int& controllerID) const;
+     bool removeParameterMapping (AutomatableParameter&);
++    /// Rebind a recreated logical parameter without changing controllers, state or undo history.
++    void rebindParameter (AutomatableParameter& oldParameter, AutomatableParameter& replacement);
+ 
+     //==============================================================================
+     int getNumControllerIDs() const                 { return controllerIDs.size(); }
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp
+@@ -188,6 +188,26 @@
+ 
+     removeMapping (index);
+     return true;
++}
++
++void ParameterControlMappings::rebindParameter (AutomatableParameter& oldParameter, AutomatableParameter& replacement)
++{
++    jassert (oldParameter.getOwnerID() == replacement.getOwnerID() && oldParameter.paramID == replacement.paramID);
++    if (&oldParameter == &replacement)
++        return;
++
++    {
++        const juce::ScopedLock sl (lock);
++        for (int i = 0; i < parameters.size(); ++i)
++        {
++            if (parameters[i].get() == &oldParameter)
++            {
++                parameters.set (i, &replacement);
++                parameterFullNames.set (i, replacement.getFullName());
++            }
++        }
++    }
++    sendChangeMessage();
+ }
+ 
+ //==============================================================================
