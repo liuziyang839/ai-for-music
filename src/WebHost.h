@@ -27,12 +27,16 @@ private:
     void timerCallback() override;
     void pushState();
     Session& session;
-    String devUrl, lastState;
+    String devUrl;
+    juce::int64 stateRevision = -1;
+    bool incrementalState = false;
     juce::File uiFolder;
     std::unique_ptr<Browser> browser;
     std::unique_ptr<juce::FileChooser> chooser;
     Meters meters;
     bool loaded = false, wasPlaying = false;
     int ticks = 0;
+    double syncMilliseconds = 0;
+    juce::int64 syncCalls = 0, syncMessages = 0, syncBytes = 0;
 };
 }

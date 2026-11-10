@@ -32,8 +32,15 @@ WebBrowserComponent::Options WebHost::options() {
             .withBackgroundColour(Colour(0xff0e1014)).withStatusBarDisabled())
         .withKeepPageLoadedWhenBrowserIsHidden()
         .withNativeIntegrationEnabled()
+        .withNativeFunction("afm_sync_stats", [this](const Array<var>&, Completion complete) {
+            complete(object({{"calls", syncCalls}, {"milliseconds", syncMilliseconds},
+                {"messages", syncMessages}, {"bytes", syncBytes}}));
+        })
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
-            complete(session.request(args.size() == 1 ? args[0] : var(), Session::Source::ui));
+            const auto request = args.size() == 1 ? args[0] : var();
+            if (request["method"].toString() == "session.sync") incrementalState = true;
+            complete(session.request(request, Session::Source::ui));
+            if (!Session::isReadOnly(request["method"].toString())) pushState();
         })
         .withNativeFunction("afm_dialog", [this](const Array<var>& args, Completion complete) { dialog(args, std::move(complete)); })
         .withNativeFunction("afm_window", [this](const Array<var>& args, Completion complete) { windowAction(args, std::move(complete)); })
@@ -42,7 +49,7 @@ WebBrowserComponent::Options WebHost::options() {
                 + (URL(devUrl).getPort() != 0 ? ":" + String(URL(devUrl).getPort()) : "")});
 }
 void WebHost::Browser::pageFinishedLoading(const String&) {
-    host.loaded = true; host.lastState.clear(); host.pushState();
+    host.loaded = true; host.stateRevision = -1; host.incrementalState = false; host.pushState();
     SafePointer<WebHost> safe(&host);
     MessageManager::callAsync([safe] { if (safe) safe->focusBrowser(); });
 }
@@ -129,16 +136,16 @@ void WebHost::windowAction(const Array<var>& args, Completion complete) {
 }
 void WebHost::pushState() {
     if (!loaded || !browser->isShowing()) return;
-    auto state = session.snapshot();
-    // The playhead streams separately via afm_transport; leaving it out keeps the
-    // diff quiet during playback so the UI only re-renders on real changes.
-    if (auto* o = state.getDynamicObject()) {
-        o->removeProperty("positionSeconds"); o->removeProperty("positionBeats"); o->removeProperty("meter"); o->removeProperty("currentBpm");
-        o->removeProperty("chainPlayback");
-        o->removeProperty("scenePlayback");
-    }
-    auto json = JSON::toString(state, true);
-    if (json != lastState) { browser->emitEventIfBrowserIsVisible("afm_state", state); lastState = std::move(json); }
+    const auto started = Time::getMillisecondCounterHiRes();
+    const ScopeGuard measure([&] { ++syncCalls; syncMilliseconds += Time::getMillisecondCounterHiRes() - started; });
+    auto update = session.syncState(stateRevision);
+    if (update["kind"].toString() == "unchanged") return;
+    if (!incrementalState && update["kind"].toString() == "patch") update = session.syncState();
+    const auto state = update["state"];
+    const bool patch = update["kind"].toString() == "patch";
+    stateRevision = patch ? (int64)state["revision"] : (int64)state["syncRevision"];
+    ++syncMessages; syncBytes += (int64)JSON::toString(state, true).getNumBytesAsUTF8();
+    browser->emitEventIfBrowserIsVisible(patch ? "afm_state_patch" : "afm_state", state);
 }
 void WebHost::timerCallback() {
     auto transport = session.transportSnapshot();

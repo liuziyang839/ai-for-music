@@ -45,6 +45,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "midi.import" || method == "midi.export") return exchangeMidi(*this, method, p);
     if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
     if (method == "session.get") return snapshot();
+    if (method == "session.sync") return syncState(p.hasProperty("baseRevision") ? (int64)numberField(p, "baseRevision", -1, 9007199254740991.0) : -1);
     if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel")
         return executeAudioDevice(method, p);
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
@@ -136,7 +137,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "track.add") {
         auto name = stringField(p, "name").substring(0, 128);
         auto tracks = te::getAudioTracks(*edit);
-        require(tracks.size() < 128, "Prototype track limit reached");
+        require(tracks.size() < 512, "Track limit reached");
         auto kind = p.hasProperty("kind") ? stringField(p, "kind") : "audio";
         const bool mixerTrack = kind == "group" || kind == "return";
         require(kind == "audio" || kind == "instrument" || mixerTrack, "Unknown track kind");

@@ -1,4 +1,4 @@
-# UI ↔ Engine bridge protocol (v2)
+# UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
 The desktop UI is a React app (`ui/`) running inside a JUCE `WebBrowserComponent` (WebView2).
 It talks to the native engine **only** through the same command layer the MCP server uses
@@ -30,10 +30,85 @@ looking at the latest pushed state and works optimistically). The MCP/TCP path k
 
 | Event | When | Payload |
 | --- | --- | --- |
-| `afm_state` | Once after page load (UI also calls `session.get`), then whenever the JSON of `session.get` differs from the last emitted one. Poll at 5 Hz on the message thread (also covers async plugin init). | full Session object (§3) |
+| `afm_state` | Initial page state, project replacement, or recovery when the consumer's stream revision is no longer available. Legacy consumers that never request `session.sync` receive full states on changes. | full Session object (§3), with `syncRevision` and per-entity `version` |
+| `afm_state_patch` | After opting in via `session.sync`, on dirty entity changes. UI commands flush immediately; non-UI/native changes coalesce at up to 5 Hz. Clean ticks do not rebuild snapshots or serialize JSON. | revisioned patch (§2.1) |
 | `afm_transport` | 30 Hz | `{playing, recording, positionBeats, positionSeconds, bpm, cpu}` (`cpu` = 0..1 engine CPU usage if cheaply available, else omit) |
 | `afm_meters` | 30 Hz while playing; once at 0 when playback stops | `{master: [l, r], tracks: {[trackId]: [l, r]}}` — peak linear gain 0..~2 since last emission, from each track's level meter plugin / master level measurer |
 | `afm_activity` | after every **mutating** request from either source | `{source: "ui" | "ai", method, ok, error?, revision, at: ms epoch}` |
+
+### 2.1 Incremental synchronization
+
+`session.get {}` remains the complete, uncached engine snapshot for MCP and diagnostics,
+including every MIDI clip's complete `notes`. It does not opt a browser into patches.
+The UI initializes and resynchronizes with the read-only command
+`session.sync {baseRevision?: number}` through the same `Session::request` boundary.
+Omit the base (or pass `-1`) to explicitly request a complete cached snapshot.
+This read does not alter command revision, undo, or activity history.
+
+```ts
+type SyncReply = { kind: "full"; state: Session }
+  | { kind: "patch"; state: StatePatch }
+  | { kind: "unchanged"; revision: number };
+interface StatePatch {
+  baseRevision: number;
+  revision: number; // always baseRevision + 1
+  fields: Partial<Omit<Session, "tracks" | "syncRevision">>;
+  tracks: Omit<Track, "clips">[]; // complete metadata, not partial entity merges
+  clips: { trackId: string; clip: Clip }[]; // complete changed/new clip
+  removedTrackIds: string[];
+  removedClipIds: string[];
+  trackOrder?: string[]; // present only when ordering/membership changes
+  clipOrder: { trackId: string; clipIds: string[] }[]; // changed owners only
+}
+```
+
+`Session.revision` still means optimistic concurrency for commands. A separate,
+process-local `syncRevision` orders the UI stream, including native/plugin changes,
+devices, recording, recovery, preset libraries, and asynchronous job completion.
+It increases once per materialized change batch; project replacement always emits
+a full snapshot and continues the process-local stream counter. Track and clip
+`version` values increase when their cached contents change; a clip edit does not
+increase its owner's metadata version. Versions are not saved in the project.
+
+The native cache retains the latest patch. A matching base receives that patch;
+the current revision receives `unchanged`; any older/unknown base receives `full`.
+The browser push cursor is independent of a command reply's cursor. Thus a command
+reply and an event can contain the same patch. Ignore duplicates whose revision is
+at most the applied `syncRevision`. Apply a newer patch only if its base equals the
+applied revision and its revision is exactly base + 1. On a gap, invalid owner/order,
+or missing initial state, request one serialized `session.sync {baseRevision:-1}`.
+Reject stale full replies by `syncRevision`; continue normal pushes after recovery.
+Do not infer stream continuity from command reply revisions.
+
+Apply metadata upserts, clip upserts, deletions and explicit orders atomically.
+Entity upserts replace all metadata (so removed optional fields disappear).
+Unchanged tracks, clips and nested data retain their existing JS object identity;
+only edited owners receive new clip arrays. Full recovery snapshots also reconcile
+objects by stable ID. Transport position, meter, current BPM and live scene/chain
+playback remain separate telemetry and are omitted from cached full states/patches.
+
+Invalidation observes the Edit ValueTree (including undo/redo and recording edits),
+UndoManager, native plugin Selectable notifications and audio device manager.
+Bounded polling observes job/recovery/audition flags; it does not traverse project
+tracks, clips or notes. Track/clip membership and ID indexes are updated on structural
+changes. Tempo changes invalidate all affected beat coordinates. Shared-rack changes
+invalidate dependent track metadata. Global scene/library data is cached between
+changes. A clean `pushState` returns before snapshot building and JSON serialization.
+
+MIDI data remains in each clip cache, and is sent only with that clip's upsert.
+This avoids introducing divergent note ownership across piano roll, steps, scenes,
+groove operations and copy/paste. Commands already bound an editable clip to 10,000
+notes. The arrangement renderer samples at most 128 thumbnail notes per immutable
+clip object. The tradeoff is that editing a very dense clip still rebuilds/transmits
+that clip's notes; unrelated project notes have no synchronization cost. An editor
+subscription protocol can be added separately if dense-clip measurements warrant it.
+
+`afm_sync_stats []` is a read-only bridge diagnostic native function returning
+cumulative `{calls,milliseconds,messages,bytes}`. Time covers `pushState` on the
+message thread, including event dispatch; bytes are compact UTF-8 payload bytes,
+excluding the JUCE/WebView envelope. The benchmark observes payload bytes and
+command-to-event receipt in the actual WebView; it does not claim audio latency or
+React paint latency. No diagnostics modify project/undo state.
 
 ## 3. Session object (`session.get` result, also `afm_state` payload)
 
@@ -43,6 +118,7 @@ key says `Seconds`.
 ```ts
 interface Session {
   revision: number;
+  syncRevision?: number; // present in cached UI full snapshots
   presetLibraryRevision: number; // increments after a library save or metadata update
   projectName: string;            // project folder name
   projectPath: string;            // absolute path to project.aimusic
@@ -68,6 +144,7 @@ interface Session {
 
 interface Track {
   id: string;
+  version?: number;              // UI metadata cache version
   name: string;
   color: string;                  // "#rrggbb"; persisted on the track (te::Track colour)
   kind: "instrument" | "audio" | "group" | "return" | "instrument_output";
@@ -85,6 +162,7 @@ interface Track {
 
 interface Clip {
   id: string;
+  version?: number;              // UI clip cache version
   type: "midi" | "audio";
   name: string;
   color?: string;
@@ -138,6 +216,7 @@ Track IDs may be the literal `"master"` where noted.
 
 ### Project / transport
 - `session.get` {}
+- `session.sync` {baseRevision?: number} — read-only UI stream handshake/pull/recovery (§2.1)
 - `project.new` {} · `project.open` {path} · `project.save` {} · ★`project.save_as` {path: folder path; copies the project folder contents and switches to it}
 - `transport.play` {} · `transport.stop` {} · ★`transport.toggle` {}
 - `transport.seek` {seconds} **or** ★{beat}

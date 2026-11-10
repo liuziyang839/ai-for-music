@@ -46,7 +46,7 @@ ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该
 
 `src/Main.cpp` 负责进程模式、原生主窗口和退出保存；`WebHost.*` 承载 WebView2、异步文件选择器和桥接事件。React 的 `afm_request` 与 `ControlServer` 均调用 `Session::request`，只有 UI 来源可以省略 `expectedRevision`。所有修改请求（包括失败）在该边界发布带 `ui`/`ai` 来源的活动事件。协议见 `docs/bridge-protocol.md`。
 
-`Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 以 5 Hz 对比并推送状态，以 30 Hz 推送传输和播放中的电平。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。
+`Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 监听脏实体并缓存轨道和片段，UI 命令完成后立即推送增量，其他来源最多以 5 Hz 合并推送；空闲不重建快照或序列化。`session.get` 保留完整快照，`session.sync` 提供带独立 revision 的增量和完整兜底。传输和播放中的电平以 30 Hz 推送。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。
 
 `Jobs.cpp` 在消息线程轮询作业，每个 VST3 用一个子进程顺序扫描，单个失败或超时后继续；会话保留最近 10 个作业。`StemExport.cpp` 从同一工程快照用独立进程逐份渲染 WAV/FLAC，校验格式和帧数后一次发布整套文件。`AudioPeaks.cpp` 按文件路径、大小与修改时间缓存源波形，并按片段可见范围返回合并为单声道的 min/max 对。CPU 字段可选，目前未发送。
 
@@ -186,3 +186,5 @@ python tests/test_multiout.py
 - 文件交换支持 PPQ type-0/1 MIDI 与 WAV/FLAC；SMPTE、type-2 MIDI、完整 MPE 逐音表达及其他宿主工程格式不在本批范围。速度渐变导出为离散近似，MP3 未加入。随机插件的独立渲染不能保证两次波形相同；逐采样一致测试使用确定性音频源。
 
 依赖保留各自许可，JUCE 与 Tracktion 分别授权。当前是本地开发验证；在对外分发前，需要按拟采用的开源或商业发行方式确认依赖许可。[JUCE 9 条款](https://juce.com/legal/juce-9-licence/)、[Tracktion 许可](https://github.com/Tracktion/tracktion_engine/blob/develop/LICENSE.md)
+
+增量同步验证：`node tests/test_sync_store.mjs` 检查生产补丁 reducer 的引用、排序、删除和断档；`python tests/test_sync_native.py` 检查原生缓存与独立完整快照；`python tests/test_sync_ui.py` 在 Project-4-01 副本中加载实际 React 界面。`python tests/sync_benchmark.py --label after` 在真实 WebView2 测试 34/100/200 轨，报告 `.runtime/sync-benchmark.json`。修改前同一脚本使用仅增加计时观测的基线可执行文件：`python tests/sync_benchmark.py --label before --exe .runtime/sync-baseline.exe`。
