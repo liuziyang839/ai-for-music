@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <deque>
+#include <future>
 #include <functional>
 #include <map>
 #include <set>
@@ -17,6 +18,7 @@ void require(bool condition, const String& message);
 class TransientAnalysis;
 class MidiRecall;
 class AudioTestTone;
+class ProjectRecovery;
 
 class Session : private juce::Timer, private te::TransportControl::Listener {
 public:
@@ -36,6 +38,7 @@ public:
     void newProject();
     void openProject(juce::File manifest);
     void save();
+    var recoveryStatus() const;
     void finishRecording(bool keepPlaying = false);
     void saveAs(juce::File folder);
     void captureNativeParameterState();
@@ -52,6 +55,13 @@ public:
     int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
     struct Job;
+    var executeRecovery(const String&, const var&);
+    void updateAutosave();
+    std::unique_ptr<ProjectRecovery> recovery;
+    double nextAutosave = 0;
+    juce::int64 autosavedRevision = -1, autosavedChange = -1;
+    bool autosaveEnabled = true;
+    double autosaveSeconds = 120;
     var executeAudioDevice(const String&, const var&);
     void refreshAudioDevices();
     bool audioDevicesInitialised = false;

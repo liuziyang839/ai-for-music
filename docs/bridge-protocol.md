@@ -408,6 +408,29 @@ Commands (each mutating one is a single undo transaction):
 ### Tracks
 - `track.duplicate {trackId}` → `{trackId}` new track inserted below with copies of plugins (including state), clips, notes, automation, mix settings; name gets " 2" suffix.
 
+## Automatic save and crash recovery
+
+`recovery.status {}` is read-only and returns `{enabled, intervalSeconds, pending,
+previousExitUnclean, writing, error, path, savedAt}`. The session snapshot includes
+the same object as `recovery`. `autosave.set {enabled?, intervalSeconds?}` accepts
+1–3600 seconds (default 120), persists engine preferences and does not advance
+the project revision or enter undo history. Both bridges use normal request IDs.
+
+`recovery.choose {version: "autosave" | "saved"}` requires the current revision on
+TCP, advances revision and creates no undo transaction. Until a choice is made,
+project edits, saves and switches are blocked. Both on-disk versions survive the
+choice; explicit save or normal close confirms the version and cleans recovery
+copies. Closing an unresolved prompt retains recovery for the next launch.
+Autosave only writes dirty edits to `.autosave/recovery.tracktionedit`, using a
+detached engine tree and background serialization/atomic replacement. It never
+updates the formal manifest or session file, and never requests plugin state or
+stops transport during playback/recording. Unsynchronized plugin-internal state
+and unfinished recordings are outside the recovery guarantee.
+
+MCP tools: `get_recovery_status`, `set_autosave`, `choose_recovery_version`.
+Repeatable verification: `python tests/test_autosave_p0.py`, report
+`.runtime/autosave-verification.json`.
+
 ## Audio hardware and isolated settings
 
 These commands configure the engine, independently of the project. None changes

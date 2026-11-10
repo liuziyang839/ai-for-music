@@ -41,6 +41,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
     if (method == "session.get") return snapshot();
     if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone")
         return executeAudioDevice(method, p);

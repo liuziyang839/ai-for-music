@@ -5,6 +5,7 @@
 #include "DrumRack.h"
 #include "Articulations.h"
 #include "AudioDevices.h"
+#include "ProjectRecovery.h"
 #include <cmath>
 
 namespace afm {
@@ -188,6 +189,8 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
     root.getChildFile(".runtime").createDirectory();
+    autosaveEnabled = (bool)engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_AUTOSAVE_ENABLED", true);
+    autosaveSeconds = jlimit(1.0, 3600.0, (double)engine.getPropertyStorage().getPropertiesFile().getDoubleValue("AFM_AUTOSAVE_SECONDS", 120));
     startTimer(100);
     auto cache = root.getChildFile(".runtime/plugins.xml");
     if (auto xml = XmlDocument::parse(cache)) engine.getPluginManager().knownPluginList.recreateFromXml(*xml);
@@ -216,6 +219,7 @@ Session::~Session() {
         edit->getTransport().stop(false, false);
         edit->getTransport().removeListener(this);
     }
+    recovery.reset();
     commandTransactions.reset();
     edit.reset();
 }
@@ -223,9 +227,11 @@ void Session::newProject() {
     stopTakePreview();
     finishRecording();
     if (edit) save();
+    recovery.reset();
     projectId = Uuid().toString();
     projectFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + projectId.substring(0, 8), "", true);
     require(projectFolder.createDirectory().wasOk(), "Cannot create project folder");
+    recovery = std::make_unique<ProjectRecovery>(projectFolder);
     if (edit) edit->getTransport().removeListener(this);
     commandTransactions.reset();
     edit = te::createEmptyEdit(engine, projectFolder.getChildFile("session.tracktionedit"));
@@ -247,6 +253,9 @@ void Session::openProject(File manifest) {
     stringField(data, "id");
     auto source = manifest.getSiblingFile("session.tracktionedit");
     require(source.existsAsFile() && XmlDocument::parse(source) != nullptr, "Missing or invalid session file");
+    require(!recovery || !recovery->pending, "Choose a recovery version before changing projects");
+    const bool sameProject = recovery && manifest.getParentDirectory() == projectFolder;
+    auto nextRecovery = sameProject ? nullptr : std::make_unique<ProjectRecovery>(manifest.getParentDirectory());
     stopTakePreview();
     finishRecording();
     if (edit) save();
@@ -263,6 +272,10 @@ void Session::openProject(File manifest) {
     restoreNativeParameterState();
     projectFolder = manifest.getParentDirectory();
     projectId = data["id"].toString();
+    if (nextRecovery) recovery = std::move(nextRecovery);
+    edit->resetChangedStatus();
+    autosavedRevision = -1; autosavedChange = -1;
+    nextAutosave = Time::getMillisecondCounterHiRes() + autosaveSeconds * 1000;
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
 }
 void Session::prepareEdit() {
@@ -299,6 +312,8 @@ void Session::finishRecording(bool keepPlaying) {
 }
 void Session::save() {
     require(edit != nullptr, "No project loaded");
+    require(!recovery || !recovery->pending, "Choose a recovery version before saving");
+    if (recovery) recovery->wait();
     captureNativeParameterState();
     auto editFile = projectFolder.getChildFile("session.tracktionedit");
     TemporaryFile tempEdit(editFile);
@@ -311,6 +326,9 @@ void Session::save() {
     require(tempManifest.getFile().replaceWithText(JSON::toString(data, false))
         && tempManifest.overwriteTargetFileWithTemporary(), "Could not write project manifest");
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
+    edit->resetChangedStatus();
+    if (recovery) recovery->saved();
+    nextAutosave = Time::getMillisecondCounterHiRes() + autosaveSeconds * 1000;
 }
 ValueTree captureNativeParameters(te::ExternalPlugin& plugin) {
     ValueTree values("AFM_NATIVE_PARAMETERS");
@@ -413,7 +431,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
+    return method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -514,8 +532,9 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "audio.set" || method == "audio.test_tone";
+        const bool engineOnly = method == "audio.set" || method == "audio.test_tone" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
+            require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
                 require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
                 require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
@@ -530,7 +549,7 @@ var Session::request(const var& envelope, Source source) {
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save")
                 stopChainPlayback();
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop) stopMidiTakePreview();
-            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly;
+            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -539,6 +558,11 @@ var Session::request(const var& envelope, Source source) {
         }
         auto result = execute(method, envelope["params"]);
         if (!readOnly && !engineOnly) {
+            // Tracktion clears its loading dirty flag on a delayed timer. Keep
+            // command edits made immediately after open/recovery dirty as well.
+            if (recovery && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo"
+                || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
+                recovery->edited = true;
             if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
                 // Serialising the render snapshot flushes temporary plugin state
                 // into the edit tree. Drop those writes and keep the redo branch.

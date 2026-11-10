@@ -1,3 +1,4 @@
+import { Recovery } from "./components/Recovery";
 import { useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
 import { Browser } from "./components/Browser";
@@ -315,6 +316,7 @@ export function App() {
       <Toasts />
       <Help />
       <Settings />
+      <Recovery />
       <AddTrackDialog />
       <AudioSettings />
       <StemExport />

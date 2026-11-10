@@ -1,4 +1,4 @@
-AI for Music exposes 118 typed tools through the official MCP Python SDK over stdio.
+AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -10,6 +10,7 @@ The tools are:
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
 | Audio devices | `get_audio_devices`, `set_audio_device`, `play_test_tone` |
+| Crash recovery | `get_recovery_status`, `set_autosave`, `choose_recovery_version` |
 | Transport | `transport` with `play`, `stop`, `seek`, `set_loop`, `set_punch`, `set_midi_cycle`, `set_tempo`, `remove_tempo_point`, `set_tempo_map`, `set_time_signature`, `remove_time_signature`, `set_metronome` |
 | Song structure | `edit_marker`, `navigate_marker`, `arrange_section` |
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |

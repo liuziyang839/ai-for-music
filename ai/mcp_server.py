@@ -258,6 +258,28 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
 
 
 @_tool(annotations=READ_ONLY)
+def get_recovery_status() -> dict[str, Any]:
+    """Read crash detection, pending version choice, autosave settings, path, write state and errors."""
+    return _read("recovery.status")
+
+
+@_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def set_autosave(enabled: bool | None = None,
+                 interval_seconds: Annotated[float, Field(strict=True, ge=1, le=3600, allow_inf_nan=False)] | None = None) -> dict[str, Any]:
+    """Configure automatic recovery snapshots (default 120 seconds), outside project undo."""
+    params = {key: value for key, value in {"enabled": enabled, "intervalSeconds": interval_seconds}.items() if value is not None}
+    if not params:
+        raise ValueError("Supply an autosave setting")
+    return _read("autosave.set", params)
+
+
+@_tool()
+def choose_recovery_version(version: Literal["autosave", "saved"]) -> dict[str, Any]:
+    """Resolve a pending crash recovery choice. Both files survive until explicit save or normal close."""
+    return _mutate("recovery.choose", {"version": version})["result"]
+
+
+@_tool(annotations=READ_ONLY)
 def get_audio_devices() -> dict[str, Any]:
     """List all native audio backends and input/output names, current setup, latency, system default and virtual-output detection. Does not change the project."""
     return _read("audio.devices")

@@ -424,6 +424,7 @@ export interface SessionInput {
 }
 
 export interface Session {
+  recovery?: { enabled: boolean; intervalSeconds: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
   grooves?: GrooveSummary[];

@@ -70,7 +70,7 @@ public:
         if (lock) { lock->exit(); lock.reset(); }
     }
     void systemRequestedQuit() override {
-        try { if (session) { session->finishRecording(); session->save(); } }
+        try { if (session) { session->finishRecording(); if (!(bool)session->recoveryStatus()["pending"]) session->save(); } }
         catch (const std::exception& ex) { AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, String::fromUTF8("保存失败"), ex.what()); return; }
         quit();
     }

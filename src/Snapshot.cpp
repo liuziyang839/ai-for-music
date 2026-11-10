@@ -171,7 +171,7 @@ var Session::snapshot() {
         }
         inputs.add(description);
     }
-    return object({{"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
+    return object({{"recovery", recoveryStatus()}, {"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
         {"audioDevice", audioDevice ? audioDevice->getName() : String()},
         {"audioDeviceType", audioDevice ? audioDevice->getTypeName() : String()},
         {"audioOutputIsVirtual", isVirtualAudioOutput(engine.getDeviceManager().deviceManager.getAudioDeviceSetup().outputDeviceName)},

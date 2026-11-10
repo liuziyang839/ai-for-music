@@ -82,6 +82,7 @@ void Session::updateJob(Job& job) {
     job.collected = true;
 }
 void Session::timerCallback() {
+    updateAutosave();
     collectMidiRecall();
     updatePunch();
     if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
