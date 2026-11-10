@@ -70,6 +70,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "audio.transient_apply": "按起音对齐或切片",
   "plugin.load": "加载插件", "plugin.builtin": "加载内置插件", "plugin.remove": "移除插件", "plugin.enable": "插件开关", "plugin.move": "插件顺序",
   "plugin.parameter_set": "插件参数", "plugin.editor": "打开插件界面", "plugins.scan": "扫描插件", "plugins.scan_folder": "扫描插件目录",
+  "plugin.isolation.set": "插件运行方式", "plugin.isolation.reload": "重新载入插件",
   "rack.create": "新建并联机架", "rack.rename": "重命名机架", "rack.branch_add": "添加并联支路", "rack.branch_remove": "删除并联支路",
   "rack.branch_set": "调整支路混音", "rack.device_move": "移动支路设备",
   "rack.zones_set": "编辑音源分区", "rack.selector_set": "设置链选择",

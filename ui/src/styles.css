@@ -191,6 +191,23 @@ select.input { padding: 0 4px; }
 .track-plugin:disabled { color: var(--text-3); cursor: default; }
 .track-plugin span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track-plugin svg, .slot-editor svg { flex: none; }
+.plugin-fault { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px; color: var(--rec); background: var(--inset); font-size: 11px; }
+.plugin-fault-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.plugin-fault-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.plugin-fault strong { font-size: 10px; font-weight: 500; }
+.plugin-fault .plugin-reload { flex: none; padding: 0 4px; font-size: 10px; }
+.plugin-fault.compact { flex: 1; gap: 3px; padding: 2px 0; font-size: 10px; }
+.track-head .plugin-fault.compact { background: transparent; }
+.track-head .plugin-fault-copy { flex-direction: row; align-items: center; gap: 4px; }
+.track-head .plugin-fault-name { flex: 1; min-width: 0; }
+.track-head .plugin-fault strong { flex: none; }
+.track-head .plugin-reload { height: 18px; }
+.slot.fault { height: auto; min-height: 42px; padding: 1px 4px; cursor: default; }
+.slot.fault .plugin-fault { background: transparent; }
+.slot.fault .slot-sidechain, .slot.fault .slot-outputs { display: none; }
+.slot.off .plugin-fault span { text-decoration: none; }
+.isolation-suggestion { padding: 24px; width: 440px; max-width: calc(100vw - 40px); }
+.isolation-suggestion .row { justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .track-head .gain { font: 10px var(--mono); color: var(--text-2); }
 .track-head .vmeter { width: 5px; flex: none; background: var(--inset); position: relative; margin: 4px 4px 4px 0; border-radius: 2px; overflow: hidden; }
 .track-head .vmeter canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

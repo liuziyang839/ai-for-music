@@ -18,6 +18,7 @@ import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
 import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 import { RackZonesButton } from "./RackZones";
+import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 
 interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string }
 const PAGE = 16;
@@ -54,8 +55,9 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
   const busy = useRef(false);
+  const fault = pluginFaultLabel(p);
   const load = async () => {
-    if (busy.current) return;
+    if (busy.current || fault) return;
     const r = await backend.request<Param[]>("plugin.parameters", { instanceId: p.id });
     if (r.ok && Array.isArray(r.result)) setParams(r.result);
   };
@@ -63,7 +65,7 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
     load();
     const t = setInterval(load, 700); // keep in sync with the plugin's own UI / automation
     return () => clearInterval(t);
-  }, [p.id]);
+  }, [p.id, fault]);
   const filtered = q ? params.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : params;
   const perPage = context ? 8 : PAGE;
   const pages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -76,7 +78,7 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
     if (r) setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, ...r } : x)));
   };
   const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
-  const canOpen = p.hasEditor && p.ready && !p.error;
+  const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   return (
     <div className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
       <div className="dhead">
@@ -90,20 +92,22 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
           { label: "打开插件界面", icon: <I.Window />, disabled: !canOpen, action: () => openPluginEditor(p) },
           { label: p.enabled ? "旁通" : "启用", icon: <I.Power />, action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
           ...devicePresetItems(p),
+          ...isolationMenuItems(p),
           ...deviceRackItems(p, trackId, context),
           { sep: true },
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
+      <PluginFault plugin={p} />
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
         <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
       </div>}
       <div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
-        {!p.ready && !p.error && <div className="empty">加载中…</div>}
-        {p.error && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
-        {shown.map((x) => (
+        {!p.ready && !p.error && !fault && <div className="empty">加载中…</div>}
+        {p.error && !fault && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
+        {!fault && shown.map((x) => (
           <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
             onContextMenu={(e) => openMenu(e, [
               x.macroId

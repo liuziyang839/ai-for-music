@@ -2,7 +2,7 @@ import { memo } from "react";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
-import { editorLabel, openPluginEditor, showDeviceChain } from "../plugins";
+import { editorLabel, leafPlugins, openPluginEditor, showDeviceChain } from "../plugins";
 import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
 import { pluginMenuItems } from "./Inspector";
@@ -11,27 +11,32 @@ import { OutputPicker, SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import * as I from "./Icons";
 import { devicePresetItems } from "./Presets";
+import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
     <div className="slots">
       {plugins.map((p) => {
         const label = p.branches ? `显示 ${p.name} 的支路` : editorLabel(p);
-        const canOpen = !!p.branches || (p.hasEditor && p.ready && !p.error);
+        const failedPlugin = leafPlugins([p]).find((device) => pluginFaultLabel(device));
+        const fault = failedPlugin && pluginFaultLabel(failedPlugin);
+        const canOpen = !!p.branches || (p.hasEditor && p.ready && !p.error && !fault);
         const open = () => p.branches ? showDeviceChain(trackId) : openPluginEditor(p);
         return (
-        <div key={p.id} className={"slot" + (p.type === "instrument" ? " inst" : "") + (p.enabled ? "" : " off")}
+        <div key={p.id} className={"slot" + (p.type === "instrument" ? " inst" : "") + (p.enabled ? "" : " off") + (fault ? " fault" : "")}
           onContextMenu={(e) => openMenu(e, [
             { label, disabled: !canOpen, action: open },
             { label: p.enabled ? "旁通" : "启用", action: () => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled }) },
             ...devicePresetItems(p),
+            ...isolationMenuItems(p),
             { sep: true },
             { label: "移除", danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
           ])}>
           <button className="pw" title={p.enabled ? "旁通" : "启用"}
             onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })} />
-          <button className="slot-editor" title={label} aria-label={label} disabled={!canOpen}
+          {failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : <button className="slot-editor" title={label} aria-label={label} disabled={!canOpen}
             onClick={open}><span>{p.name}</span>{p.branches ? <I.Layers size={11} /> : <I.Window size={11} />}</button>
+          }
           <SidechainPicker plugin={p} trackId={trackId} compact />
           {(p.outputBuses?.length ?? 0) > 1 && <button className="btn flat small slot-outputs" title={`设置 ${p.name} 的多输出`}
             onClick={() => openInstrumentOutputs(p.id)}>OUT</button>}

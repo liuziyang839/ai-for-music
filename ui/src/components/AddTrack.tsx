@@ -11,6 +11,7 @@ import { cmd, useStore } from "../store";
 import { scanFolder, usePluginList } from "./Browser";
 import * as I from "./Icons";
 import { PluginGrouping } from "./PluginGrouping";
+import { choosePluginIsolation } from "./PluginIsolation";
 
 type DialogKind = "instrument" | "audio" | "group" | "return";
 
@@ -91,6 +92,10 @@ function Dialog({ initial }: { initial: DialogKind }) {
     try {
       try { localStorage.setItem(STORAGE, JSON.stringify({ instrument: instrumentKey, openEditor, arm })); } catch { /* ignore */ }
       const selectedInstrument = kind === "instrument" ? instruments.find((p) => p.key === instrumentKey) : undefined;
+      const isolationMode = selectedInstrument && !selectedInstrument.builtin
+        && (selectedInstrument.isolationSuggested || selectedInstrument.mainProcessReason)
+        ? await choosePluginIsolation(selectedInstrument) : undefined;
+      if (isolationMode === null) return;
       const base = name.trim() || selectedInstrument?.name || defaultName;
       const created: string[] = [];
       let index = placeAfterSelection && selectedIndex >= 0 ? selectedIndex + 1 : tracks.length;
@@ -110,8 +115,9 @@ function Dialog({ initial }: { initial: DialogKind }) {
       if (selectedInstrument) {
         for (let i = 0; i < created.length; i++) {
           const { builtin, id } = selectedInstrument;
-          if (i === 0 && openEditor) await addPlugin(selectedInstrument, created[0]);
-          else await cmd(builtin ? "plugin.builtin" : "plugin.load", { trackId: created[i], ...(builtin ? { type: builtin } : { pluginId: id }) });
+          if (i === 0 && openEditor) await addPlugin(selectedInstrument, created[0], undefined, isolationMode);
+          else await cmd(builtin ? "plugin.builtin" : "plugin.load", { trackId: created[i],
+            ...(builtin ? { type: builtin } : { pluginId: id }), ...(isolationMode ? { isolationMode } : {}) });
         }
       }
       if (output !== "master" && kind !== "return") await cmd("routing.output_set", { trackIds: created, outputId: output });

@@ -1,4 +1,5 @@
 import { Recovery } from "./components/Recovery";
+import { PluginIsolationSuggestion } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
@@ -318,6 +319,7 @@ export function App() {
       <Help />
       <Settings />
       <Recovery />
+      <PluginIsolationSuggestion />
       <FileExchange />
       <AddTrackDialog />
       <AudioSettings />

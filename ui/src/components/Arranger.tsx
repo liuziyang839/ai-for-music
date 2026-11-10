@@ -10,6 +10,7 @@ import { T } from "../lib/theme";
 import { automaticTrackColors } from "../lib/trackRoles";
 import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
 import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
+import { PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
@@ -1055,6 +1056,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
   });
   const instruments = leafPlugins(t.plugins).filter((p) => p.type === "instrument");
   const instrument = instruments[0];
+  const failedPlugin = leafPlugins(t.plugins).find((p) => pluginFaultLabel(p));
   const showDevices = () => showDeviceChain(t.id);
   const hasAuto = (t.automation?.length ?? 0) > 0;
   const canBounce = canBounceTrack(t, useStore.getState().session);
@@ -1089,7 +1091,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             <span className="kind" title={`${trackKindNames[t.kind]}轨`}>{t.kind === "instrument" ? <I.Note size={13} />
               : t.kind === "group" ? <I.Folder size={13} /> : t.kind === "return" ? <I.Chain size={13} /> : <I.Wave size={13} />}</span>
             <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
-            {height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
+            {height < 48 && failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
               disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
@@ -1103,7 +1105,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             <div className="row">
               {t.frozen ? <button className="track-plugin frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}>
                 <I.Freeze size={12} /><span>已冻结</span>
-              </button> : instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
+              </button> : failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
                 disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error} onClick={() => openPluginEditor(instrument)}>
                 <I.Window size={12} /><span>{instrument.name}</span>
               </button> : t.plugins.length > 0

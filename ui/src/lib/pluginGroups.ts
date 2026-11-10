@@ -57,6 +57,10 @@ export function pluginCatalog(plugins: AvailablePlugin[]): CatalogPlugin[] {
     id: plugin.id,
     name: plugin.name,
     instrument: plugin.instrument,
+    version: plugin.version,
+    isolationSuggested: plugin.isolationSuggested,
+    previousCrashCount: plugin.previousCrashCount,
+    mainProcessReason: plugin.mainProcessReason,
     manufacturer: plugin.manufacturer?.trim() || "未知厂家",
     category: functionCategory(plugin),
   })), ...BUILTINS];

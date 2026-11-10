@@ -232,6 +232,7 @@ export interface Plugin {
   ready: boolean;
   error: string;
   hasEditor: boolean;
+  isolation?: PluginIsolation;
   drumRack?: boolean;
   presetKey?: string;
   sidechainChannels?: number;
@@ -239,6 +240,18 @@ export interface Plugin {
   outputBuses?: InstrumentBus[];
   branches?: RackBranch[];
   selector?: { position: number; param: string | null; automated: boolean };
+}
+
+export interface PluginIsolation {
+  mode: "in_process" | "per_instance";
+  status: "running" | "crashed" | "unresponsive" | "loading";
+  name?: string;
+  version?: string;
+  generation?: number;
+  crashCount?: number;
+  pid?: number;
+  latencySamples?: number;
+  reason?: string;
 }
 
 export interface RackRange {
@@ -568,6 +581,9 @@ export interface AvailablePlugin {
   version: string;
   path: string;
   category?: string;
+  isolationSuggested?: boolean;
+  previousCrashCount?: number;
+  mainProcessReason?: string;
 }
 
 export interface Response<T = any> {

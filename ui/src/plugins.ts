@@ -1,12 +1,17 @@
 import type { Plugin, Session } from "./bridge/types";
 import { trackColors } from "./lib/music";
 import { backend, cmd, openDrums, useStore } from "./store";
+import { choosePluginIsolation, pluginFaultLabel } from "./components/PluginIsolation";
 
 export interface PluginChoice {
   id?: string;
   builtin?: string;
   instrument: boolean;
   name: string;
+  version?: string;
+  isolationSuggested?: boolean;
+  previousCrashCount?: number;
+  mainProcessReason?: string;
 }
 
 export function leafPlugins(plugins: Plugin[]) {
@@ -25,13 +30,15 @@ export async function createParallelRack(trackId: string, kind: Plugin["type"], 
 }
 
 export function editorLabel(p: Plugin) {
+  const fault = pluginFaultLabel(p);
+  if (fault) return `${p.isolation?.name || p.name} ${p.isolation?.version || ""} · ${fault}`;
   if (p.error) return `${p.name} · ${p.error}`;
   if (!p.ready) return `正在加载 ${p.name}…`;
   return p.type === "instrument" && !p.builtin ? `打开 ${p.name}，在插件内换音色` : `打开 ${p.name} 界面`;
 }
 
 export function openPluginEditor(p: Plugin) {
-  if (!p.hasEditor || !p.ready || p.error) return;
+  if (!p.hasEditor || !p.ready || p.error || pluginFaultLabel(p)) return;
   if (!backend.native) {
     useStore.getState().toast("在桌面程序中可以打开插件窗口");
     return;
@@ -47,9 +54,13 @@ export function openPluginEditor(p: Plugin) {
 let pendingOpen: (() => void) | undefined;
 let latestInsert = 0;
 
-export async function addPlugin(choice: PluginChoice, targetId: string | null, branch?: { rackId: string; branchId: string }) {
+export async function addPlugin(choice: PluginChoice, targetId: string | null, branch?: { rackId: string; branchId: string },
+  isolationMode?: "in_process" | "per_instance") {
   const insert = ++latestInsert;
   const initial = useStore.getState().session;
+  const isolation = isolationMode ?? (!choice.builtin && (choice.isolationSuggested || choice.mainProcessReason)
+    ? await choosePluginIsolation(choice) : undefined);
+  if (isolation === null || insert !== latestInsert || useStore.getState().session?.projectPath !== initial?.projectPath) return;
   const target = initial?.tracks.find((t) => t.id === targetId);
   // Give an additional instrument its own signal path. Effects use the selected chain.
   const fits = target && (!choice.instrument ||
@@ -61,7 +72,8 @@ export async function addPlugin(choice: PluginChoice, targetId: string | null, b
   pendingOpen?.();
   const method = choice.builtin ? "plugin.builtin" : "plugin.load";
   const plugin = choice.builtin ? { type: choice.builtin } : { pluginId: choice.id };
-  const result = await cmd<{ instanceId: string; trackId: string }>(method, { ...destination, ...plugin });
+  const result = await cmd<{ instanceId: string; trackId: string }>(method, { ...destination, ...plugin,
+    ...(isolation ? { isolationMode: isolation } : {}) });
   const state = useStore.getState();
   if (!result || insert !== latestInsert || state.session?.projectPath !== initial?.projectPath) return;
   if (result.trackId === "master") state.set({ dock: "mixer", dockOpen: true });
