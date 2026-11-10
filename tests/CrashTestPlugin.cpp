@@ -1,0 +1,222 @@
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
+
+namespace {
+// A plugin-origin observation, not an automatable host control. publish() is
+// called only by the native processor when Probe is enabled. Its setter ignores
+// host writes; notifications carry actual observations across the VST3 boundary.
+class ObservationParameter final : public juce::AudioProcessorParameterWithID {
+public:
+    ObservationParameter(const char* id, const char* name, double scale)
+        : AudioProcessorParameterWithID({id, 1}, name,
+            juce::AudioProcessorParameterWithIDAttributes().withMeta(true).withAutomatable(false)), divisor(scale) {}
+    float getValue() const override { return value.load(std::memory_order_relaxed); }
+    void setValue(float) override {}
+    float getDefaultValue() const override { return 0; }
+    float getValueForText(const juce::String& text) const override {
+        return normalized(text.getDoubleValue());
+    }
+    juce::String getText(float normalizedValue, int maximumLength) const override {
+        const auto text = juce::String(static_cast<double>(normalizedValue) * divisor, 6);
+        return maximumLength > 0 ? text.substring(0, maximumLength) : text;
+    }
+    void publish(double observed) {
+        const auto next = normalized(observed);
+        if (value.exchange(next, std::memory_order_relaxed) != next)
+            sendValueChangedMessageToListeners(next);
+    }
+private:
+    float normalized(double observed) const {
+        return static_cast<float>(juce::jlimit(0.0, 1.0, std::isfinite(observed) ? observed / divisor : 0.0));
+    }
+    const double divisor;
+    std::atomic<float> value{0};
+};
+
+// Native IDs are stable: gain, fault, trigger, latency (version hint 1).
+// Fault choice normalized index/5: none, AV, infinite, slow, memory, corrupt.
+// Then controller_test, probe, and the eight observations in declaration order.
+// All 14 are within the first 16 native parameters (even with VST3 bypass).
+class CrashTestPlugin final : public juce::AudioProcessor {
+public:
+    CrashTestPlugin() : AudioProcessor(BusesProperties()
+        .withInput("Input", juce::AudioChannelSet::stereo(), true)
+        .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+        addParameter(gain); addParameter(fault); addParameter(trigger); addParameter(latency);
+        addParameter(controllerTest); addParameter(probe);
+        for (auto* observation : {observedBpm, observedPpq, observedSignature, observedSamples,
+                                  observedMidi, observedNote, observedNoteSample, observedNoteOffset})
+            addParameter(observation);
+    }
+    const juce::String getName() const override { return "AFM Crash Test"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    double getTailLengthSeconds() const override { return 0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor(*this); }
+    bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+        return layout.inputBuses.size() == 1 && layout.outputBuses.size() == 1
+            && layout.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
+            && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    }
+    void prepareToPlay(double, int) override {
+        for (auto& channel : delay) channel.fill(0);
+        delayPosition = 0;
+        setLatencySamples(latencySamples());
+    }
+    void releaseResources() override { growth.clear(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
+        juce::ScopedNoDenormals noDenormals;
+        const int samples = latencySamples();
+        if (samples != getLatencySamples()) {
+            for (auto& channel : delay) channel.fill(0);
+            delayPosition = 0;
+            setLatencySamples(samples);
+        }
+        if (controllerTest->get()) {
+            // This happens inside the actual plugin audio callback, not in
+            // response to an incoming gain write or a protocol echo.
+            gain->setValueNotifyingHost(0.37f); // actual linear gain = 0.74
+            controllerTest->setValueNotifyingHost(0);
+        }
+        if (probe->get()) observe(midi);
+        if (trigger->get()) {
+            switch (fault->getIndex()) {
+                case 1:
+                   #if JUCE_WINDOWS
+                    // A real structured AV, deliberately confined by the test host.
+                    RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+                   #else
+                    std::abort();
+                   #endif
+                    break;
+                case 2: for (;;) spin.fetch_add(1, std::memory_order_relaxed);
+                case 3: juce::Thread::sleep(250); break;
+                case 4:
+                    // Touch every page, retain 1 MiB/block; bounded to 256 MiB.
+                    if (growth.size() < 256) {
+                        auto allocation = std::make_unique<unsigned char[]>(1024 * 1024);
+                        std::memset(allocation.get(), 0xa5, 1024 * 1024);
+                        growth.push_back(std::move(allocation));
+                    }
+                    break;
+                case 5: corruptState.store(true, std::memory_order_release); break;
+                default: break;
+            }
+        }
+        const float multiplier = gain->get();
+        for (int frame = 0; frame < buffer.getNumSamples(); ++frame) {
+            for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel) {
+                const float input = buffer.getSample(channel, frame);
+                const float sample = samples == 0 ? input : delay[channel][(delayPosition + 256 - samples) % 256];
+                delay[channel][delayPosition] = input;
+                buffer.setSample(channel, frame, sample * multiplier);
+            }
+            delayPosition = (delayPosition + 1) % 256;
+        }
+        // MIDI passes through unchanged. Probe-off processing publishes no
+        // observation values and never changes the deterministic audio signal.
+    }
+    void getStateInformation(juce::MemoryBlock& state) override {
+        state.reset();
+        if (corruptState.load(std::memory_order_acquire)) {
+            // Correct magic but truncated payload: genuinely malformed data,
+            // not a parameter simulation. Restore rejects it atomically.
+            state.append("AFMCRSH1", 8);
+            return;
+        }
+        juce::MemoryOutputStream out(state, false);
+        out.write("AFMCRSH1", 8);
+        out.writeInt(1);
+        out.writeFloat(gain->get());
+        out.writeInt(latency->getIndex());
+        // Fault and trigger are deliberately transient; reloads are safe.
+        out.writeInt(0x13572468);
+    }
+    void setStateInformation(const void* data, int size) override {
+        if (data == nullptr || size != 24 || std::memcmp(data, "AFMCRSH1", 8) != 0)
+            throw std::runtime_error("AFM Crash Test rejected malformed state");
+        juce::MemoryInputStream in(data, static_cast<size_t>(size), false);
+        in.skipNextBytes(8);
+        const int version = in.readInt();
+        const float savedGain = in.readFloat();
+        const int savedLatency = in.readInt();
+        const int checksum = in.readInt();
+        if (version != 1 || !std::isfinite(savedGain) || savedGain < 0 || savedGain > 2
+            || savedLatency < 0 || savedLatency > 2 || checksum != 0x13572468)
+            throw std::runtime_error("AFM Crash Test rejected malformed state");
+        gain->setValueNotifyingHost(savedGain / 2);
+        latency->setValueNotifyingHost(static_cast<float>(savedLatency) / 2);
+        fault->setValueNotifyingHost(0);
+        trigger->setValueNotifyingHost(0);
+        if (controllerTest->get()) controllerTest->setValueNotifyingHost(0);
+        if (probe->get()) probe->setValueNotifyingHost(0);
+        corruptState.store(false, std::memory_order_release);
+    }
+private:
+    void observe(const juce::MidiBuffer& midi) {
+        juce::int64 blockSample = 0;
+        if (auto* playhead = getPlayHead()) if (auto position = playhead->getPosition()) {
+            if (auto bpm = position->getBpm()) observedBpm->publish(*bpm);
+            if (auto ppq = position->getPpqPosition()) observedPpq->publish(*ppq);
+            if (auto signature = position->getTimeSignature())
+                observedSignature->publish(signature->numerator * 64.0 + signature->denominator);
+            if (auto sample = position->getTimeInSamples()) {
+                blockSample = *sample;
+                observedSamples->publish(static_cast<double>(blockSample));
+            }
+        }
+        // Counts all received MIDI events while enabled, including host-generated
+        // all-notes-off. Tests should measure a delta from the pre-note count.
+        midiEvents += static_cast<uint64_t>(midi.getNumEvents());
+        observedMidi->publish(static_cast<double>(midiEvents));
+        for (const auto event : midi) {
+            const auto message = event.getMessage();
+            if (message.isNoteOnOrOff()) {
+                observedNote->publish(message.getNoteNumber());
+                observedNoteSample->publish(static_cast<double>(blockSample) + event.samplePosition);
+                observedNoteOffset->publish(event.samplePosition);
+            }
+        }
+    }
+    int latencySamples() const { constexpr std::array values{0, 64, 256}; return values[latency->getIndex()]; }
+    juce::AudioParameterFloat* gain = new juce::AudioParameterFloat({"gain", 1}, "Gain", {0.0f, 2.0f}, 1.0f);
+    juce::AudioParameterChoice* fault = new juce::AudioParameterChoice({"fault", 1}, "Fault",
+        {"None", "Access violation", "Infinite loop", "Slow processing", "Memory growth", "Corrupt state"}, 0);
+    juce::AudioParameterBool* trigger = new juce::AudioParameterBool({"trigger", 1}, "Trigger", false);
+    juce::AudioParameterChoice* latency = new juce::AudioParameterChoice({"latency", 1}, "Latency", {"0", "64", "256"}, 0);
+    juce::AudioParameterBool* controllerTest = new juce::AudioParameterBool({"controller_test", 1}, "Controller Test", false);
+    juce::AudioParameterBool* probe = new juce::AudioParameterBool({"probe", 1}, "Probe", false);
+    ObservationParameter* observedBpm = new ObservationParameter("observed_bpm", "Observed BPM", 300);
+    ObservationParameter* observedPpq = new ObservationParameter("observed_ppq", "Observed PPQ", 1024);
+    ObservationParameter* observedSignature = new ObservationParameter("observed_signature", "Observed Signature", 4096);
+    ObservationParameter* observedSamples = new ObservationParameter("observed_samples", "Observed Samples", 1.0e8);
+    ObservationParameter* observedMidi = new ObservationParameter("observed_midi", "Observed MIDI", 10000);
+    ObservationParameter* observedNote = new ObservationParameter("observed_note", "Observed Note", 127);
+    ObservationParameter* observedNoteSample = new ObservationParameter("observed_note_sample", "Observed Note Sample", 1.0e8);
+    ObservationParameter* observedNoteOffset = new ObservationParameter("observed_note_offset", "Observed Note Offset", 32768);
+    std::array<std::array<float, 256>, 2> delay{};
+    int delayPosition = 0;
+    std::atomic<bool> corruptState{false};
+    std::atomic<unsigned long long> spin{0};
+    uint64_t midiEvents = 0; // audio-thread-only, transient and not serialized
+    std::vector<std::unique_ptr<unsigned char[]>> growth;
+};
+}
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CrashTestPlugin(); }
