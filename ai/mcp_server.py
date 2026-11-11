@@ -1804,14 +1804,15 @@ def update_sound_preset(preset_id: PresetId, name: PresetName | None = None, fav
 
 @_tool(annotations=READ_ONLY)
 def list_available_plugins(filter: Annotated[str | None, Field(description="Case-insensitive substring of plugin name, ID, manufacturer or category.")] = None,
-                            type: Annotated[Literal["instrument", "effect"] | None, Field(description="Only instruments or effects; omit for both.")] = None) -> dict[str, Any]:
+                            type: Annotated[Literal["instrument", "effect"] | None, Field(description="Only instruments or effects; omit for both.")] = None,
+                            show_all_formats: bool | None = None) -> dict[str, Any]:
     """List scanned VST2/VST3 plugin IDs for add_plugin. Built-in types need no scan: 4osc, eq, reverb, delay, compressor, chorus."""
     plugins = []
-    for plugin in _read("plugins.list"):
+    for plugin in (_read("plugins.list") if show_all_formats is None else _read("plugins.list", {"showAllFormats": show_all_formats})):
         kind = "instrument" if plugin["instrument"] else "effect"
         haystack = " ".join(str(plugin.get(key, "")) for key in ("id", "name", "manufacturer", "category"))
         if (type is None or kind == type) and (filter is None or filter.casefold() in haystack.casefold()):
-            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version", "format", "architecture", "defaultIsolationMode", "isolationWarning", "isolationSuggested", "previousCrashCount") if key in plugin} | {"type": kind})
+            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version", "format", "architecture", "defaultIsolationMode", "isolationWarning", "isolationSuggested", "previousCrashCount", "otherFormats", "preferredPluginId") if key in plugin} | {"type": kind})
     return {"count": len(plugins), "plugins": plugins}
 
 
@@ -1830,9 +1831,12 @@ def get_plugin_scan_paths() -> dict[str, Any]:
 
 
 @_tool()
-def set_plugin_scan_paths(paths: Annotated[list[HostPath], Field(max_length=64)]) -> dict[str, Any]:
+def set_plugin_scan_paths(paths: Annotated[list[HostPath] | None, Field(max_length=64)] = None, show_all_formats: bool | None = None) -> dict[str, Any]:
     """Replace the plugin scan paths. Empty disables default folder scanning; does not edit the project."""
-    return _result(_mutate("plugins.settings_set", {"paths": paths}), "Updated plugin scan paths.")
+    params = {} if paths is None else {"paths": paths}
+    if show_all_formats is not None:
+        params["showAllFormats"] = show_all_formats
+    return _result(_mutate("plugins.settings_set", params), "Updated plugin scan paths and format preference.")
 
 
 @_tool()

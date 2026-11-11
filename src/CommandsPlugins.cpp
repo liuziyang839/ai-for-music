@@ -15,24 +15,41 @@ var Session::executePlugins(const String& method, const var& p) {
     if (method == "plugins.settings" || method == "plugins.settings_set") {
         auto& settings = engine.getPropertyStorage().getPropertiesFile();
         if (method == "plugins.settings_set") {
-            const auto* paths = p["paths"].getArray();
-            require(paths && paths->size() <= 64, "Supply up to 64 absolute plugin scan paths");
-            Array<var> validated;
-            for (const auto& path : *paths) {
-                require(path.isString() && File::isAbsolutePath(path.toString()) && path.toString().length() <= 1024,
-                    "Plugin scan paths must be absolute paths");
-                validated.add(File(path.toString()).getFullPathName());
+            if (p.hasProperty("showAllFormats")) {
+                require(p["showAllFormats"].isBool(), "showAllFormats must be a boolean");
             }
-            settings.setValue("AFM_PLUGIN_SCAN_PATHS", JSON::toString(validated));
+            if (p.hasProperty("paths")) {
+                const auto* paths = p["paths"].getArray();
+                require(paths && paths->size() <= 64, "Supply up to 64 absolute plugin scan paths");
+                Array<var> validated;
+                for (const auto& path : *paths) {
+                    require(path.isString() && File::isAbsolutePath(path.toString()) && path.toString().length() <= 1024,
+                        "Plugin scan paths must be absolute paths");
+                    validated.add(File(path.toString()).getFullPathName());
+                }
+                settings.setValue("AFM_PLUGIN_SCAN_PATHS", JSON::toString(validated));
+            }
+            if (p.hasProperty("showAllFormats"))
+                settings.setValue("AFM_PLUGIN_SHOW_ALL_FORMATS", (bool)p["showAllFormats"]);
             settings.saveIfNeeded();
         }
         Array<var> paths;
         for (const auto& path : pluginScanPaths(engine)) paths.add(path);
-        return object({{"paths", paths}});
+        return object({{"paths", paths}, {"showAllFormats", settings.getBoolValue("AFM_PLUGIN_SHOW_ALL_FORMATS", false)}});
     }
     if (method == "plugins.list") {
         Array<var> list;
-        for (const auto& d : engine.getPluginManager().knownPluginList.getTypes()) {
+        const auto types = engine.getPluginManager().knownPluginList.getTypes();
+        const bool showAll = p.hasProperty("showAllFormats") ? (bool)p["showAllFormats"]
+            : engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_PLUGIN_SHOW_ALL_FORMATS", false);
+        for (const auto& d : types) {
+            String replacement;
+            for (const auto& candidate : types) {
+                const auto match = replacementMatch(d, candidate);
+                if (match == "compatibility_uid") { replacement = candidate.createIdentifierString(); break; }
+                if (replacement.isEmpty() && match == "vendor_name") replacement = candidate.createIdentifierString();
+            }
+            if (!showAll && replacement.isNotEmpty()) continue;
             auto row = object({{"id", d.createIdentifierString()}, {"name", d.name}, {"manufacturer", d.manufacturerName},
                 {"instrument", d.isInstrument}, {"category", d.category}, {"version", d.version}, {"path", d.fileOrIdentifier},
                 {"format", d.pluginFormatName == "VST" ? "VST2" : d.pluginFormatName},
@@ -41,6 +58,11 @@ var Session::executePlugins(const String& method, const var& p) {
             if (d.pluginFormatName == "VST" && d.numOutputChannels > 2)
                 row.getDynamicObject()->setProperty("isolationWarning", String::fromUTF8(
                     "独立进程只提供主立体声输出；需要其他输出时，请在插件菜单切回主进程。"));
+            if (replacement.isNotEmpty()) row.getDynamicObject()->setProperty("preferredPluginId", replacement);
+            Array<var> alternatives;
+            for (const auto& candidate : types) if (replacementMatch(candidate, d).isNotEmpty())
+                alternatives.add(object({{"id", candidate.createIdentifierString()}, {"format", "VST2"}, {"match", replacementMatch(candidate, d)}}));
+            if (!alternatives.isEmpty()) row.getDynamicObject()->setProperty("otherFormats", alternatives);
             const int previous = previousPluginCrashCount(d);
             if (previous > 0) {
                 row.getDynamicObject()->setProperty("isolationSuggested", true);

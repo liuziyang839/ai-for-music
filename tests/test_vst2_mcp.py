@@ -39,6 +39,14 @@ class Vst2Tools(unittest.TestCase):
             self.call('set_plugin_scan_paths', paths=[])
             mutate.assert_called_once_with('plugins.settings_set', {'paths': []})
 
+    def test_format_override_and_persistent_preference(self):
+        with patch.object(server, '_read', return_value=[]) as read:
+            self.call('list_available_plugins', show_all_formats=True)
+            read.assert_called_once_with('plugins.list', {'showAllFormats': True})
+        with patch.object(server, '_mutate', return_value={'revision': 1, 'result': {}}) as mutate:
+            self.call('set_plugin_scan_paths', show_all_formats=True)
+            mutate.assert_called_once_with('plugins.settings_set', {'showAllFormats': True})
+
 
 if __name__ == '__main__':
     unittest.main()

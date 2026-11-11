@@ -14,11 +14,12 @@ export const cachedPlugins = () => pluginCache;
 export function usePluginList() {
   const [list, setList] = useState<AvailablePlugin[]>(pluginCache);
   const finished = useStore((s) => s.session?.jobs.filter((j) => !j.running).length ?? 0);
+  const settingsChanged = useStore((s) => s.activity.find((a) => a.method === "plugins.settings_set" && a.ok)?.at ?? 0);
   useEffect(() => {
     backend.request<AvailablePlugin[]>("plugins.list").then((r) => {
       if (r.ok && r.result) { pluginCache = r.result; setList(r.result); }
     });
-  }, [finished]);
+  }, [finished, settingsChanged]);
   return list;
 }
 
@@ -104,7 +105,7 @@ export function Browser() {
         {groups.map(({ label, plugins }) => (
           <Folder key={grouping + label + searching} name={label} count={plugins.length} open={searching}>
             {plugins.map((plugin) => <Item key={plugin.key} name={plugin.name}
-              sub={[plugin.format, grouping === "manufacturer" ? plugin.category : plugin.manufacturer].filter(Boolean).join(" / ")} instrument={plugin.instrument} payload={plugin} />)}
+              sub={[plugin.format, plugin.otherFormats?.some((p) => p.format === "VST2") ? "?? VST2 ?" : null, grouping === "manufacturer" ? plugin.category : plugin.manufacturer].filter(Boolean).join(" / ")} instrument={plugin.instrument} payload={plugin} />)}
           </Folder>
         ))}
         {groups.length === 0 && <div className="empty">没有匹配的插件</div>}

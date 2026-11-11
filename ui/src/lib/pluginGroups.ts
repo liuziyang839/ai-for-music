@@ -5,6 +5,7 @@ import type { PluginGrouping } from "./preferences";
 export interface CatalogPlugin extends PluginChoice {
   key: string;
   format?: string;
+  otherFormats?: AvailablePlugin['otherFormats'];
   manufacturer: string;
   category: string;
 }
@@ -56,6 +57,7 @@ export function pluginCatalog(plugins: AvailablePlugin[]): CatalogPlugin[] {
   return [...plugins.map((plugin) => ({
     key: plugin.id,
     format: plugin.format,
+    otherFormats: plugin.otherFormats,
     id: plugin.id,
     name: plugin.name,
     instrument: plugin.instrument,

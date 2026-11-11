@@ -574,6 +574,8 @@ export interface Activity {
 }
 
 export interface AvailablePlugin {
+  otherFormats?: { id: string; format: string; match: string }[];
+  preferredPluginId?: string;
   isolationWarning?: string;
   format?: string;
   architecture?: number;
