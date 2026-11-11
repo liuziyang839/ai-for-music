@@ -283,7 +283,7 @@ export interface RackBranch {
   zone?: RackZone;
 }
 
-export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output";
+export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output" | "folder";
 
 export type PresetKind = "device" | "effects" | "track";
 export interface SoundPreset {
@@ -317,6 +317,12 @@ export interface Track {
   name: string;
   color: string;
   kind: TrackKind;
+  folderId?: string | null;
+  folderDepth?: number;
+  folderType?: "organizational" | "summing";
+  folderCollapsed?: boolean;
+  folderChildren?: string[];
+  folderOverview?: { trackId: string; name: string; startBeat: number; lengthBeats: number }[];
   muted: boolean;
   solo: boolean;
   armed: boolean;

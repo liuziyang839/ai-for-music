@@ -474,3 +474,9 @@ Choose exactly one of track_ids or all_tracks=True; stop playback before setting
 Off skips curves, Touch writes until release, Latch until stop after first touch,
 Write throughout playback. Latch/Write keep their saved mode after stopping.
 Glide defaults to 50 ms and one completed playback pass is one curve undo step.
+
+## Folder tools
+
+`create_folder(name, track_ids, folder_type, parent_id)` creates an organizational or summing folder. `add_tracks_to_folder` and `remove_tracks_from_folder` move complete subtrees. `set_folder_collapsed` controls arranger/mixer visibility. `set_folder_type` converts routing, restoring original outputs when members leave summing ancestry. Remove folder plugins before converting to organizational. `delete_folder(folder_id, mode)` requires `keep_tracks` or `delete_tracks`. Each mutation is one undo step. `get_project` includes `folder_id`, `folder_depth`, folder type, collapsed state and direct children.
+
+Folder move/duplicate uses the track commands and includes descendants. Folder freeze is rejected, freeze individual members. Track stems skip folder headers. Selecting an organizational folder expands eligible descendants. Mix stems treat top-level summing folders as buses.

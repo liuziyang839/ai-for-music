@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
 import { AutomationMode } from "./AutomationMode";
+import { visibleFolderTracks, folderDropAction, TRACK_DRAG_TYPE } from "../lib/folders";
+import { FolderToggle, folderMenuItems, createFolder, trackDropProps } from "./FolderControls";
 import { beginWaveformFrame, getWaveform, waveformVersion } from "../lib/arrangerWaveforms";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
@@ -86,7 +88,7 @@ export function Arranger() {
   const drag = useRef<Drag>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
-  const tracks = session?.tracks ?? [];
+  const tracks = useMemo(() => visibleFolderTracks(session?.tracks ?? []), [session?.tracks]);
   const rows = useMemo(() => layout(tracks, th, lanes), [tracks, th, lanes]);
   const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
   const view = useRef({ scrollX, scrollY, ppb, th, rows });
@@ -238,6 +240,10 @@ export function Arranger() {
       if (y > h || y + r.h < rulerHeight) continue;
       if (r.t.id === st.selectedTrackId) { ctx.fillStyle = rgba(T.text, 0.03); ctx.fillRect(0, y, w, TH); }
       if (r.t.id === dropTrack) { ctx.fillStyle = rgba(T.accent, 0.12); ctx.fillRect(0, y, w, TH); }
+      if (r.t.kind === "folder" && r.t.folderCollapsed) {
+        ctx.fillStyle = rgba(r.t.color, .35);
+        for (const clip of r.t.folderOverview ?? []) ctx.fillRect(b2x(clip.startBeat), y + 10, Math.max(2, clip.lengthBeats * p), Math.max(4, TH - 20));
+      }
       if (r.lane) { ctx.fillStyle = rgba(T.panel, 0.55); ctx.fillRect(0, y + TH, w, LANE_H); ctx.fillStyle = T.seam; ctx.fillRect(0, y + TH, w, 1); }
       ctx.fillStyle = T.seam;
       ctx.fillRect(0, y + r.h - 1, w, 1);
@@ -887,12 +893,20 @@ export function Arranger() {
   };
 
   const onDragOver = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) { e.preventDefault(); return; }
     if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files")) return;
     e.preventDefault();
     const [, y] = local(e);
     setDropTrack(tracks[rowIndexAt(y)]?.id ?? "new");
   };
   const onDrop = async (e: React.DragEvent) => {
+    const draggedTrack = e.dataTransfer.getData(TRACK_DRAG_TYPE);
+    if (draggedTrack) {
+      e.preventDefault(); const [,y] = local(e);
+      const action = folderDropAction(session?.tracks ?? [], draggedTrack, tracks[rowIndexAt(y)] ?? null);
+      if (action) await cmd(action.method, action.params);
+      return;
+    }
     const data = e.dataTransfer.getData("application/x-afm-plugin");
     setDropTrack(null);
     const files = Array.from(e.dataTransfer.files);
@@ -933,6 +947,7 @@ export function Arranger() {
       <div className="arr-toolbar">
         <button className="btn small" onClick={() => openAddTrack("instrument")} title="添加乐器轨：选择音源和设置 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
         <button className="btn small" onClick={() => openAddTrack("audio")} title="添加音频轨：选择输入和设置 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
+        <button className="btn small" onClick={createFolder} title="将所选轨道放入新文件夹，可拖入或移出">文件夹</button>
         <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
         <button className="btn small" onClick={autoColorTracks}
           disabled={!tracks.length || !!session?.recording || applyingColors}
@@ -1065,6 +1080,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
   const unfreeze = () => cmd("track.unfreeze", { trackId: t.id });
   const menu = (e: React.MouseEvent) => openMenu(e, [
     { header: t.name },
+    ...folderMenuItems(t),
     ...instruments.map((p) => ({ label: `打开 ${p.name} 界面`, icon: <I.Window />,
       disabled: !p.hasEditor || !p.ready || !!p.error, action: () => openPluginEditor(p) })),
     { label: "显示设备链", icon: <I.Chain />, action: showDevices },
@@ -1080,13 +1096,14 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
     { label: "下移", disabled: index === count - 1, action: () => cmd("track.move", { trackId: t.id, index: index + 1 }) },
     { sep: true },
-    { label: "删除轨道", danger: true, icon: <I.Trash />, action: () => cmd("track.delete", { trackId: t.id }) },
+    ...(t.kind !== "folder" ? [{ label: "删除轨道", danger: true, icon: <I.Trash />, action: () => cmd("track.delete", { trackId: t.id }) }] : []),
   ]);
   return (
-    <div className={"track-head" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0) }}
+    <div {...trackDropProps(t)} className={"track-head" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
       onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={menu}>
       <div className="main" style={{ height, flex: "none" }}>
         <div className="num">{index + 1}</div>
+          <FolderToggle track={t} />
         <div className="color" style={{ background: t.color }} />
         <div className="body">
           <div className="row">
@@ -1099,7 +1116,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
             {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>}
-            {!isMixTrack(t.kind) && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
+            {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
             {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>

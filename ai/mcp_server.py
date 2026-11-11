@@ -157,7 +157,7 @@ def _result(response: dict[str, Any], summary: str, **details: Any) -> dict[str,
     native = response.get("result")
     if isinstance(native, dict):
         for source, target in (("trackId", "track_id"), ("clipId", "clip_id"), ("clipIds", "clip_ids"),
-                               ("instanceId", "instance_id"), ("sendId", "send_id"), ("jobId", "job_id"), ("path", "path")):
+                               ("instanceId", "instance_id"), ("sendId", "send_id"), ("folderId", "folder_id"), ("jobId", "job_id"), ("path", "path")):
             if source in native:
                 result[target] = native[source]
     result.update(details)
@@ -321,6 +321,8 @@ def get_project() -> dict[str, Any]:
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
                        "armed": track.get("armed", False), "input": track.get("input"),
                        "output_id": track.get("outputId", "master"),
+                       "folder_id":track.get("folderId"), "folder_depth":track.get("folderDepth",0),
+                       **({"folder_type":track.get("folderType"),"folder_collapsed":track.get("folderCollapsed"),"folder_children":track.get("folderChildren",[])} if track['kind']=='folder' else {}),
                        "can_freeze": track.get("canFreeze", False),
                        "frozen": {"mode": frozen["mode"], "source_clips": frozen["sourceClips"],
                                   "source_plugins": frozen["sourcePlugins"], "missing_audio": frozen["missingAudio"]} if frozen else None,
@@ -1302,6 +1304,44 @@ def remove_send(track_id: TrackId, return_id: TrackId) -> dict[str, Any]:
 def get_track_automation_mode(track_id: TrackId) -> dict[str, Any]:
     """Read the saved Off/Read/Touch/Latch/Write mode and the project's return glide in milliseconds."""
     return _read("track.automation_mode", {"trackId": track_id})[0]
+
+
+@_tool()
+def create_folder(name: Name, track_ids: Annotated[list[TrackId], Field(max_length=512)], folder_type: Literal['organizational','summing']='organizational', parent_id: TrackId | None=None) -> dict[str, Any]:
+    """Create an organizational or summing folder around tracks; optional parent supports nesting. Organizational folders preserve routing."""
+    params={'name':name,'trackIds':track_ids,'type':folder_type}
+    if parent_id is not None: params['parentId']=parent_id
+    return _result(_mutate('folder.create',params),'Created folder.')
+
+
+@_tool()
+def add_tracks_to_folder(folder_id: TrackId, track_ids: Annotated[list[TrackId],Field(min_length=1,max_length=512)]) -> dict[str, Any]:
+    """Move tracks and their subtrees into a folder. Cycles are rejected."""
+    return _result(_mutate('folder.add_tracks',{'folderId':folder_id,'trackIds':track_ids}),'Moved tracks into folder.')
+
+
+@_tool()
+def remove_tracks_from_folder(folder_id: TrackId, track_ids: Annotated[list[TrackId],Field(min_length=1,max_length=512)]) -> dict[str, Any]:
+    """Move direct members up one folder level and restore original summing routes."""
+    return _result(_mutate('folder.remove_tracks',{'folderId':folder_id,'trackIds':track_ids}),'Moved tracks out of folder.')
+
+
+@_tool()
+def set_folder_collapsed(folder_id: TrackId, collapsed: bool) -> dict[str, Any]:
+    """Collapse/expand the folder in the arranger and mixer; audio routing is unchanged."""
+    return _result(_mutate('folder.set_collapsed',{'folderId':folder_id,'collapsed':collapsed}),'Updated folder visibility.')
+
+
+@_tool()
+def set_folder_type(folder_id: TrackId, folder_type: Literal['organizational','summing']) -> dict[str, Any]:
+    """Convert folder type. Remove its plugins before returning to organizational mode."""
+    return _result(_mutate('folder.set_type',{'folderId':folder_id,'type':folder_type}),'Converted folder type.')
+
+
+@_tool()
+def delete_folder(folder_id: TrackId, mode: Literal['keep_tracks','delete_tracks']) -> dict[str, Any]:
+    """Explicitly choose whether to preserve member tracks or delete the complete subtree; undoable."""
+    return _result(_mutate('folder.delete',{'folderId':folder_id,'mode':mode}),'Deleted folder.')
 
 
 @_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))

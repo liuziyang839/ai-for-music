@@ -369,9 +369,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_131_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_137_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 131)
+        self.assertEqual(len(tools), 137)
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
         self.assertFalse(tools['set_track_automation_mode'].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
@@ -650,13 +650,35 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 131)
+                self.assertEqual(len(tools), 137)
                 self.assertFalse(task.done())
             finally:
                 release.set()
                 await task
 
         asyncio.run(probe())
+
+    def test_folder_command_shapes(self):
+        cases = [
+            ('create_folder', {'name': 'Folder', 'track_ids': ['t1']}, 'folder.create',
+             {'name': 'Folder', 'trackIds': ['t1'], 'type': 'organizational'}),
+            ('add_tracks_to_folder', {'folder_id': 'f1', 'track_ids': ['t1']}, 'folder.add_tracks',
+             {'folderId': 'f1', 'trackIds': ['t1']}),
+            ('remove_tracks_from_folder', {'folder_id': 'f1', 'track_ids': ['t1']}, 'folder.remove_tracks',
+             {'folderId': 'f1', 'trackIds': ['t1']}),
+            ('set_folder_collapsed', {'folder_id': 'f1', 'collapsed': True}, 'folder.set_collapsed',
+             {'folderId': 'f1', 'collapsed': True}),
+            ('set_folder_type', {'folder_id': 'f1', 'folder_type': 'summing'}, 'folder.set_type',
+             {'folderId': 'f1', 'type': 'summing'}),
+            ('delete_folder', {'folder_id': 'f1', 'mode': 'keep_tracks'}, 'folder.delete',
+             {'folderId': 'f1', 'mode': 'keep_tracks'}),
+        ]
+        for tool, args, method, params in cases:
+            with self.subTest(tool=tool):
+                self.tool(tool, **args)
+                self.assert_request(method, params)
+        with self.assertRaises(ToolError):
+            self.tool('set_folder_type', folder_id='f1', folder_type='invalid')
 
     def test_automation_mode_queries_batch_and_global_commands(self):
         self.assertEqual(self.tool('get_track_automation_mode', track_id='t1')['mode'], 'read')
@@ -1823,7 +1845,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 131)
+                self.assertEqual(len(tools.tools), 137)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

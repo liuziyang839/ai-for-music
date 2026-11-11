@@ -896,3 +896,16 @@ hold endpoints are provisional rather than recorded input. Test point counts and
 reconstruction errors are in the P1 report. Off/Read never write curves.
 Test fixture Gesture Test is a latched one-shot; a short external control pulse
 starts a complete native Gain begin/perform/end gesture without opening an editor.
+
+## Folder commands
+
+Folder headers are audio-track states with `AFM_KIND=folder`. Snapshot tracks include nullable `folderId`, zero-based `folderDepth`, and folder-only `folderType`, `folderCollapsed`, `folderChildren`, `folderOverview`. Overview entries have `trackId`, `name`, `startBeat`, `lengthBeats`.
+
+- `folder.create {name, trackIds, type?: organizational|summing, parentId?}` returns `{folderId}`.
+- `folder.add_tracks {folderId, trackIds}` moves members and complete subtrees, rejecting cycles.
+- `folder.remove_tracks {folderId, trackIds}` moves direct members to the parent's level.
+- `folder.set_collapsed {folderId, collapsed}` changes visibility metadata.
+- `folder.set_type {folderId, type}` converts organizational/summing routing.
+- `folder.delete {folderId, mode: keep_tracks|delete_tracks}` explicitly selects member preservation.
+
+Track mute/solo/arm/color operate on folder descendants. Own mute/solo flags survive ancestor overrides. Track move/duplicate handles the entire subtree. Folder operations reject recording-time structural changes and roll back validation failures. Summing members output to the closest summing ancestor. Original outputs are restored upon leaving. Folder headers cannot freeze, and organizational headers cannot host plugins. Existing groups keep their bus behavior. All musical folder mutations share the standard revision, retry and undo rules.

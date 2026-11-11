@@ -1,5 +1,7 @@
 import { memo } from "react";
 import { AutomationMode, GlobalAutomationModes } from "./AutomationMode";
+import { visibleFolderTracks } from "../lib/folders";
+import { FolderToggle, createFolder, folderMenuItems, trackDropProps } from "./FolderControls";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
@@ -54,9 +56,18 @@ function Peak({ id }: { id: string }) {
 }
 
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
+  if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropProps(t)} className="strip folder-strip"
+    onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
+    <FolderToggle track={t} /><span>{t.name}</span><small>纯组织型</small>
+    <button className={"toggle m" + (t.muted ? " on" : "")} onClick={() => cmd("track.mute", {trackId:t.id,enabled:!t.muted})}>M</button>
+    <button className={"toggle s" + (t.solo ? " on" : "")} onClick={() => cmd("track.solo", {trackId:t.id,enabled:!t.solo})}>S</button>
+    <button className={"toggle r" + (t.armed ? " on" : "")} onClick={() => cmd("track.arm", {trackId:t.id,enabled:!t.armed})}>R</button>
+  </div>;
   return (
-    <div className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
+    <div {...trackDropProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}
+      onContextMenu={t.kind === "folder" ? (e) => openMenu(e, folderMenuItems(t)) : undefined}>
       <Slots plugins={t.plugins} trackId={t.id} />
+      <FolderToggle track={t} />
       <AutomationMode track={t} />
       <div className="panrow">
         <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
@@ -124,11 +135,12 @@ export function Mixer() {
     <div className="mixer-view">
       <div className="mixer-toolbar">
         <GlobalAutomationModes />
+        <button className="btn small" onClick={createFolder}>新建文件夹</button>
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
         <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
       </div>
       <div className="mixer">
-        {s.tracks.map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
+        {visibleFolderTracks(s.tracks).map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
         {s.tracks.length === 0 && <div className="empty" style={{ alignSelf: "center", flex: 1, background: "var(--inset)" }}>还没有轨道</div>}
         <div style={{ flex: 1, background: "var(--inset)" }} />
         <MasterStrip />
