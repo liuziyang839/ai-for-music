@@ -53,6 +53,16 @@ if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
         WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
 add_subdirectory(.deps/tracktion_engine)
+# Keep legacy idle callbacks alive on JUCE's message thread, including closed editors.
+set(AFM_VST2_IDLE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-vst2-idle.patch")
+execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_VST2_IDLE_PATCH}"
+    WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_VST2_IDLE_PRESENT OUTPUT_QUIET ERROR_QUIET)
+if(NOT AFM_VST2_IDLE_PRESENT STREQUAL "0")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_VST2_IDLE_PATCH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
+# Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
+juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
@@ -65,7 +75,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp
     tests/RecordingTestDevice.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
 target_compile_definitions(AIForMusic PRIVATE
-    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=0 JUCE_ASIO=1
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_link_libraries(AIForMusic PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph

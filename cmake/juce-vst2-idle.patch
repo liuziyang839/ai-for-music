@@ -1,0 +1,26 @@
+--- a/modules/juce_audio_processors/format_types/juce_VSTPluginFormat.cpp
++++ b/modules/juce_audio_processors/format_types/juce_VSTPluginFormat.cpp
+@@ -747,7 +747,12 @@
+                                 private AsyncUpdater
+ {
+ public:
+-    using VSTPluginInstanceHeadless::VSTPluginInstanceHeadless;
++    VSTPluginInstance (const ModuleHandle::Ptr& module, const BusesProperties& io,
++                       Vst2::AEffect* effect, double rate, int block)
++        : VSTPluginInstanceHeadless (module, io, effect, rate, block)
++    {
++        startTimer (50);
++    }
+ 
+    #if ! JUCE_IOS && ! JUCE_ANDROID
+     bool hasEditor() const override
+@@ -803,8 +808,7 @@
+ private:
+     void timerCallback() override
+     {
+-        if (dispatch (Vst2::effIdle, 0, 0, nullptr, 0) == 0)
+-            stopTimer();
++        dispatch (Vst2::effIdle, 0, 0, nullptr, 0);
+     }
+ 
+     void handleAsyncUpdate() override
