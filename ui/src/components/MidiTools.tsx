@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Clip, MidiScale } from "../bridge/types";
+import type { ArpeggiatorSettings, Clip, MidiScale, Track } from "../bridge/types";
 import { effectiveScale, ROOTS, SCALES } from "../lib/midiTools";
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { openGroove } from "./Groove";
@@ -24,6 +24,11 @@ export function midiToolItems(clip: Clip, selectedIds = [clip.id], noteIndices?:
     { label: "提取律动…", action: () => openGroove({ mode: "capture", source: target }) },
     { label: "调式、音阶与参考轨道…", kbd: "Ctrl+Alt+K", action: () => openMidiTools(clip.id, "scale", noteIndices) },
     { label: "音阶量化", disabled: linked, action: () => applyMidiTool("midi.scale_quantize", target) },
+    { label: "人性化…", kbd: "Ctrl+Alt+H", disabled: linked, action: () => openMidiTools(clip.id, "humanize", noteIndices) },
+    { label: "连奏与固定长度…", kbd: "Ctrl+Alt+L", disabled: linked, action: () => openMidiTools(clip.id, "legato", noteIndices) },
+    { label: "力度工具…", kbd: "Ctrl+Alt+V", disabled: linked, action: () => openMidiTools(clip.id, "velocity", noteIndices) },
+    { label: "扫弦…", kbd: "Ctrl+Alt+U", disabled: linked, action: () => openMidiTools(clip.id, "strum", noteIndices) },
+    { label: "琶音器…", kbd: "Ctrl+Alt+A", action: () => openMidiTools(clip.id, "arp") },
     { sep: true },
     { label: "合并所选 MIDI 片段", kbd: "Ctrl+Alt+J", disabled: selectedIds.length < 2, action: async () => {
       const result = await cmd<{ clipId: string }>("clip.merge", { clipIds: selectedIds });
@@ -68,10 +73,10 @@ export function MidiToolsDialog() {
     ?? session.tracks.find(t => t.id === findSceneCell(session, view.clipId)?.trackId);
   const clip = track?.clips.find(c => c.id === view.clipId) ?? findSceneCell(session, view.clipId)?.clip;
   if (!clip || !track) return null;
-  return <ToolDialog key={`${clip.id}:${view.page}`} clip={clip} />;
+  return <ToolDialog key={`${clip.id}:${view.page}`} clip={clip} track={track} />;
 }
 
-function ToolDialog({ clip }: { clip: Clip }) {
+function ToolDialog({ clip, track }: { clip: Clip; track: Track }) {
   const session = useStore(s => s.session)!;
   const view = useStore(s => s.midiToolsView)!;
   const [page, setPage] = useState(view.page ?? "quantize");
@@ -86,12 +91,24 @@ function ToolDialog({ clip }: { clip: Clip }) {
   const [seed, setSeed] = useState(0);
   const [groove, setGroove] = useState("");
   const [original, setOriginal] = useState(true);
+  const [timeUnit, setTimeUnit] = useState("ticks");
+  const [time, setTime] = useState(10);
+  const [velocity, setVelocity] = useState(5);
+  const [duration, setDuration] = useState(10);
+  const [fixed, setFixed] = useState(false);
+  const [velocityMode, setVelocityMode] = useState("ramp");
+  const [value, setValue] = useState(64);
+  const [end, setEnd] = useState(110);
+  const [factor, setFactor] = useState(.5);
+  const [centre, setCentre] = useState(64);
+  const [ticks, setTicks] = useState(12);
+  const [direction, setDirection] = useState("up");
   const [from, setFrom] = useState(session.loop.enabled ? session.loop.startBeat : transportRef.current.positionBeats);
   const [to, setTo] = useState(session.loop.enabled ? session.loop.endBeat : clip.startBeat + clip.lengthBeats);
   const [busy, setBusy] = useState(false);
   const close = () => useStore.setState({ midiToolsView: null });
   const target = { clipId: clip.id, ...(view.noteIndices?.length ? { noteIndices: view.noteIndices } : {}) };
-  const noteSelectionPage = page !== "split";
+  const noteSelectionPage = page !== "arp" && page !== "split";
   const stale = noteSelectionPage && view.revision !== undefined && view.revision !== session.revision;
   const run = async (method: string, params: Record<string, unknown>) => {
     setBusy(true);
@@ -107,12 +124,16 @@ function ToolDialog({ clip }: { clip: Clip }) {
     if (page === "quantize") return run("midi.quantize", { ...target, grid, gridType, strength: strength / 100, swing: swing / 100,
       captureRange: capture, captureMode, ends, randomTicks: random, seed, fromOriginal: original, ...(groove ? { grooveId: groove } : {}) });
     if (page === "scale") return run("midi.scale_quantize", target);
+    if (page === "humanize") return run("midi.humanize", { ...target, timeUnit, time, velocity, length: duration, seed });
+    if (page === "legato") return run("midi.legato", { ...target, ...(fixed ? { lengthBeats: grid } : {}) });
+    if (page === "velocity") return run("midi.velocity", { ...target, mode: velocityMode, value, end, factor, centre });
+    if (page === "strum") return run("midi.strum", { ...target, ticks, direction });
     if (page === "split") return run("clip.split", { clipId: clip.id, startBeat: from, endBeat: to });
   };
   return <div className="modal-back" onPointerDown={close}>
     <div className="modal midi-tools-dialog" role="dialog" aria-label="MIDI 工具" onPointerDown={e => e.stopPropagation()}>
       <div className="phead"><span className="title">MIDI 工具 · {clip.name}</span><button className="btn small" onClick={close}>关闭</button></div>
-      <div className="midi-tools-tabs">{[["quantize", "量化"], ["scale", "音阶与参考"], ["split", "切分"]].map(([id, label]) =>
+      <div className="midi-tools-tabs">{[["quantize", "量化"], ["scale", "音阶与参考"], ["humanize", "人性化"], ["legato", "长度"], ["velocity", "力度"], ["strum", "扫弦"], ["arp", "琶音器"], ["split", "切分"]].map(([id, label]) =>
         <button key={id} className={"btn small" + (page === id ? " on" : "")} onClick={() => setPage(id)}>{label}</button>)}</div>
       <div className="body">
         <p className="label">{view.noteIndices?.length ? `所选 ${view.noteIndices.length} 个音符` : "片段内全部音符"}</p>
@@ -141,13 +162,79 @@ function ToolDialog({ clip }: { clip: Clip }) {
               }} />{t.name}</label>)}
             <button className="btn small" onClick={() => cmd("project.key", { ...keyTarget, fold: !scale.fold })}>切换音阶折叠</button>
           </>}
+          {page === "humanize" && <>
+            {select("时间单位", timeUnit, setTimeUnit, [["ticks", "tick（960/拍）"], ["ms", "毫秒"]])}
+            {num("时间范围 ±", time, setTime, 0, 960)}{num("力度范围 ±", velocity, setVelocity, 0, 126)}{num("长度范围 ±", duration, setDuration, 0, 960)}
+            {num("随机种子", seed, setSeed, 0, 4294967295)}<button className="btn small" onClick={() => setSeed(crypto.getRandomValues(new Uint32Array(1))[0])}>重新随机</button>
+          </>}
+          {page === "legato" && <><label><input type="checkbox" checked={fixed} onChange={e => setFixed(e.target.checked)} />固定长度</label>{fixed && num("长度（拍）", grid, setGrid, .001, 4096, .001)}</>}
+          {page === "velocity" && <>
+            {select("力度方式", velocityMode, setVelocityMode, [["fixed", "固定"], ["ramp", "渐变"], ["scale", "压缩 / 扩展"]])}
+            {velocityMode !== "scale" && num("起始力度", value, setValue, 1, 127)}{velocityMode === "ramp" && num("结束力度", end, setEnd, 1, 127)}
+            {velocityMode === "scale" && <>{num("中心力度", centre, setCentre, 1, 127)}{num("比例", factor, setFactor, 0, 4, .01)}</>}
+          </>}
+          {page === "strum" && <>{num("相邻音偏移（tick）", ticks, setTicks, 0, 960)}{select("方向", direction, setDirection, [["up", "低到高"], ["down", "高到低"]])}</>}
           {page === "split" && <>{num("范围起点（拍）", from, setFrom, 0, 1000000, .001)}{num("范围终点（拍）", to, setTo, 0, 1000000, .001)}</>}
         </div>
+        {page === "arp" && <ArpControls track={track} clip={clip} />}
         <div className="midi-tools-actions">
           {page === "quantize" && <button className="btn" disabled={busy || stale} onClick={() => run("midi.restore_timing", target)}>恢复原始时值</button>}
-          <button className="btn primary" disabled={busy || stale || (page === "scale" && scale.mode === "off")} onClick={apply}>应用</button>
+          {page !== "arp" && <button className="btn primary" disabled={busy || stale || (page === "scale" && scale.mode === "off")} onClick={apply}>应用</button>}
         </div>
       </div>
     </div>
   </div>;
+}
+
+function ArpControls({ track, clip }: { track: Track; clip: Clip }) {
+  const defaults: ArpeggiatorSettings = { enabled: false, mode: "up", rate: .25, rateType: "straight", rateHz: 8,
+    gate: .8, octaves: 1, swing: .5, latch: false, sync: true, velocity: "original", fixedVelocity: 100, seed: 0, latencySamples: 0 };
+  const [settings, setSettings] = useState(track.arpeggiator ?? defaults);
+  const [busy, setBusy] = useState(false);
+  const update = (patch: Partial<ArpeggiatorSettings>) => setSettings(s => ({ ...s, ...patch }));
+  const dirty = JSON.stringify(settings) !== JSON.stringify(track.arpeggiator ?? defaults);
+  const number = (label: string, field: keyof ArpeggiatorSettings, min: number, max: number, step = 1, multiplier = 1) =>
+    <label>{label}<input className="input" aria-label={label} type="number" value={Number(settings[field]) * multiplier} min={min} max={max} step={step}
+      onChange={e => update({ [field]: Number(e.target.value) / multiplier })} /></label>;
+  const save = async () => {
+    setBusy(true);
+    try { await cmd("arp.set", { trackId: track.id, ...settings }); } finally { setBusy(false); }
+  };
+  const render = async () => {
+    setBusy(true);
+    try {
+      const result = await cmd<{trackId: string; clipId: string}>("arp.render", { trackId: track.id, clipIds: [clip.id] });
+      if (result) {
+        useStore.getState().selectTrack(result.trackId);
+        useStore.getState().selectClips([result.clipId], result.clipId);
+        useStore.setState({ midiToolsView: null });
+      }
+    } finally { setBusy(false); }
+  };
+  return <>
+    <div className="midi-tools-fields">
+      <label><input type="checkbox" checked={settings.enabled} onChange={e => update({ enabled: e.target.checked })} />启用轨道琶音器</label>
+      <label>模式<select className="input" aria-label="琶音模式" value={settings.mode} onChange={e => update({ mode: e.target.value as ArpeggiatorSettings["mode"] })}>
+        {[["up", "上行"], ["down", "下行"], ["up_down", "上下行"], ["played", "演奏顺序"], ["random", "随机"], ["chord", "和弦"]].map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={settings.sync} onChange={e => update({ sync: e.target.checked })} />同步到节拍</label>
+      {settings.sync ? <>
+        {number("速率（拍）", "rate", 1/64, 16, 1/96)}
+        <label>速率类型<select className="input" aria-label="琶音速率类型" value={settings.rateType} onChange={e => update({ rateType: e.target.value as ArpeggiatorSettings["rateType"] })}>
+          <option value="straight">等分</option><option value="triplet">三连音</option><option value="dotted">附点</option>
+        </select></label>
+      </> : number("速率（Hz）", "rateHz", .1, 100, .1)}
+      {number("门长（%）", "gate", 1, 100, 1, 100)}{number("八度范围", "octaves", 1, 4)}{number("琶音摇摆（%）", "swing", 50, 75, 1, 100)}
+      <label><input type="checkbox" checked={settings.latch} onChange={e => update({ latch: e.target.checked })} />Latch 保持和弦</label>
+      <label>力度<select className="input" aria-label="琶音力度" value={settings.velocity} onChange={e => update({ velocity: e.target.value as ArpeggiatorSettings["velocity"] })}>
+        <option value="original">原始力度</option><option value="fixed">固定力度</option>
+      </select></label>
+      {settings.velocity === "fixed" && number("固定力度", "fixedVelocity", 1, 127)}
+      {settings.mode === "random" && number("琶音随机种子", "seed", 0, 4294967295)}
+    </div>
+    <p className="label">在乐器前实时处理 · 延迟 {track.arpeggiator?.latencySamples ?? 0} 样本</p>
+    <p className="label">渲染会创建音源副本轨道和 MIDI 片段，并静音源片段。</p>
+    <div className="midi-tools-actions"><button className="btn" disabled={busy || !settings.enabled || dirty} onClick={render}>渲染为 MIDI</button>
+      <button className="btn primary" disabled={busy || !dirty} onClick={save}>保存琶音器设置</button></div>
+  </>;
 }

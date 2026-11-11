@@ -611,7 +611,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       if (state.songMapView || state.grooveView || state.midiToolsView || (e.target as HTMLElement).closest("input, select, .articulation-dialog, .roll-articulation")) return;
       if (e.ctrlKey && e.altKey) {
         const k = e.key.toLowerCase();
-        const pages: Record<string, string> = { q: "quantize", k: "scale", x: "split" };
+        const pages: Record<string, string> = { q: "quantize", k: "scale", h: "humanize", l: "legato", v: "velocity", u: "strum", a: "arp", x: "split" };
         if (pages[k] || ["r", "f", "n", "g", "j"].includes(k)) {
           e.preventDefault(); e.stopImmediatePropagation();
           if (pages[k]) openMidiTools(clip.id, pages[k], selectedIndices());

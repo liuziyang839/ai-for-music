@@ -249,6 +249,228 @@ def merge(exe):
                     overlappingPitch=True, clipGain=True, independentChannels=True, duplicateRetriggers=True)
 
 
+def tools(exe):
+    with native_host(exe) as host:
+        track = host.edit('track.add', dict(name='Tools', kind='instrument', instrument=False))['trackId']
+        original = [note(60, .1, .2, 30), note(60, .7, .2, 70), note(60, 1.3, .2, 110)]
+        cid = add(host, track, original, length=2)
+        params = dict(clipId=cid, time=90, velocity=12, length=90, seed=872)
+        undo_redo(host, 'midi.humanize', params)
+        randomized = timings(host, cid)
+        for i, n in enumerate(randomized):
+            assert abs(n[1] - original[i]['startBeat']) <= 90/960 + 1e-9
+            assert abs(n[2] - .2) <= 90/960 + 1e-9
+            assert abs(n[3] - original[i]['velocity']) <= 12
+            assert 0 <= n[1] < n[1] + n[2] <= 2
+            if i:
+                assert randomized[i-1][1] + randomized[i-1][2] <= n[1] + 1e-9
+        host.edit('midi.set_notes', dict(clipId=cid, notes=original))
+        host.edit('midi.humanize', params)
+        assert randomized == timings(host, cid)
+        host.edit('midi.set_notes', dict(clipId=cid, notes=original))
+        undo_redo(host, 'midi.legato', dict(clipId=cid))
+        close([n[2] for n in timings(host, cid)], [.6, .6, .7])
+        undo_redo(host, 'midi.legato', dict(clipId=cid, lengthBeats=.25))
+        close([n[2] for n in timings(host, cid)], [.25] * 3)
+        undo_redo(host, 'midi.velocity', dict(clipId=cid, mode='ramp', value=40, end=100))
+        assert [n[3] for n in timings(host, cid)] == [40, 70, 100]
+        undo_redo(host, 'midi.velocity', dict(clipId=cid, mode='scale', factor=.5, centre=64))
+        assert [n[3] for n in timings(host, cid)] == [52, 67, 82]
+        undo_redo(host, 'midi.velocity', dict(clipId=cid, mode='scale', factor=2, centre=64))
+        assert [n[3] for n in timings(host, cid)] == [40, 70, 100]
+        undo_redo(host, 'midi.velocity', dict(clipId=cid, mode='fixed', value=80, noteIndices=[1]))
+        assert [n[3] for n in timings(host, cid)] == [40, 80, 100]
+        host.edit('midi.set_notes', dict(clipId=cid, notes=[note(p, .25, .25) for p in [60, 64, 67]]))
+        undo_redo(host, 'midi.strum', dict(clipId=cid, ticks=24, direction='down'))
+        close([n[1] for n in sorted(timings(host, cid))], [.3, .275, .25])
+        # Tight neighbours constrain proposals within their requested ranges.
+        tight = [note(62, .1, .4), note(62, .5, .4), note(62, .9, .4)]
+        for unit in ['ticks', 'ms']:
+            for seed in range(20):
+                host.edit('midi.set_notes', dict(clipId=cid, notes=tight))
+                host.edit('midi.humanize', dict(clipId=cid, timeUnit=unit, time=96, length=0, velocity=0, seed=seed))
+                current = timings(host, cid)
+                close([n[2] for n in current], [.4] * 3)
+                maximum = .1 if unit == 'ticks' else .192
+                assert all(abs(n[1]-tight[i]['startBeat']) <= maximum + 1e-9 for i,n in enumerate(current))
+                assert all(a[1]+a[2] <= b[1] + 1e-9 for a,b in zip(current, current[1:]))
+        return dict(seedRepeat=True, bounded=True, overlapFree=True, legato=True, fixedLength=True, velocity=True, strum=True)
+
+
+def stopped_arp_audition(exe):
+    from test_pdc import capture_blocks
+    script = {'clock': 'manual', 'events': [
+        {'seconds': .017, 'kind': 'on', 'number': 60, 'value': 90},
+        {'seconds': .94, 'kind': 'off', 'number': 60, 'value': 0},
+    ]}
+    with native_host(exe, inputs=True, capture_midi_output=True, midi_script=script,
+                     audio_config={'loopback': True}) as host:
+        track = host.edit('track.add', dict(name='Stopped Arp', kind='instrument', instrument=False))['trackId']
+        midi = next(d['id'] for d in host.read()['inputs'] if d['type'] == 'midi')
+        host.edit('track.input', dict(trackId=track, inputId=midi))
+        host.edit('track.arm', dict(trackId=track, enabled=True))
+        host.edit('tempo.set', dict(beat=16, bpm=60))
+        host.edit('arp.set', dict(trackId=track, enabled=True, rate=.25, gate=.5))
+        (host.workspace / '.runtime/test-midi-output').write_text(track, encoding='utf8')
+        wait_until(lambda: host.metrics().get('midiOutputTrack') == track, 'Stopped MIDI route not ready')
+        results = []
+        for beat in (24, 32):
+            host.edit('transport.seek', dict(beat=beat))
+            assert not host.read()['playing']
+            previous_origin = host.metrics().get('midiOrigin', -1)
+            (host.workspace / '.runtime/test-midi-trigger.txt').write_text(str(beat), encoding='utf8')
+            wait_until(lambda: host.metrics().get('midiOrigin', -1) != previous_origin, 'Stopped input did not start')
+            origin = host.metrics()['midiOrigin']
+            wait_until(lambda: host.metrics().get('frames', 0) > origin + 48000, 'Stopped audition capture stalled')
+            events = [e for e in host.metrics()['midiOutput'] if e['frame'] >= origin and e['number'] == 60
+                      and (e['status'] & 0xf0) in (0x80, 0x90)]
+            ons = [e['frame'] for e in events if (e['status'] & 0xf0) == 0x90 and e['value'] > 0]
+            offs = [e['frame'] for e in events if (e['status'] & 0xf0) == 0x80 or e['value'] == 0]
+            # 16 beats at 120 BPM followed by 60 BPM. The capture identifies
+            # the exact device block where the stopped playhead was relocated.
+            position_sample = (8 + beat - 16) * 48000
+            anchor = next(b[0] for b in capture_blocks(host) if b[1] == position_sample and not b[3])
+            input_sample = position_sample + origin + 816 - anchor
+            first_pulse = ((input_sample + 11999) // 12000) * 12000
+            expected_ons = list(range(anchor + first_pulse - position_sample, origin + 45120, 12000))
+            expected_offs = [min(on + 6000, origin + 45120) for on in expected_ons]
+            assert len(expected_ons) >= 3
+            assert ons == expected_ons, ('Stopped grid samples', beat, ons, expected_ons)
+            assert offs == expected_offs, ('Stopped gate samples', beat, offs, expected_offs)
+            assert host.read()['positionBeats'] == beat and not host.read()['playing']
+            results.append(dict(beat=beat, anchorFrame=anchor, noteOnFrames=ons, noteOffFrames=offs, intervalSamples=12000, gateSamples=6000))
+        return dict(sampleRate=48000, blockSize=480, sampleExact=True, positions=results)
+
+
+def arp(exe):
+    from test_pdc import capture_blocks, offline
+    modes = {'up': [60, 64, 67, 60, 64, 67, 60, 64], 'down': [67, 64, 60, 67, 64, 60, 67, 64],
+             'up_down': [60, 64, 67, 64, 60, 64, 67, 64], 'played': [64, 60, 67, 64, 60, 67, 64, 60],
+             'random': [67, 60, 67, 60, 64, 60, 64, 64], 'chord': [[60, 64, 67]] * 8}
+    results = {}
+    for mode, pitches in modes.items():
+        with native_host(exe, inputs=True, capture_midi_output=True, midi_script={'clock': 'playing', 'events': []},
+                         audio_config={'loopback': True}) as host:
+            track = host.edit('track.add', dict(name=mode, kind='instrument', instrument=False))['trackId']
+            cid = add(host, track, [note(p, .5, 2, 90) for p in [64, 60, 67]], start=.5, length=4)
+            undo_redo(host, 'arp.set', dict(trackId=track, enabled=True, mode=mode, rate=.25, gate=.5, seed=0))
+            assert host.read('arp.set', dict(trackId=track))['latencySamples'] == 0
+            (host.workspace / '.runtime/test-midi-output').write_text(track, encoding='utf8')
+            wait_until(lambda: host.metrics().get('midiOutputTrack') == track, 'MIDI output route not ready')
+            host.edit('transport.seek', dict(beat=0))
+            first_frame = host.metrics()['frames']
+            host.edit('transport.play')
+            wait_until(lambda: host.metrics().get('positionNeverSet', 0) or host.read()['positionBeats'] > 3.5, 'Arpeggiator playback stalled')
+            host.edit('transport.stop')
+            wait_until(lambda: host.metrics().get('capturedFrames', 0) > first_frame + 84000, 'Arpeggiator capture stalled')
+            metrics = host.metrics()
+            blocks = capture_blocks(host, first_frame)
+            def timeline(frame):
+                b = next(b for b in blocks if b[0] <= frame < b[0] + 480)
+                return b[1] + frame - b[0]
+            events = [(timeline(e['frame']), e['status'] & 0xf0, e['number'], e['value']) for e in metrics.get('midiOutput', [])
+                      if e['frame'] >= first_frame and (e['status'] & 0xf0) in (0x80, 0x90) and e['number'] in [60, 64, 67]]
+            expected = []
+            for i, notes in enumerate(pitches):
+                for p in notes if isinstance(notes, list) else [notes]:
+                    expected.append((24000 + i*6000, 0x90, p, 90))
+                for p in notes if isinstance(notes, list) else [notes]:
+                    expected.append((27000 + i*6000, 0x80, p, 0))
+            assert events == expected, (mode, events, expected)
+            assert metrics['graphLatencySamples'] == 0
+            printed = undo_redo(host, 'arp.render', dict(trackId=track, clipIds=[cid]))
+            assert clip(host, cid)['muted'] and host.track(printed['trackId'])['arpeggiator']['enabled'] is False
+            results[mode] = dict(events=len(events), sampleExact=True, latencySamples=0)
+    with native_host(exe, inputs=True, midi_script={'clock': 'playing', 'events': []}, audio_config={'loopback': True}) as host:
+        track = host.edit('plugin.builtin', dict(newTrack=True, type='drum_rack', name='Printed Arp'))['trackId']
+        pulse = pulse_file(host.workspace / 'Arp.wav', .6, seconds=.09, onset=0, duration=.08)
+        for p in [60, 64, 67, 72, 76, 79]:
+            host.edit('drum.pad_set', dict(trackId=track, note=p, path=str(pulse), gated=True))
+        cid = add(host, track, [note(p, .5, 3, 90) for p in [60, 64, 67]], start=.5, length=4)
+        host.edit('arp.set', dict(trackId=track, enabled=True, mode='up_down', rate=.25, rateType='triplet', swing=.65, octaves=2, gate=.6))
+        host.edit('tempo.set', dict(beat=2, bpm=90))
+        before = offline(host, end=5)
+        host.edit('transport.seek', dict(beat=0))
+        first_frame = host.metrics().get('frames', 0)
+        host.edit('transport.play')
+        wait_until(lambda: host.read()['positionBeats'] > 5.25, 'Live arpeggio audio stalled', timeout=12)
+        host.edit('transport.stop')
+        wait_until(lambda: host.metrics().get('capturedFrames', 0) > first_frame + 120000, 'Live audio capture stalled')
+        blocks = capture_blocks(host, first_frame)
+        captured = [[0.0] * len(before[0]) for _ in range(2)]
+        observed = set()
+        for b in blocks:
+            if not b[3]:
+                continue
+            for i in range(480):
+                at = b[1] + i
+                if 0 <= at < len(before[0]):
+                    for channel in range(2):
+                        captured[channel][at] = b[4 + 2*i + channel]
+                    observed.add(at)
+        assert len(observed) == len(before[0]), ('capture coverage', len(observed), len(before[0]))
+        assert captured == before, ('live/offline arpeggio PCM', max(abs(a-b) for a,b in zip(captured[0], before[0])))
+        printed = undo_redo(host, 'arp.render', dict(trackId=track, clipIds=[cid]))
+        after = offline(host, end=5)
+        assert after == before, ('printed arpeggio PCM', max(abs(a-b) for a,b in zip(after[0], before[0])))
+        host.edit('project.save')
+        project = host.read()['projectPath']
+        host.edit('project.open', dict(path=project))
+        assert host.track(track)['arpeggiator']['octaves'] == 2
+        assert host.track(printed['trackId'])['arpeggiator']['enabled'] is False
+        assert offline(host, end=5) == before
+        results['print'] = dict(sampleExact=True, liveSampleExact=True, tempoChange=True, triplet=True, swing=True, octaves=2)
+    for configuration, expected in [
+        ({'rateType': 'dotted'}, [1.125, 1.5, 1.875, 2.25, 2.625]),
+        ({'latch': True}, [1 + i*.25 for i in range(14)]),
+        ({'velocity': 'fixed', 'fixedVelocity': 77}, [1 + i*.25 for i in range(8)]),
+    ]:
+        with native_host(exe) as host:
+            track = host.edit('track.add', dict(name='Arp parameters', kind='instrument', instrument=False))['trackId']
+            cid = add(host, track, [note(60, .5, .3 if configuration.get('latch') else 2)], start=.5, length=4)
+            host.edit('arp.set', dict(trackId=track, enabled=True, rate=.25, gate=.5, **configuration))
+            printed = host.edit('arp.render', dict(trackId=track, clipIds=[cid]))
+            actual = clip(host, printed['clipId'])
+            rate = printed['sampleRate']
+            expected_samples = [int(beat * .5 * rate + .5) for beat in expected]
+            assert [round((actual['startBeat'] + n['startBeat']) * .5 * rate) for n in actual['notes']] == expected_samples
+            if configuration.get('velocity'):
+                assert all(n['velocity'] == 77 for n in actual['notes'])
+    with native_host(exe) as host:
+        track = host.edit('track.add', dict(name='Free rate', kind='instrument', instrument=False))['trackId']
+        cid = add(host, track, [note(60, .5, 2)], start=.5, length=4)
+        host.edit('tempo.set', dict(beat=2, bpm=90))
+        host.edit('arp.set', dict(trackId=track, enabled=True, sync=False, rateHz=8, gate=.5))
+        printed = host.edit('arp.render', dict(trackId=track, clipIds=[cid]))
+        notes = clip(host, printed['clipId'])
+        positions = host.read('tempo.convert', dict(beats=[notes['startBeat'] + n['startBeat'] for n in notes['notes']]))
+        rate = printed['sampleRate']
+        assert [round(row['seconds'] * rate) for row in positions] == [int((.5 + i*.125)*rate+.5) for i in range(10)]
+    results['parameters'] = dict(dotted=True, latch=True, fixedVelocity=True, freeHz=True)
+    with native_host(exe) as host:
+        track = host.edit('track.add', dict(name='Audio through MIDI effect', kind='audio'))['trackId']
+        pulse = pulse_file(host.workspace/'Through.wav', .5, seconds=.8, onset=.2, duration=.4)
+        host.edit('audio.import', dict(trackId=track, path=str(pulse), startBeat=0))
+        original = offline(host, end=2)
+        assert any(original[0]), 'passthrough source is audible'
+        host.read('arp.set', dict(trackId=track))
+        host.edit('project.save')
+        project = Path(host.read()['projectPath'])
+        native = project.parent / 'session.tracktionedit'
+        assert ET.parse(native).find(".//PLUGIN[@type='afm_arpeggiator']") is None, 'Queries must not create processors'
+        for enabled in [False, True, False]:
+            undo_redo(host, 'arp.set', dict(trackId=track, enabled=enabled))
+            assert offline(host, end=2) == original, ('arpeggiator audio passthrough', enabled)
+        host.edit('project.save')
+        assert ET.parse(native).find(".//PLUGIN[@type='afm_arpeggiator']").get('enabled') == '0'
+        host.edit('project.open', dict(path=str(project)))
+        assert not host.read('arp.set', dict(trackId=track))['enabled']
+        assert offline(host, end=2) == original
+        results['audioPassthrough'] = dict(disabled=True, enabled=True, sampleExact=True, queryCreatesNoProcessor=True, bypassPersists=True)
+    results['stoppedAudition'] = stopped_arp_audition(exe)
+    return results
+
+
 def mcp(exe):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -283,9 +505,16 @@ def mcp(exe):
                     await call('midi.groove_extract', dict(source=dict(clip_id=cid, name='MCP groove', grid=.25, step_count=4)))
                     await call('project.key', dict(root=0, mode='major', fold=True, snap=True))
                     await call('midi.scale_quantize', dict(clip_id=cid))
+                    await call('midi.humanize', dict(clip_id=cid, time=8, velocity=4, length=8, seed=123))
+                    await call('midi.legato', dict(clip_id=cid, length_beats=.125))
+                    await call('midi.velocity', dict(clip_id=cid, mode='ramp', value=60, end=100))
+                    host.edit('midi.set_notes', dict(clipId=cid, notes=[note(p, .25, .2) for p in [60, 64, 67]]))
+                    await call('midi.strum', dict(clip_id=cid, ticks=24))
                     other = add(host, track, [note(72, 0)], start=4, length=2)
                     merged = await call('clip.merge', dict(clip_ids=[cid, other]))
                     pieces = await call('clip.split', dict(clip_id=merged['clip_id'], start_beat=1, end_beat=2))
+                    await call('arp.set', dict(track_id=track, enabled=True, mode='up_down', rate_type='triplet'))
+                    await call('arp.render', dict(track_id=track, clip_ids=pieces['clip_ids']))
                     return checked
         checked = asyncio.run(exercise())
         return dict(officialSdk=True, tools=checked, toolCount=len(checked), undoRedo=True)
@@ -294,7 +523,7 @@ def mcp(exe):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT / 'app/AIForMusic.exe')
-    parser.add_argument('--only', default='quantize,scales,merge,mcp')
+    parser.add_argument('--only', default='quantize,scales,merge,tools,arp,mcp')
     parser.add_argument('--regressions', action='store_true')
     args = parser.parse_args()
     report = json.loads(REPORT.read_text(encoding='utf8')) if REPORT.exists() else {}
@@ -313,7 +542,7 @@ def main():
         report['acceptance'][name] = case
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
         print(name, json.dumps(case, ensure_ascii=False), flush=True)
-    required = {'quantize', 'scales', 'merge', 'mcp'}
+    required = {'quantize', 'scales', 'merge', 'tools', 'arp', 'mcp'}
     report['acceptancePassed'] = set(report['acceptance']) == required and all(c['passed'] for c in report['acceptance'].values())
     if args.regressions and report['acceptancePassed']:
         from run_midi_regressions import validate_pdc

@@ -143,7 +143,7 @@ assert.equal(foldedMove.pitch, 61, "horizontal dragging in fold mode preserves a
 assert.equal(foldedMove.startBeat, 1.5);
 const tools = await compile("../src/components/MidiTools.tsx", [fixture]);
 const menu = tools.midiToolItems(active, ["active", "same"]);
-for (const label of ["量化设置…", "恢复原始时值", "音阶量化", "合并所选 MIDI 片段", "按范围切分…"])
+for (const label of ["量化设置…", "恢复原始时值", "音阶量化", "人性化…", "连奏与固定长度…", "力度工具…", "扫弦…", "琶音器…", "合并所选 MIDI 片段", "按范围切分…"])
   assert.ok(menu.some(item => item.label === label), label);
 console.log(JSON.stringify({ passed: true, scaleCombinations: combinations, pitchCases: combinations*128,
   references: "translucent, time-clipped, loop-expanded, readonly", clipSwitching: true, nativeQuantize: true, selectionRetained: true, scaleMarkers: true, foldedDrag: true, menuEntries: true }));

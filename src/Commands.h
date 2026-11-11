@@ -38,6 +38,7 @@ inline bool isUserPlugin(te::Plugin* p) {
         && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)
         && p->state[te::IDs::type].toString() != rackMidiZoneType
         && p->state[te::IDs::type].toString() != "afm_vca_envelope"
+        && p->state[te::IDs::type].toString() != "afm_arpeggiator"
         && p->state[te::IDs::type].toString() != "afm_vca_gain";
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
@@ -123,7 +124,8 @@ inline juce::Array<te::Plugin*> userPlugins(const te::PluginList& list) {
 // The return input precedes insert effects; sends and the fader follow them.
 inline int pluginTailIndex(const te::PluginList& list) {
     for (auto* p : list)
-        if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)) return list.indexOf(p);
+        if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)
+            && p->state[te::IDs::type].toString() != "afm_arpeggiator") return list.indexOf(p);
     return list.size();
 }
 inline int pluginInsertIndex(const te::PluginList& list, int index) {

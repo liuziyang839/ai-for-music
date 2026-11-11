@@ -1642,6 +1642,8 @@ _tool(name='midi.quantize')(quantize)
 NoteIndices = Annotated[list[Annotated[int, Field(strict=True, ge=0, le=9999)]], Field(min_length=1, max_length=10000)]
 MidiScaleName = Literal['off', 'major', 'minor', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'locrian',
                         'harmonic', 'melodic', 'pentaMajor', 'pentaMinor', 'blues']
+MidiSeed = Annotated[int, Field(strict=True, ge=0, le=4294967295)]
+MidiSpread = Annotated[float, Field(ge=0, le=960, allow_inf_nan=False)]
 
 
 def _note_target(clip_id: str, note_indices: list[int] | None):
@@ -1684,6 +1686,42 @@ def scale_quantize_midi(clip_id: Id, root: Annotated[int | None, Field(strict=Tr
     return _result(_mutate('midi.scale_quantize', params), 'Quantized MIDI pitches to the scale.')
 
 
+@_tool(name='midi.humanize')
+def humanize_midi(clip_id: Id, time: MidiSpread = 0, velocity: Annotated[float, Field(ge=0, le=126, allow_inf_nan=False)] = 0,
+                  length: MidiSpread = 0, time_unit: Literal['ticks', 'ms'] = 'ticks', seed: MidiSeed = 0,
+                  note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Apply independent seeded symmetric timing, velocity and length ranges, bounded by the clip and same-pitch neighbours. Each call is one undo step."""
+    return _result(_mutate('midi.humanize', {**_note_target(clip_id, note_indices), 'time': time, 'velocity': velocity,
+                    'length': length, 'timeUnit': time_unit, 'seed': seed}), 'Humanized MIDI notes.')
+
+
+@_tool(name='midi.legato')
+def legato_midi(clip_id: Id, length_beats: Annotated[float | None, Field(ge=.001, le=4096, allow_inf_nan=False)] = None,
+                note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Extend notes to the next selected onset or the clip end. Supply length_beats for fixed length, clipped at the clip end."""
+    return _result(_mutate('midi.legato', {**_note_target(clip_id, note_indices),
+                   **({'lengthBeats': length_beats} if length_beats is not None else {})}), 'Updated MIDI note lengths.')
+
+
+@_tool(name='midi.velocity')
+def velocity_midi(clip_id: Id, mode: Literal['fixed', 'ramp', 'scale'] = 'fixed',
+                  value: Annotated[float, Field(ge=1, le=127, allow_inf_nan=False)] = 100,
+                  end: Annotated[float | None, Field(ge=1, le=127, allow_inf_nan=False)] = None,
+                  factor: Annotated[float, Field(ge=0, le=4, allow_inf_nan=False)] = 1,
+                  centre: Annotated[float, Field(ge=1, le=127, allow_inf_nan=False)] = 64,
+                  note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Set fixed velocities, ramp by onset, or scale around centre. factor below/above 1 compresses/expands. Clamp outputs to 1..127."""
+    return _result(_mutate('midi.velocity', {**_note_target(clip_id, note_indices), 'mode': mode, 'value': value,
+                   'end': value if end is None else end, 'factor': factor, 'centre': centre}), 'Updated MIDI velocities.')
+
+
+@_tool(name='midi.strum')
+def strum_midi(clip_id: Id, ticks: MidiSpread = 12, direction: Literal['up', 'down'] = 'up',
+               note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Offset simultaneous selected notes by ticks per neighbouring pitch, low-to-high or high-to-low, within clip and same-pitch bounds."""
+    return _result(_mutate('midi.strum', {**_note_target(clip_id, note_indices), 'ticks': ticks, 'direction': direction}), 'Strummed MIDI notes.')
+
+
 @_tool(name='clip.merge')
 def merge_midi_clips(clip_ids: Annotated[list[Id], Field(min_length=2, max_length=128)], name: Name | None = None) -> dict[str, Any]:
     """Consolidate MIDI clips on one track, expanding loops and preserving gaps, muted notes, CC and pitch bend, in one undo step."""
@@ -1697,6 +1735,37 @@ def split_midi_clip(clip_id: Id, beat: Beat | None = None, start_beat: Beat | No
         raise ValueError('Supply beat or a complete start_beat/end_beat range')
     return _result(_mutate('clip.split', {'clipId': clip_id, **{k: v for k, v in [('beat', beat), ('startBeat', start_beat),
                    ('endBeat', end_beat)] if v is not None}}), 'Split clip.')
+
+
+@_tool(name='arp.set')
+def set_arpeggiator(track_id: TrackId, enabled: bool | None = None,
+                    mode: Literal['up', 'down', 'up_down', 'played', 'random', 'chord'] | None = None,
+                    rate: Annotated[float | None, Field(ge=1/64, le=16, allow_inf_nan=False)] = None,
+                    rate_type: Literal['straight', 'triplet', 'dotted'] | None = None,
+                    rate_hz: Annotated[float | None, Field(ge=.1, le=100, allow_inf_nan=False)] = None,
+                    gate: Annotated[float | None, Field(ge=.01, le=1, allow_inf_nan=False)] = None,
+                    octaves: Annotated[int | None, Field(strict=True, ge=1, le=4)] = None,
+                    swing: Annotated[float | None, Field(ge=.5, le=.75, allow_inf_nan=False)] = None,
+                    latch: bool | None = None, sync: bool | None = None,
+                    velocity: Literal['original', 'fixed'] | None = None,
+                    fixed_velocity: Annotated[int | None, Field(strict=True, ge=1, le=127)] = None,
+                    seed: MidiSeed | None = None) -> dict[str, Any]:
+    """Read/update a persistent zero-latency pre-instrument track arpeggiator. sync selects quarter-note rate or free Hz rate. gate is a fraction of each swung interval. Omit settings to query."""
+    params = {'trackId': track_id, **{k: v for k, v in [('enabled', enabled), ('mode', mode), ('rate', rate), ('rateType', rate_type),
+              ('rateHz', rate_hz), ('gate', gate), ('octaves', octaves), ('swing', swing), ('latch', latch), ('sync', sync),
+              ('velocity', velocity), ('fixedVelocity', fixed_velocity), ('seed', seed)] if v is not None}}
+    if len(params) == 1:
+        return {'settings': _read('arp.set', params)}
+    response = _mutate('arp.set', params)
+    return {'revision': response['revision'], 'settings': response['result']}
+
+
+@_tool(name='arp.render')
+def render_arpeggiator(track_id: TrackId, clip_ids: Annotated[list[Id] | None, Field(min_length=1, max_length=128)] = None,
+                       start_beat: Beat | None = None, end_beat: Beat | None = None, name: Name | None = None) -> dict[str, Any]:
+    """Print the realtime arpeggiator through the same sample-clock scheduler. Create a copied instrument track with its arpeggiator disabled and one new MIDI clip, mute source clips, and undo the entire operation in one step. Stop playback first."""
+    params = {'trackId': track_id, **{k: v for k, v in [('clipIds', clip_ids), ('startBeat', start_beat), ('endBeat', end_beat), ('name', name)] if v is not None}}
+    return _result(_mutate('arp.render', params), 'Rendered arpeggiator to MIDI.')
 
 
 @_tool()

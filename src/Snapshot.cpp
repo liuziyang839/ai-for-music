@@ -15,6 +15,7 @@
 #include "Warp.h"
 #include "Articulations.h"
 #include "MidiTools.h"
+#include "Arpeggiator.h"
 
 namespace afm {
 using namespace juce;
@@ -148,6 +149,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
     describeFolder(*t,trackState);
+    trackState.getDynamicObject()->setProperty("arpeggiator", arpeggiatorSettings(*t));
     describeVca(*t, trackState);
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())

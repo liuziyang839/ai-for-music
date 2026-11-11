@@ -1,0 +1,9 @@
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -1455,2 +1455,5 @@
+-    if (! plugin.isEnabled() && ! params.includeBypassedPlugins)
++    // The host rebuilds this optional MIDI effect when enabled changes, so an
++    // inactive arpeggiator needs no audio-graph node or per-block processing.
++    if (! plugin.isEnabled() && (! params.includeBypassedPlugins
++                                || plugin.state[IDs::type].toString() == "afm_arpeggiator"))
+         return node;

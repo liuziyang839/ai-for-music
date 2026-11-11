@@ -16,6 +16,7 @@
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "MidiTools.h"
+#include "Arpeggiator.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -259,6 +260,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerDrumRack(engine);
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
+    registerArpeggiator(engine);
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
     root.getChildFile(".runtime").createDirectory();
@@ -763,7 +765,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
-    if (method == "project.key") return true;
+    if (method == "project.key" || method.startsWith("arp.")) return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
@@ -786,7 +788,9 @@ var Session::request(const var& envelope, Source source) {
     const bool keyQuery = method == "project.key" && !envelope["params"].hasProperty("root") && !envelope["params"].hasProperty("mode")
         && !envelope["params"].hasProperty("fold") && !envelope["params"].hasProperty("snap") && !envelope["params"].hasProperty("inherit")
         && !envelope["params"].hasProperty("referenceMode") && !envelope["params"].hasProperty("referenceTrackIds");
-    const bool readCommand = isReadOnly(method) || keyQuery;
+    const bool arpQuery = method == "arp.set" && envelope["params"].getDynamicObject()
+        && envelope["params"].getDynamicObject()->getProperties().size() == 1;
+    const bool readCommand = isReadOnly(method) || keyQuery || arpQuery;
     bool transaction = false;
     auto report = [&](var response) {
         if (!readCommand && (!live || liveCommit)) syncHeaderDirty = true;

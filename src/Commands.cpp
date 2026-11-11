@@ -9,6 +9,7 @@
 #include "MidiMapping.h"
 #include "MidiControllers.h"
 #include "MidiTools.h"
+#include "Arpeggiator.h"
 
 namespace afm {
 using namespace juce;
@@ -48,8 +49,9 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
-        || method == "midi.scale_quantize")
+        || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")
         return executeMidiTools(*this, method, p);
     if (method == "clip.merge") return mergeMidiClips(*this, p);
     if (method.startsWith("midi_controller.")) return midiControllers->command(method, p);

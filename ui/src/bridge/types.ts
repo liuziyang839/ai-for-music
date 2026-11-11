@@ -316,6 +316,7 @@ export interface Send {
 }
 
 export interface Track {
+  arpeggiator?: ArpeggiatorSettings;
   automationMode?: "off" | "read" | "touch" | "latch" | "write";
   automationWriting?: boolean;
   gainAutomated?: boolean;
@@ -353,6 +354,13 @@ export interface Track {
   sends?: Send[];
   automation?: AutomationLane[];
   input?: string | null;
+}
+
+export interface ArpeggiatorSettings {
+  enabled: boolean; mode: "up" | "down" | "up_down" | "played" | "random" | "chord";
+  rate: number; rateType: "straight" | "triplet" | "dotted"; rateHz: number;
+  gate: number; octaves: number; swing: number; latch: boolean; sync: boolean;
+  velocity: "original" | "fixed"; fixedVelocity: number; seed: number; latencySamples: number;
 }
 
 export interface AutomationLane {

@@ -3,6 +3,7 @@
 #include "DrumPattern.h"
 #include "Groove.h"
 #include "Harmony.h"
+#include <array>
 #include <random>
 
 namespace afm {
@@ -129,6 +130,30 @@ struct Quantize {
         return at + (target(at) - at) * strength;
     }
 };
+
+// Selected notes stay in their original same-pitch slots. Unselected neighbours
+// provide fixed boundaries, so a seeded edit cannot create a new overlap.
+void constrainNeighbours(std::vector<NoteEdit>& notes, double length, const std::vector<NoteEdit>& original) {
+    std::array<std::vector<NoteEdit*>, 128> pitches;
+    for (auto& note : notes) pitches[(size_t)note.pitch].push_back(&note);
+    for (auto& pitch : pitches) {
+        double previousEnd = 0;
+        for (size_t i = 0; i < pitch.size(); ++i) {
+            auto& note = *pitch[i];
+            double nextStart = length;
+            if (i + 1 < pitch.size()) {
+                const auto nextIndex = (size_t)(pitch[i + 1] - notes.data());
+                nextStart = original[nextIndex].start;
+            }
+            if (note.selected) {
+                const auto latest = std::max(previousEnd, nextStart - minimumLength);
+                note.start = std::clamp(note.start, previousEnd, latest);
+                note.length = std::clamp(note.length, minimumLength, std::max(minimumLength, nextStart - note.start));
+            }
+            previousEnd = std::max(previousEnd, note.start + note.length);
+        }
+    }
+}
 
 var projectKey(Session& session, const var& p) {
     auto& edit = *session.edit;
@@ -275,6 +300,80 @@ var executeMidiTools(Session& session, const String& method, const var& p) {
         const auto mode = p.hasProperty("mode") ? stringField(p, "mode") : scale["mode"].toString();
         const auto pitches = scalePitches(root, mode);
         for (auto& note : notes) if (note.selected) note.pitch = nearestPitch(note.pitch, pitches);
+    } else if (method == "midi.humanize") {
+        const auto unit = choice(p, "timeUnit", "ticks", {"ticks", "ms"});
+        const double time = optionalNumber(p, "time", 0, 960, 0), duration = optionalNumber(p, "length", 0, 960, 0);
+        const auto velocity = optionalNumber(p, "velocity", 0, 126, 0);
+        const auto clipStart = clip->getStartBeat().inBeats();
+        const auto shifted = [&](double at, double delta) {
+            if (unit == "ticks") return at + delta * tick;
+            const auto seconds = beatTime(*session.edit, clipStart + at) + te::TimeDuration::fromSeconds(delta * .001);
+            return timeBeat(*session.edit, seconds) - clipStart;
+        };
+        for (auto& note : notes) if (note.selected) {
+            const auto start = shifted(note.start, randomOffset(random, time));
+            const auto randomizedLength = shifted(note.start + note.length, randomOffset(random, duration)) - note.start;
+            note.start = std::clamp(start, 0.0, length - minimumLength);
+            note.length = std::clamp(randomizedLength, minimumLength, length - note.start);
+            note.velocity = std::clamp(roundToInt(note.velocity + randomOffset(random, velocity)), 1, 127);
+        }
+        std::array<std::vector<size_t>, 128> pitches;
+        for (size_t i = 0; i < notes.size(); ++i) pitches[(size_t)notes[i].pitch].push_back(i);
+        for (const auto& pitch : pitches) {
+            const bool overlapping = std::adjacent_find(pitch.begin(), pitch.end(), [&](size_t a, size_t b) {
+                return originals[a].start + originals[a].length > originals[b].start + 1e-9;
+            }) != pitch.end();
+            double previousEnd = 0;
+            for (size_t i = 0; i < pitch.size(); ++i) {
+                auto& n = notes[pitch[i]];
+                const auto& original = originals[pitch[i]];
+                if (n.selected && overlapping) { n.start = original.start; n.length = original.length; }
+                else if (n.selected) {
+                    const auto next = i + 1 < pitch.size() ? originals[pitch[i + 1]].start : length;
+                    const auto lowLength = std::max(std::min(minimumLength, original.length), shifted(original.start + original.length, -duration) - original.start);
+                    const auto highLength = shifted(original.start + original.length, duration) - original.start;
+                    const auto lowStart = std::max({0.0, previousEnd, shifted(original.start, -time)});
+                    const auto highStart = std::min({length - lowLength, next - lowLength, shifted(original.start, time)});
+                    n.start = std::clamp(n.start, lowStart, std::max(lowStart, highStart));
+                    n.length = std::clamp(n.length, lowLength, std::max(lowLength, std::min(highLength, next - n.start)));
+                }
+                previousEnd = n.start + n.length;
+            }
+        }
+    } else if (method == "midi.legato") {
+        const auto fixed = p.hasProperty("lengthBeats") ? numberField(p, "lengthBeats", minimumLength, 4096) : 0.0;
+        for (size_t i = 0; i < notes.size(); ++i) if (notes[i].selected) {
+            auto& n = notes[i];
+            double end = length;
+            for (size_t j = i + 1; j < notes.size(); ++j) if (notes[j].selected && notes[j].start > n.start + 1e-9) { end = notes[j].start; break; }
+            n.length = std::min(length - n.start, fixed > 0 ? fixed : end - n.start);
+        }
+    } else if (method == "midi.velocity") {
+        const auto mode = choice(p, "mode", "fixed", {"fixed", "ramp", "scale"});
+        const auto value = optionalNumber(p, "value", 1, 127, 100), end = optionalNumber(p, "end", 1, 127, value);
+        const auto factor = optionalNumber(p, "factor", 0, 4, 1), centre = optionalNumber(p, "centre", 1, 127, 64);
+        double first = length, last = 0;
+        for (const auto& n : notes) if (n.selected) { first = std::min(first, n.start); last = std::max(last, n.start); }
+        for (auto& n : notes) if (n.selected) {
+            double result = value;
+            if (mode == "ramp") result += (end - value) * (last > first ? (n.start - first) / (last - first) : 0);
+            if (mode == "scale") result = centre + (n.velocity - centre) * factor;
+            n.velocity = std::clamp(roundToInt(result), 1, 127);
+        }
+    } else if (method == "midi.strum") {
+        const auto spread = optionalNumber(p, "ticks", 0, 960, 12) * tick;
+        const auto direction = choice(p, "direction", "up", {"up", "down"});
+        std::map<double, std::vector<NoteEdit*>> chords;
+        for (auto& n : notes) if (n.selected) chords[n.start].push_back(&n);
+        for (auto& [_, chord] : chords) {
+            std::stable_sort(chord.begin(), chord.end(), [&](auto* a, auto* b) { return direction == "up" ? a->pitch < b->pitch : a->pitch > b->pitch; });
+            for (size_t i = 0; i < chord.size(); ++i) {
+                auto& n = *chord[i];
+                n.start = std::min(length - minimumLength, n.start + i * spread);
+                n.length = std::min(n.length, length - n.start);
+            }
+        }
+        constrainNeighbours(notes, length, originals);
     } else throw std::runtime_error("Unknown MIDI tool");
     int changed = 0;
     Array<var> noteIds;
