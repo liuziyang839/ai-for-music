@@ -505,6 +505,8 @@ select.input { padding: 0 4px; }
 .meter canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .knob { margin: 0 auto; cursor: ns-resize; position: relative; }
 .knob svg { display: block; }
+.automation-indicator { position: absolute; top: -5px; right: -6px; z-index: 1; color: var(--accent); font: 700 9px var(--font); pointer-events: none; }
+.fader.automated .cap::after { background: var(--accent); }
 
 /* ---------- device view ---------- */
 .devices { position: absolute; inset: 0; display: flex; gap: 6px; padding: 8px; overflow-x: auto; overflow-y: hidden; }

@@ -299,6 +299,7 @@ export interface SoundPreset {
 }
 
 export interface Send {
+  automated?: boolean;
   id: string;
   returnId: string;
   db: number;
@@ -307,6 +308,8 @@ export interface Send {
 }
 
 export interface Track {
+  gainAutomated?: boolean;
+  panAutomated?: boolean;
   version?: number;
   id: string;
   name: string;
@@ -474,7 +477,7 @@ export interface Session {
   sampleRate: number;
   bufferSize: number;
   aiEndpoint: boolean;
-  master: { gainDb: number; pan: number; plugins: Plugin[] };
+  master: { gainDb: number; pan: number; gainAutomated?: boolean; panAutomated?: boolean; plugins: Plugin[] };
   tracks: Track[];
   jobs: Job[];
   recording?: boolean;

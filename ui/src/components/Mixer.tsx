@@ -57,7 +57,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
     <div className={"strip" + (selected ? " selected" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
       <Slots plugins={t.plugins} trackId={t.id} />
       <div className="panrow">
-        <Knob value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
+        <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
           onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
       </div>
       <div className="panv">{formatPan(t.pan)}</div>
@@ -76,7 +76,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
       </div>}
       <div className="dbrow"><div className="db">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
       <div className="faderzone">
-        <Fader db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
+        <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
         <Meter trackId={t.id} />
       </div>
       <div className="name" title={t.name}>
@@ -96,13 +96,13 @@ export function MasterStrip() {
     <div className="strip master">
       <Slots plugins={master.plugins} trackId="master" />
       <div className="panrow">
-        <Knob value={master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
+        <Knob live={{ method: "track.pan", params: { trackId: "master" } }} automated={master.panAutomated} value={master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
       </div>
       <div className="panv">{formatPan(master.pan)}</div>
       <div className="btns" style={{ height: 18 }} />
       <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
       <div className="faderzone">
-        <Fader db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
+        <Fader live={{ method: "track.gain", params: { trackId: "master" } }} automated={master.gainAutomated} db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
         <Meter trackId="master" width={14} />
       </div>
       <div className="name">

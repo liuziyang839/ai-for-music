@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import type { Session } from "../bridge/types";
 import { dbToFaderPos, faderPosToDb, formatBBT } from "../lib/music";
-import { getMeters, transportRef, useStore } from "../store";
+import { backend, getMeters, refreshSession, transportRef, useStore } from "../store";
+import { LiveParameterGesture, type LiveTarget } from "../lib/liveParameter";
 
-/** Previews locally while dragging and commits once on release. */
+/** Keep a touched control independent of incoming state until its gesture settles. */
 function useLocalValue(value: number) {
   const [local, setLocal] = useState<number | null>(null);
   return [local ?? value, setLocal] as const;
@@ -14,6 +15,7 @@ type CommitValue = (value: number) => void | Promise<unknown>;
 type WheelOptions = {
   onCommit: CommitValue;
   onChange?: (value: number) => void;
+  live?: LiveTarget;
   adjust: (value: number, steps: number, fine: boolean) => number;
   disabled?: boolean;
 };
@@ -23,78 +25,109 @@ function useWheelValue(value: number, options: WheelOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const latest = useRef({ value, ...options });
   latest.current = { value, ...options };
-  const dragging = useRef(false);
-  const wheel = useRef<{
-    timer?: number;
-    queued?: { value: number; projectPath: string | undefined; commit: CommitValue };
-    committing?: { value: number; projectPath: string | undefined };
-  }>({});
+  const state = useRef<{
+    timer?: number; dragging?: boolean; last: number; generation: number;
+    gesture?: LiveParameterGesture; commit?: CommitValue; projectPath?: string; boundary?: Promise<void>;
+  }>({ last: value, generation: 0 });
+  const mounted = useRef(true);
+  const finishRef = useRef<(cancel?: boolean) => Promise<void>>();
+  const projectPath = useStore((store) => store.session?.projectPath);
 
-  const clearWheel = () => {
-    clearTimeout(wheel.current.timer);
-    wheel.current.timer = undefined;
-    wheel.current.queued = undefined;
+  const begin = () => {
+    const current = state.current;
+    clearTimeout(current.timer);
+    if (current.commit) return;
+    const control = latest.current;
+    current.generation++;
+    if (!current.boundary) current.last = control.value;
+    current.commit = control.onCommit;
+    current.projectPath = useStore.getState().session?.projectPath;
+    const boundary = current.boundary;
+    if (control.live && backend.native) current.gesture = new LiveParameterGesture(control.live, {
+      send: async (params) => {
+        await boundary?.catch(() => {});
+        const response = await backend.request("parameter.live", params);
+        if (!response.ok) throw new Error(response.error ?? "参数调节失败");
+      },
+      refresh: async () => { await refreshSession(); await control.live?.onSettled?.(); },
+      frame: requestAnimationFrame,
+      cancelFrame: cancelAnimationFrame,
+    });
   };
+  const change = (next: number) => {
+    begin();
+    state.current.last = next;
+    setLocal(next);
+    latest.current.onChange?.(next);
+    state.current.gesture?.update(next);
+  };
+  const finish = async (cancel = false) => {
+    const current = state.current;
+    if (!current.commit) return;
+    clearTimeout(current.timer);
+    current.timer = undefined;
+    current.dragging = false;
+    const { gesture, commit, last, generation, projectPath } = current;
+    current.gesture = undefined;
+    current.commit = undefined;
+    const boundary = (async () => {
+      if (gesture) await gesture.finish(last, cancel);
+      else if (!cancel && useStore.getState().session?.projectPath === projectPath) await commit(last);
+    })();
+    current.boundary = boundary;
+    try {
+      await boundary;
+    } catch (error) {
+      useStore.getState().toast(String(error), "error");
+    } finally {
+      if (current.boundary === boundary) current.boundary = undefined;
+      if (mounted.current && current.generation === generation && !current.commit) setLocal(null);
+    }
+  };
+  finishRef.current = finish;
 
   useEffect(() => {
+    mounted.current = true;
     const el = ref.current!;
-    const state = wheel.current;
-    let mounted = true;
-    const flush = async () => {
-      if (state.committing !== undefined || !state.queued) return;
-      const { value, projectPath, commit } = state.queued;
-      state.queued = undefined;
-      if (!latest.current.disabled && useStore.getState().session?.projectPath === projectPath) {
-        state.committing = { value, projectPath };
-        try { await commit(value); }
-        finally { state.committing = undefined; }
-      }
-      if (!mounted || dragging.current) return;
-      if (!state.queued) setLocal(null);
-      else if (state.timer === undefined) void flush();
-    };
     const onWheel = (event: WheelEvent) => {
       const control = latest.current;
+      const current = state.current;
       const unit = event.deltaMode === 1 ? 3 : event.deltaMode === 2 ? 1 : 100;
       const delta = event.shiftKey && !event.deltaY ? event.deltaX : event.deltaY;
       const steps = Math.max(-4, Math.min(4, -delta / unit));
-      if (control.disabled || dragging.current || event.ctrlKey || !Number.isFinite(steps) || !steps
+      if (control.disabled || current.dragging || event.ctrlKey || !Number.isFinite(steps) || !steps
         || Math.abs(event.deltaX) > Math.abs(delta)) return;
       event.preventDefault();
       event.stopPropagation();
-      const projectPath = useStore.getState().session?.projectPath;
-      const queued = state.queued?.projectPath === projectPath ? state.queued?.value : undefined;
-      const committing = state.committing?.projectPath === projectPath ? state.committing?.value : undefined;
-      const before = queued ?? committing ?? control.value;
+      const before = current.commit || current.boundary ? current.last : control.value;
       const next = control.adjust(before, steps, event.shiftKey);
       if (next === before) return;
-      state.queued = { value: next, projectPath, commit: control.onCommit };
-      setLocal(next);
-      control.onChange?.(next);
-      clearTimeout(state.timer);
-      state.timer = window.setTimeout(() => { state.timer = undefined; void flush(); }, 120);
+      change(next);
+      clearTimeout(current.timer);
+      current.timer = window.setTimeout(() => { void finishRef.current?.(); }, 120);
     };
+    const onBlur = () => { if (state.current.commit) void finishRef.current?.(true); };
     el.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("blur", onBlur);
     return () => {
-      mounted = false;
-      clearWheel();
+      mounted.current = false;
+      if (state.current.commit) void finishRef.current?.(true);
       el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [setLocal]);
+  }, [projectPath]);
 
-  const beginDrag = () => { clearWheel(); dragging.current = true; };
-  const endDrag = () => { dragging.current = false; setLocal(null); };
-  const reset = (value: number) => {
-    clearWheel();
-    setLocal(null);
-    void options.onCommit(value);
-  };
-  return { v, setLocal, ref, beginDrag, endDrag, reset };
+  const beginDrag = () => { begin(); state.current.dragging = true; };
+  const endDrag = (last: number) => { state.current.last = last; void finish(); };
+  const cancelDrag = () => { void finish(true); };
+  const reset = (next: number) => { change(next); void finish(); };
+  const dragChange = (next: number) => { if (state.current.dragging) change(next); };
+  return { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset };
 }
 
-export function Fader({ db, onCommit, scale = true }: { db: number; onCommit: CommitValue; scale?: boolean }) {
-  const { v, setLocal, ref, beginDrag, endDrag, reset } = useWheelValue(db, {
-    onCommit,
+export function Fader({ db, onCommit, live, automated, scale = true }: { db: number; onCommit: CommitValue; live?: LiveTarget; automated?: boolean; scale?: boolean }) {
+  const { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset } = useWheelValue(db, {
+    onCommit, live,
     adjust: (value, steps, fine) => {
       // The fader's bottom represents silence. The first step up enters its usable range.
       const next = Math.max(-60, value) + steps * (fine ? 0.1 : 1);
@@ -111,13 +144,15 @@ export function Fader({ db, onCommit, scale = true }: { db: number; onCommit: Co
     dragPointer(e, (_dx, dy, ev) => {
       const p = Math.max(0, Math.min(1, p0 - (dy * (ev.shiftKey ? 0.15 : 1)) / h));
       last = Math.round(faderPosToDb(p) * 10) / 10;
-      setLocal(last);
-    }, () => { void onCommit(last); endDrag(); }, endDrag);
+      dragChange(last);
+    }, () => endDrag(last), cancelDrag);
   };
   const ticks: [number, string][] = [[6, "+6"], [0, "0"], [-6, "6"], [-12, "12"], [-24, "24"], [-48, "48"]];
   const at = (p: number) => `calc(7px + ${p} * (100% - 14px))`;
   return (
-    <div className="fader" ref={ref} onPointerDown={down} onDoubleClick={() => reset(0)} title="音量推子 · 拖动或滚轮调节 · Shift 微调 · 双击回到 0 dB">
+    <div className={"fader" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} onPointerDown={down} onDoubleClick={() => reset(0)}
+      title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + "音量推子 · 拖动或滚轮调节 · Shift 微调 · 双击回到 0 dB"}>
+      {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}
       {scale && ticks.map(([t, l]) => <div key={t} className="tick" style={{ bottom: at(dbToFaderPos(t)) }}><b>{l}</b></div>)}
       <div className="track" />
       <div className="cap" style={{ bottom: at(pos) }} />
@@ -125,11 +160,11 @@ export function Fader({ db, onCommit, scale = true }: { db: number; onCommit: Co
   );
 }
 
-export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, title, color, disabled }: {
-  value: number; min: number; max: number; onCommit: CommitValue; onChange?: (v: number) => void; size?: number; bipolar?: boolean; title?: string; color?: string; disabled?: boolean;
+export function Knob({ value, min, max, onCommit, onChange, live, automated, size = 30, bipolar, title, color, disabled }: {
+  value: number; min: number; max: number; onCommit: CommitValue; onChange?: (v: number) => void; live?: LiveTarget; automated?: boolean; size?: number; bipolar?: boolean; title?: string; color?: string; disabled?: boolean;
 }) {
-  const { v, setLocal, ref, beginDrag, endDrag, reset } = useWheelValue(value, {
-    onCommit, onChange, disabled,
+  const { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset } = useWheelValue(value, {
+    onCommit, onChange, live, disabled,
     adjust: (current, steps, fine) => Math.max(min, Math.min(max, current + steps * (max - min) * (fine ? 0.01 : 0.02))),
   });
   const norm = (v - min) / (max - min);
@@ -154,16 +189,16 @@ export function Knob({ value, min, max, onCommit, onChange, size = 30, bipolar, 
     dragPointer(e, (_dx, dy, ev) => {
       const n = Math.max(0, Math.min(1, n0 - dy / (ev.shiftKey ? 600 : 150)));
       last = min + n * (max - min);
-      setLocal(last);
-      onChange?.(last);
-    }, () => { void onCommit(last); endDrag(); }, endDrag);
+      dragChange(last);
+    }, () => endDrag(last), cancelDrag);
   };
   const [hx, hy] = pt(ang, r - 6);
   const [ix, iy] = pt(ang, r - 12);
   return (
-    <div className="knob" ref={ref} style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
-      title={disabled ? title : (title ? title + " · " : "") + "滚轮调节 · Shift 微调"}
+    <div className={"knob" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
+      title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + (disabled ? title ?? "" : (title ? title + " · " : "") + "滚轮调节 · Shift 微调")}
       onDoubleClick={() => { if (!disabled) reset(bipolar ? 0 : min); }}>
+      {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}
       <svg width={size} height={size}>
         <path d={arc(a0, a1)} stroke="var(--inset)" strokeWidth={3} fill="none" strokeLinecap="round" />
         {Math.abs(ang - start) > 0.5 && <path d={arc(Math.min(start, ang), Math.max(start, ang))} stroke={color ?? "var(--accent)"} strokeWidth={3} fill="none" strokeLinecap="round" />}

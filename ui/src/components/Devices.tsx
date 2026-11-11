@@ -20,7 +20,7 @@ import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 
-interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string }
+interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean }
 const PAGE = 16;
 
 type BranchContext = { rack: Plugin; branch: RackBranch };
@@ -119,7 +119,7 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
                 if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
               } },
             ])}>
-            <Knob value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />
+            <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: load }} automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />
             <span className="pn">{x.name}</span>
             <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
@@ -201,12 +201,15 @@ function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
         <div className="rack-mix">
           <EditableText className="rack-branch-title" value={branch.name} onCommit={(name) => { if (editable) void mix(branch.id, { name }); }} />
           <div className="rack-mix-value" title="支路音量 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
-            <Knob key={branch.id} value={dbToFaderPos(branch.gainDb)} min={0} max={1} size={22} disabled={!editable || branch.gainAutomated}
+            <Knob key={branch.id} value={dbToFaderPos(branch.gainDb)} min={0} max={1} size={22} disabled={!editable} automated={branch.gainAutomated}
+              live={{ method: "rack.branch_set", params: { rackId: rack.id, branchId: branch.id, parameter: "gainDb" },
+                toValue: (v) => Math.max(-100, Math.min(6, faderPosToDb(v))) }}
               onCommit={(v) => mix(branch.id, { gainDb: Math.max(-100, Math.min(6, faderPosToDb(v))) })} />
             <span>{branch.gainAutomated ? "音量自动化" : formatDb(branch.gainDb)}</span>
           </div>
           <div className="rack-mix-value" title="支路声像 · 右键显示曲线" onContextMenu={(e) => branchMenu(e, branch)}>
-            <Knob key={branch.id} value={branch.pan} min={-1} max={1} size={22} bipolar disabled={!editable || branch.panAutomated}
+            <Knob key={branch.id} value={branch.pan} min={-1} max={1} size={22} bipolar disabled={!editable} automated={branch.panAutomated}
+              live={{ method: "rack.branch_set", params: { rackId: rack.id, branchId: branch.id, parameter: "pan" } }}
               onCommit={(pan) => mix(branch.id, { pan })} />
             <span>{branch.panAutomated ? "声像自动化" : formatPan(branch.pan)}</span>
           </div>

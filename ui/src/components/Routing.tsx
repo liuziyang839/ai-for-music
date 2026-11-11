@@ -1,6 +1,7 @@
 import type { Plugin, Send, Session, Track } from "../bridge/types";
 import { cmd, useStore } from "../store";
 import { addTrack, toggleLane } from "./Arranger";
+import { Knob } from "./Controls";
 import * as I from "./Icons";
 
 type RoutingTarget = Pick<Track, "id" | "name" | "kind">;
@@ -76,6 +77,8 @@ function SendRow({ track, send, name }: { track: Track; send: Send; name: string
           onClick={() => cmd("routing.send_remove", ids)}><I.X size={12} /></button>
       </div>
       <div className="send-settings">
+        <Knob value={send.db} min={-100} max={6} size={24} title={`发送到 ${name} 的音量`} automated={send.automated}
+          live={{ method: "routing.send_set", params: ids }} onCommit={(db) => cmd("routing.send_set", { ...ids, db })} />
         <label className="send-level">
           <input key={displayed} type="number" className="input" aria-label={`发送到 ${name} 的音量`}
             defaultValue={displayed} min={-100} max={6} step={0.1}
