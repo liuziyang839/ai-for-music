@@ -32,11 +32,23 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
         std::stable_sort(midiScript.begin(), midiScript.end(), [](const auto& a, const auto& b) { return a.frame < b.frame; });
     }
     te::HostedAudioDeviceInterface::Parameters parameters;
+    const auto audioConfig = juce::JSON::parse(session.root.getChildFile(".runtime/test-audio.json"));
+    if (audioConfig.isObject()) {
+        inputLatency = juce::jlimit(0, 48000, (int)audioConfig["inputLatencySamples"]);
+        outputLatency = juce::jlimit(0, 48000, (int)audioConfig["outputLatencySamples"]);
+        parameters.inputLatencyNumSamples = inputLatency;
+        parameters.outputLatencyNumSamples = outputLatency;
+        loopbackAudio = (bool)audioConfig["loopback"];
+        audioBlocks.resize(1024);
+        audioCapture = session.root.getChildFile(".runtime/test-output.blocks").createOutputStream();
+    }
     parameters.sampleRate = 48000; parameters.blockSize = 480;
     parameters.inputNames = {"Test sine", "Test silence"};
     parameters.useMidiDevices = false;
     device.initialise(parameters);
     auto& manager = session.engine.getDeviceManager();
+    if (loopbackAudio)
+        for (auto* input : manager.getWaveInputDevices()) input->setMonitorMode(te::InputDevice::MonitorMode::off);
     if (pairedInputs) {
         const auto inputs = manager.getWaveInputDevices();
         if (!inputs.empty()) manager.setDeviceNumChannels(*inputs.front(), 2);
@@ -59,8 +71,10 @@ void RecordingTestDevice::hiResTimerCallback() {
     midi.clear();
     for (int i = 0; i < buffer.getNumSamples(); ++i) {
         auto frame = start + i;
-        buffer.setSample(0, i, 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 220.0 / 48000.0));
-        buffer.setSample(1, i, pairedInputs ? 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 330.0 / 48000.0) : 0.0f);
+        if (!loopbackAudio) {
+            buffer.setSample(0, i, 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 220.0 / 48000.0));
+            buffer.setSample(1, i, pairedInputs ? 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 330.0 / 48000.0) : 0.0f);
+        }
         if (!scriptedMidi && frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
         if (!scriptedMidi && frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
     }
@@ -71,6 +85,21 @@ void RecordingTestDevice::hiResTimerCallback() {
             midi.addEvent(it->message, (int)(it->frame - first));
     }
     device.processBlock(buffer, midi);
+    if (audioCapture) {
+        if (audioQueue.getFreeSpace() == 0) ++captureOverflows;
+        audioQueue.write(1).forEach([&](int index) {
+            auto& block = audioBlocks[(size_t)index];
+            block.frame = start;
+            if (const auto* context = session.edit->getTransport().getCurrentPlaybackContext()) {
+                block.timelineSample = (juce::int64)std::llround(context->getPosition().inSeconds() * 48000.0);
+                block.latency = context->getLatencySamples();
+                block.playing = context->isPlaying() ? 1 : 0;
+            }
+            for (int i = 0; i < 480; ++i)
+                for (int channel = 0; channel < 2; ++channel)
+                    block.samples[(size_t)(i * 2 + channel)] = buffer.getSample(channel, i);
+        });
+    }
     if (captureOutput)
         for (const auto event : midi) outputQueue.write(1).forEach([&](int i) {
             outputEvents[(size_t)i] = {start + event.samplePosition, event.numBytes, event.data[0],
@@ -101,6 +130,18 @@ void RecordingTestDevice::hiResTimerCallback() {
     frames += buffer.getNumSamples();
 }
 void RecordingTestDevice::timerCallback() {
+    if (audioCapture) {
+        audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
+            const auto& block = audioBlocks[(size_t)index];
+            audioCapture->writeInt64(block.frame);
+            audioCapture->writeInt64(block.timelineSample);
+            audioCapture->writeInt(block.latency);
+            audioCapture->writeInt(block.playing);
+            audioCapture->write(block.samples.data(), sizeof(block.samples));
+            capturedFrames = block.frame + 480;
+        });
+        audioCapture->flush();
+    }
     if (scriptedMidi && scriptClock == ScriptClock::manual) {
         const auto next = session.root.getChildFile(".runtime/test-midi-trigger.txt").loadFileAsString().trim();
         if (next.isNotEmpty() && next != trigger) {
@@ -134,6 +175,15 @@ void RecordingTestDevice::timerCallback() {
     });
     auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses},
         {"midiOrigin", midiOrigin.load()}});
+    if (audioCapture) {
+        auto* fields = data.getDynamicObject();
+        fields->setProperty("capturedFrames", capturedFrames);
+        fields->setProperty("captureOverflows", captureOverflows.load());
+        fields->setProperty("inputLatencySamples", inputLatency);
+        fields->setProperty("outputLatencySamples", outputLatency);
+        if (const auto* context = session.edit->getTransport().getCurrentPlaybackContext())
+            fields->setProperty("graphLatencySamples", context->getLatencySamples());
+    }
     if (captureOutput) {
         const auto route = session.root.getChildFile(".runtime/test-midi-output").loadFileAsString().trim();
         const auto deviceName = te::DeviceManager::getDefaultMidiOutDeviceName(false);

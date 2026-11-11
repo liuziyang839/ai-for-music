@@ -52,12 +52,14 @@ class CrashTestPlugin final : public juce::AudioProcessor {
 public:
     CrashTestPlugin() : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
+        .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
         .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
         addParameter(gain); addParameter(fault); addParameter(trigger); addParameter(latency);
         addParameter(controllerTest); addParameter(probe);
         for (auto* observation : {observedBpm, observedPpq, observedSignature, observedSamples,
                                   observedMidi, observedNote, observedNoteSample, observedNoteOffset})
             addParameter(observation);
+        addParameter(sampleLatency); addParameter(sidechainProbe);
     }
     const juce::String getName() const override { return "AFM Crash Test"; }
     bool acceptsMidi() const override { return true; }
@@ -71,9 +73,11 @@ public:
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor(*this); }
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
-        return layout.inputBuses.size() == 1 && layout.outputBuses.size() == 1
+        return layout.inputBuses.size() == 2 && layout.outputBuses.size() == 1
             && layout.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
-            && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+            && layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
+            && (layout.inputBuses[1].isDisabled() || layout.inputBuses[1] == juce::AudioChannelSet::stereo()
+                || layout.inputBuses[1] == juce::AudioChannelSet::mono());
     }
     void prepareToPlay(double, int) override {
         for (auto& channel : delay) channel.fill(0);
@@ -121,14 +125,21 @@ public:
             }
         }
         const float multiplier = gain->get();
+        if (sidechainProbe->get()) {
+            // Main arrives on L, detector arrives on R. Arrival indices directly
+            // expose sidechain alignment without an envelope or correlation.
+            auto detector = getBusBuffer(buffer, true, 1);
+            for (int frame = 0; frame < buffer.getNumSamples(); ++frame)
+                buffer.setSample(1, frame, detector.getNumChannels() ? detector.getSample(0, frame) : 0.0f);
+        }
         for (int frame = 0; frame < buffer.getNumSamples(); ++frame) {
             for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel) {
                 const float input = buffer.getSample(channel, frame);
-                const float sample = samples == 0 ? input : delay[channel][(delayPosition + 256 - samples) % 256];
+                const float sample = samples == 0 ? input : delay[channel][(delayPosition + delayCapacity - samples) % delayCapacity];
                 delay[channel][delayPosition] = input;
                 buffer.setSample(channel, frame, sample * multiplier);
             }
-            delayPosition = (delayPosition + 1) % 256;
+            delayPosition = (delayPosition + 1) % delayCapacity;
         }
         // MIDI passes through unchanged. Probe-off processing publishes no
         // observation values and never changes the deterministic audio signal.
@@ -148,9 +159,11 @@ public:
         out.writeInt(latency->getIndex());
         // Fault and trigger are deliberately transient; reloads are safe.
         out.writeInt(0x13572468);
+        out.writeInt(sampleLatency->get());
+        out.writeInt(sidechainProbe->get() ? 1 : 0);
     }
     void setStateInformation(const void* data, int size) override {
-        if (data == nullptr || size != 24 || std::memcmp(data, "AFMCRSH1", 8) != 0)
+        if (data == nullptr || (size != 24 && size != 32) || std::memcmp(data, "AFMCRSH1", 8) != 0)
             throw std::runtime_error("AFM Crash Test rejected malformed state");
         juce::MemoryInputStream in(data, static_cast<size_t>(size), false);
         in.skipNextBytes(8);
@@ -158,11 +171,16 @@ public:
         const float savedGain = in.readFloat();
         const int savedLatency = in.readInt();
         const int checksum = in.readInt();
+        const int extraLatency = size == 32 ? in.readInt() : 0;
+        const int detector = size == 32 ? in.readInt() : 0;
         if (version != 1 || !std::isfinite(savedGain) || savedGain < 0 || savedGain > 2
-            || savedLatency < 0 || savedLatency > 2 || checksum != 0x13572468)
+            || savedLatency < 0 || savedLatency > 2 || checksum != 0x13572468
+            || extraLatency < 0 || extraLatency > 8192 || detector < 0 || detector > 1)
             throw std::runtime_error("AFM Crash Test rejected malformed state");
         gain->setValueNotifyingHost(savedGain / 2);
         latency->setValueNotifyingHost(static_cast<float>(savedLatency) / 2);
+        sampleLatency->setValueNotifyingHost(static_cast<float>(extraLatency) / 8192);
+        sidechainProbe->setValueNotifyingHost(static_cast<float>(detector));
         fault->setValueNotifyingHost(0);
         trigger->setValueNotifyingHost(0);
         if (controllerTest->get()) controllerTest->setValueNotifyingHost(0);
@@ -195,7 +213,7 @@ private:
             }
         }
     }
-    int latencySamples() const { constexpr std::array values{0, 64, 256}; return values[latency->getIndex()]; }
+    int latencySamples() const { constexpr std::array values{0, 64, 256}; return values[latency->getIndex()] + sampleLatency->get(); }
     juce::AudioParameterFloat* gain = new juce::AudioParameterFloat({"gain", 1}, "Gain", {0.0f, 2.0f}, 1.0f);
     juce::AudioParameterChoice* fault = new juce::AudioParameterChoice({"fault", 1}, "Fault",
         {"None", "Access violation", "Infinite loop", "Slow processing", "Memory growth", "Corrupt state"}, 0);
@@ -211,7 +229,10 @@ private:
     ObservationParameter* observedNote = new ObservationParameter("observed_note", "Observed Note", 127);
     ObservationParameter* observedNoteSample = new ObservationParameter("observed_note_sample", "Observed Note Sample", 1.0e8);
     ObservationParameter* observedNoteOffset = new ObservationParameter("observed_note_offset", "Observed Note Offset", 32768);
-    std::array<std::array<float, 256>, 2> delay{};
+    juce::AudioParameterInt* sampleLatency = new juce::AudioParameterInt({"sample_latency", 1}, "Sample Latency", 0, 8192, 0);
+    juce::AudioParameterBool* sidechainProbe = new juce::AudioParameterBool({"sidechain_probe", 1}, "Sidechain Probe", false);
+    static constexpr int delayCapacity = 8192 + 256;
+    std::array<std::array<float, delayCapacity>, 2> delay{};
     int delayPosition = 0;
     std::atomic<bool> corruptState{false};
     std::atomic<unsigned long long> spin{0};

@@ -63,12 +63,12 @@ def harmonic_ratio(values, rate, frequency=440):
 
 @contextmanager
 def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=False, audio_devices=False, settings_dir=None,
-                paired_inputs=False):
+                paired_inputs=False, audio_config=None):
     workspace = ROOT / ".runtime" / ("v3-inputs-" if inputs else "v3-")
     workspace = workspace.with_name(workspace.name + uuid.uuid4().hex[:8])
     workspace.mkdir(parents=True)
     endpoint = workspace / ".runtime/session.json"
-    if midi_script is not None or capture_midi_output or paired_inputs:
+    if midi_script is not None or capture_midi_output or paired_inputs or audio_config is not None:
         assert inputs
         endpoint.parent.mkdir()
         if midi_script is not None:
@@ -77,6 +77,8 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
             (endpoint.parent / "test-midi-output").touch()
         if paired_inputs:
             (endpoint.parent / "test-paired-inputs").touch()
+        if audio_config is not None:
+            (endpoint.parent / "test-audio.json").write_text(json.dumps(audio_config), encoding="utf-8")
     args = [str(exe.resolve()), "--headless", "--workspace", str(workspace),
             "--settings-dir", str(settings_dir or workspace / ".runtime/settings")]
     if audio_devices:

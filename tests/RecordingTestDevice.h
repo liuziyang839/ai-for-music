@@ -39,6 +39,20 @@ private:
     Pulse currentPulse;
     const bool captureOutput;
     const bool pairedInputs;
+    // Optional sample-exact PDC instrumentation. The audio callback only copies
+    // into this bounded SPSC queue. File I/O remains on the message thread.
+    struct AudioBlock {
+        juce::int64 frame = 0, timelineSample = 0;
+        int latency = 0, playing = 0;
+        std::array<float, 960> samples{};
+    };
+    std::vector<AudioBlock> audioBlocks;
+    juce::AbstractFifo audioQueue{1024};
+    std::unique_ptr<juce::FileOutputStream> audioCapture;
+    std::atomic<int> captureOverflows{0};
+    juce::int64 capturedFrames = 0;
+    bool loopbackAudio = false;
+    int inputLatency = 0, outputLatency = 0;
     struct OutputEvent { juce::int64 frame; int size, status, number, value; };
     std::array<OutputEvent, 512> outputEvents;
     juce::AbstractFifo outputQueue{(int)outputEvents.size()};
