@@ -5,6 +5,7 @@
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "MidiMapping.h"
+#include "MidiControllers.h"
 
 namespace afm {
 using namespace juce;
@@ -83,7 +84,10 @@ void Session::attachStateListeners() {
 }
 void Session::changeListenerCallback(ChangeBroadcaster* source) {
     syncHeaderDirty = true;
-    if (midiMapping && (source == &engine.getDeviceManager() || source == &engine.getDeviceManager().deviceManager)) midiMapping->refreshInputs();
+    if (midiMapping && (source == &engine.getDeviceManager() || source == &engine.getDeviceManager().deviceManager)) {
+        midiMapping->refreshInputs();
+        if (midiControllers) midiControllers->refresh();
+    }
 }
 void Session::updatePluginCrashHistory(te::ExternalPlugin& source) {
     if (!edit || &source.edit != edit.get() || !notePluginIsolationChange(source)) return;

@@ -50,7 +50,8 @@ def settled(h):
 def guard(exe):
     with native_host(exe, inputs=True) as h:
         assert h.read('midi_map.list')['mappings'] == []
-        for method, params in [('test.midi.inject', {'messages': [{'bytes': [176, 7, 64]}]}), ('test.midi.capture', {})]:
+        for method, params in [('test.midi.inject', {'messages': [{'bytes': [176, 7, 64]}]}), ('test.midi.capture', {}),
+                               ('test.midi.quiesce', {}), ('test.midi.block_message', {'milliseconds': 1})]:
             result = h.client.request(method, params)
             assert not result['ok'] and 'require' in result['error'], result
         return {'workspace': str(h.workspace), 'normalStartupInjectionRejected': True}
@@ -343,6 +344,8 @@ def main():
         previous = json.loads(REPORT.read_text(encoding='utf8'))
         if previous.get('executableSha256') == report['executableSha256']:
             report = previous
+    if not args.only:
+        report['stageA'] = {'passed': False, 'cases': {}, 'executableSha256': report['executableSha256']}
     names = args.only.split(',') if args.only else list(CASES)
     failed = False
     for name in names:

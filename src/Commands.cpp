@@ -7,6 +7,7 @@
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "MidiMapping.h"
+#include "MidiControllers.h"
 
 namespace afm {
 using namespace juce;
@@ -46,6 +47,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("midi_controller.")) return midiControllers->command(method, p);
     if (method.startsWith("midi_map.") || method.startsWith("test.midi.")) return midiMapping->command(method, p);
     if (method.startsWith("vca.")) return executeVca(method, p);
     if (method.startsWith("folder.")) return executeFolders(method,p);

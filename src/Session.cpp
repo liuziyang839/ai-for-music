@@ -12,6 +12,7 @@
 #include "RemotePluginRecovery.h"
 #include "AutomationModes.h"
 #include "MidiMapping.h"
+#include "MidiControllers.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include <cmath>
@@ -217,6 +218,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
         if (observedPlugins.insert(&plugin).second) plugin.addSelectableListener(this);
     };
     midiMapping = std::make_unique<MidiMapping>(*this);
+    midiControllers = std::make_unique<MidiControllers>(*this);
     static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).setMidiHandler([this](auto& input, const auto& message) {
         return midiMapping && midiMapping->hasInputWork() && midiMapping->input(input.getDeviceID(), message, input.isEnabled());
     });
@@ -273,6 +275,10 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
 Session::~Session() {
     remotePlugin::setRecording(false);
     static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).setMidiHandler({});
+    // The private injection thread uses the same controller/filter objects as
+    // physical callbacks. Join it before either object can be destroyed.
+    if (midiMapping) midiMapping->detach(true);
+    midiControllers.reset();
     midiMapping.reset();
     static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).onExternalPluginCreated = {};
     stopTimer();
@@ -347,6 +353,7 @@ void Session::openProject(File manifest) {
 void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
     const auto previousState = edit ? edit->state.createCopy() : ValueTree();
     const auto previousFile = projectFolder.getChildFile("session.tracktionedit");
+    if (midiControllers) midiControllers->detach();
     if (midiMapping) midiMapping->detach();
     if (onEditWillChange) onEditWillChange();
     const ScopeGuard resume([&] { if (onEditDidChange) onEditDidChange(); });
@@ -406,7 +413,8 @@ void Session::prepareEdit() {
     restoreInputAssignments();
     undo->clearUndoHistory();
     attachStateListeners();
-    if (midiMapping) midiMapping->refresh();
+    if (midiControllers) midiControllers->refresh();
+    else if (midiMapping) midiMapping->refresh();
 }
 void Session::prepareForShutdown() {
     require(!requestActive, "Wait for the current request before closing the project");
@@ -571,7 +579,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
+    return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -811,7 +819,7 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
@@ -852,7 +860,7 @@ var Session::request(const var& envelope, Source source) {
         auto result = execute(method, args);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
             || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
-            || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set")) midiMapping->refresh();
+            || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set")) midiControllers->refresh();
         if (!live && !readOnly) {
             syncFolderControls(*edit);
             syncVcaMuteSolo(*edit);

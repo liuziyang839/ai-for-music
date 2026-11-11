@@ -3,6 +3,7 @@
 #include "TrackMacros.h"
 #include "ProjectRecovery.h"
 #include "AutomationModes.h"
+#include "MidiControllers.h"
 #include <array>
 #include <optional>
 
@@ -33,8 +34,9 @@ var validateTarget(const var& target) {
     const auto method = stringField(target, "method");
     const auto p = target["params"];
     require(buttonTarget(method) || oneOf(method, {"track.gain", "track.pan", "vca.gain", "routing.send_set",
-        "plugin.parameter_set", "macro.set", "focus.macro", "focus.gain", "focus.pan", "focus.send", "focus.plugin"}), "Unsupported MIDI target");
-    if (method.startsWith("focus.")) {
+        "plugin.parameter_set", "macro.set", "focus.macro", "focus.gain", "focus.pan", "focus.send", "focus.plugin", "bank.gain"}), "Unsupported MIDI target");
+    if (method == "bank.gain") integerField(p, "index", 0, 7);
+    else if (method.startsWith("focus.")) {
         if (method == "focus.macro" || method == "focus.plugin" || method == "focus.send")
             integerField(p, "index", 0, method == "focus.send" ? 1 : 7);
     } else if (method.startsWith("track.") || method == "macro.set" || method == "routing.send_set") {
@@ -99,11 +101,14 @@ struct MidiMapping::Impl {
         std::optional<double> hardware;
         double anchorHardware = 0, anchorValue = 0, lastValue = 0, lastChange = 0;
         bool realtimeActive = false;
+        bool touchDown = false;
         double realtimeValue = 0;
     };
     std::vector<Row> rows;
     Array<var> globals;
+    Array<var> runtimeMappings;
     String focusTrack, focusPlugin;
+    int bankOffset = 0, selectionSerial = 0;
     uint64_t generation = 0;
     struct Channel {
         std::array<int, 32> msb{};
@@ -112,7 +117,7 @@ struct MidiMapping::Impl {
     };
     struct Port { String id; std::array<Channel, 16> channels; bool enabled = true; };
     std::vector<Port> ports;
-    struct Event { uint64_t generation; int row, raw, resolution; double stamp, seconds, value = 0; };
+    struct Event { uint64_t generation; int row, raw, resolution; double stamp, seconds, value = 0; int phase = 0; };
     std::array<Event, queueSize> events{};
     int read = 0, write = 0;
     uint64_t dropped = 0, received = 0, forwarded = 0;
@@ -146,7 +151,7 @@ struct MidiMapping::Impl {
                     }
                 }
                 if (!next) { wait(1); continue; }
-                if (!state.parse(next->device, next->message, true)) {
+                if (!state.owner.input(next->device, next->message, true)) {
                     const SpinLock::ScopedLockType guard(state.lock);
                     if (state.testForward.size() < 8192) state.testForward.push_back(std::move(*next));
                     else ++state.dropped;
@@ -164,11 +169,13 @@ struct MidiMapping::Impl {
         }
     }
     double normalized(const Row& r, double value) const {
+        if ((bool)r.config["nativeFader"]) return jlimit(0.0, 1.0, (double)te::decibelsToVolumeFaderPosition((float)value));
         double n = jlimit(0.0, 1.0, (value - (double)r.config["min"]) / ((double)r.config["max"] - (double)r.config["min"]));
         if (r.config["curve"].toString() == "log") n = std::log1p(n * 9) / std::log(10.0);
         return (bool)r.config["invert"] ? 1 - n : n;
     }
     double mapped(const Row& r, double value) const {
+        if ((bool)r.config["nativeFader"]) return te::volumeFaderPositionToDB((float)value);
         double n = jlimit(0.0, 1.0, (bool)r.config["invert"] ? 1 - value : value);
         if (r.config["curve"].toString() == "log") n = (std::pow(10.0, n) - 1) / 9;
         return (double)r.config["min"] + n * ((double)r.config["max"] - (double)r.config["min"]);
@@ -181,6 +188,12 @@ struct MidiMapping::Impl {
     }
     var resolveFocus(const var& target) {
         const auto method = target["method"].toString();
+        if (method == "bank.gain") {
+            const auto tracks = session.midiControllers->bankTracks();
+            const int index = bankOffset + (int)target["params"]["index"];
+            require(index < tracks.size(), "Bank track unavailable");
+            return object({{"method", "track.gain"}, {"params", object({{"trackId", tracks[index]->itemID.toString()}})}});
+        }
         if (!method.startsWith("focus.")) return target;
         const int index = target["params"]["index"];
         if (method == "focus.plugin") {
@@ -250,12 +263,15 @@ struct MidiMapping::Impl {
         }
         if (globalChanged) persistGlobals();
     }
-    void enqueue(int row, int raw, int resolution) {
+    void enqueue(int row, int raw, int resolution, int phase = 0) {
         const int next = (write + 1) % queueSize;
         if (next == read) { ++dropped; return; }
-        Event event{generation, row, raw, resolution, nowMs(), session.automationModes ? session.automationModes->clockPosition() : 0};
+        Event event{generation, row, raw, resolution, nowMs(), te::AutomatableParameter::nativeEdit
+            ? te::AutomatableParameter::nativeEdit->seconds : session.automationModes ? session.automationModes->clockPosition() : 0};
+        event.phase = phase;
         auto& r = rows[(size_t)row];
-        if (!buttonTarget(r.target["method"].toString()) && !accept(r, event)) return;
+        if (phase != 0) { r.touchDown = phase == 1; r.lastChange = event.stamp; }
+        else if (!buttonTarget(r.target["method"].toString()) && !accept(r, event)) return;
         events[(size_t)write] = event;
         write = next;
     }
@@ -303,7 +319,13 @@ struct MidiMapping::Impl {
             const auto& config = rows[(size_t)i].config;
             if (!(bool)config["enabled"]) continue;
             const auto source = config["source"];
-            if ((int)source["channel"] != m.getChannel() || (source["device"].toString() != "*" && source["device"].toString() != device)) continue;
+            if (source["device"].toString() != "*" && source["device"].toString() != device) continue;
+            if (config.hasProperty("touchNote") && m.getChannel() == 1 && m.isNoteOnOrOff() && number == (int)config["touchNote"]) {
+                const bool down = m.isNoteOn() && raw > 0;
+                if (rows[(size_t)i].touchDown != down) enqueue(i, raw, 127, down ? 1 : 2);
+                consumed = true; continue;
+            }
+            if ((int)source["channel"] != m.getChannel()) continue;
             const auto type = source["type"].toString();
             const int wanted = source["number"];
             bool match = false, emit = true;
@@ -329,7 +351,7 @@ struct MidiMapping::Impl {
             if (shadowed) continue;
             if (selectedCount < (int)selected.size()) selected[(size_t)selectedCount++] = i;
             consumed |= !(bool)config["forward"];
-            if (emit) enqueue(i, value, resolution);
+            if (emit && (!config.hasProperty("touchNote") || rows[(size_t)i].touchDown)) enqueue(i, value, resolution);
         }
         if (!consumed) ++forwarded;
         return consumed;
@@ -352,7 +374,7 @@ struct MidiMapping::Impl {
                 } else if (method == "transport.loop") value = !session.edit->getTransport().looping.get();
                 else if (method == "transport.metronome") value = !(bool)session.edit->state.getChildWithName(te::IDs::CLICKTRACK)[te::IDs::active];
             }
-            if (method == "track.select") { focusTrack = args["trackId"].toString(); owner.refresh(); return; }
+            if (method == "track.select") { focusTrack = args["trackId"].toString(); ++selectionSerial; owner.refresh(); return; }
             if (method == "track.mute" || method == "track.solo" || method == "track.arm" || method == "transport.loop" || method == "transport.metronome")
                 args.getDynamicObject()->setProperty("enabled", value);
             auto& undo = session.edit->getUndoManager();
@@ -367,12 +389,15 @@ struct MidiMapping::Impl {
         if (!r.resolved) return;
         const ScopedValueSetter<std::optional<te::AutomatableParameter::NativeEdit>> sourceTime(
             te::AutomatableParameter::nativeEdit, te::AutomatableParameter::NativeEdit{event.seconds, true, false});
+        if (event.phase == 2) { close(r); return; }
         const auto value = event.value;
         if (r.gesture.isEmpty()) {
             r.gesture = "midi-" + r.config["id"].toString();
             try { session.executeLiveParameter(object({{"gestureId", r.gesture}, {"phase", "begin"}, {"target", r.target}}), &*r.resolved); }
             catch (...) { r.gesture.clear(); throw; }
+            r.lastValue = current(r);
         }
+        if (event.phase == 1) return;
         session.executeLiveParameter(object({{"gestureId", r.gesture}, {"phase", "update"}, {"value", value}}));
         r.lastValue = value;
     }
@@ -422,11 +447,34 @@ struct MidiMapping::Impl {
 MidiMapping::MidiMapping(Session& s) : impl(std::make_unique<Impl>(s, *this)) {}
 MidiMapping::~MidiMapping() {
     stopTimer();
-    if (impl->testThread) { impl->testThread->signalThreadShouldExit(); impl->testThread->notify(); impl->testThread->stopThread(-1); }
-    detach();
+    detach(true);
 }
 bool MidiMapping::testing() const { return impl->test; }
 bool MidiMapping::hasInputWork() const { return impl->inputWork.load(); }
+bool MidiMapping::inputEnabled(const String& device) const {
+    const SpinLock::ScopedLockType guard(impl->lock);
+    for (const auto& port : impl->ports) if (port.id == device) return port.enabled;
+    return false;
+}
+bool MidiMapping::replayInput(const String& device, const MidiMessage& message, double seconds) {
+    const ScopedValueSetter<std::optional<te::AutomatableParameter::NativeEdit>> sourceTime(
+        te::AutomatableParameter::nativeEdit, te::AutomatableParameter::NativeEdit{seconds, true, false});
+    return impl->parse(device, message, true);
+}
+void MidiMapping::setRuntimeMappings(const Array<var>& values) {
+    require(values.size() <= 512, "Controller mapping limit reached");
+    Array<var> rows;
+    for (const auto& value : values) {
+        auto row = validateRow(value, value["id"].toString());
+        row.getDynamicObject()->setProperty("runtime", true);
+        for (auto key : {"touchNote", "nativeFader"}) if (value.hasProperty(key)) row.getDynamicObject()->setProperty(key, value[key]);
+        rows.add(row);
+    }
+    impl->runtimeMappings = std::move(rows);
+    refresh();
+}
+void MidiMapping::setBankOffset(int value) { impl->bankOffset = value; }
+var MidiMapping::focus() const { return object({{"trackId", impl->focusTrack}, {"instanceId", impl->focusPlugin}, {"selectionSerial", impl->selectionSerial}}); }
 void MidiMapping::enableTest() {
 #if !AFM_ENABLE_MIDI_TESTS
     require(false, "This build does not enable MIDI test injection");
@@ -437,8 +485,13 @@ void MidiMapping::enableTest() {
     impl->testThread->startThread();
     startTimer(1);
 }
-void MidiMapping::detach() {
+void MidiMapping::detach(bool stopInput) {
     if (!impl) return;
+    if (stopInput && impl->testThread) {
+        impl->testThread->signalThreadShouldExit(); impl->testThread->notify(); impl->testThread->stopThread(-1);
+        impl->testThread.reset();
+    }
+    if (stopInput && impl->session.midiControllers) impl->session.midiControllers->detach();
     std::vector<Impl::Row> old;
     {
         const SpinLock::ScopedLockType guard(impl->lock);
@@ -472,11 +525,13 @@ void MidiMapping::refresh() {
         } catch (const std::exception& e) { row.missing = true; row.error = String::fromUTF8(e.what()); }
         rows.push_back(std::move(row));
     };
+    for (const auto& config : impl->runtimeMappings) add(config);
+    const auto limit = maxMappings + rows.size();
     for (const auto& child : s.edit->state.getChildWithName(mapsType)) {
-        try { if (rows.size() < maxMappings) add(validateRow(JSON::parse(child["json"].toString()), child["id"].toString())); }
+        try { if (rows.size() < limit) add(validateRow(JSON::parse(child["json"].toString()), child["id"].toString())); }
         catch (const std::exception&) {}
     }
-    for (const auto& config : impl->globals) if (rows.size() < maxMappings) add(config);
+    for (const auto& config : impl->globals) if (rows.size() < limit) add(config);
     for (size_t i = 0; i < rows.size(); ++i) for (size_t j = i + 1; j < rows.size(); ++j)
         if ((bool)rows[i].config["enabled"] && (bool)rows[j].config["enabled"] && sourcesOverlap(rows[i].config["source"], rows[j].config["source"]))
             rows[i].conflict = rows[j].conflict = true;
@@ -506,12 +561,13 @@ void MidiMapping::refreshInputs() {
 }
 bool MidiMapping::input(const String& device, const MidiMessage& message, bool enabled) {
     if (impl->test && device == "MIDI Input") return false; // Already filtered on the test MIDI callback.
+    if (enabled && impl->session.midiControllers && impl->session.midiControllers->input(device, message)) return true;
     return impl->parse(device, message, enabled);
 }
 void MidiMapping::processTestInput(MidiBuffer& buffer) {
     if (!impl->test) return;
     impl->filtered.clear();
-    for (const auto event : buffer) if (!impl->parse("test:1", event.getMessage(), true)) impl->filtered.addEvent(event.getMessage(), event.samplePosition);
+    for (const auto event : buffer) if (!input("test:1", event.getMessage(), true)) impl->filtered.addEvent(event.getMessage(), event.samplePosition);
     std::deque<Impl::TestEvent> due;
     {
         const SpinLock::ScopedLockType guard(impl->lock);
@@ -545,7 +601,8 @@ void MidiMapping::drain() {
         catch (const std::exception& e) { row.error = String::fromUTF8(e.what()); if (row.gesture.isNotEmpty()) state.close(row, true); }
         state.maxDispatchMicros = std::max(state.maxDispatchMicros, (nowMs() - started) * 1000.0);
     }
-    for (auto& row : state.rows) if (row.gesture.isNotEmpty()) {
+    if (state.session.midiControllers) state.session.midiControllers->drain();
+    for (auto& row : state.rows) if (row.gesture.isNotEmpty() && !row.config.hasProperty("touchNote")) {
         bool expired;
         { const SpinLock::ScopedLockType guard(state.lock); expired = nowMs() - row.lastChange >= (int)row.config["timeoutMs"]; }
         if (expired) state.close(row);
@@ -593,6 +650,7 @@ var MidiMapping::command(const String& method, const var& p) {
     auto& state = *impl;
     if (method.startsWith("test.midi.")) {
         require(state.test, "MIDI test commands require --headless --test-inputs --test-midi");
+        if (method == "test.midi.quiesce") { detach(true); return true; }
         if (method == "test.midi.block_message") {
             // Deliberately stall only the private fixture's message thread, so
             // captured audio can prove that input publication is independent.
@@ -601,10 +659,11 @@ var MidiMapping::command(const String& method, const var& p) {
         }
         if (method == "test.midi.capture") {
             const SpinLock::ScopedLockType guard(state.lock);
-            return object({{"output", Array<var>()}, {"received", (int64)state.received},
+            return object({{"output", state.session.midiControllers->capture(optionalBool(p, "clear", true))}, {"received", (int64)state.received},
                 {"forwarded", (int64)state.forwarded}, {"droppedEvents", (int64)state.dropped}, {"maxDispatchMicros", state.maxDispatchMicros}, {"frames", state.testFrame}});
         }
         require(method == "test.midi.inject", "Unknown MIDI test command");
+        require(state.testThread != nullptr, "MIDI test input stopped");
         const auto* messages = p["messages"].getArray();
         require(messages && !messages->isEmpty() && messages->size() <= 4096, "messages must contain 1 to 4096 MIDI messages");
         const auto port = p.hasProperty("device") ? stringField(p, "device") : String("test:1");
@@ -614,14 +673,16 @@ var MidiMapping::command(const String& method, const var& p) {
         { const SpinLock::ScopedLockType guard(state.lock); start = state.testFrame; }
         for (const auto& entry : *messages) {
             auto* bytes = entry["bytes"].getArray();
-            require(bytes && bytes->size() >= 2 && bytes->size() <= 3, "Use a 2 or 3 byte channel MIDI message");
-            std::array<uint8, 3> raw{};
+            require(bytes && bytes->size() >= 2 && bytes->size() <= 256, "Use a channel message or a bounded complete SysEx message");
+            const bool sysex = (*bytes)[0].isInt() && (int)(*bytes)[0] == 240;
+            std::vector<uint8> raw((size_t)bytes->size());
             for (int i = 0; i < bytes->size(); ++i) {
-                const int b = integerField(object({{"byte", (*bytes)[i]}}), "byte", i == 0 ? 128 : 0, i == 0 ? 239 : 127);
+                const bool end = sysex && i == bytes->size()-1;
+                const int b = integerField(object({{"byte", (*bytes)[i]}}), "byte", end ? 247 : i == 0 ? 128 : 0, end ? 247 : i == 0 ? (sysex ? 240 : 239) : 127);
                 raw[(size_t)i] = (uint8)b;
             }
             const int expected = (raw[0] & 0xf0) == 0xc0 || (raw[0] & 0xf0) == 0xd0 ? 2 : 3;
-            require(bytes->size() == expected, "Wrong MIDI channel message length");
+            require(sysex ? bytes->size() >= 3 : bytes->size() == expected, "Wrong MIDI message length");
             const auto delay = entry.hasProperty("delayMs") ? numberField(entry, "delayMs", 0, 60000) : 0;
             batch.push_back({port, MidiMessage(raw.data(), bytes->size(), 0), start + (int64)std::llround(delay * 48), nowMs() + delay});
         }
@@ -635,6 +696,7 @@ var MidiMapping::command(const String& method, const var& p) {
     if (method == "midi_map.list") {
         Array<var> list, inputs;
         for (const auto& row : state.rows) {
+            if ((bool)row.config["runtime"]) continue;
             auto value = clone(row.config); auto* fields = value.getDynamicObject();
             fields->setProperty("missing", row.missing); fields->setProperty("conflict", row.conflict);
             int direction;
@@ -644,11 +706,13 @@ var MidiMapping::command(const String& method, const var& p) {
             fields->setProperty("active", row.gesture.isNotEmpty()); fields->setProperty("resolvedTarget", row.target);
             list.add(value);
         }
+        int64 dropped;
         { const SpinLock::ScopedLockType guard(state.lock);
+          dropped = (int64)state.dropped;
           for (const auto& port : state.ports) inputs.add(object({{"id", port.id}, {"enabled", port.enabled}})); }
         return object({{"mappings", list}, {"inputs", inputs}, {"learning", state.learning.active}, {"learnedId", state.learnedId},
-            {"learnError", state.learnError}, {"focus", object({{"trackId", state.focusTrack}, {"instanceId", state.focusPlugin}})},
-            {"droppedEvents", (int64)state.dropped}});
+            {"learnError", state.learnError}, {"focus", focus()},
+            {"droppedEvents", dropped}});
     }
     if (method == "midi_map.focus") {
         if (p.hasProperty("trackId")) {
@@ -677,12 +741,13 @@ var MidiMapping::command(const String& method, const var& p) {
     require(oneOf(method, {"midi_map.create", "midi_map.update", "midi_map.delete", "midi_map.set_enabled"}), "Unknown MIDI mapping command");
     var value;
     if (method == "midi_map.create") {
-        require(state.rows.size() < maxMappings, "MIDI mapping limit reached");
+        require(std::count_if(state.rows.begin(), state.rows.end(), [](auto& r) { return !(bool)r.config["runtime"]; }) < maxMappings, "MIDI mapping limit reached");
         value = validateRow(p);
     } else {
         const auto id = stringField(p, "id");
         auto found = std::find_if(state.rows.begin(), state.rows.end(), [&](const auto& row) { return row.config["id"].toString() == id; });
         require(found != state.rows.end(), "MIDI mapping not found");
+        require(!(bool)found->config["runtime"], "Edit controller bindings in controller settings");
         value = clone(found->config);
         if (method == "midi_map.set_enabled") value.getDynamicObject()->setProperty("enabled", boolField(p, "enabled"));
         else if (method == "midi_map.update") {

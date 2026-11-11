@@ -10,6 +10,7 @@
 #include "SlicePads.h"
 #include "AutomationModes.h"
 #include "MidiMapping.h"
+#include "MidiControllers.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
 #include <cmath>
@@ -90,7 +91,7 @@ public:
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
             session = std::make_unique<Session>(workspace,
                 (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
-            if (args.contains("--test-midi")) session->midiMapping->enableTest();
+            if (args.contains("--test-midi")) { session->midiMapping->enableTest(); session->midiControllers->refresh(); }
             if (args.contains("--isolation-gate")) {
                 require(testInputs && args.contains("--headless"), "Gate requires --headless --test-inputs");
                 auto index = args.indexOf("--isolation-gate");

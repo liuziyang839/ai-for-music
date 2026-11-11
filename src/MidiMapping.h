@@ -11,9 +11,14 @@ public:
     var command(const String&, const var&);
     bool input(const String& device, const juce::MidiMessage&, bool enabled);
     bool hasInputWork() const;
+    bool inputEnabled(const String&) const;
+    bool replayInput(const String&, const juce::MidiMessage&, double seconds);
+    void setRuntimeMappings(const juce::Array<var>&);
+    void setBankOffset(int);
+    var focus() const;
     void refresh();
     void refreshInputs();
-    void detach();
+    void detach(bool stopInput = false);
     void drain();
     void enableTest();
     void processTestInput(juce::MidiBuffer&);

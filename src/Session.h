@@ -21,6 +21,7 @@ class AudioTestTone;
 class ProjectRecovery;
 class AutomationModes;
 class MidiMapping;
+class MidiControllers;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -43,6 +44,7 @@ public:
     std::function<void()> onEditWillChange, onEditDidChange;
     bool aiEndpoint = false;
     std::unique_ptr<MidiMapping> midiMapping;
+    std::unique_ptr<MidiControllers> midiControllers;
     void newProject();
     void openProject(juce::File manifest);
     void save();
@@ -65,6 +67,7 @@ public:
     int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
     friend class MidiMapping;
+    friend class MidiControllers;
     var snapshotHeader(double length, bool incremental = false);
     void attachStateListeners();
     void detachStateListeners();
