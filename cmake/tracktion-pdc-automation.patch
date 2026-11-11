@@ -1,0 +1,73 @@
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -219,11 +219,30 @@
+     {
+         const auto blockTimeRange = getEditTimeRange();
+         auto inputMidiIter = inputBuffers.midi.begin();
++        const auto inputLatency = input->getNodeProperties().latencyNumSamples;
+ 
+         // Process in blocks
+         for (int subBlockNum = 0;; ++subBlockNum)
+         {
+             auto numSamplesThisBlock = std::min (subBlockSize, numSamplesLeft);
++            std::optional<TimePosition> automationTime;
++
++            // PDC shifts the audio within the device block. Keep automation's
++            // existing control-rate grid on the same source-timeline samples,
++            // including the short final sub-block of each device block. Merely
++            // subtracting latency from editTime phase-shifts this grid.
++            if (subBlockSizeToUse > 0 && inputLatency > 0)
++            {
++                const auto timelineSample = toSamples (blockTimeRange.getStart() + automationAdjustmentTime, sampleRate)
++                                              + (int64_t) numSamplesDone;
++                const auto blockSize = (int64_t) blockNumSamples;
++                const auto relativeSample = (int64_t) numSamplesDone - inputLatency;
++                const auto phase = ((relativeSample % blockSize) + blockSize) % blockSize;
++                const auto controlStart = (phase / subBlockSizeToUse) * subBlockSizeToUse;
++                const auto controlEnd = std::min (controlStart + subBlockSizeToUse, blockSize);
++                numSamplesThisBlock = std::min (numSamplesThisBlock, (choc::buffer::FrameCount) (controlEnd - phase));
++                automationTime = TimePosition::fromSamples (timelineSample - phase + controlStart, sampleRate);
++            }
+ 
+             auto outputAudioBuffer = toAudioBuffer (outputAudioView.getFrameRange (frameRangeWithStartAndLength (numSamplesDone, numSamplesThisBlock)));
+ 
+@@ -250,7 +269,7 @@
+             // Process the plugin
+             plugin->applyToBufferWithAutomation (getPluginRenderContext ({ blockTimeRange.getStart() + toDuration (subBlockTimeRange.getStart()),
+                                                                            blockTimeRange.getStart() + toDuration (subBlockTimeRange.getEnd()) },
+-                                                                         outputAudioBuffer));
++                                                                         outputAudioBuffer), automationTime);
+ 
+             // Then copy the buffers to the outputs
+             if (subBlockNum == 0)
+--- a/modules/tracktion_engine/plugins/tracktion_Plugin.cpp
++++ b/modules/tracktion_engine/plugins/tracktion_Plugin.cpp
+@@ -719,7 +719,7 @@
+         quickParamName = param->paramID;
+ }
+ 
+-void Plugin::applyToBufferWithAutomation (const PluginRenderContext& pc)
++void Plugin::applyToBufferWithAutomation (const PluginRenderContext& pc, std::optional<TimePosition> automationTime)
+ {
+     SCOPED_REALTIME_CHECK
+ 
+@@ -753,7 +753,7 @@
+         else
+         {
+             SCOPED_REALTIME_CHECK
+-            updateParameterStreams (pc.editTime.getStart());
++            updateParameterStreams (automationTime.value_or (pc.editTime.getStart()));
+             applyToBuffer (pc);
+         }
+     }
+--- a/modules/tracktion_engine/plugins/tracktion_Plugin.h
++++ b/modules/tracktion_engine/plugins/tracktion_Plugin.h
+@@ -266,7 +266,7 @@
+     virtual void prepareForNextBlock (TimePosition /*editTime*/) {}
+ 
+     // wrapper on applyTobuffer, called by the node
+-    void applyToBufferWithAutomation (const PluginRenderContext&);
++    void applyToBufferWithAutomation (const PluginRenderContext&, std::optional<TimePosition> automationTime = {});
+ 
+     //==============================================================================
+     /** Plugins can return false if they want to avoid the overhead of measuring the CPU usage.
