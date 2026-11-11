@@ -126,7 +126,7 @@ def run(exe: Path, workspace: Path, timeout=240, page=PAGE, resources=None):
             self.send_response(200); self.end_headers()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    child=subprocess.Popen([str(exe),'--workspace',str(workspace),'--settings-dir',str(workspace/'.runtime/settings'),'--dev-ui',f'http://127.0.0.1:{server.server_port}'],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
+    child=subprocess.Popen([str(exe),'--test-inputs','--workspace',str(workspace),'--settings-dir',str(workspace/'.runtime/settings'),'--dev-ui',f'http://127.0.0.1:{server.server_port}'],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         if not done.wait(timeout): raise TimeoutError(f'Benchmark timed out; host exit={child.poll()}, workspace={workspace}')
         if not result.get('ok'):

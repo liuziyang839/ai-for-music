@@ -179,7 +179,7 @@ def main():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    child = subprocess.Popen([str(options.exe), "--workspace", str(workspace), "--dev-ui", f"http://127.0.0.1:{server.server_port}",
+    child = subprocess.Popen([str(options.exe), "--test-inputs", "--workspace", str(workspace), "--dev-ui", f"http://127.0.0.1:{server.server_port}",
                               "--settings-dir", str(workspace / ".runtime/settings")], cwd=ROOT)
     try:
         deadline = time.monotonic() + 45

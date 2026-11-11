@@ -2,8 +2,20 @@
 import React from "../ui/node_modules/react";
 import { createRoot } from "../ui/node_modules/react-dom/client";
 import { App } from "../ui/src/App";
+import { Strip } from "../ui/src/components/Mixer";
 import { arrangerApi, backend, cmd, refreshSession, transportRef, useStore } from "../ui/src/store";
 import type { Session } from "../ui/src/bridge/types";
+import type { StatePatch } from "../ui/src/bridge/sync";
+import { dbToFaderPos, faderPosToDb } from "../ui/src/lib/music";
+
+// Instrument the memoized production component only in this test bundle. Count
+// actual function renders, including renders which leave the DOM unchanged.
+const stripRenders = new Map<string, number>();
+const productionStrip = (Strip as any).type;
+(Strip as any).type = (props: { t: Session["tracks"][number] }) => {
+  stripRenders.set(props.t.id, (stripRenders.get(props.t.id) ?? 0) + 1);
+  return productionStrip(props);
+};
 
 const checks: string[] = [];
 let fullPushes = 0, patchPushes = 0;
@@ -11,6 +23,10 @@ backend.on("afm_state", () => { ++fullPushes; });
 backend.on("afm_state_patch", () => { ++patchPushes; });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const assert = (v: unknown, label: string) => { if (!v) throw new Error(label); };
+async function waitFor(check: () => boolean, label: string) {
+  const deadline = performance.now() + 10000;
+  while (!check()) { assert(performance.now() < deadline, label); await sleep(10); }
+}
 const clean = (v: any): any => Array.isArray(v) ? v.map(clean) : v && typeof v === "object"
   ? Object.fromEntries(Object.entries(v).filter(([k]) => !["version", "syncRevision", "positionSeconds", "positionBeats", "meter", "currentBpm", "chainPlayback", "scenePlayback"].includes(k)).map(([k, x]) => [k, clean(x)])) : v;
 const canonical = (v: unknown) => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x)
@@ -108,6 +124,96 @@ async function main() {
   await cmd("track.gain", { trackId: track.id, db: -9 }); await verify("Mixer fader");
   await cmd("edit.undo"); await verify("Undo fader");
   await cmd("edit.redo"); await verify("Redo fader");
+  await cmd("transport.play"); await sleep(200);
+  const beforeLive = useStore.getState().session!;
+  const liveBeforeDb = beforeLive.tracks.find((t) => t.id === track.id)!.gainDb;
+  const strip = document.querySelectorAll<HTMLElement>(".mixer .strip")[beforeLive.tracks.findIndex((t) => t.id === track.id)];
+  const fader = strip.querySelector<HTMLElement>(".fader")!;
+  const cap = fader.querySelector<HTMLElement>(".cap")!;
+  assert(fader && cap, "Production mixer fader is mounted");
+  const otherRendersBefore = stripRenders.get(unaffected.id) ?? 0;
+  assert(otherRendersBefore > 0, "Unchanged mixer strip render counter is active");
+  const untouchedIdentity = useStore.getState().session!.tracks.find((t) => t.id === unaffected.id);
+  const origin = fader.getBoundingClientRect();
+  const faderTravelHeight = Math.max(1, fader.clientHeight - 14);
+  const initialBottom = cap.style.bottom;
+  const pointer = { clientX: origin.left + origin.width / 2, clientY: origin.top + origin.height / 2,
+    button: 0, buttons: 1, pointerId: 88, bubbles: true };
+  const liveStartAt = performance.now();
+  const liveRequests: { params: Record<string, unknown> | undefined; response: { ok: boolean } }[] = [];
+  const liveBrowserErrors: string[] = [];
+  const captureLiveError = (event: ErrorEvent) => { liveBrowserErrors.push(event.message); };
+  window.addEventListener("error", captureLiveError);
+  const requestBeforeLive = backend.request;
+  backend.request = async (...args) => {
+    const response = await requestBeforeLive(...args);
+    if (args[0] === "parameter.live") liveRequests.push({ params: args[1], response });
+    return response;
+  };
+  fader.dispatchEvent(new PointerEvent("pointerdown", pointer));
+  const travel = faderTravelHeight * 0.12;
+  window.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientY: pointer.clientY + travel }));
+  await sleep(80);
+  const touchedBottom = cap.style.bottom;
+  assert(touchedBottom !== "" && touchedBottom !== initialBottom, "Fader has a changed local drag position");
+  let staleTrackPatch: StatePatch | undefined;
+  const unlisten = backend.on("afm_state_patch", (patch: StatePatch) => {
+    if (patch.tracks.some((row) => row.id === track.id)) staleTrackPatch = patch;
+  });
+  try {
+    // Renaming the touched track produces a genuine native track patch whose
+    // persisted gain still predates the in-progress live gesture.
+    const rename = await backend.request("track.rename", { trackId: track.id, name: track.name + " [live]" });
+    assert(rename.ok, "Edit during live drag succeeded");
+    await waitFor(() => !!staleTrackPatch, "No native stale-value track patch during drag");
+    const staleRow = staleTrackPatch!.tracks.find((row) => row.id === track.id)!;
+    assert(Math.abs(staleRow.gainDb - liveBeforeDb) < 0.01, "Native patch retains pre-gesture persisted gain");
+    await sleep(50);
+    assert(cap.style.bottom === touchedBottom, "Native old-value patch pulled the touched fader back");
+  } finally { unlisten(); }
+  for (let i = 1; i <= 12; ++i) {
+    window.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientY: pointer.clientY + travel * (1 + i / 12) }));
+    await sleep(17);
+  }
+  const finalTravel = travel * 2;
+  const expectedLiveDb = Math.round(faderPosToDb(Math.max(0, Math.min(1,
+    dbToFaderPos(liveBeforeDb) - finalTravel / faderTravelHeight))) * 10) / 10;
+  window.dispatchEvent(new PointerEvent("pointerup", { ...pointer, buttons: 0, clientY: pointer.clientY + finalTravel }));
+  try {
+    await waitFor(() => Math.abs(useStore.getState().session!.tracks.find((t) => t.id === track.id)!.gainDb - expectedLiveDb) < 0.01,
+      "Live fader end did not synchronize its final value");
+  } catch (error) {
+    const native = await backend.request<Session>("session.get");
+    throw new Error(String(error) + JSON.stringify({ liveBeforeDb, expectedLiveDb, travel, finalTravel,
+      height: fader.clientHeight, cap: cap.style.bottom, liveRequests, liveBrowserErrors,
+      current: useStore.getState().session!.tracks.find((t) => t.id === track.id)?.gainDb,
+      native: native.result?.tracks.find((t) => t.id === track.id)?.gainDb, toasts: useStore.getState().toasts }));
+  } finally {
+    backend.request = requestBeforeLive;
+    window.removeEventListener("error", captureLiveError);
+  }
+  assert(liveBrowserErrors.length === 0, "Live fader browser errors: " + liveBrowserErrors.join(", "));
+  const liveUpdateRequests = liveRequests.filter((request) => request.params?.phase === "update").length;
+  const liveEndRequests = liveRequests.filter((request) => request.params?.phase === "end").length;
+  assert(liveUpdateRequests > 0 && liveEndRequests === 1 && liveRequests.every((request) => request.response.ok),
+    "Production fader must deliver successful live updates and one end request");
+  await sleep(80);
+  const otherRendersAfter = stripRenders.get(unaffected.id) ?? 0;
+  assert(otherRendersAfter === otherRendersBefore, "Dragging one fader rerendered another mixer strip");
+  assert(useStore.getState().session!.tracks.find((t) => t.id === unaffected.id) === untouchedIdentity,
+    "Live fader invalidated an unrelated track object");
+  const liveFader = { elapsedMs: performance.now() - liveStartAt, startDb: liveBeforeDb, endDb: expectedLiveDb,
+    staleTrackPatchReceived: !!staleTrackPatch, unrelatedStripRenders: otherRendersAfter - otherRendersBefore,
+    updateRequests: liveUpdateRequests, endRequests: liveEndRequests };
+  await verify("Production fader pointer drag survives a native old-value patch and synchronizes on release");
+  await cmd("edit.undo");
+  assert(Math.abs(useStore.getState().session!.tracks.find((t) => t.id === track.id)!.gainDb - liveBeforeDb) < 0.01,
+    "One undo did not restore the complete fader gesture");
+  await cmd("edit.redo");
+  assert(Math.abs(useStore.getState().session!.tracks.find((t) => t.id === track.id)!.gainDb - expectedLiveDb) < 0.01,
+    "One redo did not restore the complete fader gesture");
+  await cmd("transport.stop"); await verify("Live fader undo and redo");
+  checks.push("Unrelated production mixer strip rendered zero times during a live fader gesture");
   const interactionSamples: number[] = [];
   for (let i = 0; i < 5; ++i) {
     const note = useStore.getState().session!.tracks.find((t) => t.id === track.id)!.clips.find((c) => c.id === clip.id)!.notes![0];
@@ -141,7 +247,7 @@ async function main() {
   return { ok: true, checks, tracks: state.tracks.length, clips: state.tracks.reduce((n, t) => n + t.clips.length, 0),
     normalEditorInteractionSamplesMs: normalEditSamples, normalScrollZoomFrameIntervalsMs: normalFrames,
     afterFullSnapshotDiagnosticsInteractionSamplesMs: interactionSamples, afterFullSnapshotDiagnosticsFrameIntervalsMs: frameIntervals,
-    fullPushes, patchPushes };
+    fullPushes, patchPushes, liveFader };
 }
 main().then((result) => fetch("/result", { method: "POST", body: JSON.stringify(result) }))
   .catch((e) => fetch("/result", { method: "POST", body: JSON.stringify({ ok: false, error: String(e.stack || e), checks }) }));

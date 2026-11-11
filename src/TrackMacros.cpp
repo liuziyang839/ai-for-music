@@ -54,9 +54,11 @@ te::MacroParameter& addMacro(te::AudioTrack& track, const String& name, float va
     return *macro;
 }
 
-void setValue(te::MacroParameter& macro, float value) {
+void setValue(te::MacroParameter& macro, float value, te::AudioTrack& track) {
     macro.value = value;
     macro.updateFromAttachedValue();
+    // Preserve synchronous stopped control without refreshing unrelated plugins.
+    for (auto* device : soundDevices(track)) refreshMappedParameters(*device);
 }
 
 void attach(te::MacroParameter& macro, const Target& target) {
@@ -242,7 +244,7 @@ var Session::executeTrackMacros(const String& method, const var& p) {
         require(macro != nullptr, "Track macro not found");
         const auto value = (float)numberField(p, "value", 0, 1);
         beginParameterEdit(*edit);
-        setValue(*macro, value);
+        setValue(*macro, value, *t);
         return object({{"macroId", macro->paramID}, {"value", value}});
     }
     if (method == "macro.configure" || method == "macro.remove") {
@@ -270,7 +272,7 @@ var Session::executeTrackMacros(const String& method, const var& p) {
         else {
             macro->macroName = name;
             if (p.hasProperty("mappings")) removeMappings(*t, *macro, targets);
-            setValue(*macro, value);
+            setValue(*macro, value, *t);
         }
         for (const auto& target : targets) attach(*macro, target);
         endParameterEdit(*edit, std::move(refresh));
@@ -309,7 +311,7 @@ var Session::executeTrackMacros(const String& method, const var& p) {
             values.emplace_back(macro, storedValue(pos, te::IDs::value));
     require(!values.empty(), "This variation has no matching macros");
     beginParameterEdit(*edit);
-    for (const auto& [macro, value] : values) setValue(*macro, value);
+    for (const auto& [macro, value] : values) setValue(*macro, value, *t);
     return object({{"variationId", id}, {"macros", (int)values.size()}});
 }
 

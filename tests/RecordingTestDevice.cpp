@@ -84,7 +84,11 @@ void RecordingTestDevice::hiResTimerCallback() {
                 [](const auto& event, auto frame) { return event.frame < frame; }); it != midiScript.end() && it->frame < last; ++it)
             midi.addEvent(it->message, (int)(it->frame - first));
     }
+    const auto processingStarted = juce::Time::getMillisecondCounterHiRes();
     device.processBlock(buffer, midi);
+    const auto micros = (juce::Time::getMillisecondCounterHiRes() - processingStarted) * 1000.0;
+    maxProcessingMicros.store(juce::jmax(maxProcessingMicros.load(), micros));
+    if (micros > 10000.0) ++callbackOverruns;
     if (audioCapture) {
         if (audioQueue.getFreeSpace() == 0) ++captureOverflows;
         audioQueue.write(1).forEach([&](int index) {
@@ -179,6 +183,8 @@ void RecordingTestDevice::timerCallback() {
         auto* fields = data.getDynamicObject();
         fields->setProperty("capturedFrames", capturedFrames);
         fields->setProperty("captureOverflows", captureOverflows.load());
+        fields->setProperty("callbackOverruns", callbackOverruns.load());
+        fields->setProperty("maxProcessingMicros", maxProcessingMicros.load());
         fields->setProperty("inputLatencySamples", inputLatency);
         fields->setProperty("outputLatencySamples", outputLatency);
         if (const auto* context = session.edit->getTransport().getCurrentPlaybackContext())

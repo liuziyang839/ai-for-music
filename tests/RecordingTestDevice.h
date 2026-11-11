@@ -50,6 +50,8 @@ private:
     juce::AbstractFifo audioQueue{1024};
     std::unique_ptr<juce::FileOutputStream> audioCapture;
     std::atomic<int> captureOverflows{0};
+    std::atomic<int> callbackOverruns{0};
+    std::atomic<double> maxProcessingMicros{0};
     juce::int64 capturedFrames = 0;
     bool loopbackAudio = false;
     int inputLatency = 0, outputLatency = 0;

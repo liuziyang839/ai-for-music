@@ -848,3 +848,15 @@ Repeatable checks are `python tests/test_fader_live.py` and
 `.runtime/fader-live.json`. The pre-change executable can be supplied with
 `--baseline-exe`. Its TCP round-trip duration is reported separately from native
 handler timing.
+
+
+For native before/after timing, run `python tests/build_fader_baseline.py` after
+native test processes exit, followed by `python tests/test_fader_live.py`.
+The opt-in builder instruments the original `15cedd2` Session request and global
+parameter-refresh implementation using the current pinned engine and other
+sources. It restores the current source, object and executables byte-for-byte
+in a finally block and retains `.runtime/fader-instrumented-baseline.exe`.
+The report labels this variant `beforeInstrumented` and records its provenance.
+The separate original executable remains the TCP round-trip reference.
+The live test's two-second 60 Hz ramp holds its turning point for four frames,
+allowing native smoothing to reach the minimum before reversing direction.

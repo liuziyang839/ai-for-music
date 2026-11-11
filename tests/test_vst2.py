@@ -256,7 +256,10 @@ def main():
         report['phaseAGatePassed'] = all(report['cases'].get(k, {}).get('status') == 'passed'
                                               for k in ('agml2','ott','valhalla','serum','preference','fixture'))
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    return 0 if report['phaseAGatePassed'] else 1
+    report['selectedCasesPassed'] = all(record.get('status') == 'passed' for record in report['cases'].values())
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    passed = report['phaseAGatePassed'] if args.only == parser.get_default('only') else report['selectedCasesPassed']
+    return 0 if passed else 1
 
 
 if __name__ == '__main__':
