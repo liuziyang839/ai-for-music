@@ -6,7 +6,7 @@
 
 - **乐器轨和检查器。** 轨道头的编辑乐器按钮让音源随轨道可达。检查器把路由、轨道版本、和弦跟随和表情映射放在当前轨道上下文里。我们已接入一键打开音源，在检查器中设置输出、发送和版本，并可在和弦轨生成联动声部。轨道的奏法名可以直接用于钢琴卷帘里的片段标记。 [轨道按钮](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_track_controls_r.html) · [检查器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_inspector_sections_r.html) · [表情映射](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/expression_maps/expression_maps_c.html)
 - **音频编辑和多次录音。** 事件级淡变让同一个源文件的不同片段有不同收尾。Comp 工具让演唱者循环录几遍，再逐句选用不同录次。本项目已有独立片段增益、波形淡变手柄、同轨交叉淡变、循环录音、区间补录和按范围选录次，也可以用检测到的起音切片或对齐。 [淡变与事件音量](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_and_envelopes_c.html) · [录次合成](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/track_handling/track_handling_assembling_operations_c.html) · [瞬态点](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/sample_editor_hitpoints/sample_editor_hitpoints_c.html)
-- **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出。独立监听和不同路径的延迟补偿仍需实现或验收。 [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
+- **MixConsole 与 Control Room。** 分组通道适合把鼓或和声汇总处理，效果通道让多条轨共享混响。Cue Mix 给录音者独立的耳返。我们已接入分组、嵌套输出、发送返回、效果器侧链和音源多输出，已用确定性脉冲验收这些路径的托管实时与离线延迟补偿，稳定路径偏差为 0 样本。播放中切换延迟仍有过渡错位及丢脉冲，相关严格测试保留失败。独立监听总线仍待接入，实体设备和商业插件组合继续单独验收。 [本产品延迟补偿验收](latency-compensation.md) · [分组通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/tracks_about/tracks_about_group_channel_tracks_c.html) · [分组与效果通道](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/vst_connections/vst_connections_group_and_fx_channels_adding_t.html) · [Cue Mix](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/control_room/control_room_cue_mix_setting_up_t.html)
 
 ## FL Studio
 
@@ -219,7 +219,7 @@
 | 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
-| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV | 补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。用实测音频验证路径延迟、独奏规则与导出一致性 |
+| 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV；48 kHz 托管实时与离线 PDC 稳定路径验收，含可隔离路径 | 修复播放中切换延迟的过渡错位与丢脉冲。补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。继续验收实体驱动、其他采样率/块大小、商业插件延迟报告及连续有声切换听感 |
 | 创作视图 | 线性时间线、定位点、整段移动和复制、播放顺序、另存可编辑版本、混合拍号和速度渐变、场景网格、按拍启动和演奏写回 | 片段级触发策略、外部控制器、向场景槽回溯 MIDI。扩大实时性能验收 |
 | 编配比较 | 音频和乐器轨版本、复制或新建空白、同轨实播、多轨联动切换、挑选片段复制、保存重开和 MCP | 展开编辑备选片段、把录次展开为版本、比较多套工程级曲式和自动化 |
 | 和声 | 和弦轨、调号、原轨试听、联动铺底与贝斯及琶音、MIDI 印章、和弦与调内音高亮、AI 预览和编辑 | 和弦推荐、分析已有素材、适配已录演奏、按调号变换的和弦进行模板 |
