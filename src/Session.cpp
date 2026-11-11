@@ -12,6 +12,10 @@
 #include "RemotePluginRecovery.h"
 #include <cmath>
 
+// The pinned engine uses this same drain in its own project loader; its public
+// headers do not declare the function (defined in ExternalPlugin.cpp).
+namespace tracktion::inline engine { void deleteQueuedPlugins(); }
+
 namespace afm {
 using namespace juce;
 
@@ -278,19 +282,14 @@ void Session::newProject() {
     stopTakePreview();
     finishRecording();
     if (edit) save();
-    recovery.reset();
-    projectId = Uuid().toString();
-    projectFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + projectId.substring(0, 8), "", true);
-    require(projectFolder.createDirectory().wasOk(), "Cannot create project folder");
-    recovery = std::make_unique<ProjectRecovery>(projectFolder);
-    if (edit) edit->getTransport().removeListener(this);
-    detachStateListeners();
-    commandTransactions.reset();
-    edit = te::createEmptyEdit(engine, projectFolder.getChildFile("session.tracktionedit"));
-    pendingNativeRestores.clear();
-    require(edit != nullptr, "Cannot create edit");
-    commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
-    prepareEdit();
+    const auto nextId = Uuid().toString();
+    const auto nextFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + nextId.substring(0, 8), "", true);
+    require(nextFolder.createDirectory().wasOk(), "Cannot create project folder");
+    auto nextRecovery = std::make_unique<ProjectRecovery>(nextFolder);
+    replaceEdit([&] { return te::createEmptyEdit(engine, nextFolder.getChildFile("session.tracktionedit")); });
+    projectId = nextId;
+    projectFolder = nextFolder;
+    recovery = std::move(nextRecovery);
     for (auto* t : te::getAudioTracks(*edit)) edit->deleteTrack(t);
     edit->playInStopEnabled = true;
     edit->tempoSequence.getTempo(0)->setBpm(120.0);
@@ -312,15 +311,7 @@ void Session::openProject(File manifest) {
     stopTakePreview();
     finishRecording();
     if (edit) save();
-    auto loaded = te::loadEditFromFile(engine, source);
-    require(loaded != nullptr, "Cannot load session");
-    if (edit) edit->getTransport().removeListener(this);
-    detachStateListeners();
-    commandTransactions.reset();
-    edit = std::move(loaded);
-    pendingNativeRestores.clear();
-    commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
-    prepareEdit();
+    replaceEdit([&] { return te::loadEditFromFile(engine, source); });
     edit->playInStopEnabled = true;
     edit->initialiseAllPlugins();
     restoreNativeParameterState();
@@ -331,6 +322,43 @@ void Session::openProject(File manifest) {
     autosavedRevision = -1; autosavedChange = -1;
     nextAutosave = Time::getMillisecondCounterHiRes() + autosaveSeconds * 1000;
     root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
+}
+void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
+    const auto previousState = edit ? edit->state.createCopy() : ValueTree();
+    const auto previousFile = projectFolder.getChildFile("session.tracktionedit");
+    if (onEditWillChange) onEditWillChange();
+    const ScopeGuard resume([&] { if (onEditDidChange) onEditDidChange(); });
+    if (edit) {
+        auto& transport = edit->getTransport();
+        transport.stop(false, false);
+        transport.freePlaybackContext();
+        transport.removeListener(this);
+    }
+    detachStateListeners();
+    pendingNativeRestores.clear();
+    commandTransactions.reset();
+    edit.reset();
+    // Old processors must finish deletion before the replacement constructors
+    // can pump messages or re-enter a shared native plugin module.
+    te::deleteQueuedPlugins();
+    try {
+        edit = create();
+        require(edit != nullptr, "Cannot create session");
+    } catch (...) {
+        if (previousState.isValid()) {
+            te::Edit::Options options{engine, previousState, te::ProjectItemID{}};
+            options.editFileRetriever = [previousFile] { return previousFile; };
+            edit = te::Edit::createEdit(std::move(options));
+            commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
+            prepareEdit();
+            edit->playInStopEnabled = true;
+            edit->initialiseAllPlugins();
+            restoreNativeParameterState();
+        }
+        throw;
+    }
+    commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
+    prepareEdit();
 }
 void Session::prepareEdit() {
     pendingDrumAudition.reset();

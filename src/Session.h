@@ -37,6 +37,8 @@ public:
     te::Edit& monitoredEdit() const;
     juce::Array<te::InputDevice*> availableInputs() const;
     std::function<void(const var&)> onActivity;
+    // Test-device callbacks quiesce the hosted callback before replacing an Edit.
+    std::function<void()> onEditWillChange, onEditDidChange;
     bool aiEndpoint = false;
     void newProject();
     void openProject(juce::File manifest);
@@ -224,6 +226,7 @@ private:
     void collectStem(Job&, const var&);
     void cleanStemFiles(Job&);
     void prepareEdit();
+    void replaceEdit(const std::function<std::unique_ptr<te::Edit>()>&);
     String projectId;
     std::unique_ptr<te::Edit::UndoTransactionInhibitor> commandTransactions;
     struct StemTarget {

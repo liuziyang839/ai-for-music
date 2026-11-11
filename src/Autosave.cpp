@@ -63,15 +63,7 @@ var Session::executeRecovery(const String& method, const var& p) {
         const auto original = projectFolder.getChildFile("session.tracktionedit");
         te::Edit::Options options{engine, state, te::ProjectItemID{}};
         options.editFileRetriever = [original] { return original; };
-        auto loaded = te::Edit::createEdit(std::move(options));
-        require(loaded != nullptr, "Cannot load autosave");
-        edit->getTransport().removeListener(this);
-        detachStateListeners();
-        commandTransactions.reset();
-        edit = std::move(loaded);
-        commandTransactions = std::make_unique<te::Edit::UndoTransactionInhibitor>(*edit);
-        pendingNativeRestores.clear();
-        prepareEdit();
+        replaceEdit([&] { return te::Edit::createEdit(std::move(options)); });
         edit->playInStopEnabled = true;
         edit->initialiseAllPlugins();
         restoreNativeParameterState();

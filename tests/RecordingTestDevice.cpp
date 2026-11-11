@@ -59,10 +59,14 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
     // initial pending MIDI scan. Explicitly request the first hosted MIDI scan.
     manager.rescanMidiDeviceList();
     session.edit->getTransport().ensureContextAllocated();
+    session.onEditWillChange = [this] { juce::HighResolutionTimer::stopTimer(); };
+    session.onEditDidChange = [this] { juce::HighResolutionTimer::startTimer(10); };
     juce::HighResolutionTimer::startTimer(10);
     juce::Timer::startTimer(100);
 }
 RecordingTestDevice::~RecordingTestDevice() {
+    session.onEditWillChange = {};
+    session.onEditDidChange = {};
     juce::HighResolutionTimer::stopTimer();
     juce::Timer::stopTimer();
 }
@@ -134,6 +138,7 @@ void RecordingTestDevice::hiResTimerCallback() {
     frames += buffer.getNumSamples();
 }
 void RecordingTestDevice::timerCallback() {
+    if (session.isRequestActive() || !session.edit) return;
     if (audioCapture) {
         audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
             const auto& block = audioBlocks[(size_t)index];
