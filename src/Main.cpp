@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "RemotePluginInstance.h"
 #include "PluginIsolation.h"
+#include "PluginArchitecture.h"
 #include "../tests/isolation/EngineGate.h"
 #include "ControlServer.h"
 #include "AudioDriverProbe.h"
@@ -161,12 +162,24 @@ private:
     void scan() {
         resultFile = File(args[2]);
         try {
-            VST3PluginFormat format;
+            std::unique_ptr<AudioPluginFormat> format;
+            if (File(args[1]).hasFileExtension("dll"))
+                require(pluginBinaryBits(File(args[1])) == 64, pluginBinaryBits(File(args[1])) == 32
+                    ? String::fromUTF8("32 位插件不受支持") : String("Unsupported or invalid PE plugin binary"));
+            if (File(args[1]).hasFileExtension("dll")) format = std::make_unique<VSTPluginFormat>();
+            else format = std::make_unique<VST3PluginFormat>();
             OwnedArray<PluginDescription> types;
-            format.findAllTypesForFile(types, args[1]);
+            format->findAllTypesForFile(types, args[1]);
             Array<var> xml;
-            for (auto* d : types) if (auto entry = d->createXml()) xml.add(entry->toString());
-            require(!xml.isEmpty(), "No loadable VST3 plugin found");
+            for (auto* d : types) {
+                // JUCE's legacy scanner keeps the DLL basename in name and puts
+                // effGetEffectName in descriptiveName. Prefer the plugin's own
+                // name without replacing shell subplugin identities.
+                if (d->pluginFormatName == "VST" && !d->hasSharedContainer && d->descriptiveName.isNotEmpty())
+                    d->name = d->descriptiveName;
+                if (auto entry = d->createXml()) xml.add(entry->toString());
+            }
+            require(!xml.isEmpty(), "No loadable VST2/VST3 plugin found");
             finish(object({{"ok", true}, {"plugins", xml}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }

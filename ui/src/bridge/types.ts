@@ -574,6 +574,10 @@ export interface Activity {
 }
 
 export interface AvailablePlugin {
+  isolationWarning?: string;
+  format?: string;
+  architecture?: number;
+  defaultIsolationMode?: "in_process" | "per_instance";
   id: string;
   name: string;
   manufacturer: string;

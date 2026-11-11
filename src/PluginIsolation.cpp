@@ -1,6 +1,7 @@
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "Session.h"
+#include "PluginArchitecture.h"
 #include <atomic>
 #include <map>
 #include <process.h>
@@ -14,6 +15,7 @@ namespace afm {
 using namespace juce;
 namespace {
 constexpr auto isolatedFormat = "AFM Per Instance";
+constexpr auto isolatedVst2Format = "AFM Per Instance VST2";
 std::atomic<uintptr_t> editorOwner{0};
 File historyFile;
 var history;
@@ -110,7 +112,8 @@ void mergeNativeCrashJournals() {
 
 class IsolationFormat final : public AudioPluginFormat {
 public:
-    String getName() const override { return isolatedFormat; }
+    explicit IsolationFormat(bool vst2 = false) : isVst2(vst2) {}
+    String getName() const override { return isVst2 ? isolatedVst2Format : isolatedFormat; }
     void findAllTypesForFile(OwnedArray<PluginDescription>&, const String&) override {}
     // JUCE consults this predicate for known-description creation as well as scans.
     // Only our transient decorated format name can select this factory; the format
@@ -125,9 +128,10 @@ public:
     FileSearchPath getDefaultLocationsToSearch() override { return {}; }
     bool requiresUnblockedMessageThreadDuringCreation(const PluginDescription&) const override { return false; }
 private:
+    bool isVst2;
     void createPluginInstance(const PluginDescription& decorated, double rate, int frames, PluginCreationCallback done) override {
         auto original = decorated;
-        original.pluginFormatName = "VST3";
+        original.pluginFormatName = isVst2 ? "VST" : "VST3";
         String error;
         auto instance = remotePlugin::create(original, rate, frames, error);
         done(std::move(instance), error);
@@ -158,12 +162,16 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
     auto nativeFactory = manager.createPluginInstance;
     manager.createPluginInstance = [nativeFactory = std::move(nativeFactory)](
         const PluginDescription& request, double rate, int frames, String& error) {
-        if (request.pluginFormatName == isolatedFormat) {
+        if (request.pluginFormatName == "VST" && pluginBinaryBits(File(request.fileOrIdentifier)) != 64) {
+            error = "Only 64-bit VST2 plugins are supported";
+            return std::unique_ptr<AudioPluginInstance>();
+        }
+        if (request.pluginFormatName == isolatedFormat || request.pluginFormatName == isolatedVst2Format) {
             auto original = request;
-            original.pluginFormatName = "VST3";
+            original.pluginFormatName = request.pluginFormatName == isolatedVst2Format ? "VST" : "VST3";
             return remotePlugin::create(original, rate, frames, error);
         }
-        if (request.pluginFormatName == "VST3") {
+        if (request.pluginFormatName == "VST3" || request.pluginFormatName == "VST") {
             auto breadcrumb = makeNativeBreadcrumb(request, "loading", {});
             NativeCallScope call(breadcrumb.get());
             return nativeFactory(request, rate, frames, error);
@@ -173,12 +181,19 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
     // Async ExternalPlugin creation calls JUCE's manager directly. Keep the same
     // transient format route there, while synchronous creation uses our wrapper.
     manager.pluginFormatManager.addFormat(std::make_unique<IsolationFormat>());
+    manager.pluginFormatManager.addFormat(std::make_unique<IsolationFormat>(true));
 }
 
+String effectivePluginIsolationMode(const tracktion::ExternalPlugin& plugin) {
+    const auto saved = plugin.state[pluginIsolationModeProperty].toString();
+    return saved.isNotEmpty() ? saved : plugin.desc.pluginFormatName == "VST" ? "per_instance" : "in_process";
+}
 PluginDescription isolatedCreationDescription(tracktion::ExternalPlugin& plugin, const PluginDescription& original) {
     auto decorated = original;
-    if (plugin.state[pluginIsolationModeProperty].toString() == "per_instance" && original.pluginFormatName == "VST3")
-        decorated.pluginFormatName = isolatedFormat;
+    if (effectivePluginIsolationMode(plugin) == "per_instance") {
+        if (original.pluginFormatName == "VST3") decorated.pluginFormatName = isolatedFormat;
+        if (original.pluginFormatName == "VST") decorated.pluginFormatName = isolatedVst2Format;
+    }
     return decorated;
 }
 std::shared_ptr<void> createNativePluginCallContext(tracktion::ExternalPlugin& plugin) {
@@ -263,7 +278,7 @@ bool notePluginIsolationChange(tracktion::ExternalPlugin& plugin) {
 }
 var pluginIsolationStatus(tracktion::ExternalPlugin& plugin) {
     auto* instance = plugin.getAudioPluginInstance();
-    const bool requested = plugin.state[pluginIsolationModeProperty].toString() == "per_instance";
+    const bool requested = effectivePluginIsolationMode(plugin) == "per_instance";
     auto result = remotePlugin::isRemote(instance) ? remotePlugin::status(*instance) : object({
         {"mode", requested ? "per_instance" : "in_process"},
         {"status", plugin.isInitialisingAsync() || plugin.isInitialising() ? "loading" : instance ? "running" : "crashed"},

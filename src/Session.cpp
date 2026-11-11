@@ -519,7 +519,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
+    return method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -626,7 +626,7 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {

@@ -4,6 +4,7 @@ import type { PluginGrouping } from "./preferences";
 
 export interface CatalogPlugin extends PluginChoice {
   key: string;
+  format?: string;
   manufacturer: string;
   category: string;
 }
@@ -54,6 +55,7 @@ function functionCategory(plugin: AvailablePlugin): string {
 export function pluginCatalog(plugins: AvailablePlugin[]): CatalogPlugin[] {
   return [...plugins.map((plugin) => ({
     key: plugin.id,
+    format: plugin.format,
     id: plugin.id,
     name: plugin.name,
     instrument: plugin.instrument,
@@ -61,6 +63,8 @@ export function pluginCatalog(plugins: AvailablePlugin[]): CatalogPlugin[] {
     isolationSuggested: plugin.isolationSuggested,
     previousCrashCount: plugin.previousCrashCount,
     mainProcessReason: plugin.mainProcessReason,
+    isolationWarning: plugin.isolationWarning,
+    defaultIsolationMode: plugin.defaultIsolationMode,
     manufacturer: plugin.manufacturer?.trim() || "未知厂家",
     category: functionCategory(plugin),
   })), ...BUILTINS];
@@ -72,7 +76,7 @@ export function groupPlugins(plugins: CatalogPlugin[], grouping: PluginGrouping,
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const groups = new Map<string, { label: string; plugins: CatalogPlugin[] }>();
   for (const plugin of plugins) {
-    const search = [plugin.name, plugin.manufacturer, plugin.category, plugin.builtin ? "" : "VST3"].join(" ").toLowerCase();
+    const search = [plugin.name, plugin.manufacturer, plugin.category, plugin.builtin ? "" : plugin.format ?? "VST3"].join(" ").toLowerCase();
     if (!terms.every((term) => search.includes(term))) continue;
     const label = grouping === "manufacturer" ? plugin.manufacturer : plugin.category;
     const key = label.toLowerCase();

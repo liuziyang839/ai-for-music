@@ -258,7 +258,7 @@ private:
         bool folderScan = false;
         juce::StringArray scanPaths;
         int scanIndex = 0, added = 0;
-        juce::Array<var> failed;
+        juce::Array<var> failed, unsupported;
         std::unique_ptr<StemBatch> stems;
         std::unique_ptr<TrackRender> trackRender;
         std::unique_ptr<SlicePads> slicePads;

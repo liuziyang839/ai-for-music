@@ -1,6 +1,7 @@
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
 #include "PluginHostTransport.h"
+#include "PluginArchitecture.h"
 #include <condition_variable>
 #include <deque>
 #include <future>
@@ -734,7 +735,10 @@ void configure(const File& root) { runtimeRoot = root.getChildFile("plugin-hosts
 void beginBlock(double sampleRate, int frames) { deadline.store(ticks() + fromUs(0.5e6 * frames / jmax(1.0, sampleRate)), std::memory_order_release); }
 void setRecording(bool recording) { recordingActive.store(recording, std::memory_order_release); }
 std::unique_ptr<AudioPluginInstance> create(const PluginDescription& d, double rate, int block, String& error) {
-    if (d.pluginFormatName != "VST3") { error = "Per-instance isolation currently supports VST3 only"; return {}; }
+    if (d.pluginFormatName == "VST" && pluginBinaryBits(File(d.fileOrIdentifier)) != 64) {
+        error = "Only 64-bit VST2 plugins are supported"; return {};
+    }
+    if (d.pluginFormatName != "VST3" && d.pluginFormatName != "VST") { error = "Per-instance isolation supports VST2 and VST3 only"; return {}; }
     // Scanned totals include disabled auxiliary/sidechain buses (e.g. Pro-Q and
     // Kontakt). The child selects and validates the active main stereo layout.
     if (block > maxFrames || block < 1) { error = "Per-instance isolation supports blocks of 1 to 32768 samples"; return {}; }
@@ -790,10 +794,27 @@ var status(AudioPluginInstance& instance) {
 }
 bool reload(AudioPluginInstance& p, String& error) { if (auto* remote = dynamic_cast<Proxy*>(&p)) return remote->restart(error); error = "Plugin is not isolated"; return false; }
 void openEditor(AudioPluginInstance& p, uintptr_t owner) {
-    if (auto* remote = dynamic_cast<Proxy*>(&p)) remote->async([remote, owner] { if (auto* g = remote->active.load(); g && !g->fault.load()) { g->mapping.s->owner = owner; remote->control(*g, Command::editorOpen); remote->changed(); } });
+    if (auto* remote = dynamic_cast<Proxy*>(&p)) remote->async([remote, owner] {
+        // Legacy editors can hold the plugin's DSP lock while constructing UI.
+        // Exclude this instance from audio requests until that control call ends.
+        // The VST3 path keeps its existing behavior.
+        std::optional<Proxy::Barrier> editorBarrier;
+        if (remote->description.pluginFormatName == "VST") editorBarrier.emplace(*remote);
+        if (auto* g = remote->active.load(); g && !g->fault.load()) {
+            g->mapping.s->owner = owner; remote->control(*g, Command::editorOpen); remote->changed();
+        }
+    });
 }
 void closeEditor(AudioPluginInstance& p) {
-    if (auto* remote = dynamic_cast<Proxy*>(&p)) remote->async([remote] { if (auto* g = remote->active.load(); g && !g->fault.load()) { remote->control(*g, Command::editorClose); if (!remote->recording.load() && !recordingActive.load()) remote->capture(); remote->changed(); } });
+    if (auto* remote = dynamic_cast<Proxy*>(&p)) remote->async([remote] {
+        {
+            std::optional<Proxy::Barrier> editorBarrier;
+            if (remote->description.pluginFormatName == "VST") editorBarrier.emplace(*remote);
+            if (auto* g = remote->active.load(); g && !g->fault.load()) remote->control(*g, Command::editorClose);
+        }
+        if (!remote->recording.load() && !recordingActive.load()) remote->capture();
+        remote->changed();
+    });
 }
 void refreshStateCache(AudioPluginInstance& p) { if (auto* remote = dynamic_cast<Proxy*>(&p); remote && !recordingActive.load()) { String error; remote->sync([remote] { if (!recordingActive.load()) remote->capture(); }, error); } }
 
@@ -850,6 +871,7 @@ public:
         auto* descriptionXml = config.getChildByName("PLUGIN");
         if (!descriptionXml || !description.loadFromXml(*descriptionXml)) throw std::runtime_error("Invalid remote plugin description");
         formats.addFormat(std::make_unique<VST3PluginFormat>());
+        formats.addFormat(std::make_unique<VSTPluginFormat>());
         String error;
         plugin = formats.createPluginInstance(description, mapping.s->sampleRate, mapping.s->blockSize, error);
         if (!plugin) throw std::runtime_error(error.toStdString());

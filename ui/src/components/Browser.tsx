@@ -24,10 +24,10 @@ export function usePluginList() {
 
 export async function scanFolder() {
   const r = await cmd<{ jobId: string }>("plugins.scan_folder", {});
-  if (r) useStore.getState().toast("正在后台扫描 VST3 目录（每个插件在独立进程中检测）");
+  if (r) useStore.getState().toast("正在后台扫描 VST2 / VST3 目录（每个插件在独立进程中检测）");
 }
 export async function scanFile() {
-  const path = await backend.dialog("choose_plugin", "选择 VST3 插件");
+  const path = await backend.dialog("choose_plugin", "选择 VST2 / VST3 插件");
   if (!path) return;
   const r = await cmd<{ jobId: string }>("plugins.scan", { path });
   if (r) useStore.getState().toast("正在扫描插件…");
@@ -83,7 +83,7 @@ export function Browser() {
       <div className="phead">
         <span className="title">浏览器</span>
         <button className="btn flat icon small" title="导入音频文件到当前轨道 (Ctrl+I)" onClick={() => importAudio(useStore.getState().selectedTrackId ?? undefined)}><I.Wave size={14} /></button>
-        <button className={"btn flat icon small" + (scanning ? " on" : "")} title="扫描 VST3 插件目录" onClick={scanFolder}><I.Scan size={14} /></button>
+        <button className={"btn flat icon small" + (scanning ? " on" : "")} title="扫描 VST2 / VST3 插件目录" onClick={scanFolder}><I.Scan size={14} /></button>
       </div>
       <div className="tabs">
         {([["all", "全部"], ["inst", "音源"], ["fx", "效果器"]] as const).map(([k, l]) => (
@@ -104,15 +104,15 @@ export function Browser() {
         {groups.map(({ label, plugins }) => (
           <Folder key={grouping + label + searching} name={label} count={plugins.length} open={searching}>
             {plugins.map((plugin) => <Item key={plugin.key} name={plugin.name}
-              sub={grouping === "manufacturer" ? plugin.category : plugin.manufacturer} instrument={plugin.instrument} payload={plugin} />)}
+              sub={[plugin.format, grouping === "manufacturer" ? plugin.category : plugin.manufacturer].filter(Boolean).join(" / ")} instrument={plugin.instrument} payload={plugin} />)}
           </Folder>
         ))}
         {groups.length === 0 && <div className="empty">没有匹配的插件</div>}
-        {list.length === 0 && !q && <div className="empty">还没有扫描第三方插件。<br />点下方按钮扫描 VST3 目录。</div>}
+        {list.length === 0 && !q && <div className="empty">还没有扫描第三方插件。<br />点下方按钮扫描 VST2 / VST3 目录。</div>}
       </div>
       <div className="browser-foot">
-        <button className="btn small" onClick={scanFolder} title="扫描 C:\Program Files\Common Files\VST3"><I.Scan size={13} />扫描插件</button>
-        <button className="btn small" onClick={scanFile} title="选择单个 .vst3 文件">添加单个…</button>
+        <button className="btn small" onClick={scanFolder} title="扫描设置中的插件文件夹"><I.Scan size={13} />扫描插件</button>
+        <button className="btn small" onClick={scanFile} title="选择单个 .vst3 或 .dll 插件">添加单个…</button>
       </div>
       </>}
     </div>

@@ -4,6 +4,7 @@
 
 namespace afm {
 inline constexpr auto pluginIsolationModeProperty = "AFM_ISOLATION_MODE";
+juce::String effectivePluginIsolationMode(const tracktion::ExternalPlugin&);
 std::shared_ptr<void> createNativePluginCallContext(tracktion::ExternalPlugin&);
 void* enterNativePluginCall(void*) noexcept;
 void leaveNativePluginCall(void*) noexcept;

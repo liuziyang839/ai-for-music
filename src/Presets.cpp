@@ -16,8 +16,8 @@ constexpr int64 maxPresetSize = 256 * 1024 * 1024;
 constexpr int maxDevices = 64;
 
 String externalKey(const PluginDescription& desc) {
-    if (desc.pluginFormatName != "VST3") return {};
-    return "vst3:" + String::toHexString(desc.uniqueId ? desc.uniqueId : desc.deprecatedUid)
+    if (desc.pluginFormatName != "VST3" && desc.pluginFormatName != "VST") return {};
+    return String(desc.pluginFormatName == "VST" ? "vst2:" : "vst3:") + String::toHexString(desc.uniqueId ? desc.uniqueId : desc.deprecatedUid)
         + ":" + desc.manufacturerName.toLowerCase() + ":" + desc.name.toLowerCase();
 }
 
@@ -67,7 +67,7 @@ var readHeader(FileInputStream& input) {
         numberField(header, "pan", -1, 1);
     }
     for (const auto& device : *devices)
-        require(device["key"].isString() && (device["key"].toString().startsWith("vst3:") || device["key"].toString().startsWith("builtin:"))
+        require(device["key"].isString() && (device["key"].toString().startsWith("vst3:") || device["key"].toString().startsWith("vst2:") || device["key"].toString().startsWith("builtin:"))
             && device["name"].isString() && device["instrument"].isBool() && device["manufacturer"].isString()
             && device["version"].isString(), "Invalid preset device metadata");
     return header;
@@ -509,14 +509,14 @@ var Session::executePresets(const String& method, const var& p) {
 
     // Verify the payload and instantiate every required device before replacing a chain.
     for (int i = 0; i < devices.size(); ++i)
-        validateSound(payload.getChild(i), devices.getReference(i)["key"].toString().startsWith("vst3:"));
+        validateSound(payload.getChild(i), (devices.getReference(i)["key"].toString().startsWith("vst3:") || devices.getReference(i)["key"].toString().startsWith("vst2:")));
     te::Plugin::Array prepared;
     beginParameterEdit(*edit);
     for (int i = 0; i < devices.size(); ++i) {
         const auto& device = devices.getReference(i);
         const auto key = device["key"].toString();
         const auto sound = payload.getChild(i);
-        const bool external = key.startsWith("vst3:");
+        const bool external = key.startsWith("vst3:") || key.startsWith("vst2:");
         te::Plugin::Ptr instance;
         if (external) {
             const auto* description = findPresetPlugin(catalog, device);

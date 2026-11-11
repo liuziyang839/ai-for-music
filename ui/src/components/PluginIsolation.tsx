@@ -62,7 +62,7 @@ export function choosePluginIsolation(plugin: PluginChoice): Promise<Choice> {
 export function PluginIsolationSuggestion() {
   const { plugin, resolve } = useSuggestion();
   const [isolated, setIsolated] = useState(false);
-  useEffect(() => { setIsolated(false); }, [plugin]);
+  useEffect(() => { setIsolated(plugin?.defaultIsolationMode === "per_instance" && !plugin.mainProcessReason); }, [plugin]);
   if (!plugin) return null;
   const finish = (mode: Choice) => { useSuggestion.setState({ plugin: null, resolve: undefined }); resolve?.(mode); };
   return <div className="modal-back" onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") finish(null); }}>

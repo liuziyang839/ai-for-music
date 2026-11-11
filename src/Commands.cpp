@@ -308,7 +308,7 @@ var Session::execute(const String& method, const var& p) {
         }
     }
     if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
-    if (method.startsWith("plugin.") || method == "plugins.list") return executePlugins(method, p);
+    if (method.startsWith("plugin.") || method.startsWith("plugins.")) return executePlugins(method, p);
     if (method == "edit.undo" || method == "edit.redo") {
         stopTakePreview();
         finishRecording();

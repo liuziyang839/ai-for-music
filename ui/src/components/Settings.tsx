@@ -1,4 +1,5 @@
 import { Recovery } from "./Recovery";
+import { PluginScanSettings } from "./PluginScanSettings";
 import { PRESETS, useTheme, type ThemeBase } from "../lib/theme";
 import { updatePreferences, usePreferences } from "../lib/preferences";
 import { useStore } from "../store";
@@ -21,7 +22,7 @@ export function Settings() {
       <div className="modal" role="dialog" aria-modal="true" aria-label="播放与外观设置"
         style={{ width: "min(720px, calc(100vw - 32px))" }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="phead"><span className="title">设置</span><button className="btn flat icon small" aria-label="关闭设置" onClick={() => set({ showSettings: false })}><I.X size={13} /></button></div>
-        <div className="settings"><Recovery settings />
+        <div className="settings"><Recovery settings /><PluginScanSettings />
           <div>
             <div className="label" style={{ marginBottom: 8 }}>播放</div>
             <label className="addtrack-check">

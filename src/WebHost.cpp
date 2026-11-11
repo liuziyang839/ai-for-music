@@ -107,7 +107,7 @@ void WebHost::dialog(const Array<var>& args, Completion complete) {
     else if (kind == "import_audio") filter = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg";
     else if (kind == "import_midi") filter = "*.mid;*.midi";
     else if (kind == "export_midi") { filter = "*.mid"; flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles; }
-    else if (kind == "choose_plugin") { filter = "*.vst3"; flags |= FileBrowserComponent::canSelectDirectories; }
+    else if (kind == "choose_plugin") { filter = "*.vst3;*.dll"; flags |= FileBrowserComponent::canSelectDirectories; }
     else if (kind == "choose_plugin_folder") flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories;
     else if (kind == "save_project_as") flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectDirectories;
     else { complete(var()); return; }

@@ -181,7 +181,7 @@ function Dialog({ initial }: { initial: DialogKind }) {
                     <I.X size={13} /><span className="n">不加音源</span><span className="m">稍后从浏览器拖入</span>
                   </button>
                   {!plugins.some((p) => p.instrument) && (
-                    <div className="addtrack-empty">还没扫描到第三方音源。<button className="btn small" onClick={scanFolder}><I.Scan size={12} />扫描 VST3 目录</button></div>
+                    <div className="addtrack-empty">还没扫描到第三方音源。<button className="btn small" onClick={scanFolder}><I.Scan size={12} />扫描 VST2 / VST3 目录</button></div>
                   )}
                 </div>
                 <label className="addtrack-check">

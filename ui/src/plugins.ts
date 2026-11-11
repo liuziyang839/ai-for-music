@@ -4,6 +4,8 @@ import { backend, cmd, openDrums, useStore } from "./store";
 import { choosePluginIsolation, pluginFaultLabel } from "./components/PluginIsolation";
 
 export interface PluginChoice {
+  isolationWarning?: string;
+  defaultIsolationMode?: "in_process" | "per_instance";
   id?: string;
   builtin?: string;
   instrument: boolean;
@@ -76,6 +78,7 @@ export async function addPlugin(choice: PluginChoice, targetId: string | null, b
     ...(isolation ? { isolationMode: isolation } : {}) });
   const state = useStore.getState();
   if (!result || insert !== latestInsert || state.session?.projectPath !== initial?.projectPath) return;
+  if (choice.isolationWarning && isolation !== "in_process") state.toast(choice.isolationWarning);
   if (result.trackId === "master") state.set({ dock: "mixer", dockOpen: true });
   else {
     state.selectTrack(result.trackId);

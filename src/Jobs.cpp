@@ -1,18 +1,26 @@
 #include "Commands.h"
 #include "ExportFormat.h"
+#include "PluginArchitecture.h"
+#include "PluginCatalog.h"
 
 namespace afm {
 using namespace juce;
 
-static void findVst3(const File& folder, StringArray& paths) {
+static void findPlugins(const File& folder, StringArray& paths) {
     for (const auto& file : folder.findChildFiles(File::findFilesAndDirectories, false)) {
-        if (file.hasFileExtension("vst3")) paths.add(file.getFullPathName());
-        else if (file.isDirectory()) findVst3(file, paths);
+        if (file.hasFileExtension("vst3") || (file.existsAsFile() && file.hasFileExtension("dll"))) paths.addIfNotAlreadyThere(file.getFullPathName());
+        else if (file.isDirectory() && !file.isSymbolicLink()) findPlugins(file, paths);
     }
 }
 void Session::startScanWorker(Job& job) {
     job.resultFile.deleteFile();
     job.started = Time::getMillisecondCounterHiRes();
+    const File candidate(job.scanPaths[job.scanIndex]);
+    if (candidate.hasFileExtension("dll") && pluginBinaryBits(candidate) != 64) {
+        const auto reason = pluginBinaryBits(candidate) == 32 ? String::fromUTF8("32 位插件不受支持") : String("Unsupported or invalid PE plugin binary");
+        job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"unsupported", true}, {"error", reason}})));
+        return;
+    }
     StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(), "--scan",
         job.scanPaths[job.scanIndex], job.resultFile.getFullPathName()};
     if (!job.process.start(args, 0))
@@ -33,7 +41,11 @@ void Session::collectScan(Job& job, const var& result) {
         }
         if (auto xml = engine.getPluginManager().knownPluginList.createXml())
             xml->writeTo(root.getChildFile(".runtime/plugins.xml"));
-    } else job.failed.add(object({{"path", job.scanPaths[job.scanIndex]}, {"error", result["error"].toString()}}));
+    } else {
+        auto row = object({{"path", job.scanPaths[job.scanIndex]}, {"error", result["error"].toString()}});
+        job.failed.add(row);
+        if ((bool)result["unsupported"]) job.unsupported.add(row);
+    }
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
@@ -72,11 +84,11 @@ void Session::updateJob(Job& job) {
         collectScan(job, result);
         ++job.scanIndex;
         if (job.scanIndex < job.scanPaths.size()) {
-            job.result = object({{"added", job.added}, {"failed", job.failed}, {"scanned", job.scanIndex}, {"total", job.scanPaths.size()}});
+            job.result = object({{"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}, {"scanned", job.scanIndex}, {"total", job.scanPaths.size()}});
             startScanWorker(job);
             return;
         }
-        if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}});
+        if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}});
     }
     job.result = result;
     job.snapshotFile.deleteFile();
@@ -132,13 +144,21 @@ var Session::startJob(const String& method, const var& p) {
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
     if (job->kind == "scan") {
         job->folderScan = method == "plugins.scan_folder";
-        auto path = File(p.hasProperty("path") ? stringField(p, "path") : "C:\\Program Files\\Common Files\\VST3");
         if (job->folderScan) {
-            require(path.isDirectory(), "Plugin folder not found");
-            findVst3(path, job->scanPaths);
+            if (p.hasProperty("path")) {
+                const File path(stringField(p, "path"));
+                require(path.isDirectory(), "Plugin folder not found");
+                findPlugins(path, job->scanPaths);
+            } else {
+                for (const auto& entry : pluginScanPaths(engine)) {
+                    const File path(entry);
+                    if (path.isDirectory()) findPlugins(path, job->scanPaths);
+                }
+            }
             job->scanPaths.sort(true);
         } else {
-            require(path.exists() && path.hasFileExtension("vst3"), "Choose a VST3 file or bundle");
+            const File path(stringField(p, "path"));
+            require(path.exists() && path.hasFileExtension("vst3;dll"), "Choose a VST3 bundle or VST2 DLL");
             job->scanPaths.add(path.getFullPathName());
         }
         if (!job->scanPaths.isEmpty()) startScanWorker(*job);
