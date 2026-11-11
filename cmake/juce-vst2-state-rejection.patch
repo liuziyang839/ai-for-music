@@ -1,0 +1,16 @@
+--- a/modules/juce_audio_processors_headless/format_types/juce_VSTPluginFormatImpl.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_VSTPluginFormatImpl.h
+@@ -1719,7 +1719,12 @@
+                #endif
+             }
+             catch (...)
+-            {}
++            {
++                // A restore exception is evidence of rejected state. The remote
++                // validator must see it before accepting a recovery checkpoint.
++                if (opcode == Vst2::effSetChunk)
++                    throw;
++            }
+         }
+ 
+         return result;

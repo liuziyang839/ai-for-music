@@ -61,6 +61,14 @@ if(NOT AFM_VST2_IDLE_PRESENT STREQUAL "0")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_VST2_IDLE_PATCH}"
         WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
+# Preserve native restore rejection across JUCE's legacy dispatcher boundary.
+set(AFM_VST2_STATE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-vst2-state-rejection.patch")
+execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_VST2_STATE_PATCH}"
+    WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_VST2_STATE_PRESENT OUTPUT_QUIET ERROR_QUIET)
+if(NOT AFM_VST2_STATE_PRESENT STREQUAL "0")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_VST2_STATE_PATCH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
 # Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
 juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
