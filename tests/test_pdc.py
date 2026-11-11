@@ -27,11 +27,12 @@ MARKERS = [24000, 36337, 60037, 84001]
 BLOCK = struct.Struct("<qqii960f")
 
 
-def source(path, channel, markers=MARKERS, frames=96000):
+def source(path, channel, markers=MARKERS, frames=96000, unique=False):
     frames = max(frames, max(markers) + 12000)
     data = bytearray(frames * 4)
     for index, frame in enumerate(markers):
-        struct.pack_into("<h", data, frame * 4 + channel * 2, 4096 + (index % 16) * 1024)
+        value = 4096 + index * 16 if unique else 4096 + (index % 16) * 1024
+        struct.pack_into("<h", data, frame * 4 + channel * 2, value)
     with wave.open(str(path), "wb") as writer:
         writer.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
         writer.writeframes(data)
@@ -41,12 +42,12 @@ def arrivals(samples, threshold=1e-5):
     return [i for i, value in enumerate(samples) if abs(value) > threshold]
 
 
-def add_track(h, name, channel=None, kind="audio", markers=MARKERS, start=0):
+def add_track(h, name, channel=None, kind="audio", markers=MARKERS, start=0, unique=False):
     track = h.edit("track.add", {"kind": kind, "name": name})["trackId"]
     h.edit("track.gain", {"trackId": track, "db": 0})
     if channel is not None:
         path = h.workspace / (name + ".wav")
-        source(path, channel, markers)
+        source(path, channel, markers, unique=unique)
         h.edit("audio.import", {"trackId": track, "path": str(path), "startBeat": start})
     return track
 
@@ -373,11 +374,13 @@ def automation_case(exe, mode="in_process"):
 
 
 def dynamic_case(exe, mode="in_process"):
-    markers = [12000 + i * 4001 for i in range(44)]
+    # Dense, uniquely coded impulses reliably cover the asynchronous rebuild
+    # window. Match their codes so a dropped impulse cannot shift later pairs.
+    markers = [12000 + i * 127 for i in range(1400)]
     with native_host(exe, inputs=True, audio_config={}) as h:
         desc = setup(h)
-        add_track(h, "Reference", 0, markers=markers)
-        track = add_track(h, "Changing", 1, markers=markers)
+        add_track(h, "Reference", 0, markers=markers, unique=True)
+        track = add_track(h, "Changing", 1, markers=markers, unique=True)
         instance = effect(h, desc, mode=mode, trackId=track)
         first = metrics(h)["frames"] + 480
         h.edit("transport.seek", {"beat": 0})
@@ -391,7 +394,7 @@ def dynamic_case(exe, mode="in_process"):
                                   "Graph did not adopt new plugin latency")
             changes.append({"requestedCaptureFrame": requested, "reportedCaptureFrame": observed["frames"],
                             "newLatencySamples": latency})
-        wait_until(lambda: metrics(h).get("capturedFrames", 0) >= first + 192000, "Playback stalled")
+        wait_until(lambda: metrics(h).get("capturedFrames", 0) >= first + 216000, "Playback stalled")
         h.edit("transport.stop")
         blocks = capture_blocks(h, first)
         for change in changes:
@@ -408,16 +411,22 @@ def dynamic_case(exe, mode="in_process"):
         # Graph replacement changes the common device presentation latency.
         # Require all pulses outside a 200 ms observation window to coincide.
         settled = lambda e: all(not (c["requestedCaptureFrame"] - 480 <= e["frame"] < c["reportedCaptureFrame"] + 9600) for c in changes)
-        stable_events = [[e for e in channel if settled(e)] for channel in events]
-        transition = measurement([e["frame"] for e in events[0]], [e["frame"] for e in events[1]])
-        transition["acceptanceRequired"] = False
+        by_code = [{round(e["value"] * 32768): e for e in channel} for channel in events]
+        expected_codes = [4096 + i * 16 for i in range(len(markers))]
+        common = [code for code in expected_codes if all(code in channel for channel in by_code)]
+        stable_codes = [code for code in common if all(settled(channel[code]) for channel in by_code)]
+        transition = measurement([by_code[0][code]["frame"] for code in common], [by_code[1][code]["frame"] for code in common])
+        transition["missingMarkerCodes"] = [[code for code in expected_codes if code not in channel] for channel in by_code]
+        transition["duplicatePulseCounts"] = [len(channel) - len(codes) for channel, codes in zip(events, by_code)]
+        if any(transition["missingMarkerCodes"]) or any(transition["duplicatePulseCounts"]):
+            transition["status"] = "misaligned"
         final_render = offline(h, end=8)
         parameter(h, instance, "Latency", 1)
         middle_render = offline(h, end=8)
         parameter(h, instance, "Latency", 0)
         return {"workspace": str(h.workspace), "changes": changes, "events": events,
                 "extraRightPulseCount": max(0, len(events[1]) - len(markers)),
-                "settledRealtime": measurement([e["frame"] for e in stable_events[0]], [e["frame"] for e in stable_events[1]]),
+                "settledRealtime": measurement([by_code[0][code]["frame"] for code in stable_codes], [by_code[1][code]["frame"] for code in stable_codes]),
                 "transientRealtime": transition,
                 "offlineAfterChange": [measurement(markers, arrivals(c)) for c in final_render],
                 "offlineAt256": [measurement(markers, arrivals(c)) for c in middle_render],
@@ -515,7 +524,11 @@ def main():
              "isolated_renders": lambda: render_case(args.exe, "per_instance"),
              "isolated_dynamic": lambda: dynamic_case(args.exe, "per_instance")}
     cases["isolated_automation"] = lambda: automation_case(args.exe, "per_instance")
-    report = {"sampleRate": RATE, "toleranceSamples": 0, "executableSha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
+    report = {"sampleRate": RATE, "hostedBlockSize": 480, "offlineBlockSize": 512, "toleranceSamples": 0,
+              "executableSha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
+              "testSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              "fixtureSha256": {str(path): hashlib.sha256(next(path.rglob("*.vst3")).read_bytes()).hexdigest()
+                                for path in (CRASH, MULTI)},
               "cases": {}, "passed": False}
     selected = args.only.split(",") if args.only else list(cases)
     for name in selected:
