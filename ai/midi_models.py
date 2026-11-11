@@ -34,7 +34,7 @@ class MidiTarget(BaseModel):
     method: Literal['track.gain', 'track.pan', 'track.mute', 'track.solo', 'track.arm', 'vca.gain', 'routing.send_set',
                     'plugin.parameter_set', 'macro.set', 'transport.play', 'transport.stop', 'transport.toggle',
                     'transport.record', 'transport.loop', 'transport.metronome', 'transport.seek', 'marker.jump',
-                    'focus.macro', 'focus.gain', 'focus.pan', 'focus.send', 'focus.plugin']
+                    'focus.macro', 'focus.gain', 'focus.pan', 'focus.send', 'focus.plugin', 'bank.gain']
     params: MidiTargetParams
 
     @model_validator(mode='after')
@@ -49,7 +49,7 @@ class MidiTarget(BaseModel):
         if self.method == 'vca.gain': needed.append(p.vca_id)
         if self.method == 'marker.jump': needed.append(p.marker_id)
         if self.method == 'transport.seek': needed.append(p.beat)
-        if self.method in ('focus.macro', 'focus.plugin', 'focus.send'): needed.append(p.index)
+        if self.method in ('focus.macro', 'focus.plugin', 'focus.send', 'bank.gain'): needed.append(p.index)
         if any(value is None for value in needed) or (self.method == 'focus.send' and p.index is not None and p.index > 1):
             raise ValueError('Required target identity or index is missing/invalid')
         return self

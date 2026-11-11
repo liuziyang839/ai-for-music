@@ -958,3 +958,7 @@ kbd { font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; background: 
 .midi-map-editor input[type=checkbox] { justify-self: start; }
 .midi-map-editor > div:last-child { grid-column: 1 / -1; display: flex; gap: 8px; }
 .midi-map-add select, .midi-map-editor .input { width: 100%; }
+.controller-card { border: 1px solid var(--line); border-radius: 5px; display: grid; gap: 8px; padding: 10px; margin: 10px 0; }
+.controller-card label, .midi-controller-settings > label { display: grid; gap: 4px; font-size: 11px; }
+.controller-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.controller-actions label { display: flex; align-items: center; gap: 4px; }

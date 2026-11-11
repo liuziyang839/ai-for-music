@@ -64,21 +64,23 @@ Files: `tests/test_midi_learn.py`, `tests/run_midi_regressions.py`, `.runtime/mi
 
 ## Stage B (only after Stage A passes)
 
+**Current verification:** Final B passes MCU/templates 9/9, Stage A replay 10/10 and all 23 regression groups (the original 22 plus deterministic output-observation tests). MIDI/fader medians are 13.25/14.5 ms. PDC completes 31 cases with only the two allowed dynamic failures. Default-OFF and normal-startup guards pass. The previous VCA failure was proved to be an existing RMS observation defect using its retained audio: actual matching occurs after 12.646 ms. A/B natural repeats pass 10/10 each; controlled sender pauses reproduce the old defect on both builds. Corrected final B passes natural and controlled repeats 10/10 each. The 40 ms gate and independent audio checks remain unchanged. The owned comparison worktree has been removed. Evidence: `.runtime/midi-learn.json` and `docs/realtime-output-observation.md`.
+
 ### 6. Controller templates and MCU
 
 Files: `src/MidiControllers.h`, `src/MidiControllers.cpp`, `src/MidiMapping.cpp`, `src/Meters.h`, `src/Meters.cpp`, controller settings component.
 
-- [ ] Add editable global presets for generic eight knobs plus transport and generic eight faders. Use focus targets and explicit port selection.
-- [ ] Configure multiple MCU input/output pairs, reject duplicate inputs, maintain a shared bank plus per-unit eight-strip offsets.
-- [ ] Decode pitch-wheel channel faders, CC16–23 V-Pots, record/solo/mute/select notes, bank/channel navigation, transport and CC60 jog. Handle touch notes104–112 with real begin/end and suppress motor feedback while touched.
-- [ ] Emit pitch-wheel motors, note LEDs, `F0 00 00 66 14/15 12 <offset> <ASCII> F7` LCD and channel-pressure meters; cache output and bound refresh traffic. Enable real output ports only after explicit controller configuration.
-- [ ] Capture controller output in private test mode without opening physical MIDI outputs.
+- [x] Add editable global presets for generic eight knobs plus transport and generic eight faders. Use focus targets and explicit port selection.
+- [x] Configure multiple MCU input/output pairs, reject duplicate inputs, maintain a shared bank plus per-unit eight-strip offsets.
+- [x] Decode pitch-wheel channel faders, CC16–23 V-Pots, record/solo/mute/select notes, bank/channel navigation, transport and CC60 jog. Handle touch notes104–112 with real begin/end and suppress motor feedback while touched.
+- [x] Emit pitch-wheel motors, note LEDs, `F0 00 00 66 14/15 12 <offset> <ASCII> F7` LCD and channel-pressure meters; cache output and bound refresh traffic. Enable real output ports only after explicit controller configuration.
+- [x] Capture controller output in private test mode without opening physical MIDI outputs.
 
 ### 7. Stage B gate and commit
 
 Files: `tests/test_mcu.py`, `.runtime/midi-learn.json`, same documentation files.
 
-- [ ] Assert exact output bytes, fader/pot/buttons/bank/jog actions, touch automation, two-device 16-channel bank changes, removal/hotplug and malformed configuration handling.
-- [ ] Rebuild and run Stage A and Stage B acceptance plus the full requested regression list again.
-- [ ] Stop without commits on failure. On success run `git diff --check` and create logical English commits. No push, history rewrite, portable deployment, physical-device tests or user-process cleanup.
-- [ ] Report Chinese design notes, deviations with reasons, gate results, hashes, tests and unverified real hardware.
+- [x] Assert exact output bytes, fader/pot/buttons/bank/jog actions, touch automation, two-device 16-channel bank changes, removal/hotplug and malformed configuration handling.
+- [x] Rebuild and run Stage A and Stage B acceptance plus the full requested regression list again.
+- [x] Stop without commits on failure. On success run `git diff --check` and create logical English commits. No push, history rewrite, portable deployment, physical-device tests or user-process cleanup.
+- [x] Report Chinese design notes, deviations with reasons, gate results, hashes, tests and unverified real hardware.

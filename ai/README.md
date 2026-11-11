@@ -12,6 +12,10 @@ The six new tool names are `midi_map.list`, `midi_map.create`, `midi_map.update`
 
 Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog now contains 149 tools.
 
+The controller settings page provides editable global `eight_knobs_transport` and `eight_faders` templates. Their rows use the same six MIDI tools; `bank.gain {index:0..7}` addresses the current bank's eight tracks. MCU input/output selection and extender configuration use the native `midi_controller.*` settings API, not additional MCP tools. MCU runtime bindings stay outside user mapping rows; touch signals use direct begin/end and motor feedback is suppressed while touched. Capture/latency evidence remains in `.runtime/midi-learn.json`; physical MCU hardware is unverified.
+
+Stage B validation passes 9/9 MCU/template cases, 10/10 Stage A replay cases and all 23 regression groups, including 112 MCP tests and seven UI suites. Only the two explicitly allowed PDC dynamic-transition failures remain. Default-OFF and normal-startup injection guards pass. The previous VCA failure was proved to be block-RMS observation aliasing using the retained audio; sample-level deadline matching preserves the 40 ms gate and independent RMS checks. See [the diagnosis](../docs/realtime-output-observation.md).
+
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |

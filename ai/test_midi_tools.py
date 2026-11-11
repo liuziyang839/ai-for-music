@@ -25,6 +25,8 @@ class MidiToolTests(unittest.TestCase):
             with self.assertRaises(ValidationError): MidiTarget(**payload)
         self.assertEqual(MidiSource(type='nrpn', number=16382).number, 16382)
         MidiTarget(method='focus.macro', params={'index': 0})
+        MidiTarget(method='bank.gain', params={'index': 7})
+        with self.assertRaises(ValidationError): MidiTarget(method='bank.gain', params={'index': 8})
 
     def test_native_schema_uses_aliases_and_preserves_update_scope(self):
         mapping = MidiMappingInput(source={'number': 7}, target={'method': 'plugin.parameter_set',

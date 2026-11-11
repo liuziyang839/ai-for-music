@@ -11,6 +11,21 @@ ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT/'.runtime/midi-learn.json'
 
 
+def validate_pdc(report, digest, exit_code):
+    expected = {f'insert_{n}' for n in (0, 1, 37, 64, 256, 1000, 4096)} | {
+        'serial', 'bypass', 'master', 'groups', 'send_pre', 'send_post', 'sidechain', 'parallel', 'multiout', 'midi',
+        'automation', 'dynamic', 'recording_zero', 'recording_driver', 'recording_plugin', 'renders', 'instrument_freeze',
+        'isolated_insert', 'isolated_groups', 'isolated_send_pre', 'isolated_send_post', 'isolated_renders',
+        'isolated_dynamic', 'isolated_automation'}
+    cases = report.get('cases', {})
+    failures = [k for k, v in cases.items() if v.get('status') != 'aligned']
+    passed = (set(cases) == expected and report.get('executableSha256') == digest
+              and set(failures) <= {'dynamic', 'isolated_dynamic'}
+              and all(cases[k].get('status') == 'misaligned' for k in failures)
+              and exit_code == (1 if failures else 0))
+    return passed, failures
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--stage', choices=['A', 'B'], default='A')
@@ -25,6 +40,7 @@ def main():
         ('commands', [sys.executable, 'tests/test_commands_v2.py']),
         ('webhost', [sys.executable, 'tests/test_webhost.py']),
         ('fader', [sys.executable, 'tests/test_fader_live.py']),
+        ('realtime_observation', [sys.executable, 'tests/test_realtime_observation.py']),
         ('automation', [sys.executable, 'tests/test_automation_modes.py']),
         ('write_same_value', [sys.executable, 'tests/test_write_same_value.py']),
         ('folders', [sys.executable, 'tests/test_folders.py']),
@@ -49,8 +65,10 @@ def main():
                 'seconds': round(time.monotonic()-started, 3), 'log': str(log)}
         if name == 'pdc':
             pdc = json.loads((ROOT/'.runtime/pdc-verification.json').read_text(encoding='utf8'))
-            failures = [k for k, v in pdc.get('cases', {}).items() if v.get('status') != 'aligned']
-            case.update(failedCases=failures, passed=bool(pdc.get('cases')) and set(failures) <= {'dynamic', 'isolated_dynamic'})
+            passed, failures = validate_pdc(pdc, digest, result.returncode)
+            snapshot = ROOT/'.runtime'/f'midi-pdc-stage-{args.stage}.json'
+            snapshot.write_text(json.dumps(pdc, ensure_ascii=False, indent=2), encoding='utf8')
+            case.update(failedCases=failures, passed=passed, report=str(snapshot), completedCases=len(pdc.get('cases', {})))
         assert hashlib.sha256(executable.read_bytes()).hexdigest() == digest, 'Executable changed during regressions'
         regressions['cases'][name] = case
         regressions['passed'] = len(regressions['cases']) == len(commands) and all(c['passed'] for c in regressions['cases'].values())

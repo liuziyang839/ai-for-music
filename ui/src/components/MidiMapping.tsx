@@ -3,17 +3,20 @@ import { create } from "zustand";
 import { backend, cmd, useStore } from "../store";
 import { sourceLabel, targetKey, type MidiMap, type MidiTarget } from "../lib/midiMapping";
 import { openMenu, setContextMenuExtension, type MenuItem } from "./Menu";
+import { MidiControllerSettings } from "./MidiControllers";
 
-type MappingState = { mode: boolean; rows: MidiMap[]; learning: boolean; learnedId: string; inputs: { id: string; enabled: boolean }[] };
-export const useMidiMapping = create<MappingState>(() => ({ mode: false, rows: [], learning: false, learnedId: "", inputs: [] }));
+type MappingState = { mode: boolean; rows: MidiMap[]; learning: boolean; learnedId: string; selectionSerial: number; inputs: { id: string; enabled: boolean }[] };
+export const useMidiMapping = create<MappingState>(() => ({ mode: false, rows: [], learning: false, learnedId: "", selectionSerial: 0, inputs: [] }));
 export function toggleMidiMapping() { useMidiMapping.setState((s) => ({ mode: !s.mode })); }
 export async function refreshMidiMappings() {
   if (!backend.native) return;
   const response = await backend.request("midi_map.list");
   if (response.ok) {
-    const data = response.result as { mappings: MidiMap[]; learning: boolean; learnedId: string; inputs: MappingState["inputs"]; focus?: { trackId: string } };
+    const data = response.result as { mappings: MidiMap[]; learning: boolean; learnedId: string; inputs: MappingState["inputs"]; focus?: { trackId: string; selectionSerial?: number } };
     const previous = useMidiMapping.getState();
-    useMidiMapping.setState({ rows: data.mappings, learning: data.learning, learnedId: data.learnedId, inputs: data.inputs });
+    const serial = data.focus?.selectionSerial ?? 0;
+    useMidiMapping.setState({ rows: data.mappings, learning: data.learning, learnedId: data.learnedId, inputs: data.inputs, selectionSerial: serial });
+    if (serial > previous.selectionSerial && data.focus?.trackId && useStore.getState().session?.tracks.some((t) => t.id === data.focus!.trackId)) useStore.getState().selectTrack(data.focus.trackId);
     if (data.learnedId && data.learnedId !== previous.learnedId) useStore.getState().toast("MIDI 绑定已保存");
   }
 }
@@ -116,6 +119,7 @@ function targetChoices() {
   for (let i = 0; i < 8; ++i) {
     result.push([`选中轨道 · 宏 ${i+1}`, { method: "focus.macro", params: { index: i } }]);
     result.push([`选中插件 · 参数 ${i+1}`, { method: "focus.plugin", params: { index: i } }]);
+    result.push([`当前组 · 轨道 ${i+1} 音量`, { method: "bank.gain", params: { index: i } }]);
   }
   for (const [name, method] of [["音量", "gain"], ["声像", "pan"]]) result.push([`选中轨道 · ${name}`, { method: `focus.${method}`, params: {} }]);
   for (let i = 0; i < 2; ++i) result.push([`选中轨道 · 发送 ${i+1}`, { method: "focus.send", params: { index: i } }]);
@@ -138,7 +142,8 @@ export function MidiMappingSettings() {
   const field = <K extends keyof MidiMap>(key: K, value: MidiMap[K]) => setEditing(editing ? { ...editing, [key]: value } : null);
   const source = (key: string, value: string | number) => editing && setEditing({ ...editing, source: { ...editing.source, [key]: value } });
   return <section className="midi-settings" aria-label="MIDI 映射设置">
-    <div className="seg"><button className={"btn small"+(page === "list" ? " on" : "")} onClick={() => setPage("list")}>MIDI 映射</button></div>
+    <div className="seg"><button className={"btn small"+(page === "list" ? " on" : "")} onClick={() => setPage("list")}>MIDI 映射</button><button className={"btn small"+(page === "controllers" ? " on" : "")} onClick={() => setPage("controllers")}>控制器</button></div>
+    {page === "controllers" ? <MidiControllerSettings /> : <>
     <p className="settings-hint">右键控件可学习。Ctrl+Shift+M 批量映射。工程映射优先，全局映射用于通用操作。</p>
     <div className="midi-map-list" role="table" aria-label="映射列表">
       <div className="midi-map-row heading" role="row"><span>来源 / 目标</span><span>范围 / 模式</span><span>操作</span></div>
@@ -167,5 +172,6 @@ export function MidiMappingSettings() {
       <label><input type="checkbox" checked={editing.forward} onChange={(e) => field("forward", e.target.checked)} />同时送到轨道</label>
       <div><button className="btn" type="submit">保存修改</button><button className="btn" type="button" onClick={() => void change("midi_map.create", { ...editing, scope: "global" })}>另存为全局映射</button><button className="btn flat" type="button" onClick={() => setEditing(null)}>取消</button></div>
     </form>}
+    </>}
   </section>;
 }
