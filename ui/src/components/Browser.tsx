@@ -105,7 +105,7 @@ export function Browser() {
         {groups.map(({ label, plugins }) => (
           <Folder key={grouping + label + searching} name={label} count={plugins.length} open={searching}>
             {plugins.map((plugin) => <Item key={plugin.key} name={plugin.name}
-              sub={[plugin.format, plugin.otherFormats?.some((p) => p.format === "VST2") ? "?? VST2 ?" : null, grouping === "manufacturer" ? plugin.category : plugin.manufacturer].filter(Boolean).join(" / ")} instrument={plugin.instrument} payload={plugin} />)}
+              sub={[plugin.format, plugin.otherFormats?.some((p) => p.format === "VST2") ? "也有 VST2 版" : null, grouping === "manufacturer" ? plugin.category : plugin.manufacturer].filter(Boolean).join(" / ")} instrument={plugin.instrument} payload={plugin} />)}
           </Folder>
         ))}
         {groups.length === 0 && <div className="empty">没有匹配的插件</div>}

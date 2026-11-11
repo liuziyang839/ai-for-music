@@ -16,7 +16,7 @@ export function PluginScanSettings() {
       const value = e.target.checked;
       const saved = await cmd<{ showAllFormats: boolean }>("plugins.settings_set", { showAllFormats: value });
       if (saved) setShowAllFormats(saved.showAllFormats);
-    }} />??????</label>
+    }} />显示全部格式</label>
     <div className="label">插件扫描路径</div>
     {paths.map((path, i) => <div className="row" key={path}>
       <span style={{ flex: 1, overflowWrap: "anywhere" }}>{path}</span>
