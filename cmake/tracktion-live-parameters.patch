@@ -1,0 +1,81 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -77,6 +77,9 @@
+     // should be called to change a parameter when a user is actively moving it
+     void setParameter (float value, juce::NotificationType);
+     void setNormalisedParameter (float value, juce::NotificationType);
++
++    // Non-writing Touch override. Values use the native parameter range.
++    void setLiveParameter (float value, bool touching);
+     void updateToFollowCurve (TimePosition);
+ 
+     /** Call to indicate this parameter is about to be changed. */
+@@ -265,6 +268,8 @@
+     std::atomic<bool> isRecording { false };
+     bool updateParametersRecursionCheck = false;
+     AsyncCaller parameterChangedCaller { [this] { listeners.call (&Listener::currentValueChanged, *this); } };
++    std::atomic<bool> liveTouch { false };
++    std::atomic<float> liveValue { 0.0f };
+     int gestureCount = 0;
+ 
+     juce::ValueTree modifiersState;
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -1226,6 +1226,13 @@
+         return;
+ 
+     const juce::ScopedValueSetter<bool> svs (updateParametersRecursionCheck, true);
++
++    if (liveTouch.load())
++    {
++        currentModifierValue = 0.0f;
++        setParameterValue (liveValue.load(), true);
++        return;
++    }
+ 
+     float newModifierValue = 0.0f;
+     float newBaseValue = [this, time]
+@@ -1453,7 +1460,7 @@
+         {
+             ed.getParameterChangeHandler().parameterChanged (*this, true);
+ 
+-            if (attachedValue != nullptr)
++            if (attachedValue != nullptr && ! liveTouch.load())
+                 attachedValue->triggerAsyncUpdate();
+         }
+         else
+@@ -1525,6 +1532,20 @@
+     }
+ }
+ 
++void AutomatableParameter::setLiveParameter (float value, bool touching)
++{
++    TRACKTION_ASSERT_MESSAGE_THREAD
++    value = snapToState (getValueRange().clipValue (value));
++    liveValue.store (value);
++    if (! touching)
++        currentParameterValue.store (value);
++    liveTouch.store (touching);
++    if (attachedValue != nullptr && touching)
++        attachedValue->cancelPendingUpdate();
++    currentModifierValue = 0.0f;
++    setParameterValue (value, true);
++}
++
+ void AutomatableParameter::setNormalisedParameter (float value, juce::NotificationType nt)
+ {
+     setParameter (valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, value)), nt);
+@@ -1575,6 +1596,13 @@
+ void AutomatableParameter::updateToFollowCurve (TimePosition time)
+ {
+     TRACKTION_ASSERT_MESSAGE_THREAD
++    if (liveTouch.load())
++    {
++        currentModifierValue = 0.0f;
++        setParameterValue (liveValue.load(), true);
++        return;
++    }
++
+     float newModifierValue = 0.0f;
+     float newBaseValue = [this, time]
+                          {

@@ -483,7 +483,7 @@ var Session::executeParallelRacks(const String& method, const var& p) {
         const bool solo = p.hasProperty("solo") ? boolField(p, "solo") : branch.solo();
         require(!p.hasProperty("gainDb") || !branch.mix->volParam->hasAutomationPoints(), "Edit the branch gain automation to change its level");
         require(!p.hasProperty("pan") || !branch.mix->panParam->hasAutomationPoints(), "Edit the branch pan automation to change its balance");
-        beginParameterEdit(*edit);
+        beginParameterEdit(*edit, {}, p.hasProperty("muted") || p.hasProperty("solo") ? nullptr : branch.mix);
         auto* undo = &edit->getUndoManager();
         branch.mix->state.setProperty(branchName, name, undo);
         branch.mix->state.setProperty(branchMute, muted, undo);

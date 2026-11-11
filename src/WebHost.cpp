@@ -49,7 +49,8 @@ WebBrowserComponent::Options WebHost::options() {
                     : update["kind"].toString() == "patch" ? (int64)update["state"]["revision"] : (int64)update["revision"];
             }
             complete(response);
-            if (!Session::isReadOnly(request["method"].toString())) pushState();
+            if (!Session::isReadOnly(request["method"].toString())
+                && (request["method"].toString() != "parameter.live" || request["params"]["phase"].toString() == "end")) pushState();
         })
         .withNativeFunction("afm_dialog", [this](const Array<var>& args, Completion complete) { dialog(args, std::move(complete)); })
         .withNativeFunction("afm_window", [this](const Array<var>& args, Completion complete) { windowAction(args, std::move(complete)); })

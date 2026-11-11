@@ -347,7 +347,7 @@ var Session::executePlugins(const String& method, const var& p) {
         Array<var> list;
         for (auto* ap : plug->getAutomatableParameters()) {
             auto row = object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
-                {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}});
+                {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             list.add(row);
@@ -361,7 +361,7 @@ var Session::executePlugins(const String& method, const var& p) {
         require(ap != nullptr, "Parameter unavailable");
         require(controllingMacro(*plug, ap->paramID).isEmpty(), "This parameter is controlled by a track macro");
         auto value = (float)numberField(p, "normalized", 0, 1);
-        beginParameterEdit(*edit);
+        beginParameterEdit(*edit, {}, plug.get());
         if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug.get()); ext && ap != ext->dryGain && ap != ext->wetGain) {
             // External parameters aren't attached to a CachedValue, unlike the
             // built-ins. Give their explicit values an undo action as well.
@@ -375,7 +375,7 @@ var Session::executePlugins(const String& method, const var& p) {
         } else {
             ap->parameterChangeGestureBegin(); ap->setNormalisedParameter(value, sendNotification); ap->parameterChangeGestureEnd();
         }
-        return object({{"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}});
+        return object({{"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
     }
     require(isUserPlugin(plug.get()) && !managedInstrumentRack(*plug), "Cannot modify a channel's fixed routing or mixer plugin");
     if (method == "plugin.remove") {

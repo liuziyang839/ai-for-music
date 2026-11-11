@@ -44,6 +44,7 @@ void Session::saveAs(File folder) {
 var Session::execute(const String& method, const var& p) {
     if (method == "midi.import" || method == "midi.export") return exchangeMidi(*this, method, p);
     if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
+    if (method == "parameter.live") return executeLiveParameter(p);
     if (method == "session.get") return snapshot();
     if (method == "session.sync") return syncState(p.hasProperty("baseRevision") ? (int64)numberField(p, "baseRevision", -1, 9007199254740991.0) : -1);
     if (method == "audio.devices" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel")
@@ -212,12 +213,12 @@ var Session::execute(const String& method, const var& p) {
         require(volume != nullptr, "Volume plugin unavailable");
         if (method == "track.gain") {
             const auto db = (float)numberField(p, "db", -100, 12);
-            beginParameterEdit(*edit);
+            beginParameterEdit(*edit, {}, volume);
             volume->setVolumeDb(db);
             volume->state.setProperty("AFM_STATIC_VOLUME", volume->volParam->getCurrentExplicitValue(), &edit->getUndoManager());
         } else {
             const auto pan = (float)numberField(p, "pan", -1, 1);
-            beginParameterEdit(*edit);
+            beginParameterEdit(*edit, {}, volume);
             volume->setPan(pan);
             volume->state.setProperty("AFM_STATIC_PAN", volume->panParam->getCurrentExplicitValue(), &edit->getUndoManager());
         }

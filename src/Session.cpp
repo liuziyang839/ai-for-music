@@ -535,13 +535,22 @@ bool Session::isReadOnly(const String& method) {
 // undo/redo call, where it cannot add a new transaction and erase redo history.
 class ParameterRefreshAction final : public UndoableAction {
 public:
-    ParameterRefreshAction(te::Edit& e, bool onUndo, std::function<void()> after)
-        : edit(e), undoPhase(onUndo), afterRefresh(std::move(after)) {}
-    bool perform() override { if (!undoPhase) refresh(); return true; }
+    ParameterRefreshAction(te::Edit& e, bool onUndo, std::function<void()> after, te::Plugin* p)
+        : edit(e), undoPhase(onUndo), afterRefresh(std::move(after)), target(p) {}
+    bool perform() override {
+        if (!undoPhase) {
+            if (performed) refresh();
+            else if (afterRefresh) afterRefresh();
+        }
+        performed = true;
+        return true;
+    }
     bool undo() override { if (undoPhase) refresh(); return true; }
 private:
     void refresh() {
-        const auto plugins = te::getAllPlugins(edit, true);
+        juce::Array<te::Plugin*> plugins;
+        if (target) plugins.add(target.get());
+        else for (auto p : te::getAllPlugins(edit, true)) plugins.add(p);
         for (auto p : plugins) {
             // Automation updates the attached fader values too. Restore the
             // explicit mix when undo removes a curve, without creating actions
@@ -564,15 +573,109 @@ private:
         if (afterRefresh) afterRefresh();
     }
     te::Edit& edit;
+    te::Plugin::Ptr target;
     bool undoPhase;
+    bool performed = false;
     std::function<void()> afterRefresh;
 };
-void beginParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
-    edit.getUndoManager().perform(new ParameterRefreshAction(edit, true, std::move(afterRefresh)));
+void beginParameterEdit(te::Edit& edit, std::function<void()> afterRefresh, te::Plugin* target) {
+    edit.getUndoManager().perform(new ParameterRefreshAction(edit, true, std::move(afterRefresh), target));
 }
-void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh) {
-    edit.getUndoManager().perform(new ParameterRefreshAction(edit, false, std::move(afterRefresh)));
+void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh, te::Plugin* target) {
+    edit.getUndoManager().perform(new ParameterRefreshAction(edit, false, std::move(afterRefresh), target));
 }
+// Live updates retain a resolved parameter, so update cost is independent of the edit size.
+var Session::executeLiveParameter(const var& p) {
+    const auto started = Time::getMillisecondCounterHiRes();
+    const auto id = stringField(p, "gestureId");
+    const auto phase = stringField(p, "phase");
+    require(id.length() <= 128, "Gesture ID too long");
+    if (phase == "begin") {
+        require(!liveGestures.contains(id), "Gesture already active");
+        require(liveGestures.size() < 32, "Too many live gestures");
+        const auto target = p["target"];
+        const auto args = target["params"];
+        LiveGesture gesture;
+        gesture.method = stringField(target, "method");
+        te::VolumeAndPanPlugin* volume = nullptr;
+        if (gesture.method == "track.gain" || gesture.method == "track.pan") {
+            const auto trackId = stringField(args, "trackId");
+            auto* owner = trackId == "master" ? nullptr : track(trackId);
+            volume = owner ? owner->getVolumePlugin() : edit->getMasterVolumePlugin().get();
+            gesture.field = gesture.method == "track.gain" ? "db" : "pan";
+        } else if (gesture.method == "rack.branch_set") {
+            auto* rack = parallelRack(*plugin(stringField(args, "rackId")));
+            require(rack != nullptr, "Parallel rack unavailable");
+            volume = findParallelBranch(*rack, stringField(args, "branchId")).mix;
+            gesture.field = stringField(args, "parameter");
+            require(gesture.field == "gainDb" || gesture.field == "pan", "Unknown branch parameter");
+        } else if (gesture.method == "routing.send_set") {
+            auto* destination = track(stringField(args, "returnId"));
+            auto* input = destination->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
+            require(input != nullptr, "Return unavailable");
+            auto* send = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
+            require(send != nullptr, "Send not found");
+            gesture.owner = send;
+            gesture.parameter = send->gain;
+            gesture.field = "db";
+            gesture.staticProperty = staticSendProperty;
+        } else if (gesture.method == "plugin.parameter_set") {
+            gesture.owner = plugin(stringField(args, "instanceId"));
+            gesture.parameter = gesture.owner->getAutomatableParameterByID(stringField(args, "parameterId"));
+            require(gesture.parameter != nullptr, "Parameter unavailable");
+            require(controllingMacro(*gesture.owner, gesture.parameter->paramID).isEmpty(), "Parameter controlled by macro");
+            gesture.field = "normalized";
+        } else require(false, "Unsupported live target");
+        if (volume) {
+            gesture.owner = volume;
+            gesture.parameter = gesture.field == "pan" ? volume->panParam : volume->volParam;
+            gesture.staticProperty = gesture.field == "pan" ? "AFM_STATIC_PAN" : "AFM_STATIC_VOLUME";
+        }
+        require(gesture.parameter != nullptr, "Parameter unavailable");
+        for (const auto& [key, active] : liveGestures)
+            require(active.parameter != gesture.parameter, "Parameter already touched");
+        gesture.before = gesture.staticProperty.isNotEmpty()
+            ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
+            : gesture.parameter->getCurrentExplicitValue();
+        gesture.finalValue = gesture.parameter->getCurrentValue();
+        gesture.parameter->setLiveParameter(gesture.finalValue, true);
+        liveGestures.emplace(id, std::move(gesture));
+    } else {
+        require(phase == "update" || phase == "end" || phase == "cancel", "Unknown gesture phase");
+        auto it = liveGestures.find(id);
+        require(it != liveGestures.end(), "Gesture not found");
+        auto& g = it->second;
+        if (phase != "cancel") {
+            const float value = (float)numberField(p, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
+                g.field == "normalized" || g.field == "pan" ? 1 : g.method == "track.gain" ? 12 : 6);
+            g.finalValue = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
+                : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
+            g.parameter->setLiveParameter(g.finalValue, true);
+            g.finalValue = g.parameter->getCurrentValue();
+        }
+        if (phase == "end" || phase == "cancel") {
+            const auto gesture = g;
+            liveGestures.erase(it);
+            auto set = [gesture](float value) {
+                gesture.parameter->setLiveParameter(value, false);
+                if (gesture.staticProperty.isNotEmpty())
+                    gesture.owner->state.setProperty(gesture.staticProperty, value, nullptr);
+                gesture.parameter->updateToFollowCurve(gesture.owner->edit.getTransport().getPosition());
+                gesture.owner->changed();
+            };
+            if (phase == "cancel") set(gesture.before);
+            else {
+                edit->getUndoManager().beginNewTransaction(gesture.method);
+                edit->getUndoManager().perform(new CallbackAction(
+                    [set, gesture] { set(gesture.finalValue); }, [set, gesture] { set(gesture.before); }));
+                edit->getUndoManager().beginNewTransaction();
+            }
+            markStateDirty(gesture.owner->state);
+        }
+    }
+    return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0}});
+}
+
 static bool editsMusicalState(const String& method) {
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
@@ -589,10 +692,12 @@ var Session::request(const var& envelope, Source source) {
     // catch/rollback path too, so a nested request cannot replace its processor.
     const ScopedValueSetter<bool> operation(requestActive, true);
     String id, method = envelope["method"].toString();
+    const bool live = method == "parameter.live";
+    const bool liveCommit = live && envelope["params"]["phase"].toString() == "end";
     bool transaction = false;
     auto report = [&](var response) {
-        if (!isReadOnly(method)) syncHeaderDirty = true;
-        if (!isReadOnly(method) && method.isNotEmpty() && onActivity) {
+        if (!isReadOnly(method) && (!live || liveCommit)) syncHeaderDirty = true;
+        if (!isReadOnly(method) && (!live || liveCommit) && method.isNotEmpty() && onActivity) {
             auto event = object({{"source", source == Source::ui ? "ui" : "ai"}, {"method", method},
                 {"ok", response["ok"]}, {"revision", response["revision"]}, {"at", Time::currentTimeMillis()}});
             if (!(bool)response["ok"]) event.getDynamicObject()->setProperty("error", response["error"]);
@@ -611,7 +716,7 @@ var Session::request(const var& envelope, Source source) {
             require(cached.second.first == fingerprint, "Request ID reused with different content");
             return report(cached.second.second);
         }
-        for (auto& job : jobs) updateJob(*job);
+        if (!live) for (auto& job : jobs) updateJob(*job);
         const bool readOnly = isReadOnly(method);
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce"
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
@@ -643,18 +748,32 @@ var Session::request(const var& envelope, Source source) {
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
-            transaction = !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
+            transaction = !live && !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
                 edit->getUndoManager().beginNewTransaction(record ? "Record" : method);
             }
         }
-        auto result = execute(method, envelope["params"]);
+        te::Plugin::Ptr refreshTarget;
+        const auto args = envelope["params"];
+        if (method == "track.gain" || method == "track.pan") {
+            const auto trackId = stringField(args, "trackId");
+            refreshTarget = trackId == "master" ? edit->getMasterVolumePlugin().get() : track(trackId)->getVolumePlugin();
+        } else if (method == "plugin.parameter_set") refreshTarget = plugin(stringField(args, "instanceId"));
+        else if (method == "rack.branch_set") {
+            if (auto* rack = parallelRack(*plugin(stringField(args, "rackId"))); rack && !args.hasProperty("muted") && !args.hasProperty("solo"))
+                refreshTarget = findParallelBranch(*rack, stringField(args, "branchId")).mix;
+        } else if (method == "routing.send_set") {
+            auto* destination = track(stringField(args, "returnId"));
+            if (auto* input = destination->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>())
+                refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
+        }
+        auto result = execute(method, args);
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.
-            if (recovery && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo"
+            if (recovery && (liveCommit || editsMusicalState(method) || method == "edit.undo" || method == "edit.redo"
                 || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
                 recovery->edited = true;
             if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
@@ -664,8 +783,8 @@ var Session::request(const var& envelope, Source source) {
                 edit->getUndoManager().beginNewTransaction();
             } else if (transaction) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
-                endParameterEdit(*edit);
-            if (!startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
+                endParameterEdit(*edit, {}, refreshTarget.get());
+            if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

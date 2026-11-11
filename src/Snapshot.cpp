@@ -129,6 +129,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
         {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
+        {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())
@@ -215,6 +216,7 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},
         {"positionBeats", timeBeat(*edit, transport.getPosition())}, {"lengthBeats", length},
         {"master", object({{"gainDb", staticGain(volume.get())}, {"pan", staticPan(volume.get())},
+            {"gainAutomated", volume->volParam->hasAutomationPoints()}, {"panAutomated", volume->panParam->hasAutomationPoints()},
             {"plugins", pluginSnapshot(edit->getMasterPluginList())}})}, {"jobs", jobList}});
 }
 }

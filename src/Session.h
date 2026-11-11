@@ -67,6 +67,14 @@ private:
     std::map<String, juce::AudioPluginInstance*> pendingIsolationReloads;
     std::vector<std::shared_ptr<void>> recoveryExportPins;
     void collectIsolationReloads();
+    struct LiveGesture {
+        te::Plugin::Ptr owner;
+        te::AutomatableParameter::Ptr parameter;
+        String method, field, staticProperty;
+        float before = 0, finalValue = 0;
+    };
+    std::map<String, LiveGesture> liveGestures;
+    var executeLiveParameter(const var&);
     bool requestActive = false;
     bool isolationInitialHistoryPending = true;
     void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;

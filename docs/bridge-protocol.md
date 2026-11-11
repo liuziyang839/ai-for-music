@@ -790,3 +790,61 @@ requires a unique name match and unchanged parameter ID. One undo restores the l
 wrapper state. Missing/multiple/unknown plugins, unsupported Carla routing/mixing or
 unmapped automation return an error without replacement. Chunk and complete normalized
 parameter states are recognized. MCP: `convert_plugin_to_native_vst2(instance_id)`.
+
+
+## Live parameter gestures
+
+`parameter.live` provides non-writing Touch control for continuous UI gestures.
+Existing `track.gain`, `track.pan`, `routing.send_set`, `rack.branch_set` and
+`plugin.parameter_set` calls retain their single-call undo behavior.
+A separate command keeps their revision and retry contracts explicit.
+
+Begin with `{gestureId, phase:"begin", target:{method,params}}`. Target methods
+and parameters are listed below.
+
+| method | target.params | update/end value |
+| --- | --- | --- |
+| `track.gain` | `{trackId}` including `master` | dB, ?100 to +12 |
+| `track.pan` | `{trackId}` including `master` | ?1 to +1 |
+| `routing.send_set` | `{trackId,returnId}` for an existing send | dB, ?100 to +6 |
+| `rack.branch_set` | `{rackId,branchId,parameter:"gainDb"\|"pan"}` | dB ?100 to +6, or pan ?1 to +1 |
+| `plugin.parameter_set` | `{instanceId,parameterId}` | normalized 0 to 1 |
+
+Send `{gestureId,phase:"update",value}` while moving and
+`{gestureId,phase:"end",value}` on release. `{gestureId,phase:"cancel"}` restores
+the pre-gesture explicit value without an undo step. IDs identify an active
+gesture within one session. Ordinary envelope request IDs still deduplicate
+retries. Each request uses a distinct request ID. TCP retains expectedRevision
+validation. Begin/update/cancel retain the project revision. End advances it once
+and creates one undo action capturing the explicit value before the gesture and
+the final value. Undo/redo use the resolved parameter and retain its owner.
+The result includes `elapsedMicros` measured inside the native gesture handler.
+
+Begin resolves the target once. Update only sets that parameter through a
+Tracktion atomic Touch override. It neither records automation nor changes a
+one-point curve, writes undo actions, scans other parameters or rebuilds the
+audio graph. Tracktion's existing volume/pan and send gain smoothing consumes the
+new value in the current processing path. Plugin-defined smoothing remains the
+plugin's responsibility. End returns control to the automation curve at the
+current transport position, through the same native smoothing path.
+
+The UI scheduler retains the newest value with one outstanding request and one
+pending value, limited to 60 animation frames per second. Local control state
+wins over incoming patches until end/cancel and the final synchronization finish.
+Live requests do not cause immediate WebHost state pushes or activity events.
+Existing 5 Hz dirty-state polling remains available to other views. End pushes
+normal state, matching `session.get`. Track/master `gainAutomated` and
+`panAutomated`, send `automated` and parameter-list `automated` expose curve
+presence. Native Touch is independent of automation recording modes, reserving
+that layer for future Read/Touch/Latch/Write policy.
+
+Parameter command undo/redo refreshes the affected plugin. Initial command
+execution skips the undo refresh. Structural edits retain the broad refresh
+fallback because removing/recreating routing, racks and macro mappings can affect
+multiple owners. Live gestures use their own single-parameter undo action.
+
+Repeatable checks are `python tests/test_fader_live.py` and
+`node ui/tests/fader-live.mjs`. Native measurements are written to
+`.runtime/fader-live.json`. The pre-change executable can be supplied with
+`--baseline-exe`. Its TCP round-trip duration is reported separately from native
+handler timing.

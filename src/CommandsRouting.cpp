@@ -126,7 +126,7 @@ Array<var> sendSnapshot(te::AudioTrack& track) {
             if (auto* target = sendDestination(*send)) {
                 const auto level = (float)send->state.getProperty(staticSendProperty, send->gain->getCurrentExplicitValue());
                 result.add(object({{"id", send->itemID.toString()}, {"returnId", target->itemID.toString()},
-                    {"db", te::volumeFaderPositionToDB(level)}, {"preFader", isPreFader(track, *send)}, {"enabled", send->isEnabled()}}));
+                    {"automated", send->gain->hasAutomationPoints()}, {"db", te::volumeFaderPositionToDB(level)}, {"preFader", isPreFader(track, *send)}, {"enabled", send->isEnabled()}}));
             }
         }
     }
@@ -232,7 +232,7 @@ var Session::executeRouting(const String& method, const var& p) {
     auto* anchor = preFader ? static_cast<te::Plugin*>(source->getVolumePlugin())
         : static_cast<te::Plugin*>(chain.findFirstPluginOfType<te::LevelMeterPlugin>());
     require(anchor != nullptr, "Could not find the channel fader and meter");
-    if (send && p.hasProperty("db")) beginParameterEdit(*edit);
+    if (send && p.hasProperty("db")) beginParameterEdit(*edit, {}, send);
     if (!send) {
         require(chain.canInsertPlugin(), "The channel's plugin and send slots are full");
         auto instance = edit->getPluginCache().createNewPlugin(te::AuxSendPlugin::xmlTypeName, {});
