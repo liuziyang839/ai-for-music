@@ -33,6 +33,7 @@ private:
         double start = 0, lastChange = 0, lastClock = 0;
         std::optional<double> nativeClock;
         std::vector<std::pair<double, float>> samples;
+        std::optional<size_t> firstInput;
         bool active = false;
     };
     Session& session;

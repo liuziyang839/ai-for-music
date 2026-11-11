@@ -25,13 +25,20 @@ void restore(te::AutomatableParameter& parameter, const ValueTree& state, float 
 // A retained line may shift horizontally by at most the time budget: its
 // vertical error bound is valueBudget + abs(slope) * timeBudget.
 std::vector<std::pair<double, float>> simplify(const std::vector<std::pair<double, float>>& input,
-                                              const te::AutomatableParameter& parameter) {
+                                              const te::AutomatableParameter& parameter, std::optional<size_t> firstInput) {
     if (input.size() < 3 || parameter.isDiscrete()) return input;
     const auto& devices = parameter.getEdit().engine.getDeviceManager();
     const double timeBudget = std::min(0.01, devices.getBlockSize() / std::max(1.0, devices.getSampleRate()));
     std::vector<bool> keep(input.size(), false);
     keep.front() = keep.back() = true;
     std::vector<std::pair<size_t, size_t>> pending{{0, input.size() - 1}};
+    // Write starts before the first physical edit. Keep that first input's
+    // timestamp even when it equals the initial held value; otherwise thinning
+    // can move the apparent punch-in all the way back to playback start.
+    if (firstInput && *firstInput > 0 && *firstInput < input.size() - 1) {
+        keep[*firstInput] = true;
+        pending = {{0, *firstInput}, {*firstInput, input.size() - 1}};
+    }
     while (!pending.empty()) {
         const auto [first, last] = pending.back(); pending.pop_back();
         const auto [a, av] = input[first];
@@ -146,6 +153,7 @@ void AutomationModes::startSegment(Recording& r, double time) {
     r.segmentBefore = r.reference.createCopy();
     r.start = r.lastChange = r.lastClock = time;
     r.samples = {{time, r.value}};
+    r.firstInput.reset();
     r.active = true;
     const auto old = curve.getValueAt(seconds(time), parameter.getCurrentExplicitValue());
     // Preserve all preceding automation, including its value at the punch-in.
@@ -194,6 +202,7 @@ void AutomationModes::advance(Recording& r, double time, float value, bool input
     time = std::max(time, sourceTimed ? r.lastChange : r.lastClock);
     if (sourceTimed) r.nativeClock = time;
     if (input) {
+        if (!r.firstInput) r.firstInput = time == r.samples.back().first ? r.samples.size() - 1 : r.samples.size();
         // Never drop a short gesture. Within one block the newest value wins.
         if (time == r.samples.back().first) r.samples.back().second = value;
         else {
@@ -208,7 +217,7 @@ void AutomationModes::advance(Recording& r, double time, float value, bool input
     // Timer endpoints extend held values but never become input knots. A later
     // drag update replaces this provisional hold with a straight segment.
     if (time > points.back().first) points.emplace_back(time, value);
-    points = simplify(points, parameter);
+    points = simplify(points, parameter, r.firstInput);
     curve.removePointsInRegion({seconds(r.start), seconds(std::max(time, previousEnd) + 0.0000001)}, nullptr);
     for (const auto& [stamp, v] : points) curve.addPoint(seconds(stamp), v, 0, nullptr);
     r.lastClock = time;
