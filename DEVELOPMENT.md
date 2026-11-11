@@ -138,6 +138,10 @@ python tests/integration.py --plugin "C:\Program Files\Common Files\VST3\FabFilt
 
 `test_commands_v2.py` 在 headless 进程验证 v2 命令、参数校验、单步撤销/重做、波形可见范围、扫描隔离与另存为；报告为 `.runtime/commands-v2.json`。`test_webhost.py` 用本地测试页启动真实 WebView2，验证 UI 原生调用、两种来源的活动、推送频率、原生插件编辑器、实际轨道/主输出电平及关闭保存；无需改动 `ui/`，报告为 `.runtime/webhost-verification.json`。
 
+开发构建保留 `app/AIForMusic.pdb`。排查宿主崩溃时显式传入 `--crash-dump-dir <目录>`，仅该进程启用 Windows dbghelp，在真实未处理异常时写本地 minidump 和带源码行号的异常线程调用栈，不上传数据。`test_commands_v2.py` 接受同名选项；`python tests/test_isolation_native_history.py --crash-dump-dir .runtime/crash-diagnostics` 验证 dump、符号及强制终止不生成崩溃记录。
+
+`python tests/test_project_switch.py` 使用私有工程和托管测试音频设备，在原生 Pro-Q 3、隔离 Pro-Q 3 与隔离 VST2 OTT 同时存在、播放及多个手势活动期间，快速执行 `project.save_as`、`project.open`、`project.new` 各 20 次，包含已释放 Touch 手势的撤销记录与 1 秒自动保存。报告为 `.runtime/project-switch.json`。工程替换统一先停止播放上下文、释放手势/监听器与旧 Edit，并清空 Tracktion 延迟处理器删除队列，再创建新 Edit；见 [工程切换崩溃分析](docs/project-switch-crash.md)。
+
 可选 `python tests/test_commands_v2.py --plugin "C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3"` 会额外验证成功的文件夹扫描、master 外部插件链、原生参数撤销/重做与带 master 插件的渲染。
 
 `test_v3.py` 验证自动化对导出音频的影响、内置音源参数、轨道复制以及使用测试设备录制音频和 MIDI。传入 `--plugin` 可检查外部插件参数在轨道复制和重做时的恢复。报告在 `.runtime/v3-verification.json`。
