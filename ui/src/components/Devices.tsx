@@ -80,7 +80,7 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
   const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   return (
-    <div className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
+    <div data-midi-plugin={p.id} className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>

@@ -6,6 +6,12 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
+MIDI Learn uses callback-side atomic live publication and source-time message-thread automation/undo. Gate evidence, ten paired latency measurements and baseline/fixed Write timing comparisons are in `.runtime/midi-learn.json`. The UI mapping shortcut is Ctrl+Shift+M; Ctrl+M retains add-marker.
+
+The six new tool names are `midi_map.list`, `midi_map.create`, `midi_map.update`, `midi_map.delete`, `midi_map.learn`, `midi_map.set_enabled`. List exposes project/global rows, conflicts, missing targets and pickup direction. Create takes a typed `mapping` with `source`, `target`, and optional behavior. Update takes `mapping_id` and typed `changes`; delete/enabled take `mapping_id`. Learn takes a target and optional options, or `cancel:true`; poll list after moving the controller and 250 ms idle. Normal mutations fetch/retry the current revision using the existing MCP boundary.
+
+Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog now contains 149 tools.
+
 | Area | Tools |
 | --- | --- |
 | Read | `get_project`, `get_clip_notes`, `convert_timeline` |
@@ -490,4 +496,4 @@ Folder move/duplicate uses the track commands and includes descendants. Folder f
 
 VCA offsets span silence (`-100`) through +12 dB per controller. The aggregate of controllers, ancestors and combined envelopes is capped at +24 dB in a hidden, zero-latency member gain processor with 15 ms smoothing. Member faders retain their +6 dB maximum. Pre-fader sends retain their original signal, and post-fader sends follow VCA gain. `get_project` reports `vca_gain_limited` alongside effective gain when the aggregate reaches its limit.
 
-Use normal track automation-mode tools and the `volume` automation target for VCA automation. `get_project` includes VCA direct members, resolved controllers and effective gain. Combine envelopes appear as `vca:<envelopeId>` member targets. Multiple distinct VCA ancestors add once in dB, while member faders retain their own values. The six folder tools and six VCA tools bring the typed tool catalog to 143 entries.
+Use normal track automation-mode tools and the `volume` automation target for VCA automation. `get_project` includes VCA direct members, resolved controllers and effective gain. Combine envelopes appear as `vca:<envelopeId>` member targets. Multiple distinct VCA ancestors add once in dB, while member faders retain their own values. The six folder tools and six VCA tools bring the typed tool catalog to 143 entries before the six MIDI Learn tools (149 total).

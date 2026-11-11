@@ -2,6 +2,16 @@
 
 ## 开发基线
 
+### MIDI Learn 实时路径与验证
+
+`src/MidiMapping.*` 在 Tracktion MIDI 基类入口、键盘状态及聚合/监听/录音之前过滤控制消息。钩子只接受已启用端口，不为映射打开音频设备。MIDI 回调维护每端口/通道的 CC14、NRPN 状态，遍历最多 1024 条映射，通过缓存目标的 `setRealtimeLiveParameter` 原子发布 DSP 值，不等待消息线程。8192 槽有界队列供 1 ms 消息线程定时器回放带输入播放时钟的 `parameter.live` 自动化/撤销事件；回放不会覆盖较新的实时值。每次更新不枚举工程参数、不重建音频图。首次接受变化开始手势，默认 500 ms 无变化结束，每映射可调 50–5000 ms。自动化和撤销沿用 `AutomationModes`。队列溢出暴露为 `midi_map.list.droppedEvents`。
+
+工程映射保存在 `AFM_MIDI_MAPS/MAP`，全局映射保存在当前设置目录的 `AFM_MIDI_GLOBAL_MAPS`。目标使用稳定 ID，解析失败保留“目标缺失”状态，删除/撤销和焦点切换重新解析。项目来源优先，禁用后可由全局接管；同源冲突在列表标记。学习在 250 ms 空闲后判断编码，绝对与相对值存在不可辨识的序列，因此保留手动选择。音量默认按 dB 线性映射。
+
+默认构建 `AFM_ENABLE_MIDI_TESTS=OFF`。测试时执行 `powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -TestMidi`，再运行 `python tests/test_midi_learn.py` 和 `python tests/run_midi_regressions.py`。测试宿主必须同时带 `--headless --test-inputs --test-midi`；普通构建和正常启动均拒绝注入。独立测试 MIDI 线程解析注入消息，未吃掉的消息进入真实托管输入/录音。`test:1`–`test:4` 是内存端口，不打开系统 MIDI 设备。测试入口不导出到 MCP。
+
+延迟门槛交替配对测 10 轮，每轮各跑一次 MIDI 和推子，逐轮保留延迟及差值分布：MIDI 中位数必须 ≤ 推子中位数 + 1 ms。`test.midi.block_message` 仅测试模式可用，阻塞消息线程 250 ms 时也必须在捕获音频中跟随 CC。`tests/test_midi_timing.py` 对 `1577ce0`、旧草稿与修复构建各跑 10 次原 `targets`；`tests/test_write_same_value.py` 固定覆盖 Write 同值首输入，保持 480 样本时点门槛。抽稀保留每段首个输入时点。Ctrl+M 保持添加标记，Ctrl+Shift+M 切换映射模式。阶段状态、逐轮数据、回归和限制见 `.runtime/midi-learn.json`。
+
 用户已确定开发独立桌面音乐宿主，有自己的界面和工程格式。优先兼容 Kontakt、Serum、Omnisphere、FabFilter，以及常用 Cubase 编曲、录音和混音流程。各插件仍需按具体版本实测，不能将目标清单视为已兼容清单。
 
 当前原生代码使用 C++20、Tracktion Engine 3.5.0 和其锁定的 JUCE 9.0.5。确切提交保存在 `dependencies.lock.json`。编译与 Python 依赖在项目目录内准备，不要求完整安装 Visual Studio IDE。

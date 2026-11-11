@@ -1,3 +1,4 @@
+import { midiProps } from "../lib/midiMapping";
 import { memo } from "react";
 import { AutomationMode, GlobalAutomationModes } from "./AutomationMode";
 import { visibleFolderTracks } from "../lib/folders";
@@ -61,9 +62,9 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
   if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropProps(t)} className="strip folder-strip"
     onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
     <FolderToggle track={t} /><span>{t.name}</span><small>纯组织型</small><VcaMembership track={t} />
-    <button className={"toggle m" + (t.muted ? " on" : "")} onClick={() => cmd("track.mute", {trackId:t.id,enabled:!t.muted})}>M</button>
-    <button className={"toggle s" + (t.solo ? " on" : "")} onClick={() => cmd("track.solo", {trackId:t.id,enabled:!t.solo})}>S</button>
-    <button className={"toggle r" + (t.armed ? " on" : "")} onClick={() => cmd("track.arm", {trackId:t.id,enabled:!t.armed})}>R</button>
+    <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} onClick={() => cmd("track.mute", { trackId: t.id,enabled:!t.muted})}>M</button>
+    <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} onClick={() => cmd("track.solo", { trackId: t.id,enabled:!t.solo})}>S</button>
+    <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} onClick={() => cmd("track.arm", { trackId: t.id,enabled:!t.armed})}>R</button>
   </div>;
   return (
     <div {...trackDropProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}
@@ -78,9 +79,9 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
       </div>
       <div className="panv">{formatPan(t.pan)}</div>
       <div className="btns">
-        <button className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
-        {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
-        {!isMixTrack(t.kind) && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
+        <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
+        {t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
+        {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
       </div>
       {showRouting && <div className="strip-routing">
         <OutputPicker track={t} />

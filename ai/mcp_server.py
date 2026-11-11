@@ -24,6 +24,7 @@ from pydantic import Field
 
 if __package__:
     from .client import HostClient
+    from .midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                               Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
@@ -34,6 +35,7 @@ if __package__:
                               TrackVersionCommand, TrackVersionId, TransientEdit)
 else:
     from client import HostClient
+    from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
                             Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
@@ -77,7 +79,7 @@ ToneSeconds = Annotated[float, Field(strict=True, ge=0.2, le=3, allow_inf_nan=Fa
 ToneFrequency = Annotated[float, Field(strict=True, ge=20, le=20000, allow_inf_nan=False)]
 
 
-def _tool(*, annotations: ToolAnnotations | None = None):
+def _tool(*, annotations: ToolAnnotations | None = None, name: str | None = None):
     """Keep synchronous TCP I/O off the MCP event loop, preserving typed signatures."""
     def register(function):
         if inspect.iscoroutinefunction(function):
@@ -86,7 +88,7 @@ def _tool(*, annotations: ToolAnnotations | None = None):
             @wraps(function)
             async def registered(*args, **kwargs):
                 return await asyncio.to_thread(function, *args, **kwargs)
-        mcp.add_tool(registered, annotations=annotations)
+        mcp.add_tool(registered, annotations=annotations, name=name)
         return function
     return register
 
@@ -2162,6 +2164,49 @@ def edit_history(action: Annotated[Literal["undo", "redo"], Field(description="U
 def save_project() -> dict[str, Any]:
     """Save the current project to disk and return its path."""
     return _result(_mutate("project.save", {}), "Saved project.")
+
+
+
+@_tool(name="midi_map.list", annotations=READ_ONLY)
+def list_midi_maps() -> dict[str, Any]:
+    """List project/global MIDI mappings, missing targets, conflicts, pickup direction and learning status. Project sources override global sources."""
+    return _read("midi_map.list")
+
+
+@_tool(name="midi_map.create")
+def create_midi_map(mapping: MidiMappingInput) -> dict[str, Any]:
+    """Create a MIDI mapping. Defaults: project scope, pickup, consume messages, linear curve (volume is linear in dB), 500 ms gesture timeout."""
+    return _mutate("midi_map.create", mapping.model_dump(by_alias=True, exclude_none=True))
+
+
+@_tool(name="midi_map.update")
+def update_midi_map(mapping_id: Id, changes: MidiMappingPatch) -> dict[str, Any]:
+    """Edit a mapping's source, target or behavior. Set scope=global to move it to settings. Discover stable target IDs before editing."""
+    return _mutate("midi_map.update", {"id": mapping_id, **changes.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)})
+
+
+@_tool(name="midi_map.delete")
+def delete_midi_map(mapping_id: Id) -> dict[str, Any]:
+    """Delete one MIDI mapping by its ID."""
+    return _mutate("midi_map.delete", {"id": mapping_id})
+
+
+@_tool(name="midi_map.learn")
+def learn_midi_map(target: MidiTarget | None = None, options: MidiOptions | None = None, cancel: bool = False) -> dict[str, Any]:
+    """Start or cancel learning on enabled MIDI ports. Move the control both directions to classify a relative encoder. Read midi_map.list after the 250 ms idle recognition window. Ambiguous patterns can be edited manually."""
+    if cancel:
+        return _check(_send("midi_map.learn", {"cancel": True}), "midi_map.learn")
+    if target is None:
+        raise ValueError("A target is required to start MIDI learning")
+    payload = (options or MidiOptions()).model_dump(by_alias=True, exclude_none=True)
+    payload["target"] = target.model_dump(by_alias=True, exclude_none=True)
+    return _check(_send("midi_map.learn", payload), "midi_map.learn")
+
+
+@_tool(name="midi_map.set_enabled")
+def set_midi_map_enabled(mapping_id: Id, enabled: bool) -> dict[str, Any]:
+    """Temporarily enable/disable a mapping without deleting it. Disabled project sources let a matching global source take over."""
+    return _mutate("midi_map.set_enabled", {"id": mapping_id, "enabled": enabled})
 
 
 if __name__ == "__main__":

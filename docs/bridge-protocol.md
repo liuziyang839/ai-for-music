@@ -1,5 +1,29 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## MIDI Learn
+
+`midi_map.list {}` is read-only and returns `{mappings,inputs,learning,learnedId,learnError,focus,droppedEvents}`.
+Rows contain `{id,name,scope,source,target,min,max,takeover,buttonMode,curve,invert,forward,enabled,timeoutMs}` and runtime `{missing,conflict,status,direction,active,error,resolvedTarget}`. Direction +1/-1 requests moving up/down for pickup; 0 means no pending direction. Missing targets retain identity and rebind after undo.
+
+`source` is `{device?:"*",channel?:1,type,number?,encoding?:"absolute"}`. Types: `cc`, `cc14`, `nrpn`, `pitch`, `pressure`, `note`. Channels: 1–16. CC/note: 0–127; CC14 MSB number: 0–31; NRPN: 0–16383. Pitch/pressure omit number. CC14/NRPN combine `(MSB<<7)|LSB` and emit complete LSB arrivals, with state per port/channel. Relative CC formats: `twos_complement`, `offset_64`, `sign_magnitude`. Device IDs refer to enabled engine inputs; `*` matches enabled inputs only.
+
+Targets use `{method,params}`: existing live track gain/pan (including master), `vca.gain`, `routing.send_set`, `plugin.parameter_set`, `macro.set`; switches/actions `track.mute/solo/arm/select`, `transport.play/stop/toggle/record/loop/metronome/seek`, `marker.jump`. Seek supplies `beat`, markers `markerId`. Focus targets are `focus.gain/pan` with `{}`, `focus.macro/plugin` with zero-based `{index:0..7}`, `focus.send` with `{index:0..1}`. `midi_map.focus {trackId?,instanceId?}` updates transient focus without revision or undo; empty strings clear it.
+
+- `midi_map.create` takes a row without ID. Defaults: scope `project`, takeover `pickup`, forward false, enabled true, curve `linear`, buttonMode `toggle`, timeoutMs 500. Min/max use command units (dB, pan −1..1, normalized 0..1); gain defaults −60..+6 dB. Min must be less than max; use invert to reverse.
+- `midi_map.update {id,...fields}` validates the entire resulting row before replacing supplied fields. Source/target objects are complete replacements. Scope can change to `global`.
+- `midi_map.delete {id}` removes a row. `midi_map.set_enabled {id,enabled}` disables/enables it.
+- `midi_map.learn {target,...mappingOptions}` arms learning; `{cancel:true}` cancels. Learning saves after 250 ms idle and only then advances revision. Move relative controls both directions; ambiguous sequences remain manually editable.
+
+Persistent edits use normal request IDs and revision checks. Project rows use project undo/persistence; globals use engine preferences. Project source matches precede globals, disabled rows do not claim a source, overlaps expose conflicts. Consumed messages never reach keyboard state, aggregates or track recording; `forward:true` allows them through.
+
+Continuous input reuses `parameter.live`: first changing accepted value begins, 500 ms without change ends (50–5000 ms configurable). Focus/structure changes release gestures. The MIDI callback publishes accepted values through the atomic realtime override. Message-thread replay uses the input playback clock for automation/undo and cannot overwrite a newer realtime publication. Updates use resolved parameters without enumerating unrelated parameters. Existing automation modes and pass undo apply. Pickup waits for crossing, jump sets immediately, scaling anchors hardware/parameter positions; relative CC bypasses absolute pickup. Linear volume means dB-linear; log uses an endpoint-preserving exponential curve.
+
+Test-only `test.midi.inject {device?:"test:1",messages:[{bytes:[status,data1,data2?],delayMs?:0}]}` accepts 1–4096 channel messages (2/3 bytes), scheduled on the dedicated test MIDI thread. `test.midi.capture {}` returns `{output,received,forwarded,droppedEvents,maxDispatchMicros,frames}`. Controller output remains empty until Stage B. Test ports `test:1`–`test:4` are in memory. Both a build with `AFM_ENABLE_MIDI_TESTS=ON` and **all** `--headless --test-inputs --test-midi` flags are required; normal builds/startup reject the methods. No test methods are MCP tools.
+
+`test.midi.block_message {milliseconds:1..1000}` stalls only the private fixture message thread to verify callback-side audio changes. Six public MCP names exactly match `midi_map.list/create/update/delete/learn/set_enabled`; typed schemas and usage are in `ai/README.md`. Mapping mode is Ctrl+Shift+M; Ctrl+M retains add-marker. Source encoding learns after a 250 ms idle observation window. Acceptance requires ten alternating MIDI/fader pairs and MIDI median <= fader median + 1 ms, with all pair differences retained. Write thinning preserves the first source input even on a constant plateau; its timing limit remains 480 samples. Evidence and coverage limits: `.runtime/midi-learn.json`.
+
+## Existing bridge
+
 The desktop UI is a React app (`ui/`) running inside a JUCE `WebBrowserComponent` (WebView2).
 It talks to the native engine **only** through the same command layer the MCP server uses
 (`Session::request`). There is no second code path for UI edits.

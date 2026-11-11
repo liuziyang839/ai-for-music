@@ -1,3 +1,5 @@
+import { useMidiMapping, toggleMidiMapping } from "./MidiMapping";
+import { midiProps } from "../lib/midiMapping";
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import { barAt, formatBBT, formatTime } from "../lib/music";
@@ -271,6 +273,7 @@ function Menus() {
 }
 
 export function TopBar() {
+  const mappingMode = useMidiMapping((s) => s.mode);
   const s = useStore((st) => st.session);
   const playing = useStore((st) => st.transport.playing);
   const chainId = useStore((st) => st.transport.chainPlayback?.chainId);
@@ -295,10 +298,10 @@ export function TopBar() {
 
       <div className="transport">
         <div className="tp">
-          <button title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
-          <button title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
-          <button className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={togglePlayback}><I.Play /></button>
-          <button className={"rec" + (s?.recording ? " active" : "")}
+          <button {...midiProps({ method: "transport.seek", params: { beat: 0 } })} title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
+          <button {...midiProps({ method: "transport.stop", params: {} })} title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
+          <button {...midiProps({ method: "transport.toggle", params: {} })} className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={togglePlayback}><I.Play /></button>
+          <button {...midiProps({ method: "transport.record", params: {} })} className={"rec" + (s?.recording ? " active" : "")}
             title={(s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
               ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道")
               + " · 右键回溯演奏"}
@@ -308,9 +311,9 @@ export function TopBar() {
             onClick={() => cmd("transport.record")}><I.Record /></button>
         </div>
         <div className="tp">
-          <button className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
+          <button {...midiProps({ method: "transport.loop", params: {} })} className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>
           <MidiCycleModeButton />
-          <button className={s?.metronome ? "on" : ""} title="节拍器 (C) · 右键设置首拍重音"
+          <button {...midiProps({ method: "transport.metronome", params: {} })} className={s?.metronome ? "on" : ""} title="节拍器 (C) · 右键设置首拍重音"
             onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}
             onContextMenu={(e) => openMenu(e, [{ label: (s?.metronomeAccent ? "✓ " : "") + "小节首拍加重音",
               action: () => cmd("transport.metronome", { accentBars: !s?.metronomeAccent }) }])}><I.Metronome /></button>
@@ -326,6 +329,7 @@ export function TopBar() {
       </div>
 
       <div className="top-right">
+        <button className={"btn" + (mappingMode ? " on" : "")} title="MIDI 映射模式 (Ctrl+Shift+M)" onClick={toggleMidiMapping}>映射模式</button>
         <OutMeter />
         <span className="mcp" title={s?.aiEndpoint ? "AI 接口（MCP）在线：Claude 等客户端可以读取和编辑本工程" : "AI 接口未启动"}>
           <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP

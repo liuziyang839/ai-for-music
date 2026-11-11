@@ -1,3 +1,4 @@
+import { midiProps } from "../lib/midiMapping";
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import type { Session } from "../bridge/types";
@@ -150,7 +151,7 @@ export function Fader({ db, onCommit, live, automated, scale = true, maximumDb =
   const ticks: [number, string][] = [[maximumDb, `+${maximumDb}`], [0, "0"], [-6, "6"], [-12, "12"], [-24, "24"], [-48, "48"]];
   const at = (p: number) => `calc(7px + ${p} * (100% - 14px))`;
   return (
-    <div className={"fader" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} onPointerDown={down} onDoubleClick={() => reset(0)}
+    <div {...midiProps(live)} className={"fader" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} onPointerDown={down} onDoubleClick={() => reset(0)}
       title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + "音量推子 · 拖动或滚轮调节 · Shift 微调 · 双击回到 0 dB"}>
       {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}
       {scale && ticks.map(([t, l]) => <div key={t} className="tick" style={{ bottom: at(dbToFaderPos(t, maximumDb)) }}><b>{l}</b></div>)}
@@ -195,7 +196,7 @@ export function Knob({ value, min, max, onCommit, onChange, live, automated, siz
   const [hx, hy] = pt(ang, r - 6);
   const [ix, iy] = pt(ang, r - 12);
   return (
-    <div className={"knob" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
+    <div {...midiProps(disabled ? undefined : live)} className={"knob" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
       title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + (disabled ? title ?? "" : (title ? title + " · " : "") + "滚轮调节 · Shift 微调")}
       onDoubleClick={() => { if (!disabled) reset(bipolar ? 0 : min); }}>
       {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}

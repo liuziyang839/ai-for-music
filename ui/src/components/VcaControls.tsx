@@ -1,3 +1,4 @@
+import { midiProps } from "../lib/midiMapping";
 import { useEffect, useRef } from "react";
 import type { Track } from "../bridge/types";
 import { formatDb } from "../lib/music";
@@ -69,9 +70,9 @@ export function VcaStrip({ track, selected }: { track: Track; selected: boolean 
     <AutomationMode track={track} />
     <VcaMembership track={track} />
     <div className="btns">
-      <button className={`toggle m${track.muted ? " on" : ""}`} title="静音成员"
+      <button {...midiProps({ method: "track.mute", params: { trackId: track.id } })} className={`toggle m${track.muted ? " on" : ""}`} title="静音成员"
         onClick={() => cmd("track.mute", { trackId: track.id, enabled: !track.muted })}>M</button>
-      <button className={`toggle s${track.solo ? " on" : ""}`} title="独奏成员"
+      <button {...midiProps({ method: "track.solo", params: { trackId: track.id } })} className={`toggle s${track.solo ? " on" : ""}`} title="独奏成员"
         onClick={() => cmd("track.solo", { trackId: track.id, enabled: !track.solo })}>S</button>
     </div>
     <div className="dbrow"><div className="db">{formatDb(track.gainDb)}</div></div>

@@ -1,3 +1,4 @@
+import { MidiMappingLayer, toggleMidiMapping } from "./components/MidiMapping";
 import { Recovery } from "./components/Recovery";
 import { PluginIsolationSuggestion } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
@@ -147,6 +148,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["和弦", [["F11", "打开和弦轨与调号"]]],
   ["播放", [["空格", "播放 / 暂停"], ["R", "录音"], ["Shift+R", "MIDI 回溯录音"], ["Home / Enter", "回到开头"], ["L", "循环开关"], ["C", "节拍器开关"]]],
   ["工具", [["1", "选择"], ["2", "画笔"], ["3", "剪刀"], ["4", "橡皮"], ["5", "静音"]]],
+  ["MIDI 映射与标记", [["Ctrl+M", "添加标记"], ["Ctrl+Shift+M", "MIDI 映射模式"]]],
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
   ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
@@ -248,7 +250,7 @@ function useShortcuts() {
       if (ctrl && k === "o") return go(openProject);
       if (ctrl && k === "n") return go(() => cmd("project.new"));
       if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
-      if (ctrl && k === "m") return go(addMarkerAtPlayhead);
+      if (ctrl && k === "m") return go(e.shiftKey ? toggleMidiMapping : addMarkerAtPlayhead);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
       if (ctrl && k === "t") return go(() => openAddTrack(e.shiftKey ? "audio" : "instrument"));
       if (ctrl && k === "d" && st.selectedClipIds.length) return go(() => duplicateClips(st.selectedClipIds));
@@ -304,6 +306,7 @@ export function App() {
   if (!ready) return <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--text-3)" }}>正在连接音频引擎…</div>;
   return (
     <div className="app">
+      <MidiMappingLayer />
       <TopBar />
       <div className="workspace">
         {browser && <Browser />}

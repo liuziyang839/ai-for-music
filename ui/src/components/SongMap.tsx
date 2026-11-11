@@ -1,3 +1,4 @@
+import { midiProps } from "../lib/midiMapping";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, MouseEvent, PointerEvent } from "react";
 import type { Session, SongMarker, TempoPoint, TimeSignatureChange } from "../bridge/types";
@@ -234,7 +235,7 @@ function MarkersPage({ session, initial }: { session: Session; initial?: MarkerD
     <div className="map-list">
       {shown.map((marker) => <div className="map-row" key={marker.id} onContextMenu={(event) => markerMenu(event, marker)}>
         <i style={{ background: marker.color }} />
-        <button className="map-row-title" title="跳到起点" disabled={locked}
+        <button {...midiProps({ method: "marker.jump", params: { markerId: marker.id } })} className="map-row-title" title="跳到起点" disabled={locked}
           onClick={() => void jumpMarker({ markerId: marker.id }).then((result) => result && close())}>
           <strong>{marker.name}</strong>
           <small>{formatBBT(marker.startBeat, session)}{marker.endBeat !== null && ` – ${formatBBT(marker.endBeat, session)}`}</small>

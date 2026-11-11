@@ -8,9 +8,13 @@ export type MenuItem =
 
 const useMenu = create<{ x: number; y: number; items: MenuItem[] | null }>(() => ({ x: 0, y: 0, items: null }));
 
-export function openMenu(e: { clientX: number; clientY: number; preventDefault?: () => void }, items: MenuItem[]) {
+let contextExtension: ((target: EventTarget | null) => MenuItem[]) | undefined;
+export function setContextMenuExtension(extension?: typeof contextExtension) { contextExtension = extension; }
+
+export function openMenu(e: { clientX: number; clientY: number; target?: EventTarget | null; preventDefault?: () => void }, items: MenuItem[]) {
   e.preventDefault?.();
-  useMenu.setState({ x: e.clientX, y: e.clientY, items });
+  const extra = e.target && contextExtension ? contextExtension(e.target) : [];
+  useMenu.setState({ x: e.clientX, y: e.clientY, items: extra.length ? [...items, { sep: true }, ...extra] : items });
 }
 
 export function replaceMenuItems(items: MenuItem[]) {
