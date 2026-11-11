@@ -142,7 +142,8 @@ def main():
             job = host.edit("plugins.scan", {"path": str(args.plugin.resolve())})["jobId"]
             check(wait_for_job(host.client, job)["ok"], "the installed external effect scans")
             desc = next(p for p in host.read("plugins.list") if Path(p["path"]).resolve() == args.plugin.resolve())
-            check(desc["name"] == "Pro-Q 3", "the external fixture uses FabFilter Pro-Q 3")
+            check(desc["manufacturer"] == "FabFilter" and desc["name"] in ("Pro-Q 3", "FabFilter Pro-Q 3"),
+                  "the external fixture uses FabFilter Pro-Q 3")
             effect = host.edit("plugin.load", {"trackId": bass, "pluginId": desc["id"]})["instanceId"]
             check(snapshot(effect)["sidechainChannels"] == 2, "the VST3 exposes its stereo detector bus")
             configure(effect, {"Band 1 Used": 1, "Band 1 Frequency": 0.4, "Band 1 Dynamic Range": 0,
