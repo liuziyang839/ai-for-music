@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "PluginIsolation.h"
+#include "TrackFolders.h"
 
 namespace afm {
 using namespace juce;
@@ -196,13 +197,14 @@ var Session::executeRouting(const String& method, const var& p) {
     if (method == "routing.output_set") {
         const auto id = stringField(p, "outputId");
         auto* target = id == "master" ? nullptr : track(id);
-        require(!target || isGroupTrack(*target), "Output must be the master or a group track");
+        require(!target || isGroupTrack(*target) || isSummingFolder(*target), "Output must be the master, group or summing folder");
         auto* ids = p["trackIds"].getArray();
         require(ids && !ids->isEmpty() && ids->size() <= 128, "trackIds must contain 1..128 track IDs");
         Array<te::AudioTrack*> sources;
         for (const auto& item : *ids) {
             require(item.isString(), "trackIds must contain track IDs");
             auto* source = track(item.toString());
+            require(!insideSummingFolder(*source), String::fromUTF8("请先移出汇总型文件夹再更改输出"));
             require(!target || !isReturnTrack(*source), "Return tracks output to the master");
             require(!target || !feedsInto(*target, *source), "This route would create a feedback loop");
             sources.addIfNotAlreadyThere(source);

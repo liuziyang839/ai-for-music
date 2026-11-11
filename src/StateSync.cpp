@@ -2,6 +2,7 @@
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "AutomationModes.h"
+#include "TrackFolders.h"
 
 namespace afm {
 using namespace juce;
@@ -59,6 +60,7 @@ void Session::detachStateListeners() {
     observedState = {};
 }
 void Session::attachStateListeners() {
+    syncFolderControls(*edit);
     automationModes = std::make_unique<AutomationModes>(*this);
     isolationInitialHistoryPending = true;
     observedState = edit->state;
@@ -122,6 +124,7 @@ void Session::selectableObjectAboutToBeDeleted(te::Selectable* item) {
         if (static_cast<te::Selectable*>(*it) == item) { observedPlugins.erase(it); break; }
 }
 void Session::markStateDirty(ValueTree node, bool structure) {
+    for (auto* t : te::getAudioTracks(*edit)) if (isFolderTrack(*t)) dirtyTracks.insert(t->itemID.toString());
     for (auto state = node; state.isValid(); state = state.getParent()) {
         if (state.hasType(te::IDs::CLIPSLOTS)) syncGlobalsDirty = syncHeaderDirty = true;
         if (te::Clip::isClipState(state)) {

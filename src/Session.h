@@ -119,6 +119,7 @@ private:
     var executeClips(const String&, const var&);
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);
+    var executeFolders(const String&, const var&);
     var executeRecording(const String&, const var&);
     var executeTakes(const String&, const var&);
     var executeMidiTakes(const String&, const var&);

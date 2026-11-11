@@ -11,6 +11,7 @@
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
 #include "AutomationModes.h"
+#include "TrackFolders.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -730,7 +731,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
-        || method.startsWith("rack.") || method == "automation.set";
+        || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.");
 }
 
 var Session::request(const var& envelope, Source source) {
@@ -819,6 +820,7 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
+        if (!live && !readOnly) syncFolderControls(*edit);
         if (automationModes && !live && !readOnly && editsMusicalState(method)) automationModes->refresh();
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep

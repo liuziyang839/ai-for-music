@@ -4,6 +4,7 @@
 #include "ParallelRacks.h"
 #include "MidiExchange.h"
 #include "AutomationModes.h"
+#include "TrackFolders.h"
 
 namespace afm {
 using namespace juce;
@@ -43,6 +44,8 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("folder.")) return executeFolders(method,p);
+    if (method == "track.arm" && isFolderTrack(*track(stringField(p,"trackId")))) return executeFolders("folder.arm",p);
     if (method == "midi.import" || method == "midi.export") return exchangeMidi(*this, method, p);
     if (method == "recovery.status" || method == "recovery.choose" || method == "autosave.set") return executeRecovery(method, p);
     if (method == "parameter.live") return executeLiveParameter(p);
@@ -247,7 +250,7 @@ var Session::execute(const String& method, const var& p) {
         int changed = 0;
         for (const auto& [target, color] : colors) {
             if (target->getColour() == color) continue;
-            target->setColour(color);
+            setFolderColour(*target,color);
             ++changed;
         }
         return object({{"changed", changed}});
@@ -256,6 +259,7 @@ var Session::execute(const String& method, const var& p) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.unfreeze") return unfreezeTrack(*t);
         if (method == "track.duplicate") {
+            if (isFolderTrack(*t)) return executeFolders("folder.duplicate",p);
             require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
             const int bus = isReturnTrack(*t) ? nextReturnBus(*edit) : -1;
@@ -281,6 +285,7 @@ var Session::execute(const String& method, const var& p) {
             return object({{"trackId", duplicate->itemID.toString()}});
         }
         if (method == "track.delete") {
+            require(!isFolderTrack(*t), String::fromUTF8("请通过文件夹删除菜单选择保留轨道或一同删除"));
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
             require(!transport.isRecording() || !(bool)t->state["AFM_ARMED"], "Stop recording before deleting an armed track");
             for (auto* slot : userPlugins(t->pluginList))
@@ -295,8 +300,9 @@ var Session::execute(const String& method, const var& p) {
             return true;
         }
         if (method == "track.rename") { t->setName(stringField(p, "name").substring(0, 128)); return true; }
-        if (method == "track.color") { t->setColour(colourField(p)); return true; }
+        if (method == "track.color") { setFolderColour(*t,colourField(p)); return true; }
         if (method == "track.move") {
+            if (isFolderTrack(*t)) return executeFolders("folder.move",p);
             auto tracks = te::getAudioTracks(*edit);
             auto index = integerField(p, "index", 0, tracks.size() - 1);
             tracks.removeFirstMatchingValue(t);
@@ -309,11 +315,11 @@ var Session::execute(const String& method, const var& p) {
             syncTrackOutputs(*edit);
             return true;
         }
-        if (method == "track.mute") { t->setMute(boolField(p, "enabled")); return true; }
+        if (method == "track.mute") { setFolderMuteSolo(*t,boolField(p, "enabled"),false); return true; }
         if (method == "track.solo") {
             const bool enabled = boolField(p, "enabled");
             require(!enabled || !isReturnTrack(*t), "Solo the source tracks to hear their returns");
-            t->setSolo(enabled);
+            setFolderMuteSolo(*t,enabled,true);
             return true;
         }
     }

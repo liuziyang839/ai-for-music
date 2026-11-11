@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "AutomationModes.h"
+#include "TrackFolders.h"
 #include "PluginIsolation.h"
 #include "AudioDevices.h"
 #include "TrackVersions.h"
@@ -121,7 +122,7 @@ var describeTrack(te::AudioTrack& track, int index) {
     for (auto* c : t->getClips()) instrument |= dynamic_cast<te::MidiClip*>(c) != nullptr;
     auto* volume = t->getVolumePlugin();
     const auto* destination = t->getOutput().getDestinationTrack();
-    const String kind = isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
+    const String kind = isFolderTrack(*t) ? "folder" : isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
         : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
     auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
         {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
@@ -133,6 +134,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
+    describeFolder(*t,trackState);
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())
         trackState.getDynamicObject()->setProperty("trackVersions", versions);

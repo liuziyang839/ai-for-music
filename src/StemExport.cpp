@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "ExportFormat.h"
+#include "TrackFolders.h"
 #include <filesystem>
 
 namespace afm {
@@ -42,6 +43,7 @@ var Session::startStemExport(const var& p) {
     batch.bitDepth = format.bitDepth;
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
     auto eligible = [&](te::AudioTrack& t) {
+        if (isFolderTrack(t) && (!isSummingFolder(t) || batch.mode == "tracks")) return false;
         if (isInstrumentOutputTrack(t) && !activeInstrumentOutput(t)) return false;
         return batch.mode == "tracks" ? !isGroupTrack(t) && !isReturnTrack(t) : t.getOutput().getDestinationTrack() == nullptr;
     };
@@ -52,11 +54,16 @@ var Session::startStemExport(const var& p) {
         for (const auto& item : *ids) {
             require(item.isString(), "trackIds must contain track IDs");
             auto* t = track(item.toString());
+            if (isFolderTrack(*t) && !isSummingFolder(*t)) {
+                for (auto* member:folderMembers(*t)) if (eligible(*member)) selected.insert(member->itemID.toString());
+                continue;
+            }
             require(eligible(*t), "Track is unavailable for this stem mode: " + t->getName());
             selected.insert(item.toString());
         }
     }
     if (includeMix) batch.targets.push_back({"master", "Main Mix", "master", "00-Main Mix." + format.name});
+    require(!p.hasProperty("trackIds") || !selected.empty(), "No eligible stem tracks in this folder");
     int order = 0;
     for (auto* t : te::getAudioTracks(*edit)) {
         ++order;

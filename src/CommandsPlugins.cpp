@@ -13,6 +13,10 @@ namespace afm {
 using namespace juce;
 
 var Session::executePlugins(const String& method, const var& p) {
+    if ((method == "plugin.load" || method == "plugin.builtin") && p.hasProperty("trackId") && p["trackId"].toString() != "master") {
+        auto* target=track(p["trackId"].toString());
+        require(!isFolderTrack(*target) || isSummingFolder(*target), String::fromUTF8("请先将文件夹转换为汇总型，再添加插件"));
+    }
     if (method == "plugins.settings" || method == "plugins.settings_set") {
         auto& settings = engine.getPropertyStorage().getPropertiesFile();
         if (method == "plugins.settings_set") {
