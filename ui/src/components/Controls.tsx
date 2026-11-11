@@ -125,16 +125,16 @@ function useWheelValue(value: number, options: WheelOptions) {
   return { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset };
 }
 
-export function Fader({ db, onCommit, live, automated, scale = true }: { db: number; onCommit: CommitValue; live?: LiveTarget; automated?: boolean; scale?: boolean }) {
+export function Fader({ db, onCommit, live, automated, scale = true, maximumDb = 6 }: { db: number; onCommit: CommitValue; live?: LiveTarget; automated?: boolean; scale?: boolean; maximumDb?: number }) {
   const { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset } = useWheelValue(db, {
     onCommit, live,
     adjust: (value, steps, fine) => {
       // The fader's bottom represents silence. The first step up enters its usable range.
       const next = Math.max(-60, value) + steps * (fine ? 0.1 : 1);
-      return next <= -60 ? -100 : Math.min(Math.max(6, value), Number(next.toFixed(3)));
+      return next <= -60 ? -100 : Math.min(Math.max(maximumDb, value), Number(next.toFixed(3)));
     },
   });
-  const pos = dbToFaderPos(v);
+  const pos = dbToFaderPos(v, maximumDb);
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const h = Math.max(1, ref.current!.clientHeight - 14);
@@ -143,17 +143,17 @@ export function Fader({ db, onCommit, live, automated, scale = true }: { db: num
     beginDrag();
     dragPointer(e, (_dx, dy, ev) => {
       const p = Math.max(0, Math.min(1, p0 - (dy * (ev.shiftKey ? 0.15 : 1)) / h));
-      last = Math.round(faderPosToDb(p) * 10) / 10;
+      last = Math.round(faderPosToDb(p, maximumDb) * 10) / 10;
       dragChange(last);
     }, () => endDrag(last), cancelDrag);
   };
-  const ticks: [number, string][] = [[6, "+6"], [0, "0"], [-6, "6"], [-12, "12"], [-24, "24"], [-48, "48"]];
+  const ticks: [number, string][] = [[maximumDb, `+${maximumDb}`], [0, "0"], [-6, "6"], [-12, "12"], [-24, "24"], [-48, "48"]];
   const at = (p: number) => `calc(7px + ${p} * (100% - 14px))`;
   return (
     <div className={"fader" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} onPointerDown={down} onDoubleClick={() => reset(0)}
       title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + "音量推子 · 拖动或滚轮调节 · Shift 微调 · 双击回到 0 dB"}>
       {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}
-      {scale && ticks.map(([t, l]) => <div key={t} className="tick" style={{ bottom: at(dbToFaderPos(t)) }}><b>{l}</b></div>)}
+      {scale && ticks.map(([t, l]) => <div key={t} className="tick" style={{ bottom: at(dbToFaderPos(t, maximumDb)) }}><b>{l}</b></div>)}
       <div className="track" />
       <div className="cap" style={{ bottom: at(pos) }} />
     </div>

@@ -157,7 +157,7 @@ def _result(response: dict[str, Any], summary: str, **details: Any) -> dict[str,
     native = response.get("result")
     if isinstance(native, dict):
         for source, target in (("trackId", "track_id"), ("clipId", "clip_id"), ("clipIds", "clip_ids"),
-                               ("instanceId", "instance_id"), ("sendId", "send_id"), ("folderId", "folder_id"), ("jobId", "job_id"), ("path", "path")):
+                               ("instanceId", "instance_id"), ("sendId", "send_id"), ("folderId", "folder_id"), ("vcaId", "vca_id"), ("jobId", "job_id"), ("path", "path")):
             if source in native:
                 result[target] = native[source]
     result.update(details)
@@ -321,6 +321,10 @@ def get_project() -> dict[str, Any]:
                        "mute": track["muted"], "solo": track["solo"], "clips": clips,
                        "armed": track.get("armed", False), "input": track.get("input"),
                        "output_id": track.get("outputId", "master"),
+                       "vca_controllers": track.get("vcaControllers", []),
+                       "vca_members": track.get("vcaMembers", []),
+                       "effective_gain_db": track.get("effectiveGainDb", track["gainDb"]),
+                       "vca_gain_limited": track.get("vcaGainLimited", False),
                        "folder_id":track.get("folderId"), "folder_depth":track.get("folderDepth",0),
                        **({"folder_type":track.get("folderType"),"folder_collapsed":track.get("folderCollapsed"),"folder_children":track.get("folderChildren",[])} if track['kind']=='folder' else {}),
                        "can_freeze": track.get("canFreeze", False),
@@ -1342,6 +1346,42 @@ def set_folder_type(folder_id: TrackId, folder_type: Literal['organizational','s
 def delete_folder(folder_id: TrackId, mode: Literal['keep_tracks','delete_tracks']) -> dict[str, Any]:
     """Explicitly choose whether to preserve member tracks or delete the complete subtree; undoable."""
     return _result(_mutate('folder.delete',{'folderId':folder_id,'mode':mode}),'Deleted folder.')
+
+
+@_tool()
+def create_vca(name: Name, track_ids: Annotated[list[TrackId] | None, Field(max_length=512)] = None) -> dict[str, Any]:
+    """Create a control-only VCA with optional track, folder or nested VCA members. Returns vca_id."""
+    return _result(_mutate('vca.create', {'name': name, 'trackIds': track_ids or []}), 'Created VCA.')
+
+
+@_tool()
+def assign_vca(vca_id: TrackId, track_ids: Annotated[list[TrackId], Field(min_length=1, max_length=512)]) -> dict[str, Any]:
+    """Assign members. Multiple VCA offsets add in dB and shared ancestors count once. Cycles are rejected."""
+    return _result(_mutate('vca.assign', {'vcaId': vca_id, 'trackIds': track_ids}), 'Assigned VCA members.')
+
+
+@_tool()
+def unassign_vca(vca_id: TrackId, track_ids: Annotated[list[TrackId], Field(min_length=1, max_length=512)]) -> dict[str, Any]:
+    """Remove direct VCA memberships without moving member faders."""
+    return _result(_mutate('vca.unassign', {'vcaId': vca_id, 'trackIds': track_ids}), 'Removed VCA members.')
+
+
+@_tool()
+def set_vca_gain(vca_id: TrackId, db: Annotated[float, Field(ge=-100, le=12)]) -> dict[str, Any]:
+    """Set a VCA offset from silence (-100) to +12 dB. Total member VCA gain caps at +24 dB after summing. Uses normal volume automation/modes."""
+    return _result(_mutate('vca.gain', {'vcaId': vca_id, 'db': db}), 'Changed VCA gain.')
+
+
+@_tool()
+def delete_vca(vca_id: TrackId) -> dict[str, Any]:
+    """Delete the controller and its memberships in one undo step, preserving member tracks."""
+    return _result(_mutate('vca.delete', {'vcaId': vca_id}), 'Deleted VCA.')
+
+
+@_tool()
+def combine_vca(vca_id: TrackId) -> dict[str, Any]:
+    """While stopped, copy lost VCA contributions into member gain envelopes and remove the controller. One undo step."""
+    return _result(_mutate('vca.combine', {'vcaId': vca_id}), 'Combined VCA into members.')
 
 
 @_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))

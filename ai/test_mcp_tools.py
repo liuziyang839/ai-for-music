@@ -369,9 +369,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_137_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_143_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 137)
+        self.assertEqual(len(tools), 143)
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
         self.assertFalse(tools['set_track_automation_mode'].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
@@ -650,13 +650,29 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 137)
+                self.assertEqual(len(tools), 143)
                 self.assertFalse(task.done())
             finally:
                 release.set()
                 await task
 
         asyncio.run(probe())
+
+    def test_vca_command_shapes(self):
+        cases = [
+            ('create_vca', {'name': 'VCA', 'track_ids': ['t1']}, 'vca.create', {'name': 'VCA', 'trackIds': ['t1']}),
+            ('assign_vca', {'vca_id': 'v1', 'track_ids': ['t1']}, 'vca.assign', {'vcaId': 'v1', 'trackIds': ['t1']}),
+            ('unassign_vca', {'vca_id': 'v1', 'track_ids': ['t1']}, 'vca.unassign', {'vcaId': 'v1', 'trackIds': ['t1']}),
+            ('set_vca_gain', {'vca_id': 'v1', 'db': -6}, 'vca.gain', {'vcaId': 'v1', 'db': -6}),
+            ('delete_vca', {'vca_id': 'v1'}, 'vca.delete', {'vcaId': 'v1'}),
+            ('combine_vca', {'vca_id': 'v1'}, 'vca.combine', {'vcaId': 'v1'}),
+        ]
+        for tool, args, method, params in cases:
+            with self.subTest(tool=tool):
+                self.tool(tool, **args)
+                self.assert_request(method, params)
+        with self.assertRaises(ToolError):
+            self.tool('set_vca_gain', vca_id='v1', db=13)
 
     def test_folder_command_shapes(self):
         cases = [
@@ -1845,7 +1861,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 137)
+                self.assertEqual(len(tools.tools), 143)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

@@ -454,6 +454,9 @@ select.input { padding: 0 4px; }
 .mixer { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; gap: 1px; background: var(--seam); }
 .strip { width: 100px; flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 5px 0; background: var(--panel); position: relative; }
 .strip.selected { background: var(--panel-3); }
+.strip .vca-membership { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+.vca-effective { font-size: 10px; color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; }
+.strip.vca-strip { border-top: 2px solid var(--accent); }
 .strip.master { width: 104px; background: var(--panel-2); }
 .strip .slots { display: flex; flex-direction: column; gap: 2px; height: 96px; flex: none; overflow-y: auto; }
 .strip .slots::-webkit-scrollbar { width: 0; }

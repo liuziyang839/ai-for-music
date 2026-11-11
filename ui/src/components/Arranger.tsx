@@ -88,7 +88,7 @@ export function Arranger() {
   const drag = useRef<Drag>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
-  const tracks = useMemo(() => visibleFolderTracks(session?.tracks ?? []), [session?.tracks]);
+  const tracks = useMemo(() => visibleFolderTracks(session?.tracks ?? []).filter((t) => t.kind !== "vca"), [session?.tracks]);
   const rows = useMemo(() => layout(tracks, th, lanes), [tracks, th, lanes]);
   const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
   const view = useRef({ scrollX, scrollY, ppb, th, rows });

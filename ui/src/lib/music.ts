@@ -1,7 +1,7 @@
 import type { Session, SessionInput, TrackKind } from "../bridge/types";
 
-export const trackKindNames: Record<TrackKind, string> = { instrument: "乐器", audio: "音频", group: "分组", return: "返回", instrument_output: "音源输出", folder: "文件夹" };
-export const isMixTrack = (kind: TrackKind) => kind === "group" || kind === "return" || kind === "instrument_output" || kind === "folder";
+export const trackKindNames: Record<TrackKind, string> = { instrument: "乐器", audio: "音频", group: "分组", return: "返回", instrument_output: "音源输出", folder: "文件夹", vca: "VCA" };
+export const isMixTrack = (kind: TrackKind) => kind === "group" || kind === "return" || kind === "instrument_output" || kind === "folder" || kind === "vca";
 
 export function inputLabel(input: SessionInput) {
   const channels = input.channels;
@@ -79,14 +79,14 @@ export const dbToGain = (db: number) => Math.pow(10, db / 20);
 export const gainToDb = (g: number) => (g <= 0 ? -Infinity : 20 * Math.log10(g));
 
 /** Fader law: position 0..1 ↔ dB (-60..+6), roughly like hardware consoles. */
-export function faderPosToDb(p: number) {
+export function faderPosToDb(p: number, maximumDb = 6) {
   if (p <= 0) return -100;
-  if (p >= 0.75) return (p - 0.75) / 0.25 * 6;
+  if (p >= 0.75) return (p - 0.75) / 0.25 * maximumDb;
   return -60 * Math.pow(1 - p / 0.75, 1.6);
 }
-export function dbToFaderPos(db: number) {
+export function dbToFaderPos(db: number, maximumDb = 6) {
   if (db <= -100) return 0;
-  if (db >= 0) return 0.75 + Math.min(db, 6) / 6 * 0.25;
+  if (db >= 0) return 0.75 + Math.min(db, maximumDb) / maximumDb * 0.25;
   return Math.max(0, 0.75 * (1 - Math.pow(Math.min(1, -db / 60), 1 / 1.6)));
 }
 export const formatDb = (db: number) => (db <= -99 ? "-∞" : (db > 0 ? "+" : "") + db.toFixed(1));

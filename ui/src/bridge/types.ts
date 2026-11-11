@@ -283,7 +283,7 @@ export interface RackBranch {
   zone?: RackZone;
 }
 
-export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output" | "folder";
+export type TrackKind = "instrument" | "audio" | "group" | "return" | "instrument_output" | "folder" | "vca";
 
 export type PresetKind = "device" | "effects" | "track";
 export interface SoundPreset {
@@ -318,6 +318,10 @@ export interface Track {
   color: string;
   kind: TrackKind;
   folderId?: string | null;
+  vcaControllers?: { id: string; name: string }[];
+  vcaMembers?: string[];
+  effectiveGainDb?: number;
+  vcaGainLimited?: boolean;
   folderDepth?: number;
   folderType?: "organizational" | "summing";
   folderCollapsed?: boolean;
@@ -563,6 +567,8 @@ export interface ScenePlayback {
 }
 
 export interface Transport {
+  effectiveGains?: Record<string, number>;
+  vcaGainLimited?: string[];
   playing: boolean;
   recording: boolean;
   punchPhase?: PunchPhase;

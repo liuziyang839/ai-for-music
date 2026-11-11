@@ -2,6 +2,7 @@ import { memo } from "react";
 import { AutomationMode, GlobalAutomationModes } from "./AutomationMode";
 import { visibleFolderTracks } from "../lib/folders";
 import { FolderToggle, createFolder, folderMenuItems, trackDropProps } from "./FolderControls";
+import { VcaStrip, VcaMembership, EffectiveLevel, createVca } from "./VcaControls";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
@@ -56,9 +57,10 @@ function Peak({ id }: { id: string }) {
 }
 
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
+  if (t.kind === "vca") return <VcaStrip track={t} selected={selected} />;
   if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropProps(t)} className="strip folder-strip"
     onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
-    <FolderToggle track={t} /><span>{t.name}</span><small>纯组织型</small>
+    <FolderToggle track={t} /><span>{t.name}</span><small>纯组织型</small><VcaMembership track={t} />
     <button className={"toggle m" + (t.muted ? " on" : "")} onClick={() => cmd("track.mute", {trackId:t.id,enabled:!t.muted})}>M</button>
     <button className={"toggle s" + (t.solo ? " on" : "")} onClick={() => cmd("track.solo", {trackId:t.id,enabled:!t.solo})}>S</button>
     <button className={"toggle r" + (t.armed ? " on" : "")} onClick={() => cmd("track.arm", {trackId:t.id,enabled:!t.armed})}>R</button>
@@ -69,6 +71,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
       <Slots plugins={t.plugins} trackId={t.id} />
       <FolderToggle track={t} />
       <AutomationMode track={t} />
+      <VcaMembership track={t} />
       <div className="panrow">
         <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
           onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
@@ -88,6 +91,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         }}>发送 {t.sends?.length ?? 0}</button>
       </div>}
       <div className="dbrow"><div className="db">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
+      <EffectiveLevel track={t} />
       <div className="faderzone">
         <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
         <Meter trackId={t.id} />
@@ -100,6 +104,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
     </div>
   );
 }, (a, b) => a.index === b.index && a.selected === b.selected && a.showRouting === b.showRouting
+  && Object.keys(a.t).length === Object.keys(b.t).length
   && Object.keys(a.t).every((key) => key === "clips" || key === "version" || Object.is(a.t[key as keyof Track], b.t[key as keyof Track])));
 
 export function MasterStrip() {
@@ -136,6 +141,7 @@ export function Mixer() {
       <div className="mixer-toolbar">
         <GlobalAutomationModes />
         <button className="btn small" onClick={createFolder}>新建文件夹</button>
+        <button className="btn small" onClick={createVca}>新建 VCA</button>
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
         <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
       </div>

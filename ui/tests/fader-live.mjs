@@ -158,4 +158,19 @@ assert.equal(calls.filter((call) => call.params.phase === "begin").length, 1);
 assert.equal(calls.filter((call) => call.params.phase === "update").length, 1);
 await new Promise((resolve) => setTimeout(resolve, 150)); await settle();
 assert.equal(calls.filter((call) => call.params.phase === "end").length, 1, "wheel burst is one gesture");
+for (const maximumDb of [6, 12]) {
+  slots.length = 0; calls.length = 0;
+  view = render(Fader, { ...props, maximumDb });
+  view.props.onPointerDown({ button: 0 });
+  globalThis.__faderDrag.move(0, -1000, { shiftKey: false });
+  await settle(); await tick(2600);
+  assert.equal(calls.findLast((call) => call.params.phase === "update").params.value, maximumDb);
+  globalThis.__faderDrag.up(); await settle();
+  slots.length = 0; calls.length = 0;
+  render(Fader, { ...props, db: maximumDb - 1, maximumDb });
+  listeners.get("wheel")({ deltaY: -1000, deltaX: 0, deltaMode: 0, preventDefault() {}, stopPropagation() {} });
+  await settle(); await tick(2800);
+  assert.equal(calls.findLast((call) => call.params.phase === "update").params.value, maximumDb);
+  await new Promise((resolve) => setTimeout(resolve, 150)); await settle();
+}
 console.log("PASS live scheduler, backpressure, end/cancel, conversion, stale drag state, delayed acknowledgment, automation indicator, wheel gesture");
