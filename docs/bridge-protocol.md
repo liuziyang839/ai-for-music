@@ -636,7 +636,34 @@ MCP exposes `get_audio_devices`, `set_audio_device` (`device_type`, `output`,
 
 ## Optional per-instance VST3 isolation
 
-Ordinary external plugins use the native factory by default. `plugin.load` accepts
+Native VST2 extends these same commands and transport. The catalog reports
+`format:"VST2"` for JUCE's saved `VST` format, `architecture:64`, and
+`defaultIsolationMode:"per_instance"`. VST3 still defaults to `in_process`.
+A missing `AFM_ISOLATION_MODE` is resolved by the original saved format; an explicit
+value always wins. VST2 descriptions and presets remain VST2 when reloading projects.
+Ildaeil projects are not rewritten. Both formats can switch modes using the commands below.
+
+`plugins.scan {path}` also accepts a VST2 `.dll`. `plugins.scan_folder {path?}`
+searches DLLs and VST3 bundles; omitted path uses configured scan paths. The default
+paths are the system VST3 directory plus `C:\Program Files\VSTPlugins`,
+`C:\Program Files\Steinberg\VstPlugins` and `C:\Program Files\Common Files\VST2`.
+PE headers are inspected without executing the DLL. 32-bit plugins are rejected with
+`32 位插件不受支持`. Folder results include `unsupported:[{path,error}]`, also present
+in `failed` for existing clients. Shell subplugins retain individual JUCE IDs.
+Each scan candidate has a disposable child and the existing 90-second timeout.
+
+Read-only `plugins.settings {}` returns `{paths:string[]}`. Engine command
+`plugins.settings_set {paths:string[]}` replaces the list with up to 64 absolute paths,
+persists in the private/settings directory, and returns the same shape. Missing
+directories are allowed for removable drives and skipped when scanning. An empty
+array disables default folder scanning. This setting changes neither project revision
+nor undo history. MCP exposes these as `get_plugin_scan_paths` and `set_plugin_scan_paths`.
+
+Device preset keys accept `vst2:` as well as `vst3:`; they never cross formats.
+The complete format-preference and explicit Ildaeil-conversion commands are not yet
+implemented: phase A's real-plugin gate must pass first.
+
+Ordinary VST3 plugins use the native factory by default. `plugin.load` accepts
 `isolationMode?: "in_process" | "per_instance"`; this choice is persisted on the
 individual plugin before its first instantiation. The saved VST3 description stays
 original, so older hosts ignore the optional setting and load the native plugin.

@@ -44,6 +44,13 @@ ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该
 
 ## 原生架构与桥接
 
+原生 VST2 开发接入仅支持 Windows AMD64，兼容头文件为带本地 ABI 补正的 FST
+0.177.0（GPL-3.0-or-later），不是 Steinberg VST2 SDK。主端与隔离子端均启用 VST2。
+VST2 默认 `per_instance`，VST3 缺省仍为 `in_process`，显式工程设置优先。
+扫描、原生参数快照与预设库接受 VST2，32 位 DLL 只记录“32 位插件不受支持”。
+设置可增删四个默认 VST2/VST3 路径。阶段 A 仍以真实插件门槛为准，未通过前不进入
+迁移及完整格式去重阶段；不能把“已接入”视为“全部兼容”。见 [VST2 接入](docs/vst2-hosting.md)。
+
 `src/Main.cpp` 负责进程模式、原生主窗口和退出保存；`WebHost.*` 承载 WebView2、异步文件选择器和桥接事件。React 的 `afm_request` 与 `ControlServer` 均调用 `Session::request`，只有 UI 来源可以省略 `expectedRevision`。所有修改请求（包括失败）在该边界发布带 `ui`/`ai` 来源的活动事件。协议见 `docs/bridge-protocol.md`。
 
 `Commands*.cpp` 实现工程、轨道、片段和插件命令；音乐编辑以单一事务撤销，播放/定位也可撤销。工程切换、保存、编辑器窗口与异步扫描/渲染作业不纳入音乐撤销历史。`Snapshot.cpp` 输出四分音符拍为单位的会话；`WebHost` 监听脏实体并缓存轨道和片段，UI 命令完成后立即推送增量，其他来源最多以 5 Hz 合并推送；空闲不重建快照或序列化。`session.get` 保留完整快照，`session.sync` 提供带独立 revision 的增量和完整兜底。传输和播放中的电平以 30 Hz 推送。`Meters.*` 为轨道 LevelMeterPlugin 与播放上下文的 masterLevels 注册独立客户端，轨道或上下文变化时重建；插件编辑器保持原生窗口。

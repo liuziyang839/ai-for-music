@@ -333,14 +333,21 @@ its own revision check and undo transaction. Inputs are validated first, and a
 later failure reports the number of completed changes. `write_notes` and
 `delete_clips` each use one native transaction.
 
-`scan_plugins` starts a scan job: `.vst3` paths select a single bundle/file, other
-paths select a folder, and omission selects the system VST3 folder. Inspect
+`scan_plugins` starts a scan job: `.vst3` and `.dll` paths select a single plugin, other
+paths select a folder, and omission selects configured VST2/VST3 folders. Inspect
 `get_project.jobs` for running/recent job results (scan failures show a count and
 the first ten failures). `render_and_analyze` defaults to beat 0 through the last
 clip, polls `jobs.get` for up to five minutes, and returns a WAV path plus
 `peak_dbfs` and `rms_dbfs`. Silent audio uses the JSON string `"-inf"`. A timeout
 reports the existing job ID; it does not submit another render. Network I/O runs
 off the MCP event loop so discovery and other requests remain responsive.
+
+`get_plugin_scan_paths` reads configured folders; `set_plugin_scan_paths(paths=[...])`
+replaces them without changing the project. Empty disables default folder scanning.
+Catalog rows expose `format`, `architecture`, `defaultIsolationMode` and optional
+`isolationWarning`. Native VST2 defaults to per-instance isolation; VST3 retains
+its main-process default. 32-bit DLLs are rejected without loading. Conversion
+from Ildaeil and format preference remain deferred until the phase A gate passes.
 
 `export_stems(mode="mix_stems")` queues time-aligned stereo WAVs for the channels
 feeding the master, including groups and returns. `mode="tracks"` queues the
