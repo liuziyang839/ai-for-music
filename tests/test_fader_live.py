@@ -6,6 +6,7 @@ The before executable is optional, but a missing baseline makes comparison unver
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left, bisect_right
 import hashlib
 import json
 import math
@@ -102,6 +103,27 @@ def levels(h, first, last):
     return output, max(jumps)
 
 
+def output_follow_times(updates, blocks):
+    # A coalesced request burst can make a smoothed gain cross a target between
+    # adjacent 10 ms RMS observations. Use the captured reference/signal pair
+    # at the same sample for this deadline check. RMS remains the independent
+    # delay-fit/residual check below. Ignore reference zero crossings.
+    frames, gains = [], []
+    for block in blocks:
+        for offset, (reference, signal) in enumerate(zip(block[4::2], block[5::2])):
+            if abs(reference) > .001:
+                frames.append(block[0]+offset)
+                gains.append(20*math.log10(max(abs(signal/reference), 1e-10)))
+    times = []
+    for update in updates:
+        first = bisect_left(frames, update['frameBefore']-480)
+        last = bisect_right(frames, update['frameAfter']+1920)
+        match = next((index for index in range(first, last) if abs(gains[index]-update['db']) < .3), None)
+        assert match is not None, ('Output did not follow update within 40 ms', update)
+        times.append(max(0, frames[match]-update['frameBefore'])/48)
+    return times
+
+
 def undo_case(exe):
     with native_host(exe, inputs=True) as h:
         track = h.edit("track.add", {"kind": "audio", "name": "Before"})["trackId"]
@@ -175,14 +197,7 @@ def realtime_case(exe):
             return result
         delay = min(range(0, 2401, 24), key=lambda d: statistics.mean(errors(d)))
         residual = errors(delay)
-        per_update = []
-        for update in updates:
-            following = [point for point in trace
-                         if update["frameBefore"] - 480 <= point["frame"] <= update["frameAfter"] + 1920
-                         and abs(point["db"] - update["db"]) < .3]
-            assert following, ("Output did not follow update within 40 ms", update)
-            first_match = min(following, key=lambda point: point["frame"])
-            per_update.append(max(0, first_match["frame"] - update["frameBefore"]) / 48)
+        per_update = output_follow_times(updates, capture_blocks(h, first))
         assert delay <= 1920, ("Follow delay exceeds one block plus smoothing", delay)
         assert statistics.mean(residual) < .8 and max(residual) < 2, summary(residual)
         before_metrics = metrics(h)
@@ -194,6 +209,7 @@ def realtime_case(exe):
         return {"workspace": str(h.workspace), "updates": updates, "outputLevels": trace,
                 "requestedHz": 60, "durationSeconds": 2, "followDelaySamples": delay,
                 "followDelayMs": delay / 48, "clockUncertaintyMs": 10, "perUpdateFollowMs": per_update,
+                "perUpdateObservation": "sample gain ratio", "followThresholdMs": 40,
                 "perUpdateFollowSummaryMs": summary(per_update),
                 "meanLevelErrorDb": statistics.mean(residual), "maxLevelErrorDb": max(residual),
                 "maxAdjacentSampleDelta": jump, "sampleJumpThreshold": JUMP_LIMIT,
