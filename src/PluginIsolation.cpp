@@ -58,7 +58,7 @@ LONG WINAPI nativeExceptionFilter(EXCEPTION_POINTERS* exception) noexcept {
         if (!ok) DeleteFileW(context->path.c_str());
     }
     // Preserve default fatal-exception termination after recording the active call.
-    return EXCEPTION_CONTINUE_SEARCH;
+    return previousNativeExceptionFilter ? previousNativeExceptionFilter(exception) : EXCEPTION_CONTINUE_SEARCH;
 }
 std::shared_ptr<NativeBreadcrumb> makeNativeBreadcrumb(const PluginDescription& description, const char* phase, const String& instanceId) {
     auto context = std::make_shared<NativeBreadcrumb>();

@@ -40,6 +40,7 @@ def musical(state):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app" / "AIForMusic.exe")
+    parser.add_argument("--crash-dump-dir", type=Path, help="Opt-in local native crash dump directory")
     parser.add_argument("--plugin", type=Path, help="Optional real VST3 effect for successful folder scans and master-chain checks")
     options = parser.parse_args()
     workspace = ROOT / ".runtime" / ("commands-v2-" + uuid.uuid4().hex[:8])
@@ -49,7 +50,8 @@ def main():
     undo_count = 0
     methods = set()
     child = subprocess.Popen([str(options.exe), "--headless", "--workspace", str(workspace),
-                              "--settings-dir", str(workspace / ".runtime/settings")], cwd=ROOT,
+                              "--settings-dir", str(workspace / ".runtime/settings"),
+                              *(["--crash-dump-dir", str(options.crash_dump_dir.resolve())] if options.crash_dump_dir else [])], cwd=ROOT,
                              creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45

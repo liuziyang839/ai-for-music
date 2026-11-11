@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "CrashDiagnostics.h"
 #include "RemotePluginInstance.h"
 #include "PluginIsolation.h"
 #include "PluginArchitecture.h"
@@ -19,6 +20,13 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        for (int i = 0; i < args.size(); ++i) if (args[i] == "--crash-dump-dir") {
+            if (i + 1 >= args.size() || args[i + 1].startsWith("--")
+                || !enableCrashDiagnostics(File::getCurrentWorkingDirectory().getChildFile(args[i + 1]).getFullPathName().toWideCharPointer())) {
+                setApplicationReturnValue(1); quit(); return;
+            }
+            args.remove(i + 1); args.remove(i); --i;
+        }
         if (args.size() == 3 && args[0] == "--plugin-host" && args[1] == "--remote") {
             setApplicationReturnValue(remotePlugin::runChild(args)); quit(); return;
         }

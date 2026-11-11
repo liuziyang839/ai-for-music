@@ -75,7 +75,7 @@ juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
-target_sources(AIForMusic PRIVATE src/Main.cpp src/Session.cpp src/ControlServer.cpp
+target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
@@ -89,9 +89,10 @@ target_compile_definitions(AIForMusic PRIVATE
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_link_libraries(AIForMusic PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra avrt psapi)
+    juce::juce_gui_extra avrt psapi dbghelp)
 if(MSVC)
-    target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3)
+    target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
+    target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)

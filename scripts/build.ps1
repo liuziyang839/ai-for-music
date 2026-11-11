@@ -19,6 +19,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 $applicationDirectory = Join-Path $projectRoot 'app'
 New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'build\AIForMusic_artefacts\Release\AIForMusic.exe') -Destination (Join-Path $applicationDirectory 'AIForMusic.exe') -Force
+Copy-Item -LiteralPath (Join-Path $projectRoot 'build\AIForMusic_artefacts\Release\AIForMusic.pdb') -Destination (Join-Path $applicationDirectory 'AIForMusic.pdb') -Force
 $uiDirectory = Join-Path $projectRoot 'ui'
 if ($SkipUI) { Write-Output 'Skipping UI build (-SkipUI).' }
 elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {

@@ -63,7 +63,7 @@ def harmonic_ratio(values, rate, frequency=440):
 
 @contextmanager
 def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=False, audio_devices=False, settings_dir=None,
-                paired_inputs=False, audio_config=None):
+                paired_inputs=False, audio_config=None, crash_dump_dir=None):
     workspace = ROOT / ".runtime" / ("v3-inputs-" if inputs else "v3-")
     workspace = workspace.with_name(workspace.name + uuid.uuid4().hex[:8])
     workspace.mkdir(parents=True)
@@ -85,6 +85,8 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
         args.append("--audio-devices")
     if inputs:
         args.append("--test-inputs")
+    if crash_dump_dir is not None:
+        args.extend(["--crash-dump-dir", str(crash_dump_dir.resolve())])
     child = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45
