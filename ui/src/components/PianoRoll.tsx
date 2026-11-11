@@ -6,24 +6,15 @@ import { barAt, barsBetween, beatsPerBar, hexToRgba, isBlackKey, mix, noteName, 
 import { rgba } from "../lib/color";
 import { T } from "../lib/theme";
 
-export const SCALES: Record<string, [string, number[]]> = {
-  off: ["无音阶", []],
-  major: ["大调", [0, 2, 4, 5, 7, 9, 11]],
-  minor: ["自然小调", [0, 2, 3, 5, 7, 8, 10]],
-  dorian: ["多利亚", [0, 2, 3, 5, 7, 9, 10]],
-  mixolydian: ["混合利底亚", [0, 2, 4, 5, 7, 9, 10]],
-  harmonic: ["和声小调", [0, 2, 3, 5, 7, 8, 11]],
-  pentaMajor: ["大调五声", [0, 2, 4, 7, 9]],
-  pentaMinor: ["小调五声", [0, 3, 5, 7, 10]],
-  blues: ["布鲁斯", [0, 3, 5, 6, 7, 10]],
-};
-const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+import { effectiveScale, inScale, movePitch, pitchRows, referenceNotes, snapPitch, SCALES } from "../lib/midiTools";
+export { SCALES } from "../lib/midiTools";
 import { backend, cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { openHarmony } from "./Harmony";
 import { openGroove } from "./Groove";
 import { ArticulationLane } from "./Articulations";
+import { applyMidiTool, MidiScaleControls, MidiToolsButton, midiToolItems, openMidiTools } from "./MidiTools";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -60,9 +51,11 @@ export function PianoRoll({ toolbar }: { toolbar: HTMLElement | null }) {
 }
 
 const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Track; clip: Clip; toolbar: HTMLElement | null; scene: boolean }) {
-  const signatures = useStore((s) => s.session?.timeSignatureMap);
-  const harmonyMap = useStore((s) => s.session?.harmony);
-  const session = useMemo(() => useStore.getState().session, [signatures, harmonyMap]);
+  const session = useStore(s => s.session);
+  const openedClipIds = useStore(s => s.selectedClipIds);
+  const scale = effectiveScale(session, clip);
+  const rows = useMemo(() => pitchRows(scale), [scale.root, scale.mode, scale.fold]);
+  const references = useMemo(() => scene ? [] : referenceNotes(session, clip, track.id, openedClipIds), [session, clip, track.id, openedClipIds, scene]);
   const playhead = () => scene
     ? transportRef.current.scenePlayback?.cells[clip.id]?.phaseBeat ?? -1
     : transportRef.current.positionBeats - clip.startBeat;
@@ -79,12 +72,19 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     return Math.max(0, (127 - center) * 14 - 120);
   });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toolSelection = useStore(s => s.midiNoteSelection);
   const [lastLen, setLastLen] = useState<number | null>(null);
   const [hover, setHover] = useState("default");
   const [articulationsOpen, showArticulations] = useState(!!clip.articulations);
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
+  useEffect(() => {
+    if (toolSelection?.clipId !== clip.id) return;
+    const ids = new Set(toolSelection.noteIds);
+    setSelected(new Set(notes.filter(n => n.noteId && ids.has(n.noteId)).map(key)));
+    useStore.setState({ midiNoteSelection: null });
+  }, [toolSelection, clip.id, notes]);
   const linked = !!clip.harmonyPart || !!clip.drumPatternId;
   const [stamp, setStamp] = useState("off");
   const harmonyGuide = useStore((s) => s.harmonyGuide);
@@ -116,7 +116,15 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
 
   const x2b = (x: number) => x / v.current.ppb + v.current.scrollX;
   const b2x = (b: number) => (b - v.current.scrollX) * v.current.ppb;
-  const y2p = (y: number) => 127 - Math.floor((y + v.current.scrollY) / v.current.rowH);
+  const y2p = (y: number) => rows[Math.max(0, Math.min(rows.length - 1, Math.floor((y + v.current.scrollY) / v.current.rowH)))] ?? 0;
+  const drawPitch = (pitch: number) => scale.fold ? snapPitch(pitch, scale) : pitch;
+  const inputPitch = (pitch: number) => scale.snap ? snapPitch(pitch, scale) : pitch;
+  useEffect(() => {
+    const ps = clip.notes?.map(n => n.pitch) ?? [];
+    const center = ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 62;
+    const row = rows.indexOf(drawPitch(Math.round(center)));
+    setScrollY(Math.max(0, row * rowH - (gridRef.current?.clientHeight ?? 240) / 2));
+  }, [scale.root, scale.mode, scale.fold]);
 
   /** Live audition through the track instrument (keys, drawing, dragging). null releases. */
   const auditioning = useRef<number | null>(null);
@@ -144,7 +152,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     audition(at(e.clientY), vel(e.clientX));
     dragPointer(e, (_dx, _dy, ev) => audition(at(ev.clientY), vel(ev.clientX)), () => audition(null), () => audition(null));
   };
-  const p2y = (p: number) => (127 - p) * v.current.rowH - v.current.scrollY;
+  const p2y = (p: number) => rows.indexOf(drawPitch(p)) * v.current.rowH - v.current.scrollY;
   const localSnap = (beat: number, step: number, floor = false) => step === 4
     ? Math.max(0, snapBeat(clip.startBeat + beat, step, session, floor) - clip.startBeat)
     : (floor ? snapFloor(beat, step) : snapTo(beat, step));
@@ -169,7 +177,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (g.kind === "draw") return { list: [...ns, g.note], sel: new Set([ns.length]), ghosts: [] };
     const list = ns.map((n, i) => {
       if (!sel.has(i)) return n;
-      if (g.kind === "move") return { ...n, startBeat: n.startBeat + g.dBeat, pitch: n.pitch + g.dPitch };
+      if (g.kind === "move") return { ...n, startBeat: n.startBeat + g.dBeat, pitch: inputPitch(n.pitch + g.dPitch) };
       if (g.side === "r") return { ...n, lengthBeats: Math.max(v.current.grid === 4 ? 0.0625 : v.current.grid / 4, n.lengthBeats + g.dBeat) };
       const start = Math.min(n.startBeat + n.lengthBeats - 0.01, n.startBeat + g.dBeat);
       return { ...n, startBeat: start, lengthBeats: n.startBeat + n.lengthBeats - start };
@@ -182,7 +190,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     const p = y2p(y), b = x2b(x);
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
-      if (n.pitch === p && b >= n.startBeat && b <= n.startBeat + n.lengthBeats) {
+      if (drawPitch(n.pitch) === p && b >= n.startBeat && b <= n.startBeat + n.lengthBeats) {
         const x0 = b2x(n.startBeat), x1 = b2x(n.startBeat + n.lengthBeats);
         const edge: "l" | "r" | null = x1 - x < 6 ? "r" : x - x0 < 4 && x1 - x0 > 14 ? "l" : null;
         return { n, i, edge };
@@ -197,11 +205,11 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     const s = useStore.getState().session;
     const bars = barsBetween(clip.startBeat + sx, clip.startBeat + sx + w / p, s);
     // rows: white-key rows lighter than black-key rows, octave seams at B|C
-    const sc = useStore.getState().scale;
+    const sc = scale;
     const guided = guideAvailable && useStore.getState().harmonyGuide;
     const spans = guided ? guide.filter((span) => span.end > sx && span.start < sx + w / p) : [];
     const steps = guided ? [] : SCALES[sc.mode]?.[1] ?? [];
-    for (let pitch = 127; pitch >= 0; pitch--) {
+    for (const pitch of rows) {
       const y = p2y(pitch);
       if (y > h || y + rh < 0) continue;
       const deg = (pitch - sc.root + 120) % 12;
@@ -249,13 +257,13 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
     // notes — FL-style beveled bars with names
     const { list, sel, ghosts } = preview();
-    const drawNote = (n: Note, isSel: boolean, ghost: boolean) => {
+    const drawNote = (n: Note, isSel: boolean, ghost: boolean, referenceColor?: string) => {
       const x = Math.round(b2x(n.startBeat)) + 0.5, y = Math.round(p2y(n.pitch)) + 0.5, nw = Math.max(3, Math.round(n.lengthBeats * p) - 1);
       if (x > w || x + nw < 0 || y > h || y + rh < 0) return;
       const base = isSel ? T.accent : color;
       const vel = n.velocity / 127;
       roundRect(ctx, x, y + 0.5, nw, rh - 2, 2);
-      if (ghost) { ctx.fillStyle = hexToRgba(color, 0.25); ctx.fill(); return; }
+      if (ghost) { ctx.fillStyle = hexToRgba(referenceColor ?? color, n.muted ? 0.12 : 0.25); ctx.fill(); return; }
       const grad = ctx.createLinearGradient(0, y, 0, y + rh);
       grad.addColorStop(0, mix(base, "#ffffff", 0.18));
       grad.addColorStop(1, mix(base, "#000000", 0.12 + 0.2 * (1 - vel)));
@@ -264,6 +272,11 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       ctx.strokeStyle = isSel ? T.text : "rgba(0,0,0,.55)";
       ctx.lineWidth = 1;
       ctx.stroke();
+      if (!inScale(n.pitch, scale)) {
+        ctx.fillStyle = T.text;
+        ctx.font = "bold 10px sans-serif";
+        ctx.fillText("!", x + 1, y + Math.min(rh - 2, 10));
+      }
       if (nw > 24 && rh >= 11) {
         ctx.fillStyle = "rgba(10,11,12,.85)";
         ctx.font = "600 9.5px 'Segoe UI', sans-serif";
@@ -271,6 +284,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         ctx.fillText(noteName(n.pitch), x + 4, y + rh / 2, nw - 6);
       }
     };
+    references.forEach(n => drawNote(n, false, true, n.color));
     ghosts.forEach((n) => drawNote(n, false, true));
     list.forEach((n, i) => drawNote(n, sel.has(i), false));
     // rubber band
@@ -300,12 +314,12 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (auditioning.current !== null) sounding.add(auditioning.current);
     // white keys first (full width), then black keys on top
     ctx.fillStyle = T.seam; ctx.fillRect(0, 0, w, h);
-    for (let pitch = 127; pitch >= 0; pitch--) {
+    for (const pitch of rows) {
       if (isBlackKey(pitch)) continue;
       const y = p2y(pitch);
       // a white key visually spans half of each neighbouring black key
-      const top = isBlackKey(pitch + 1) ? y - rh / 2 : y;
-      const bot = isBlackKey(pitch - 1) ? y + rh * 1.5 : y + rh;
+      const top = !scale.fold && isBlackKey(pitch + 1) ? y - rh / 2 : y;
+      const bot = !scale.fold && isBlackKey(pitch - 1) ? y + rh * 1.5 : y + rh;
       if (bot < 0 || top > h) continue;
       const on = sounding.has(pitch) ? color : active.has(pitch) ? mix(color, "#ffffff", 0.45) : null;
       const g2 = ctx.createLinearGradient(0, 0, w, 0);
@@ -313,7 +327,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       ctx.fillStyle = g2;
       ctx.fillRect(0, top + 0.5, w - 1, bot - top - 1);
     }
-    for (let pitch = 127; pitch >= 0; pitch--) {
+    for (const pitch of rows) {
       if (!isBlackKey(pitch)) continue;
       const y = p2y(pitch);
       if (y > h || y + rh < 0) continue;
@@ -323,7 +337,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       ctx.fillStyle = g3;
       ctx.fillRect(0, y, w * 0.62, rh);
     }
-    for (let pitch = 127; pitch >= 0; pitch--) {
+    for (const pitch of rows) {
       const y = p2y(pitch);
       if (y > h || y + rh < 0) continue;
       if (pitch % 12 === 0 && rh >= 9) {
@@ -404,16 +418,17 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       let dBeat = localSnap(anchor.startBeat + dx / v.current.ppb, g) - anchor.startBeat;
       dBeat = Math.max(-minStart, dBeat);
       const hiP = Math.max(...sNotes.map((n) => n.pitch)), loP = Math.min(...sNotes.map((n) => n.pitch));
-      const dPitch = Math.max(-loP, Math.min(127 - hiP, -Math.round(dy / v.current.rowH)));
+      const delta = scale.fold ? y2p(p2y(anchor.pitch) + dy + v.current.rowH / 2) - drawPitch(anchor.pitch) : -Math.round(dy / v.current.rowH);
+      const dPitch = Math.max(-loP, Math.min(127 - hiP, delta));
       gesture.current = { kind: "move", dBeat, dPitch, copy: ev.altKey };
-      audition(anchor.pitch + dPitch, anchor.velocity);
+      audition(inputPitch(anchor.pitch + dPitch), anchor.velocity);
     }, () => {
       audition(null);
       const g = gesture.current;
       gesture.current = null;
       if (!moved || g?.kind !== "move" || (!g.dBeat && !g.dPitch)) return;
       const ns = v.current.notes;
-      const movedNotes = ns.filter((n) => sel.has(key(n))).map((n) => ({ ...n, startBeat: n.startBeat + g.dBeat, pitch: n.pitch + g.dPitch }));
+      const movedNotes = ns.filter((n) => sel.has(key(n))).map((n) => ({ ...n, startBeat: n.startBeat + g.dBeat, pitch: inputPitch(n.pitch + g.dPitch) }));
       const rest = g.copy ? ns : ns.filter((n) => !sel.has(key(n)));
       commit([...rest, ...movedNotes], movedNotes);
     });
@@ -422,7 +437,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const startPan = (e: React.PointerEvent) => {
     e.preventDefault();
     const sx0 = v.current.scrollX, sy0 = v.current.scrollY;
-    const maxY = () => Math.max(0, 128 * v.current.rowH - (gridRef.current?.clientHeight ?? 300));
+    const maxY = () => Math.max(0, rows.length * v.current.rowH - (gridRef.current?.clientHeight ?? 300));
     setHover("grabbing");
     dragPointer(e, (dx, dy) => {
       setScrollX(Math.max(0, sx0 - dx / v.current.ppb));
@@ -436,7 +451,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (linked) return;
     if (e.button === 0 && stamp !== "off") {
       const at = Math.max(0, localSnap(x2b(x), e.shiftKey ? 0 : grid, true));
-      const pitch = y2p(y);
+      const pitch = inputPitch(y2p(y));
       const lengthBeats = Math.min(noteLength(at), clip.lengthBeats - at);
       if (pitch >= 0 && pitch <= 127 && lengthBeats >= 0.001) void cmd("harmony.stamp", {
         clipId: clip.id, pitch, startBeat: at, lengthBeats, ...(stamp === "track" ? {} : { quality: stamp }),
@@ -445,11 +460,20 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
     const h = hitNote(x, y);
     if (e.button === 2) {
+      if (e.ctrlKey) {
+        if (h && !v.current.selected.has(key(h.n))) {
+          v.current.selected = new Set([key(h.n)]);
+          setSelected(v.current.selected);
+        }
+        openMenu(e, midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices()));
+        return;
+      }
       // FL-style: right click deletes the note under the cursor.
       if (h) {
         const sel = v.current.selected.has(key(h.n)) ? v.current.selected : new Set([key(h.n)]);
         commit(notes.filter((n) => !sel.has(key(n))), []);
       }
+      if (!h) openMenu(e, midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices()));
       return;
     }
     if (tool === "erase") {
@@ -488,7 +512,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
     // empty space
     if (tool === "draw" && !e.ctrlKey) {
-      const pitch = y2p(y);
+      const pitch = inputPitch(y2p(y));
       const start = localSnap(x2b(x), grid, true);
       if (start >= clip.lengthBeats || pitch < 0 || pitch > 127) return;
       const len = lastLen ?? noteLength(start);
@@ -500,8 +524,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         const g = ev.shiftKey ? 0.0625 : grid;
         const end = Math.max(start + (g === 4 ? 0.0625 : g), localSnap(start + (x + dx - b2x(start)) / v.current.ppb, g));
         const lenNow = Math.abs(dx) > 4 ? end - start : note.lengthBeats;
-        gesture.current = { kind: "draw", note: { ...note, pitch: Math.max(0, Math.min(127, y2p(y + dy))), lengthBeats: Math.min(lenNow, clip.lengthBeats - start) } };
-        audition(Math.max(0, Math.min(127, y2p(y + dy))), note.velocity);
+        gesture.current = { kind: "draw", note: { ...note, pitch: inputPitch(y2p(y + dy)), lengthBeats: Math.min(lenNow, clip.lengthBeats - start) } };
+        audition(inputPitch(y2p(y + dy)), note.velocity);
       }, (dx) => {
         audition(null);
         const g = gesture.current;
@@ -533,7 +557,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (hitNote(x, y)) return;
     const start = localSnap(x2b(x), grid, true);
     if (start >= clip.lengthBeats) return;
-    const n: Note = { pitch: y2p(y), startBeat: start, lengthBeats: Math.min(lastLen ?? noteLength(start), clip.lengthBeats - start), velocity: 100 };
+    const n: Note = { pitch: inputPitch(y2p(y)), startBeat: start, lengthBeats: Math.min(lastLen ?? noteLength(start), clip.lengthBeats - start), velocity: 100 };
     commit([...notes, n], [n]);
   };
 
@@ -556,7 +580,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       setScrollX((s) => Math.max(0, s + (e.deltaX || e.deltaY) / ppb));
     } else {
       const h = gridRef.current?.clientHeight ?? 300;
-      setScrollY((s) => Math.max(0, Math.min(128 * rowH - h, s + e.deltaY)));
+      setScrollY((s) => Math.max(0, Math.min(rows.length * rowH - h, s + e.deltaY)));
     }
   };
 
@@ -584,7 +608,20 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const state = useStore.getState();
-      if (state.songMapView || state.grooveView || (e.target as HTMLElement).closest("input, select, .articulation-dialog, .roll-articulation")) return;
+      if (state.songMapView || state.grooveView || state.midiToolsView || (e.target as HTMLElement).closest("input, select, .articulation-dialog, .roll-articulation")) return;
+      if (e.ctrlKey && e.altKey) {
+        const k = e.key.toLowerCase();
+        const pages: Record<string, string> = { q: "quantize", k: "scale", x: "split" };
+        if (pages[k] || ["r", "f", "n", "g", "j"].includes(k)) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (pages[k]) openMidiTools(clip.id, pages[k], selectedIndices());
+          if (k === "r") void applyMidiTool("midi.restore_timing", { clipId: clip.id, ...(selectedIndices().length ? { noteIndices: selectedIndices() } : {}) });
+          if (k === "f" || k === "n") void cmd("project.key", { ...(clip.scale && !clip.scale.inherited ? { clipId: clip.id } : {}), [k === "f" ? "fold" : "snap"]: !(k === "f" ? scale.fold : scale.snap) });
+          if (k === "g") openMidiTools(clip.id, "scale");
+          if (k === "j" && openedClipIds.length > 1) void cmd<{clipId: string}>("clip.merge", { clipIds: openedClipIds }).then(result => { if (result) state.selectClips([result.clipId], result.clipId); });
+          return;
+        }
+      }
       const sel = v.current.selected;
       const ns = v.current.notes;
       const selNotes = ns.filter((n) => sel.has(key(n)));
@@ -608,7 +645,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         const bar = barAt(anchor, session);
         const db = e.key === "ArrowRight" ? (v.current.grid === 4 ? bar.end - bar.start : v.current.grid)
           : e.key === "ArrowLeft" ? (v.current.grid === 4 ? barAt(bar.start - 1e-6, session).start - bar.start : -v.current.grid) : 0;
-        const moved = selNotes.map((n) => ({ ...n, pitch: n.pitch + dp, startBeat: Math.max(0, n.startBeat + db) }));
+        const moved = selNotes.map((n) => ({ ...n, pitch: movePitch(n.pitch, dp, scale), startBeat: Math.max(0, n.startBeat + db) }));
         commit([...ns.filter((n) => !sel.has(key(n))), ...moved], moved);
       } else if (e.key.toLowerCase() === "q" && !e.ctrlKey) {
         e.preventDefault(); e.stopImmediatePropagation();
@@ -620,13 +657,10 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   });
 
   const quantize = () => {
-    const sel = v.current.selected;
-    const ns = v.current.notes;
-    const g = v.current.grid;
-    const target = sel.size ? (n: Note) => sel.has(key(n)) : () => true;
-    const out = ns.map((n) => (target(n) ? { ...n, startBeat: localSnap(n.startBeat, g) } : n));
-    commit(out, out.filter(target));
+    const indices = selectedIndices();
+    void applyMidiTool("midi.quantize", { clipId: clip.id, grid: v.current.grid, ...(v.current.grid === 4 ? { gridType: "bar" } : {}), ...(indices.length ? { noteIndices: indices } : {}) });
   };
+  const selectedIndices = () => v.current.notes.flatMap((n, i) => v.current.selected.has(key(n)) ? [i] : []);
 
   const grooveMenu = (e: React.MouseEvent) => {
     const indices = notes.flatMap((note, i) => selected.has(key(note)) ? [i] : []);
@@ -649,13 +683,17 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     })),
   ]);
 
-  const scale = useStore((s) => s.scale);
-  const setScale = (p: Partial<typeof scale>) => useStore.setState({ scale: { ...scale, ...p }, harmonyGuide: false });
   const hz = Math.log(ppb / 8) / Math.log(600 / 8);
   const bar = toolbar && createPortal(
     <>
       {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
       <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
+      <MidiToolsButton clip={clip} noteIndices={selectedIndices()} />
+      {!scene && <button className="btn small" onClick={() => openMidiTools(clip.id, "scale")} title="选择只读参考轨道 (Ctrl+Alt+G)">参考 {references.length}</button>}
+      {openedClipIds.length > 1 && <select className="input" aria-label="当前可编辑片段" value={clip.id} onChange={e => {
+        const owner = session?.tracks.find(t => t.clips.some(c => c.id === e.target.value));
+        useStore.setState({ editClipId: e.target.value, selectedTrackId: owner?.id ?? track.id });
+      }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</select>}
       <span className="label">{notes.length} 音符</span>
       {clip.drumPatternId ? <>
         <button className="btn on small" onClick={() => openDrums(track.id, clip, scene)} title="编辑这段引用的共享节奏">节奏引用</button>
@@ -674,12 +712,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         onClick={() => useStore.setState({ harmonyGuide: !harmonyGuide })} title="按编曲位置高亮调内音与当前和弦音">和弦高亮</button>}
       <div style={{ flex: 1 }} />
       <span className="label roll-tool-hint">{tool === "draw" ? "画笔：点击画音符，拖动定长度，右键删除" : tool === "erase" ? "橡皮：点击或划过删除音符" : "选择：框选，拖动移动，双击添加"}</span>
-      <select className="input" style={{ height: 22, width: 54 }} value={scale.root} title="音阶主音" onChange={(e) => setScale({ root: parseInt(e.target.value) })}>
-        {ROOTS.map((r, i) => <option key={r} value={i}>{r}</option>)}
-      </select>
-      <select className="input" style={{ height: 22, width: 96 }} value={scale.mode} title="音阶高亮：不在音阶内的行会变暗" onChange={(e) => setScale({ mode: e.target.value })}>
-        {Object.entries(SCALES).map(([k, [n]]) => <option key={k} value={k}>{n}</option>)}
-      </select>
+      <MidiScaleControls clip={clip} />
       <button className="btn small" disabled={linked} onClick={quantize} title="把所选音符（未选则全部）量化到当前网格 (Q)">量化</button>
       <label className="zoom" title="水平缩放 (Ctrl+滚轮)"><I.ZoomH size={14} />
         <input type="range" min={0} max={1} step={0.001} value={hz} onChange={(e) => setPpb(8 * Math.pow(600 / 8, parseFloat(e.target.value)))} /></label>

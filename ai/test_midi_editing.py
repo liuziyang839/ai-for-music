@@ -1,0 +1,50 @@
+import asyncio
+import unittest
+from unittest.mock import patch
+
+import mcp_server as server
+from mcp.server.fastmcp.exceptions import ToolError
+
+
+class MidiEditingTests(unittest.TestCase):
+    def test_requested_tools_and_schema(self):
+        tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+        required = {'midi.quantize', 'midi.restore_timing', 'midi.groove_extract', 'midi.scale_quantize', 'project.key',
+                    'clip.merge', 'clip.split'}
+        self.assertTrue(required <= tools.keys())
+        self.assertEqual(tools['quantize'].inputSchema['required'], ['clip_id', 'grid'])
+        self.assertIn('note_indices', tools['midi.quantize'].inputSchema['properties'])
+
+    def test_legacy_and_optional_quantize_payloads(self):
+        with patch.object(server, '_mutate', return_value={'revision': 8, 'result': True}) as mutate:
+            server.quantize('c', .25, .5)
+            self.assertEqual(mutate.call_args.args, ('midi.quantize', {'clipId': 'c', 'grid': .25, 'strength': .5}))
+            server.quantize('c', .25, swing=.66, ends='end', from_original=True, seed=17, note_indices=[1])
+            self.assertEqual(mutate.call_args.args[1]['fromOriginal'], True)
+            self.assertEqual(mutate.call_args.args[1]['noteIndices'], [1])
+            self.assertEqual(mutate.call_args.args[1]['seed'], 17)
+
+    def test_tools_dispatch_native_transactions(self):
+        with patch.object(server, '_mutate', return_value={'revision': 9, 'result': {}}) as mutate:
+            server.restore_midi_timing('c', [2])
+            self.assertEqual(mutate.call_args.args, ('midi.restore_timing', {'clipId': 'c', 'noteIndices': [2]}))
+            server.split_midi_clip('c', start_beat=1, end_beat=2)
+            self.assertEqual(mutate.call_args.args, ('clip.split', {'clipId': 'c', 'startBeat': 1, 'endBeat': 2}))
+
+    def test_query_does_not_mutate(self):
+        with patch.object(server, '_read', return_value={}) as read, patch.object(server, '_mutate') as mutate:
+            server.project_key(clip_id='c')
+            self.assertEqual(read.call_args.args, ('project.key', {'clipId': 'c'}))
+            mutate.assert_not_called()
+
+    def test_invalid_schema_values_stop_before_host(self):
+        invalid = [('midi.quantize', {'clip_id': 'c', 'grid': .25, 'swing': .9})]
+        with patch.object(server, '_mutate') as mutate:
+            for name, params in invalid:
+                with self.assertRaises(ToolError):
+                    asyncio.run(server.mcp.call_tool(name, params))
+            mutate.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

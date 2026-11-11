@@ -5,6 +5,7 @@
 #include "Timeline.h"
 #include "Warp.h"
 #include "Articulations.h"
+#include "MidiTools.h"
 
 namespace afm {
 using namespace juce;
@@ -49,6 +50,11 @@ Array<var> visibleNotes(te::MidiClip& c, const te::MidiList* source) {
             auto note = object({{"pitch", n->getNoteNumber()}, {"startBeat", start},
                 {"lengthBeats", end - start}, {"velocity", n->getVelocity()}});
             if (onset < -1e-6) note.getDynamicObject()->setProperty("startsBeforeClip", true);
+            if (n->state.hasProperty(noteIdProperty)) note.getDynamicObject()->setProperty("noteId", n->state[noteIdProperty]);
+            if (n->isMute()) note.getDynamicObject()->setProperty("muted", true);
+            if (n->state.hasProperty(originalStartProperty))
+                note.getDynamicObject()->setProperty("originalTiming", object({{"startBeat", (double)n->state[originalStartProperty] - offset},
+                    {"lengthBeats", (double)n->state[originalLengthProperty]}}));
             result.add(note);
         }
     }
@@ -69,7 +75,11 @@ static const Array<var>& validatedNotes(const var& p, double length) {
 void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset) {
     auto* undo = &c.edit.getUndoManager();
     auto& sequence = c.getSequence();
-    const bool preserveSource = c.state.getChildWithName(midiTakeCompType).isValid() || hasArticulationMarkers(sequence);
+    std::map<String, ValueTree> retained;
+    for (auto* note : sequence.getNotes()) if (note->state.hasProperty(noteIdProperty)) retained[note->state[noteIdProperty].toString()] = note->state.createCopy();
+    const auto oldOffset = c.getOffsetInBeats().inBeats();
+    const bool preserveSource = c.state.getChildWithName(midiTakeCompType).isValid() || hasArticulationMarkers(sequence)
+        || sequence.getNumControllerEvents() > 0 || sequence.getNumSysExEvents() > 0;
     const auto offset = preserveSource ? c.getOffsetInBeats() : te::BeatDuration{};
     if (preserveSource) {
         const auto first = te::BeatPosition{} + offset;
@@ -85,12 +95,68 @@ void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset
         sequence.removeAllNotes(undo);
         if (resetOffset) c.setOffset({});
     }
-    for (const auto& n : notes)
-        sequence.addNote((int)n["pitch"], te::BeatPosition::fromBeats((double)n["startBeat"]) + offset,
-            te::BeatDuration::fromBeats((double)n["lengthBeats"]), (int)n["velocity"], 0, undo);
+    std::set<String> used;
+    for (const auto& n : notes) {
+        auto saved = retained[n["noteId"].toString()];
+        const auto at = te::BeatPosition::fromBeats((double)n["startBeat"]) + offset;
+        if (saved.isValid()) {
+            auto copy = saved.createCopy();
+            shiftOriginalTiming(copy, offset.inBeats() - oldOffset);
+            if (!used.insert(n["noteId"].toString()).second) {
+                shiftOriginalTiming(copy, at.inBeats() - (double)saved[te::IDs::b] - offset.inBeats() + oldOffset);
+                copy.setProperty(noteIdProperty, Uuid().toString(), nullptr);
+                copy.removeProperty("AFM_SPLIT_NOTE", nullptr);
+            }
+            copy.setProperty(te::IDs::b, at.inBeats(), nullptr);
+            copy.setProperty(te::IDs::l, n["lengthBeats"], nullptr);
+            copy.setProperty(te::IDs::p, n["pitch"], nullptr);
+            copy.setProperty(te::IDs::v, n["velocity"], nullptr);
+            if (n.hasProperty("muted")) copy.setProperty(te::IDs::m, boolField(n, "muted"), nullptr);
+            sequence.addNote(te::MidiNote(copy), undo);
+        } else {
+            auto* note = sequence.addNote((int)n["pitch"], at, te::BeatDuration::fromBeats((double)n["lengthBeats"]), (int)n["velocity"], 0, undo);
+            if (n.hasProperty("muted")) note->setMute(boolField(n, "muted"), undo);
+        }
+    }
 }
 
 var Session::executeClips(const String& method, const var& p) {
+    if (method == "clip.split" && (p.hasProperty("clipIds") || p.hasProperty("startBeat") || !p.hasProperty("beat"))) {
+        Array<var> ids;
+        if (p.hasProperty("clipIds")) {
+            require(p["clipIds"].isArray(), "clipIds must be an array");
+            ids = *p["clipIds"].getArray();
+        } else ids.add(stringField(p, "clipId"));
+        require(!ids.isEmpty() && ids.size() <= 128, "Choose 1..128 clips to split");
+        std::vector<double> cuts;
+        if (p.hasProperty("startBeat")) {
+            const auto from = numberField(p, "startBeat", 0, 1000000), to = numberField(p, "endBeat", 0, 1000000);
+            require(to > from, "Split range must have positive length");
+            cuts = {from, to};
+        } else cuts.push_back(p.hasProperty("beat") ? numberField(p, "beat", 0, 1000000) : timeBeat(*edit, edit->getTransport().getPosition()));
+        std::set<String> seen;
+        for (const auto& id : ids) {
+            require(id.isString() && seen.insert(id.toString()).second, "Use each clip ID once");
+            auto* source = clip(id.toString());
+            if (auto* owner = dynamic_cast<te::AudioTrack*>(source->getTrack())) requireEditableClips(*owner);
+        }
+        Array<var> result;
+        int splits = 0;
+        for (const auto& id : ids) {
+            auto current = id.toString();
+            for (const auto cut : cuts) {
+                auto* source = clip(current);
+                if (cut <= source->getStartBeat().inBeats() || cut >= timeBeat(*edit, source->getPosition().getEnd())) continue;
+                auto pieces = executeClips("clip.split", object({{"clipId", current}, {"beat", cut}}));
+                result.add((*pieces["clipIds"].getArray())[0]);
+                current = (*pieces["clipIds"].getArray())[1].toString();
+                ++splits;
+            }
+            result.add(current);
+        }
+        require(splits > 0, "Split must be inside a selected clip");
+        return object({{"clipIds", result}});
+    }
     if (method == "clip.crossfade_preview" || method == "clip.crossfade")
         return crossfadeClips(*clip(stringField(p, "leftClipId")), *clip(stringField(p, "rightClipId")), p, method == "clip.crossfade");
     if (method == "midi.add") {
@@ -157,6 +223,13 @@ var Session::executeClips(const String& method, const var& p) {
         if (method == "clip.duplicate") {
             moved = te::insertClipCopy(*target, te::ClipCopy::fromClip(*c).withNewItemID(*edit));
             require(moved != nullptr, "Cannot duplicate clip");
+            moved->state.removeProperty("AFM_SPLIT_STREAM", &edit->getUndoManager());
+            if (auto* midi = dynamic_cast<te::MidiClip*>(moved)) for (auto event : midi->getSequence().state) {
+                event.removeProperty("AFM_SPLIT_NOTE", &edit->getUndoManager());
+                event.removeProperty("AFM_SPLIT_EVENT", &edit->getUndoManager());
+                if (event.hasProperty("AFM_MERGE_STREAM")) event.setProperty("AFM_MERGE_STREAM",
+                    event["AFM_MERGE_STREAM"].toString() + "/" + moved->itemID.toString(), &edit->getUndoManager());
+            }
         } else if (target != c->getTrack()) require(moved->moveTo(*target), "Cannot move clip to this track");
         const auto newTime = beatTime(*edit, newStart);
         const auto position = moved->getPosition();
@@ -230,6 +303,7 @@ var Session::executeClips(const String& method, const var& p) {
             require((audio->getFadeInBehaviour() == te::AudioClipBase::gainFade || !cuts(fadeIn))
                 && (audio->getFadeOutBehaviour() == te::AudioClipBase::gainFade || !cuts(fadeOut)), "A split crosses a clip speed fade");
         }
+        if (auto* midi = dynamic_cast<te::MidiClip*>(c)) markMidiSplit(*midi);
         auto* right = te::split(*c, splitAt);
         require(right != nullptr, "Cannot split clip (split is too close to an edge)");
         const bool warped = warpState(*right).isValid();
@@ -258,8 +332,15 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "midi.channel_set") {
         const auto channel = te::MidiChannel(integerField(p, "midiChannel", 1, 16));
         if (mc->state.getChildWithName(midiTakeCompType).isValid()) {
-            for (int i = 0; i < mc->getNumTakes(true); ++i) mc->getTakeSequence(i)->setMidiChannel(channel);
-        } else mc->setMidiChannel(channel);
+            for (int i = 0; i < mc->getNumTakes(true); ++i) {
+                auto& sequence = *mc->getTakeSequence(i);
+                sequence.setMidiChannel(channel);
+                for (auto event : sequence.state) event.removeProperty("AFM_CHANNEL", &edit->getUndoManager());
+            }
+        } else {
+            mc->setMidiChannel(channel);
+            for (auto event : mc->getSequence().state) event.removeProperty("AFM_CHANNEL", &edit->getUndoManager());
+        }
         return true;
     }
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
@@ -303,21 +384,6 @@ var Session::executeClips(const String& method, const var& p) {
             }
         }
         notes.add(object({{"pitch", pitch}, {"startBeat", at}, {"lengthBeats", duration}, {"velocity", 96}}));
-        replaceMidiNotes(*mc, notes); return true;
-    }
-    if (method == "midi.quantize") {
-        auto grid = numberField(p, "grid", 0.001, 4096);
-        auto strength = p.hasProperty("strength") ? numberField(p, "strength", 0, 1) : 1.0;
-        auto lengths = p.hasProperty("lengths") && boolField(p, "lengths");
-        auto notes = visibleNotes(*mc);
-        for (auto& n : notes) {
-            double at = n["startBeat"], duration = n["lengthBeats"];
-            at = jlimit(0.0, jmax(0.0, length - 0.001), at + (std::round(at / grid) * grid - at) * strength);
-            if (lengths) duration += (jmax(grid, std::round(duration / grid) * grid) - duration) * strength;
-            duration = jlimit(0.001, length - at, duration);
-            n.getDynamicObject()->setProperty("startBeat", at);
-            n.getDynamicObject()->setProperty("lengthBeats", duration);
-        }
         replaceMidiNotes(*mc, notes); return true;
     }
     throw std::runtime_error("Unknown clip method: " + method.toStdString());

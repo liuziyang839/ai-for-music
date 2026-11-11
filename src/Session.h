@@ -58,6 +58,7 @@ public:
     te::AudioTrack* track(const String& id) const;
     te::MidiClip* midiClip(const String& id) const;
     te::Clip* clip(const String& id) const;
+    te::Clip* sceneClip(const String&) const;
     te::Plugin* plugin(const String& id) const;
     var jobStatus(const String& id);
     te::Engine engine;
@@ -194,7 +195,6 @@ private:
     var executeScenes(const String&, const var&);
     var sceneLibrarySnapshot() const;
     var scenePlaybackSnapshot() const;
-    te::Clip* sceneClip(const String&) const;
     void returnSceneTracks(te::AudioTrack* only = nullptr);
     void collectSceneCapture(bool finish = false);
     var writeSceneCapture(const var&);

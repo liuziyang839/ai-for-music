@@ -15,6 +15,7 @@
 #include "MidiControllers.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
+#include "MidiTools.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -63,7 +64,7 @@ public:
     bool requiresBeatBasedMidiPlayback(const te::MidiClip& clip) override { return hasArticulationMap(clip); }
     MidiMessageSequence createPlaybackMidiSequence(const te::MidiList& list, te::MidiClip& clip,
         te::MidiList::TimeBase timeBase, bool mpe) override {
-        auto sequence = te::MidiList::createDefaultPlaybackMidiSequence(list, clip, timeBase, mpe);
+        auto sequence = midiToolsPlayback(list, clip, timeBase, mpe);
         if (timeBase == te::MidiList::TimeBase::beatsRaw && hasArticulationMap(clip))
             return articulationPlayback(std::move(sequence), list, clip);
         return sequence;
@@ -762,6 +763,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method == "project.key") return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
@@ -781,10 +783,14 @@ var Session::request(const var& envelope, Source source) {
     const bool live = method == "parameter.live";
     if (midiMapping && !nestedRequest) midiMapping->drain();
     const bool liveCommit = live && envelope["params"]["phase"].toString() == "end";
+    const bool keyQuery = method == "project.key" && !envelope["params"].hasProperty("root") && !envelope["params"].hasProperty("mode")
+        && !envelope["params"].hasProperty("fold") && !envelope["params"].hasProperty("snap") && !envelope["params"].hasProperty("inherit")
+        && !envelope["params"].hasProperty("referenceMode") && !envelope["params"].hasProperty("referenceTrackIds");
+    const bool readCommand = isReadOnly(method) || keyQuery;
     bool transaction = false;
     auto report = [&](var response) {
-        if (!isReadOnly(method) && (!live || liveCommit)) syncHeaderDirty = true;
-        if (!isReadOnly(method) && (!live || liveCommit) && method.isNotEmpty() && onActivity) {
+        if (!readCommand && (!live || liveCommit)) syncHeaderDirty = true;
+        if (!readCommand && (!live || liveCommit) && method.isNotEmpty() && onActivity) {
             auto event = object({{"source", source == Source::ui ? "ui" : "ai"}, {"method", method},
                 {"ok", response["ok"]}, {"revision", response["revision"]}, {"at", Time::currentTimeMillis()}});
             if (!(bool)response["ok"]) event.getDynamicObject()->setProperty("error", response["error"]);
@@ -804,7 +810,7 @@ var Session::request(const var& envelope, Source source) {
             return report(cached.second.second);
         }
         if (!live) for (auto& job : jobs) updateJob(*job);
-        const bool readOnly = isReadOnly(method) || (method == "track.automation_mode"
+        const bool readOnly = readCommand || (method == "track.automation_mode"
             && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce"
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");

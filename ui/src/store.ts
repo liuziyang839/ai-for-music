@@ -71,6 +71,8 @@ interface State {
   stemChainId: string | null;
   songMapView: SongMapView | null;
   grooveView: GrooveView | null;
+  midiToolsView: { clipId: string; noteIndices?: number[]; page?: string; revision?: number } | null;
+  midiNoteSelection: { clipId: string; noteIds: string[] } | null;
   midiRecallTrackId: string | null;
   trackVersionsId: string | null;
   macroView: { trackId: string; macroId?: string; seed?: {
@@ -129,6 +131,8 @@ export const useStore = create<State>((set, get) => ({
   stemChainId: null,
   songMapView: null,
   grooveView: null,
+  midiToolsView: null,
+  midiNoteSelection: null,
   midiRecallTrackId: null,
   trackVersionsId: null,
   macroView: null,
@@ -173,7 +177,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
+        songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
         drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
         midiImport: null, showMidiExport: false, mixExport: null,
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),

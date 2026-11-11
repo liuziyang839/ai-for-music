@@ -1,0 +1,34 @@
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiNode.cpp
+@@ -38,7 +38,16 @@
+     jassert (channelNumbers.getStart() > 0 && (channelNumbers.getEnd() - 1) <= 16);
+
+     for (auto& s : ms)
+-        s.updateMatchedPairs();
++    {
++        // Host-consolidated streams can supply exact note pairing across
++        // overlapping clips. Re-pairing would insert an extra early note-off.
++        const bool paired = std::all_of (s.begin(), s.end(), [] (const auto* event)
++        {
++            return ! event->message.isNoteOn() || event->noteOffObject != nullptr;
++        });
++        if (! paired)
++            s.updateMatchedPairs();
++    }
+
+     controllerMessagesScratchBuffer.ensureStorageAllocated (32);
+ }
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -777,8 +777,9 @@
+     const auto useSeconds = clip.canUseProxy() && ! clip.edit.engine.getEngineBehaviour().requiresBeatBasedMidiPlayback (clip);
+     const auto timeBase = useSeconds ? MidiList::TimeBase::seconds : MidiList::TimeBase::beatsRaw;
+
+-    const auto channels = generateMPE ? juce::Range<int> (2, 15)
+-                                      : juce::Range<int>::withStartAndLength (clip.getMidiChannel().getChannelNumber(), 1);
++    const auto channels = bool (clip.state["AFM_MERGED"]) ? juce::Range<int> (1, 17)
++                         : generateMPE ? juce::Range<int> (2, 15)
++                         : juce::Range<int>::withStartAndLength (clip.getMidiChannel().getChannelNumber(), 1);
+
+     if (timeBase == MidiList::TimeBase::beatsRaw)
+     {

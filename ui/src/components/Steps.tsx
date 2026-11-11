@@ -4,6 +4,8 @@ import { barAt, formatBBT, noteName } from "../lib/music";
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { createClipAt, useSelectedTrack } from "./Arranger";
 import { Drums } from "./Drums";
+import { MidiScaleControls, MidiToolsButton } from "./MidiTools";
+import { effectiveScale, snapPitch } from "../lib/midiTools";
 
 const STEPS_PER_PAGE = 16;
 const DEFAULT_PITCHES = [36, 38, 42, 46, 49, 51];
@@ -34,6 +36,8 @@ export function Steps() {
 }
 
 const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: boolean }) {
+  const currentSession = useStore(s => s.session);
+  const scale = effectiveScale(currentSession, clip);
   const signatures = useStore((s) => s.session?.timeSignatureMap);
   const session = useMemo(() => useStore.getState().session, [signatures]);
   const [grid, setGrid] = useState(0.25);
@@ -59,6 +63,7 @@ const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: bo
       <div className="steps-toolbar">
         {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
         <strong>{clip.name}</strong>
+        <MidiScaleControls clip={clip} /><MidiToolsButton clip={clip} />
         <label>分辨率 <select className="input" value={grid} onChange={(e) => { setGrid(Number(e.target.value)); setPage(0); }}>
           {GRID_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -90,7 +95,7 @@ const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: bo
               return <button key={step} className={"step-cell" + (on ? " on" : "") + (step * grid % 1 === 0 ? " beat" : "")}
                 title={on ? `${label} · 力度 ${value}` : label} aria-label={label} aria-pressed={on}
                 disabled={lengthBeats < 0.001 || !!clip.harmonyPart}
-                onClick={() => cmd("midi.step_set", { clipId: clip.id, pitch, startBeat, enabled: !on,
+                onClick={() => cmd("midi.step_set", { clipId: clip.id, pitch: !on && scale.snap ? snapPitch(pitch, scale) : pitch, startBeat, enabled: !on,
                   ...(!on ? { lengthBeats, velocity } : {}) })} />;
             })}
           </div>

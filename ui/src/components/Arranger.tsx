@@ -18,6 +18,7 @@ import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
 import { openGroove } from "./Groove";
+import { midiToolItems } from "./MidiTools";
 import { openMidiRecall } from "./MidiRecall";
 import { openTrackVersions } from "./TrackVersions";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
@@ -851,6 +852,7 @@ export function Arranger() {
             action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
           { label: "从 MIDI 提取律动…", icon: <I.Note />, action: () => openGroove({ mode: "capture", source: { clipId: h.clip.id } }) },
           { label: "对所选 MIDI 应用律动…", icon: <I.Magnet />, action: () => openGroove({ mode: "apply", targets: midiTargets }) },
+            ...midiToolItems(h.clip, ids),
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
@@ -863,7 +865,7 @@ export function Arranger() {
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
-        ...(h.clip.type === "midi" ? [{ label: "量化到 1/16", action: () => ids.forEach((id) => cmd("midi.quantize", { clipId: id, grid: 0.25 })) }] : []),
+        ...(h.clip.type === "midi" ? [{ label: "量化到 1/16", action: () => cmd("midi.quantize", { clipIds: midiTargets.map(target => target.clipId), grid: 0.25 }) }] : []),
         { label: "缩放到所选", kbd: "Z", action: zoomToFit },
         { sep: true },
         { label: "删除", icon: <I.Trash />, kbd: "Del", danger: true, action: () => cmd("clip.delete", { clipIds: ids }) },

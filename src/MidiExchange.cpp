@@ -43,8 +43,9 @@ void exportClip(te::MidiClip& clip, MidiMessageSequence& sequence) {
         if (up <= down) continue;
         const auto downTick = std::llround(down * exportPpq);
         const auto upTick = std::max(downTick + 1, std::llround(up * exportPpq));
-        addEvent(sequence, MidiMessage::noteOn(channel, note->getNoteNumber(), (uint8)note->getVelocity()), (double)downTick / exportPpq);
-        addEvent(sequence, MidiMessage::noteOff(channel, note->getNoteNumber(), (uint8)note->getNoteOffVelocity()), (double)upTick / exportPpq);
+        const auto noteChannel = (int)note->state.getProperty("AFM_CHANNEL", channel);
+        addEvent(sequence, MidiMessage::noteOn(noteChannel, note->getNoteNumber(), (uint8)note->getVelocity()), (double)downTick / exportPpq);
+        addEvent(sequence, MidiMessage::noteOff(noteChannel, note->getNoteNumber(), (uint8)note->getNoteOffVelocity()), (double)upTick / exportPpq);
     }
     const auto events = list.exportToPlaybackMidiSequence(clip, te::MidiList::TimeBase::beatsRaw, false);
     for (const auto* event : events) {
@@ -62,7 +63,6 @@ void exportClip(te::MidiClip& clip, MidiMessageSequence& sequence) {
         }
         const auto beat = base + message.getTimeStamp();
         if (beat < start || beat >= end) continue;
-        if (message.getChannel() > 0) message.setChannel(channel);
         addEvent(sequence, message, beat);
     }
 }

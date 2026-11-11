@@ -8,6 +8,7 @@
 #include "VcaControls.h"
 #include "MidiMapping.h"
 #include "MidiControllers.h"
+#include "MidiTools.h"
 
 namespace afm {
 using namespace juce;
@@ -47,6 +48,10 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
+        || method == "midi.scale_quantize")
+        return executeMidiTools(*this, method, p);
+    if (method == "clip.merge") return mergeMidiClips(*this, p);
     if (method.startsWith("midi_controller.")) return midiControllers->command(method, p);
     if (method.startsWith("midi_map.") || method.startsWith("test.midi.")) return midiMapping->command(method, p);
     if (method.startsWith("vca.")) return executeVca(method, p);

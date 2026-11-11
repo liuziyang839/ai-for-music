@@ -1617,10 +1617,86 @@ def delete_clips(clip_ids: Annotated[list[Id], Field(min_length=1, max_length=10
 @_tool()
 def quantize(clip_id: Id,
              grid: Annotated[float, Field(gt=0, le=4096, allow_inf_nan=False, description="Grid spacing in quarter-note beats, >0..4096; 0.25 is a sixteenth note.")],
-             strength: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, description="Fraction moved toward the grid, 0 unchanged..1 fully quantized.")] = 1.0) -> dict[str, Any]:
-    """Quantize MIDI note starts using a quarter-note beat grid and strength 0..1."""
-    return _result(_mutate("midi.quantize", {"clipId": clip_id, "grid": grid, "strength": strength}),
+             strength: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, description="Fraction moved toward the grid, 0 unchanged..1 fully quantized.")] = 1.0,
+             grid_type: Literal['straight', 'triplet', 'dotted', 'bar'] | None = None,
+             swing: Annotated[float | None, Field(ge=.5, le=.75, allow_inf_nan=False)] = None,
+             capture_range: Annotated[float | None, Field(ge=0, le=4096, allow_inf_nan=False, description='Distance from the swung grid in quarter-note beats.')] = None,
+             capture_mode: Literal['inside', 'outside'] | None = None,
+             ends: Literal['off', 'end', 'length'] | None = None,
+             random_ticks: Annotated[float | None, Field(ge=0, le=960, allow_inf_nan=False)] = None,
+             seed: Annotated[int | None, Field(strict=True, ge=0, le=4294967295)] = None,
+             from_original: bool | None = None, groove_id: GrooveId | None = None,
+             note_indices: Annotated[list[Annotated[int, Field(strict=True, ge=0, le=9999)]] | None, Field(min_length=1, max_length=10000)] = None) -> dict[str, Any]:
+    """Destructively quantize selected/all MIDI notes in one undo step. Original timing survives repeated edits and save/reopen. Optional parameters retain legacy defaults when omitted. One tick is 1/960 quarter note."""
+    params = {"clipId": clip_id, "grid": grid, "strength": strength}
+    params.update({key: value for key, value in [('gridType', grid_type), ('swing', swing), ('captureRange', capture_range),
+                  ('captureMode', capture_mode), ('ends', ends), ('randomTicks', random_ticks), ('seed', seed),
+                  ('fromOriginal', from_original), ('grooveId', groove_id), ('noteIndices', note_indices)] if value is not None})
+    return _result(_mutate("midi.quantize", params),
                    f"Quantized clip to {grid:g}-beat grid at strength {strength:g}.", clip_id=clip_id)
+
+
+# Preserve the established quantize name and provide the native command name.
+_tool(name='midi.quantize')(quantize)
+
+NoteIndices = Annotated[list[Annotated[int, Field(strict=True, ge=0, le=9999)]], Field(min_length=1, max_length=10000)]
+MidiScaleName = Literal['off', 'major', 'minor', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'locrian',
+                        'harmonic', 'melodic', 'pentaMajor', 'pentaMinor', 'blues']
+
+
+def _note_target(clip_id: str, note_indices: list[int] | None):
+    return {'clipId': clip_id, **({'noteIndices': note_indices} if note_indices is not None else {})}
+
+
+@_tool(name='midi.restore_timing')
+def restore_midi_timing(clip_id: Id, note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Restore each selected/all note's first saved pre-quantization start and length in one undo step."""
+    return _result(_mutate('midi.restore_timing', _note_target(clip_id, note_indices)), 'Restored original MIDI timing.')
+
+
+@_tool(name='midi.groove_extract')
+def extract_midi_groove(source: GrooveCapture) -> dict[str, Any]:
+    """Save a repeating project groove from MIDI notes or detected audio hits. Apply its ID through midi.quantize groove_id."""
+    response = _mutate('midi.groove_extract', source.model_dump(by_alias=True, exclude_none=True))
+    return {'revision': response['revision'], 'groove': _groove_template(response['result'])}
+
+
+@_tool(name='project.key')
+def project_key(root: Annotated[int | None, Field(strict=True, ge=0, le=11)] = None, mode: MidiScaleName | None = None,
+                clip_id: Id | None = None, inherit: bool | None = None, fold: bool | None = None, snap: bool | None = None,
+                reference_mode: Literal['auto', 'selected', 'off'] | None = None,
+                reference_track_ids: Annotated[list[TrackId] | None, Field(max_length=512)] = None) -> dict[str, Any]:
+    """Read or set persistent project key/editor settings. clip_id targets an independent clip override. inherit=true releases it. References use other tracks by default."""
+    params = {k: v for k, v in [('root', root), ('mode', mode), ('clipId', clip_id), ('inherit', inherit), ('fold', fold),
+              ('snap', snap), ('referenceMode', reference_mode), ('referenceTrackIds', reference_track_ids)] if v is not None}
+    if not any(key != 'clipId' for key in params):
+        return {'settings': _read('project.key', params)}
+    response = _mutate('project.key', params)
+    return {'revision': response['revision'], 'settings': response['result']}
+
+
+@_tool(name='midi.scale_quantize')
+def scale_quantize_midi(clip_id: Id, root: Annotated[int | None, Field(strict=True, ge=0, le=11)] = None,
+                       mode: MidiScaleName | None = None, note_indices: NoteIndices | None = None) -> dict[str, Any]:
+    """Move selected/all notes to the nearest scale pitch. Equal-distance ties choose the lower pitch. Omitted key uses the clip/project key."""
+    params = _note_target(clip_id, note_indices)
+    params.update({k: v for k, v in [('root', root), ('mode', mode)] if v is not None})
+    return _result(_mutate('midi.scale_quantize', params), 'Quantized MIDI pitches to the scale.')
+
+
+@_tool(name='clip.merge')
+def merge_midi_clips(clip_ids: Annotated[list[Id], Field(min_length=2, max_length=128)], name: Name | None = None) -> dict[str, Any]:
+    """Consolidate MIDI clips on one track, expanding loops and preserving gaps, muted notes, CC and pitch bend, in one undo step."""
+    return _result(_mutate('clip.merge', {'clipIds': clip_ids, **({'name': name} if name else {})}), 'Merged MIDI clips.')
+
+
+@_tool(name='clip.split')
+def split_midi_clip(clip_id: Id, beat: Beat | None = None, start_beat: Beat | None = None, end_beat: Beat | None = None) -> dict[str, Any]:
+    """Split at beat, at both range boundaries, or at the playhead when positions are omitted. One undo step."""
+    if (start_beat is None) != (end_beat is None) or (beat is not None and start_beat is not None):
+        raise ValueError('Supply beat or a complete start_beat/end_beat range')
+    return _result(_mutate('clip.split', {'clipId': clip_id, **{k: v for k, v in [('beat', beat), ('startBeat', start_beat),
+                   ('endBeat', end_beat)] if v is not None}}), 'Split clip.')
 
 
 @_tool()

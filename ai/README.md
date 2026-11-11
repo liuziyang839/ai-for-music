@@ -6,11 +6,25 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
+## MIDI editing tools
+
+The catalog includes the native names `midi.quantize`, `midi.restore_timing`, `midi.groove_extract`, `midi.scale_quantize`, `project.key`, `clip.merge`, `clip.split`. Each mutation uses one native undo transaction. The established `quantize` and `split_clip` names remain available.
+
+`quantize(clip_id, grid, strength=1)` retains its original defaults. Optional arguments are `grid_type`, `swing`, `capture_range`, `capture_mode`, `ends`, `random_ticks`, `seed`, `from_original`, `groove_id` and `note_indices`. Grid types are straight, triplet, dotted and project bar. Swing uses 0.5–0.75, capture_range uses quarter-note beats, and random_ticks uses 1/960 beat per tick. Capture selects notes by onset distance to the chosen grid. Set ends to `end` or `length` to quantize releases or durations. `from_original=True` recomputes from the first saved pre-quantization timing. `midi.restore_timing` restores that timing after repeated edits and save/reopen.
+
+`midi.groove_extract(source)` accepts the existing typed `GrooveCapture` input. Use MIDI note indices or audio transient hits with a source version. Pass the returned groove ID as quantize's groove_id. The existing preview/save/apply groove tools remain available.
+
+`project.key` queries with no settings, sets the project root/mode/fold/snap, or targets a clip override with clip_id. `inherit=True` releases that override. Reference settings are `reference_mode="auto"|"selected"|"off"` and reference_track_ids. `midi.scale_quantize` accepts optional root/mode and note_indices, otherwise uses the effective clip/project scale. Equal-distance pitch ties choose the lower MIDI note.
+
+`clip.merge` accepts clip_ids on one track and an optional name. It expands MIDI loops and retains rests, muted notes, channels, CC and bend. `clip.split` accepts beat, a start_beat/end_beat range, or no position to use the playhead.
+
+The typed catalog contains 156 tools. Feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
+
 MIDI Learn uses callback-side atomic live publication and source-time message-thread automation/undo. Gate evidence, ten paired latency measurements and baseline/fixed Write timing comparisons are in `.runtime/midi-learn.json`. The UI mapping shortcut is Ctrl+Shift+M; Ctrl+M retains add-marker.
 
 The six new tool names are `midi_map.list`, `midi_map.create`, `midi_map.update`, `midi_map.delete`, `midi_map.learn`, `midi_map.set_enabled`. List exposes project/global rows, conflicts, missing targets and pickup direction. Create takes a typed `mapping` with `source`, `target`, and optional behavior. Update takes `mapping_id` and typed `changes`; delete/enabled take `mapping_id`. Learn takes a target and optional options, or `cancel:true`; poll list after moving the controller and 250 ms idle. Normal mutations fetch/retry the current revision using the existing MCP boundary.
 
-Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog now contains 149 tools.
+Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog contains 156 tools.
 
 The controller settings page provides editable global `eight_knobs_transport` and `eight_faders` templates. Their rows use the same six MIDI tools; `bank.gain {index:0..7}` addresses the current bank's eight tracks. MCU input/output selection and extender configuration use the native `midi_controller.*` settings API, not additional MCP tools. MCU runtime bindings stay outside user mapping rows; touch signals use direct begin/end and motor feedback is suppressed while touched. Capture/latency evidence remains in `.runtime/midi-learn.json`; physical MCU hardware is unverified.
 

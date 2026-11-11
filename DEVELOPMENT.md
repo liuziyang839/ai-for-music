@@ -2,6 +2,18 @@
 
 ## 开发基线
 
+### MIDI 编辑与 MIDI 工具
+
+`src/MidiTools.*` 在原生音符 ValueTree 上执行量化、恢复和音阶量化。第一次量化保存每音符原始起点、长度和稳定 ID，后续量化沿用该基线。`midi.set_notes` 通过快照中的 `noteId` 保留音符属性和原始时值。MCP 省略新增量化参数时沿用原网格／强度／长度算法。高级 UI 初始使用原始时值重新计算。捕获范围按起点到目标网格的距离选择整音符，随机偏移使用 960 tick/四分音符和显式种子。
+
+工程 `AFM_MIDI_EDITOR` 保存调式、折叠／吸附和参考轨道，片段 `AFM_SCALE` 可独立覆盖。缺省 A、无音阶、关闭折叠／吸附。快照的继承调式由 UI 按当前工程设置解析。钢琴卷帘的参考层按绝对时间投影，只读命中检测沿用当前片段的音符；循环参考使用源音符与循环范围展开。多片段编辑沿用所选片段列表，选择器只切换当前可编辑片段。步进输入同时使用音阶吸附。
+
+MIDI 合并展开循环、保留空白、静音、CC、弯音、通道和片段增益。逐流事件配对避免重叠同音高在合并后产生额外离键。`cmake/tracktion-midi-consolidation.patch` 让原生 MidiNode 接受宿主已完成的音符配对，并为合并片段恢复全部通道的控制状态。切分来源 ID 用于重接跨边界音符和去重控制事件，显式片段复制生成独立来源。播放头和范围切分均支持单事务批量操作。
+
+入口位于钢琴卷帘工具栏／右键菜单、编排片段右键菜单及 MCP。Ctrl+右键可对当前音符打开工具菜单。新增快捷键使用 Ctrl+Alt 组合，Q、S 和 Ctrl+M 等保留现有用途。参数、范围与快照字段见 [桥接协议](docs/bridge-protocol.md)，MCP 用法见 [工具说明](ai/README.md)。
+
+构建后运行 `python tests/test_midi_tools.py`、`node ui/tests/midi-tools.mjs` 和 `python -m unittest discover -s ai -p test_*.py`。完整回归使用 `python tests/test_midi_tools.py --regressions`，包含全部既有 UI 套件及用户要求的 P1 回归。MIDI Learn／MCU 回归使用 `scripts/build.ps1 -TestMidi` 构建。报告 `.runtime/midi-tools.json` 保留二进制 SHA-256、门槛、命令、日志和 PDC 明细。
+
 ### MIDI Learn 实时路径与验证
 
 `src/MidiMapping.*` 在 Tracktion MIDI 基类入口、键盘状态及聚合/监听/录音之前过滤控制消息。钩子只接受已启用端口，不为映射打开音频设备。MIDI 回调维护每端口/通道的 CC14、NRPN 状态，遍历最多 1024 条映射，通过缓存目标的 `setRealtimeLiveParameter` 原子发布 DSP 值，不等待消息线程。8192 槽有界队列供 1 ms 消息线程定时器回放带输入播放时钟的 `parameter.live` 自动化/撤销事件；回放不会覆盖较新的实时值。每次更新不枚举工程参数、不重建音频图。首次接受变化开始手势，默认 500 ms 无变化结束，每映射可调 50–5000 ms。自动化和撤销沿用 `AutomationModes`。队列溢出暴露为 `midi_map.list.droppedEvents`。

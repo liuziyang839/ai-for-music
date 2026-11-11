@@ -1,6 +1,9 @@
 // Mirrors docs/bridge-protocol.md §3. All positions are quarter-note beats.
 
 export interface Note {
+  noteId?: string;
+  originalTiming?: { startBeat: number; lengthBeats: number };
+  muted?: boolean;
   pitch: number;
   startBeat: number;
   lengthBeats: number;
@@ -19,6 +22,11 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  scale?: MidiScale & { inherited: boolean };
+  referenceNotes?: Note[];
+  sourceNotes?: Note[];
+  loopStartBeat?: number;
+  loopLengthBeats?: number;
   version?: number;
   harmonyPart?: HarmonyPart;
   drumPatternId?: string;
@@ -458,6 +466,7 @@ export interface SessionInput {
 }
 
 export interface Session {
+  midiEditor?: MidiEditorSettings;
   syncRevision?: number;
   recovery?: { enabled: boolean; intervalSeconds: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
   harmony?: HarmonyMap;
@@ -503,6 +512,9 @@ export interface Session {
   midiCycleMode?: "takes" | "overdub";
   inputs?: SessionInput[];
 }
+
+export interface MidiScale { root: number; mode: string; fold: boolean; snap: boolean }
+export interface MidiEditorSettings extends MidiScale { referenceMode: "auto" | "selected" | "off"; referenceTrackIds: string[] }
 
 export interface ChordVoicing {
   root: number;

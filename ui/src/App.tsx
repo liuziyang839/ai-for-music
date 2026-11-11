@@ -14,6 +14,7 @@ import { Devices } from "./components/Devices";
 import { Drums } from "./components/Drums";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
+import { MidiToolsDialog, openMidiTools } from "./components/MidiTools";
 import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { TrackVersionsDialog } from "./components/TrackVersions";
 import { TrackMacrosDialog } from "./components/TrackMacros";
@@ -151,6 +152,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["MIDI 映射与标记", [["Ctrl+M", "添加标记"], ["Ctrl+Shift+M", "MIDI 映射模式"]]],
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
+  ["MIDI 工具", [["Ctrl+Alt+Q / R", "量化设置 / 恢复原始时值"], ["Ctrl+Alt+K / G", "调式与参考轨道"], ["Ctrl+Alt+F / N", "音阶折叠 / 音阶吸附"], ["Ctrl+Alt+J / X", "合并 / 按范围切分"]]],
   ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
   ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
   ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["拖动波形上方方块", "编辑淡入或淡出，Shift 吸附到网格"], ["X", "为同轨选中的两段音频设置交叉淡变"]]],
@@ -207,6 +209,10 @@ function useShortcuts() {
         if (e.key === "Escape") st.set({ grooveView: null });
         return;
       }
+      if (st.midiToolsView) {
+        if (e.key === "Escape") st.set({ midiToolsView: null });
+        return;
+      }
       if (st.midiRecallTrackId) {
         if (e.key === "Escape") st.set({ midiRecallTrackId: null });
         return;
@@ -226,6 +232,17 @@ function useShortcuts() {
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
       const go = (fn: () => void) => { e.preventDefault(); fn(); };
+      if (ctrl && e.altKey && s) {
+        const clip = s.tracks.flatMap(t => t.clips).find(c => st.selectedClipIds.includes(c.id) && c.type === "midi");
+        const pages: Record<string, string> = { q: "quantize", k: "scale", x: "split", g: "scale" };
+        if (clip && pages[k]) return go(() => openMidiTools(clip.id, pages[k]));
+        if (clip && k === "r") return go(() => cmd("midi.restore_timing", { clipId: clip.id }));
+        if (clip && k === "j") return go(() => cmd<{clipId: string}>("clip.merge", { clipIds: st.selectedClipIds }).then(result => { if (result) st.selectClips([result.clipId], result.clipId); }));
+        if (clip && (k === "f" || k === "n")) return go(() => {
+          const value = clip.scale && !clip.scale.inherited ? clip.scale : s.midiEditor;
+          void cmd("project.key", { ...(clip.scale && !clip.scale.inherited ? { clipId: clip.id } : {}), [k === "f" ? "fold" : "snap"]: !(k === "f" ? value?.fold : value?.snap) });
+        });
+      }
       if (e.code === "Space" || e.key === " ") return go(() => { if (!e.repeat) void togglePlayback(); });
       if (k === "f1") return go(() => st.set({ showHelp: !st.showHelp }));
       if (k === "f4") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "devices"), dock: "devices" }));
@@ -280,8 +297,8 @@ function useShortcuts() {
       if (k === "s" && s && st.selectedClipIds.length) {
         const at = snapTo(transportRef.current.positionBeats, 0.0625);
         return go(() => {
-          for (const t of s.tracks) for (const c of t.clips)
-            if (st.selectedClipIds.includes(c.id) && at > c.startBeat && at < c.startBeat + c.lengthBeats) cmd("clip.split", { clipId: c.id, beat: at });
+          const ids = s.tracks.flatMap(t => t.clips).filter(c => st.selectedClipIds.includes(c.id) && at > c.startBeat && at < c.startBeat + c.lengthBeats).map(c => c.id);
+          if (ids.length) void cmd("clip.split", { clipIds: ids, beat: at });
         });
       }
       if (k === "escape") return go(() => { st.selectClips([]); st.set({ tool: "pointer", showHelp: false }); });
@@ -333,6 +350,7 @@ export function App() {
       <SongMapDialog />
       <CrossfadeDialog />
       <GrooveDialog />
+      <MidiToolsDialog />
       <MidiRecallDialog />
       <TrackVersionsDialog />
       <TrackMacrosDialog />
