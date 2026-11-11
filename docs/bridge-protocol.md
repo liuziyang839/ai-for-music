@@ -652,8 +652,8 @@ PE headers are inspected without executing the DLL. 32-bit plugins are rejected 
 in `failed` for existing clients. Shell subplugins retain individual JUCE IDs.
 Each scan candidate has a disposable child and the existing 90-second timeout.
 
-Read-only `plugins.settings {}` returns `{paths:string[]}`. Engine command
-`plugins.settings_set {paths:string[]}` replaces the list with up to 64 absolute paths,
+Read-only `plugins.settings {}` returns `{paths:string[],showAllFormats:boolean}`. Engine command
+`plugins.settings_set {paths?:string[],showAllFormats?:boolean}` replaces supplied settings with up to 64 absolute paths,
 persists in the private/settings directory, and returns the same shape. Missing
 directories are allowed for removable drives and skipped when scanning. An empty
 array disables default folder scanning. This setting changes neither project revision
@@ -770,3 +770,23 @@ MCP tools are `read_plugin_isolation`, `set_plugin_isolation` and `reload_plugin
 expected native AV in a private hosted process, one-time history import and absence
 of attribution after a forced kill. Presence of these scripts is not a claim that
 all checks have passed for a particular build.
+
+
+VST2 catalog format preference: `plugins.list {showAllFormats?:boolean}` defaults to
+persisted `showAllFormats` (false). A matching VST3 hides the VST2 catalog row.
+Compatibility CIDs (JUCE replacement convention and moduleinfo Compatibility)
+precede normalized manufacturer/name fallback. `otherFormats` on VST3 rows lists
+VST2 IDs and the match reason; visible VST2 rows contain `preferredPluginId`.
+Filtering never changes `plugin.load` resolution or saved VST2 identities.
+MCP `list_available_plugins(show_all_formats=...)` overrides the catalog preference;
+`set_plugin_scan_paths(show_all_formats=...)` persists it without changing scan paths.
+
+
+`plugin.convert_to_vst2 {instanceId}` explicitly converts one Ildaeil/Carla VST2 instance.
+Stop playback/recording and scan the embedded x64 DLL first. The native candidate is
+validated before replacement. Returns `{instanceId,name,format:"VST2",automationMappings}`.
+Retains the instance ID, position, bypass and host wet/dry automation. Native automation
+requires a unique name match and unchanged parameter ID. One undo restores the live
+wrapper state. Missing/multiple/unknown plugins, unsupported Carla routing/mixing or
+unmapped automation return an error without replacement. Chunk and complete normalized
+parameter states are recognized. MCP: `convert_plugin_to_native_vst2(instance_id)`.

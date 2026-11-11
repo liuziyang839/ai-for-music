@@ -346,8 +346,14 @@ off the MCP event loop so discovery and other requests remain responsive.
 replaces them without changing the project. Empty disables default folder scanning.
 Catalog rows expose `format`, `architecture`, `defaultIsolationMode` and optional
 `isolationWarning`. Native VST2 defaults to per-instance isolation; VST3 retains
-its main-process default. 32-bit DLLs are rejected without loading. Conversion
-from Ildaeil and format preference remain deferred until the phase A gate passes.
+its main-process default. Unsupported DLLs are rejected without loading.
+The catalog prefers VST3 by compatibility CID, then normalized vendor/name.
+`list_available_plugins(show_all_formats=True)` overrides filtering;
+`set_plugin_scan_paths(show_all_formats=True)` persists the preference without changing paths.
+`convert_plugin_to_native_vst2(instance_id=...)` explicitly converts one recognized
+Ildaeil/Carla VST2 state after its DLL is scanned. Stop playback first. The operation
+retains the instance ID, position, bypass and safely mapped automation and supports undo.
+Unknown/multiple plugins or unmapped state return a reason without replacement.
 
 `export_stems(mode="mix_stems")` queues time-aligned stereo WAVs for the channels
 feeding the master, including groups and returns. `mode="tracks"` queues the

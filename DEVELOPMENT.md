@@ -48,8 +48,8 @@ ASIO 打开前用 `--probe-asio` 独立子进程预检，8 秒超时会结束该
 0.177.0（GPL-3.0-or-later），不是 Steinberg VST2 SDK。主端与隔离子端均启用 VST2。
 VST2 默认 `per_instance`，VST3 缺省仍为 `in_process`，显式工程设置优先。
 扫描、原生参数快照与预设库接受 VST2，32 位 DLL 只记录“32 位插件不受支持”。
-设置可增删四个默认 VST2/VST3 路径。阶段 A 仍以真实插件门槛为准，未通过前不进入
-迁移及完整格式去重阶段；不能把“已接入”视为“全部兼容”。见 [VST2 接入](docs/vst2-hosting.md)。
+设置可增删四个默认 VST2/VST3 路径，提供格式偏好及显式 Ildaeil 迁移。
+阶段 A、B 的验收以具体插件、状态和输入为准，不能把“已接入”视为“全部兼容”。见 [VST2 接入](docs/vst2-hosting.md)。
 
 `src/Main.cpp` 负责进程模式、原生主窗口和退出保存；`WebHost.*` 承载 WebView2、异步文件选择器和桥接事件。React 的 `afm_request` 与 `ControlServer` 均调用 `Session::request`，只有 UI 来源可以省略 `expectedRevision`。所有修改请求（包括失败）在该边界发布带 `ui`/`ai` 来源的活动事件。协议见 `docs/bridge-protocol.md`。
 
@@ -222,3 +222,10 @@ python tests/run_isolation_regressions.py
 依赖保留各自许可，JUCE 与 Tracktion 分别授权。当前是本地开发验证；在对外分发前，需要按拟采用的开源或商业发行方式确认依赖许可。[JUCE 9 条款](https://juce.com/legal/juce-9-licence/)、[Tracktion 许可](https://github.com/Tracktion/tracktion_engine/blob/develop/LICENSE.md)
 
 增量同步验证：`node tests/test_sync_store.mjs` 检查生产补丁 reducer 的引用、排序、删除和断档；`python tests/test_sync_native.py` 检查原生缓存与独立完整快照；`python tests/test_sync_ui.py` 在 Project-4-01 副本中加载实际 React 界面。`python tests/sync_benchmark.py --label after` 在真实 WebView2 测试 34/100/200 轨，报告 `.runtime/sync-benchmark.json`。修改前同一脚本使用仅增加计时观测的基线可执行文件：`python tests/sync_benchmark.py --label before --exe .runtime/sync-baseline.exe`。
+
+
+VST2 目录默认优先 VST3：兼容 CID 优先，再按规范化厂家及名称匹配。
+设置提供“显示全部格式”，已保存的 VST2 实例仍按原格式加载。
+插件菜单和 MCP 的“转为原生 VST2”显式转换单个 Ildaeil/Carla 插件，可撤销。
+AGML2 工程副本的转换、撤销与重开波形逐采样一致；大型原工程完整混音尚未验收。
+当前安装的 Room 二进制入口异常及 Omnisphere 状态边界见 [VST2 验收](docs/vst2-hosting.md)。
