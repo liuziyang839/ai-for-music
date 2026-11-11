@@ -80,6 +80,7 @@ private:
     std::map<String, LiveGesture> liveGestures;
     std::unique_ptr<AutomationModes> automationModes;
     var executeLiveParameter(const var&);
+    var executeVca(const String&, const var&);
     bool requestActive = false;
     bool isolationInitialHistoryPending = true;
     void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;

@@ -15,6 +15,7 @@ using namespace juce;
 var Session::executePlugins(const String& method, const var& p) {
     if ((method == "plugin.load" || method == "plugin.builtin") && p.hasProperty("trackId") && p["trackId"].toString() != "master") {
         auto* target=track(p["trackId"].toString());
+        require(!isVcaTrack(*target), String::fromUTF8("VCA 是电平控制轨，请在成员轨添加插件"));
         require(!isFolderTrack(*target) || isSummingFolder(*target), String::fromUTF8("请先将文件夹转换为汇总型，再添加插件"));
     }
     if (method == "plugins.settings" || method == "plugins.settings_set") {

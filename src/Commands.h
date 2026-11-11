@@ -36,14 +36,17 @@ inline bool isInstrumentOutputSlot(const te::Plugin& p) {
 inline bool isUserPlugin(te::Plugin* p) {
     return p && !dynamic_cast<te::VolumeAndPanPlugin*>(p) && !dynamic_cast<te::LevelMeterPlugin*>(p)
         && !dynamic_cast<te::AuxSendPlugin*>(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)
-        && p->state[te::IDs::type].toString() != rackMidiZoneType;
+        && p->state[te::IDs::type].toString() != rackMidiZoneType
+        && p->state[te::IDs::type].toString() != "afm_vca_envelope"
+        && p->state[te::IDs::type].toString() != "afm_vca_gain";
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
+inline bool isVcaTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "vca"; }
 inline bool isFolderTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "folder"; }
 inline bool isSummingFolder(const te::AudioTrack& track) { return isFolderTrack(track) && track.state["AFM_FOLDER_TYPE"].toString() == "summing"; }
 inline bool isReturnTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "return"; }
 inline bool isInstrumentOutputTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "instrument_output"; }
-inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track) || isInstrumentOutputTrack(track) || isFolderTrack(track); }
+inline bool isMixerTrack(const te::AudioTrack& track) { return isGroupTrack(track) || isReturnTrack(track) || isInstrumentOutputTrack(track) || isFolderTrack(track) || isVcaTrack(track); }
 inline juce::ValueTree frozenSource(const te::AudioTrack& track) { return track.state.getChildWithName("AFM_FROZEN_SOURCE"); }
 inline bool isFrozenTrack(const te::AudioTrack& track) { return frozenSource(track).isValid(); }
 inline juce::ValueTree takeStack(const te::Clip& clip) { return clip.state.getChildWithName("AFM_TAKE_STACK"); }

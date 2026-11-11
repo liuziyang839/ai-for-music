@@ -43,6 +43,7 @@ var Session::startStemExport(const var& p) {
     batch.bitDepth = format.bitDepth;
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
     auto eligible = [&](te::AudioTrack& t) {
+        if (isVcaTrack(t)) return false;
         if (isFolderTrack(t) && (!isSummingFolder(t) || batch.mode == "tracks")) return false;
         if (isInstrumentOutputTrack(t) && !activeInstrumentOutput(t)) return false;
         return batch.mode == "tracks" ? !isGroupTrack(t) && !isReturnTrack(t) : t.getOutput().getDestinationTrack() == nullptr;

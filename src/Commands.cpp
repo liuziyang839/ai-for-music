@@ -5,6 +5,7 @@
 #include "MidiExchange.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
+#include "VcaControls.h"
 
 namespace afm {
 using namespace juce;
@@ -44,6 +45,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("vca.")) return executeVca(method, p);
     if (method.startsWith("folder.")) return executeFolders(method,p);
     if (method == "track.arm" && isFolderTrack(*track(stringField(p,"trackId")))) return executeFolders("folder.arm",p);
     if (method == "midi.import" || method == "midi.export") return exchangeMidi(*this, method, p);
@@ -285,6 +287,7 @@ var Session::execute(const String& method, const var& p) {
             return object({{"trackId", duplicate->itemID.toString()}});
         }
         if (method == "track.delete") {
+            if (isVcaTrack(*t)) return executeVca("vca.delete", object({{"vcaId", t->itemID.toString()}}));
             require(!isFolderTrack(*t), String::fromUTF8("请通过文件夹删除菜单选择保留轨道或一同删除"));
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
             require(!transport.isRecording() || !(bool)t->state["AFM_ARMED"], "Stop recording before deleting an armed track");
@@ -294,6 +297,7 @@ var Session::execute(const String& method, const var& p) {
                     removeInstrumentRack(*primary);
                 }
             removeTrackParallelRacks(*t);
+            removeVcaReferences(*t);
             removeTrackRoutes(*t);
             edit->deleteTrack(t);
             syncTrackOutputs(*edit);

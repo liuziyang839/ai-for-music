@@ -3,6 +3,7 @@
 #include "RemotePluginInstance.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
+#include "VcaControls.h"
 
 namespace afm {
 using namespace juce;
@@ -61,6 +62,8 @@ void Session::detachStateListeners() {
 }
 void Session::attachStateListeners() {
     syncFolderControls(*edit);
+    syncVcaMuteSolo(*edit);
+    refreshVcaControls(*edit);
     automationModes = std::make_unique<AutomationModes>(*this);
     isolationInitialHistoryPending = true;
     observedState = edit->state;
@@ -124,6 +127,9 @@ void Session::selectableObjectAboutToBeDeleted(te::Selectable* item) {
         if (static_cast<te::Selectable*>(*it) == item) { observedPlugins.erase(it); break; }
 }
 void Session::markStateDirty(ValueTree node, bool structure) {
+    const auto tracks = te::getAudioTracks(*edit);
+    if (std::any_of(tracks.begin(), tracks.end(), [](auto* t) { return isVcaTrack(*t); }))
+        for (auto* t : tracks) dirtyTracks.insert(t->itemID.toString());
     for (auto* t : te::getAudioTracks(*edit)) if (isFolderTrack(*t)) dirtyTracks.insert(t->itemID.toString());
     for (auto state = node; state.isValid(); state = state.getParent()) {
         if (state.hasType(te::IDs::CLIPSLOTS)) syncGlobalsDirty = syncHeaderDirty = true;

@@ -12,6 +12,7 @@
 #include "RemotePluginRecovery.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
+#include "VcaControls.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -238,6 +239,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
         }
     }
     registerDrumRack(engine);
+    registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
@@ -587,7 +589,8 @@ private:
             // explicit mix when undo removes a curve, without creating actions
             // inside undo/redo or reflecting live automation in the snapshot.
             if (auto* volume = dynamic_cast<te::VolumeAndPanPlugin*>(p)) {
-                if (!volume->volParam->hasAutomationPoints() && p->state.hasProperty("AFM_STATIC_VOLUME"))
+                if ((!volume->volParam->hasAutomationPoints() || (bool)p->state["AFM_VCA_CONTROL"])
+                    && p->state.hasProperty("AFM_STATIC_VOLUME"))
                     volume->volume.setValue((float)p->state["AFM_STATIC_VOLUME"], nullptr);
                 if (!volume->panParam->hasAutomationPoints() && p->state.hasProperty("AFM_STATIC_PAN"))
                     volume->pan.setValue((float)p->state["AFM_STATIC_PAN"], nullptr);
@@ -595,6 +598,8 @@ private:
             if (auto* send = dynamic_cast<te::AuxSendPlugin*>(p); send && !send->gain->hasAutomationPoints()
                 && p->state.hasProperty(staticSendProperty))
                 send->gainLevel.setValue((float)p->state[staticSendProperty], nullptr);
+            if (p->state[te::IDs::type].toString() == vcaEnvelopeType && p->state.hasProperty("AFM_STATIC_VCA_LEVEL"))
+                p->state.setProperty("level", p->state["AFM_STATIC_VCA_LEVEL"], nullptr);
             for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
             refreshMacroValues(*p);
             if (auto* rack = parallelRack(*p))
@@ -629,11 +634,12 @@ var Session::executeLiveParameter(const var& p) {
         LiveGesture gesture;
         gesture.method = stringField(target, "method");
         te::VolumeAndPanPlugin* volume = nullptr;
-        if (gesture.method == "track.gain" || gesture.method == "track.pan") {
-            const auto trackId = stringField(args, "trackId");
+        if (gesture.method == "track.gain" || gesture.method == "track.pan" || gesture.method == "vca.gain") {
+            const auto trackId = stringField(args, gesture.method == "vca.gain" ? "vcaId" : "trackId");
             auto* owner = trackId == "master" ? nullptr : track(trackId);
+            require(gesture.method != "vca.gain" || (owner && isVcaTrack(*owner)), "Select a VCA controller");
             volume = owner ? owner->getVolumePlugin() : edit->getMasterVolumePlugin().get();
-            gesture.field = gesture.method == "track.gain" ? "db" : "pan";
+            gesture.field = gesture.method == "track.pan" ? "pan" : "db";
         } else if (gesture.method == "rack.branch_set") {
             auto* rack = parallelRack(*plugin(stringField(args, "rackId")));
             require(rack != nullptr, "Parallel rack unavailable");
@@ -687,7 +693,7 @@ var Session::executeLiveParameter(const var& p) {
         auto& g = it->second;
         if (phase != "cancel") {
             const float value = (float)numberField(p, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
-                g.field == "normalized" || g.field == "pan" ? 1 : g.method == "track.gain" ? 12 : 6);
+                g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain") ? 12 : 6);
             g.finalValue = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
                 : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
             g.finalValue = g.parameter->snapToState(g.parameter->getValueRange().clipValue(g.finalValue));
@@ -731,7 +737,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
-        || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.");
+        || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.") || method.startsWith("vca.");
 }
 
 var Session::request(const var& envelope, Source source) {
@@ -820,8 +826,13 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
-        if (!live && !readOnly) syncFolderControls(*edit);
-        if (automationModes && !live && !readOnly && editsMusicalState(method)) automationModes->refresh();
+        if (!live && !readOnly) {
+            syncFolderControls(*edit);
+            syncVcaMuteSolo(*edit);
+            if (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo") refreshVcaControls(*edit);
+        }
+        if (automationModes && !live && !readOnly
+            && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo")) automationModes->refresh();
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.

@@ -2,6 +2,7 @@
 #include "Commands.h"
 #include "ParallelRacks.h"
 #include "TrackVersions.h"
+#include "VcaControls.h"
 #include <algorithm>
 
 namespace afm {
@@ -136,6 +137,7 @@ var Session::executeFolders(const String& method, const var& p) {
         require(ids && ids->size() <= 512, "trackIds must be an array of up to 512 tracks");
         for (auto id : *ids) {
             auto* t = track(id.toString());
+            require(!isVcaTrack(*t), String::fromUTF8("请通过 VCA 成员菜单分配文件夹"));
             require(t != folder && (!folder || !below(*folder,*t)), String::fromUTF8("文件夹不能包含自身或祖先"));
             result.addIfNotAlreadyThere(t);
         }
@@ -246,9 +248,10 @@ var Session::executeFolders(const String& method, const var& p) {
         for (int i=members.size();--i>=0;) {
             const auto id=members[i]->itemID.toString(); auto* member=find(*edit,id); if (!member) continue;
             if (!isFolderTrack(*member)) execute("track.delete",object({{"trackId",id}}));
-            else { removeTrackParallelRacks(*member); removeTrackRoutes(*member); edit->deleteTrack(member); }
+            else { removeVcaReferences(*member); removeTrackParallelRacks(*member); removeTrackRoutes(*member); edit->deleteTrack(member); }
         }
     }
+    removeVcaReferences(*folder);
     removeTrackParallelRacks(*folder); removeTrackRoutes(*folder); edit->deleteTrack(folder);
     routes(*edit); order(*edit); syncFolderControls(*edit); return true;
 }

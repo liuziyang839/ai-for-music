@@ -1,4 +1,5 @@
 #include "RecordingTestDevice.h"
+#include "../src/VcaControls.h"
 #include <cmath>
 
 namespace afm {
@@ -192,6 +193,7 @@ void RecordingTestDevice::timerCallback() {
         fields->setProperty("maxProcessingMicros", maxProcessingMicros.load());
         fields->setProperty("inputLatencySamples", inputLatency);
         fields->setProperty("outputLatencySamples", outputLatency);
+        fields->setProperty("vcaGainInitialisations", vcaGainInitialisations(*session.edit));
         if (const auto* context = session.edit->getTransport().getCurrentPlaybackContext())
             fields->setProperty("graphLatencySamples", context->getLatencySamples());
     }

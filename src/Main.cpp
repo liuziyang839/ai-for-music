@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "VcaControls.h"
 #include "CrashDiagnostics.h"
 #include "RemotePluginInstance.h"
 #include "PluginIsolation.h"
@@ -68,6 +69,7 @@ public:
                 worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);
+                refreshVcaControls(*worker->edit);
                 if (args.size() == 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
@@ -212,7 +214,8 @@ private:
             }
             const auto plugins = target->pluginList.getPlugins();
             for (auto* plugin : plugins)
-                if (dynamic_cast<te::AuxSendPlugin*>(plugin) || dynamic_cast<te::VolumeAndPanPlugin*>(plugin))
+                if (dynamic_cast<te::AuxSendPlugin*>(plugin) || dynamic_cast<te::VolumeAndPanPlugin*>(plugin)
+                    || plugin->state[te::IDs::type].toString() == vcaGainType)
                     plugin->deleteFromParent();
         }
         // Silencing an output with a fader preserves all its upstream processing

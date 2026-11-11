@@ -1,0 +1,77 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -266,6 +266,16 @@
+ 
+     AutomatableParameter& parameter;
+     AutomationCurve curve;
++
++    float getControlValueAt (TimePosition time, float fallback)
++    {
++        const juce::ScopedLock sl (parameterStreamLock);
++        if (! parameterStream || ! isEnabled())
++            return fallback;
++        if (lastTime.exchange (time) != time)
++            parameterStream->setPosition (time);
++        return parameterStream->getCurrentValue();
++    }
+ 
+ private:
+     LambdaTimer deferredUpdateTimer;
+@@ -1220,6 +1230,25 @@
+                            });
+ }
+ 
++float AutomatableParameter::getControlValueAt (TimePosition time, bool honourReadMode) const
++{
++    if (liveTouch.load())
++        return liveValue.load();
++    const auto fallback = currentParameterValue.load();
++    float base = ((honourReadMode && ! automationReadEnabled.load()) || isCurrentlyRecording())
++        ? fallback : curveSource->getControlValueAt (time, fallback);
++    float modifier = 0.0f;
++    getAutomationSourceList().visitSources ([&] (AutomationSource& source)
++    {
++        source.setPosition (time);
++        if (source.isEnabled())
++            source.processValue (base, modifier);
++    });
++    if (modifier != 0.0f)
++        return valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, valueRange.convertTo0to1 (base) + modifier));
++    return base;
++}
++
+ void AutomatableParameter::updateFromAutomationSources (TimePosition time)
+ {
+     if (updateParametersRecursionCheck)
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -83,6 +83,8 @@
+     // Optional message-thread host policy for native editor gestures.
+     std::function<bool(float)> liveEditHandler;
+     void setAutomationReadEnabled (bool enabled) { automationReadEnabled.store (enabled); }
++    // Read a control source without changing its cached playback value.
++    float getControlValueAt (TimePosition, bool honourReadMode = true) const;
+     void updateToFollowCurve (TimePosition);
+ 
+     /** Call to indicate this parameter is about to be changed. */
+--- a/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
++++ b/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
+@@ -117,7 +117,8 @@
+     }
+     else
+     {
+-        addAutomatableParameter (volParam = new VolAutomatableParameter ("volume", TRANS("Volume"), *this, { 0.0f, 1.0f }));
++        addAutomatableParameter (volParam = new VolAutomatableParameter ("volume", TRANS("Volume"), *this,
++            { 0.0f, (bool) state["AFM_VCA_CONTROL"] ? decibelsToVolumeFaderPosition (12.0f) : 1.0f }));
+         addAutomatableParameter (panParam = new PanAutomatableParameter ("pan", TRANS("Pan"), *this, { -1.0f, 1.0f }));
+     }
+ 
+@@ -294,7 +295,7 @@
+ 
+ void VolumeAndPanPlugin::setSliderPos (float newV)
+ {
+-    volParam->setParameter (juce::jlimit (0.0f, 1.0f, newV), juce::sendNotification);
++    volParam->setParameter (volParam->getValueRange().clipValue (newV), juce::sendNotification);
+ }
+ 
+ void VolumeAndPanPlugin::setPan (float p)

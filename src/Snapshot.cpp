@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
+#include "VcaControls.h"
 #include "PluginIsolation.h"
 #include "AudioDevices.h"
 #include "TrackVersions.h"
@@ -74,7 +75,8 @@ var Session::transportSnapshot() const {
     auto position = transport.getPosition();
     auto audition = chainPlaybackSnapshot();
     return object({{"playing", transport.isPlaying() || audition.isObject()}, {"recording", transport.isRecording()},
-        {"chainPlayback", audition}, {"scenePlayback", scenePlaybackSnapshot()},
+        {"chainPlayback", audition}, {"scenePlayback", scenePlaybackSnapshot()}, {"effectiveGains", vcaEffectiveGains(*edit)},
+        {"vcaGainLimited", vcaGainLimits(*edit)},
         {"punchPhase", punchPhase()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"meter", meterSnapshot(*edit, position)},
@@ -122,7 +124,7 @@ var describeTrack(te::AudioTrack& track, int index) {
     for (auto* c : t->getClips()) instrument |= dynamic_cast<te::MidiClip*>(c) != nullptr;
     auto* volume = t->getVolumePlugin();
     const auto* destination = t->getOutput().getDestinationTrack();
-    const String kind = isFolderTrack(*t) ? "folder" : isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
+    const String kind = isVcaTrack(*t) ? "vca" : isFolderTrack(*t) ? "folder" : isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
         : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
     auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
         {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
@@ -135,6 +137,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
     describeFolder(*t,trackState);
+    describeVca(*t, trackState);
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())
         trackState.getDynamicObject()->setProperty("trackVersions", versions);

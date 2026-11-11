@@ -204,6 +204,7 @@ var Session::executeRouting(const String& method, const var& p) {
         for (const auto& item : *ids) {
             require(item.isString(), "trackIds must contain track IDs");
             auto* source = track(item.toString());
+            require(!isVcaTrack(*source), String::fromUTF8("VCA 通过成员分配控制电平"));
             require(!insideSummingFolder(*source), String::fromUTF8("请先移出汇总型文件夹再更改输出"));
             require(!target || !isReturnTrack(*source), "Return tracks output to the master");
             require(!target || !feedsInto(*target, *source), "This route would create a feedback loop");
@@ -214,6 +215,7 @@ var Session::executeRouting(const String& method, const var& p) {
         return true;
     }
     auto* source = track(stringField(p, "trackId"));
+    require(!isVcaTrack(*source), String::fromUTF8("请在 VCA 成员轨上设置发送"));
     auto* target = track(stringField(p, "returnId"));
     require(isReturnTrack(*target) && returnInput(*target), "Choose an existing return track");
     const auto bus = returnInput(*target)->busNumber.get();

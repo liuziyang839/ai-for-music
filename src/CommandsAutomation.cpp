@@ -2,6 +2,7 @@
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "AutomationModes.h"
+#include "VcaControls.h"
 #include <algorithm>
 #include <limits>
 
@@ -12,6 +13,7 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
     std::vector<AutomationTarget> targets;
     if (auto* volume = track.getVolumePlugin()) {
         targets.push_back({"volume", "Volume", volume->volParam.get()});
+        if (isVcaTrack(track)) return targets;
         targets.push_back({"pan", "Pan", volume->panParam.get()});
     }
     for (auto macro : trackMacros(track))
@@ -35,6 +37,7 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
         for (auto* parameter : plugin->getAutomatableParameters())
             targets.push_back({plugin->itemID.toString() + ":" + parameter->paramID,
                 plugin->getName() + String::fromUTF8(" · ") + parameter->getParameterName(), parameter});
+    addVcaAutomationTargets(track, targets);
     return targets;
 }
 
@@ -65,10 +68,14 @@ var Session::executeAutomation(const String& method, const var& p) {
         require(mode.isEmpty() || mode == "off" || mode == "read" || mode == "touch" || mode == "latch" || mode == "write", "Unknown automation mode");
         require(!edit->getTransport().isPlaying() || mode.isEmpty(), String::fromUTF8("停止播放后再切换自动化模式"));
         const double glideMs = p.hasProperty("glideMs") ? numberField(p, "glideMs", 1, 2000) : (double)edit->state.getProperty("AFM_AUTOMATION_GLIDE_MS", 50.0);
+        if (mode.isNotEmpty()) beginParameterEdit(*edit);
         if (p.hasProperty("glideMs")) edit->state.setProperty("AFM_AUTOMATION_GLIDE_MS", glideMs, &edit->getUndoManager());
         Array<var> list;
         for (auto* t : tracks) {
-            if (mode.isNotEmpty()) t->state.setProperty("AFM_AUTOMATION_MODE", mode, &edit->getUndoManager());
+            if (mode.isNotEmpty()) {
+                t->state.setProperty("AFM_AUTOMATION_MODE", mode, &edit->getUndoManager());
+                releaseVcaEnvelopeReadModes(*t);
+            }
             list.add(object({{"trackId", t->itemID.toString()}, {"mode", automationMode(*t)}, {"glideMs", glideMs}}));
         }
         if (automationModes) automationModes->refresh();
@@ -113,6 +120,8 @@ var Session::executeAutomation(const String& method, const var& p) {
     if (auto* plugin = parameter.getPlugin())
         require(controllingMacro(*plugin, parameter.paramID).isEmpty(), String::fromUTF8("This parameter is controlled by a track macro；请使用对应宏"));
     if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing macros；请先解冻轨道再编辑宏"));
+    if (id.startsWith("vca:"))
+        parameter.getPlugin()->state.removeProperty("AFM_VCA_BAKED_READ", &edit->getUndoManager());
     auto& curve = parameter.getCurve();
     const auto current = parameter.getCurrentValue();
     auto* undo = &edit->getUndoManager();
