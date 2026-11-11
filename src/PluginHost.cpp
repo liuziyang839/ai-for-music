@@ -568,26 +568,43 @@ public:
     void handleAsyncUpdate() override {
         if (exiting.load(std::memory_order_acquire)) return;
         setLatencySamples(reportedLatency.load());
-        for (auto* parameter : getParameters()) {
-            auto* p = static_cast<RemoteParameter*>(parameter);
-            if (p->notify.exchange(false)) p->sendValueChangedMessageToListeners(p->getValue());
-        }
-        // Gestures are delivered by a queued message independently of audio.
-        // Parameter gesture data uses atomics; no queue crosses the audio thread.
-        std::vector<std::pair<int, bool>> gestures;
+        struct Notice { RemoteParameter* parameter; float value; uint32_t previous, next; bool changed; };
+        std::vector<Notice> notices;
         {
             ReadGuard guard(*this);
             auto* g = guard ? active.load(std::memory_order_acquire) : nullptr;
             if (g && !g->fault.load()) for (auto* parameter : getParameters()) {
                 auto* p = static_cast<RemoteParameter*>(parameter);
-                auto& s = g->mapping.s->parameters[p->index];
-                auto v = (uint32_t)read32(s.gestureVersion);
-                if (v != guiGestureRevision[p->index]) { guiGestureRevision[p->index] = v; gestures.emplace_back(p->index, read32(s.gesture) != 0); }
+                auto& source = g->mapping.s->parameters[p->index];
+                const auto next = (uint32_t)read32(source.gestureVersion);
+                const auto previous = guiGestureRevision[p->index];
+                const bool changed = p->notify.exchange(false);
+                if (changed || previous != next) notices.push_back({p, p->getValue(), previous, next, changed});
+                guiGestureRevision[p->index] = next;
             }
         }
-        // Listener callbacks may synchronously re-enter host commands. Never
-        // retain a generation reader across an external callback.
-        for (const auto& [index, begin] : gestures) { auto* p = getParameters()[index]; if (begin) p->beginChangeGesture(); else p->endChangeGesture(); }
+        // Never retain a generation reader across listeners. Begin must precede
+        // its value and end must follow it, including a short begin/end pair
+        // coalesced into one message. Keep the adopted value across begin: the
+        // host's Touch policy can synchronously reassert the preceding value.
+        for (const auto& notice : notices) {
+            auto* p = notice.parameter;
+            auto version = notice.previous;
+            if (notice.next - version > 64) version = notice.next - 2 + (notice.next & 1);
+            while (version != notice.next) {
+                ++version;
+                if (version & 1) {
+                    p->beginChangeGesture();
+                    p->setHostValue(notice.value);
+                    p->sendValueChangedMessageToListeners(notice.value);
+                } else {
+                    p->sendValueChangedMessageToListeners(notice.value);
+                    p->endChangeGesture();
+                }
+            }
+            if (notice.changed && notice.previous == notice.next)
+                p->sendValueChangedMessageToListeners(notice.value);
+        }
         if (displayDirty.exchange(false)) updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     }
     std::array<uint32_t, maxParameters> guiGestureRevision{};

@@ -7,6 +7,7 @@
 #include "ControlServer.h"
 #include "AudioDriverProbe.h"
 #include "SlicePads.h"
+#include "AutomationModes.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
 #include <cmath>
@@ -260,6 +261,9 @@ private:
                     ext->setEnabled(false);
                 }
             worker->restoreNativeParameterState();
+            for (auto* track : te::getAudioTracks(*worker->edit))
+                for (const auto& target : automationTargets(*track))
+                    target.parameter->setAutomationReadEnabled(automationMode(*track) != "off");
             WavAudioFormat wav;
             FlacAudioFormat flac;
             te::Renderer::Parameters params(*worker->edit);

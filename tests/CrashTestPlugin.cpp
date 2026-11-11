@@ -48,7 +48,7 @@ private:
 // Fault choice normalized index/5: none, AV, infinite, slow, memory, corrupt.
 // Then controller_test, probe, and the eight observations in declaration order.
 // All 14 are within the first 16 native parameters (even with VST3 bypass).
-class CrashTestPlugin final : public juce::AudioProcessor {
+class CrashTestPlugin final : public juce::AudioProcessor, private juce::Timer {
 public:
     CrashTestPlugin() : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -60,7 +60,10 @@ public:
                                   observedMidi, observedNote, observedNoteSample, observedNoteOffset})
             addParameter(observation);
         addParameter(sampleLatency); addParameter(sidechainProbe);
+        addParameter(gestureTest);
+        startTimer(30);
     }
+    ~CrashTestPlugin() override { stopTimer(); }
     const juce::String getName() const override { return "AFM Crash Test"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -188,6 +191,41 @@ public:
         corruptState.store(false, std::memory_order_release);
     }
 private:
+    // Exercise the actual plugin wrapper's editor gesture callbacks without
+    // opening a window or using desktop input automation. Inactive by default.
+    void traceGesture(const char* phase) {
+        const auto path = juce::SystemStats::getEnvironmentVariable("AFM_GESTURE_TRACE", "");
+        if (path.isEmpty()) return;
+        juce::int64 sample = -1;
+        if (auto* head = getPlayHead()) if (auto position = head->getPosition())
+            if (auto samples = position->getTimeInSamples()) sample = *samples;
+        juce::File(path).appendText("{\"phase\":\"" + juce::String(phase) + "\",\"sample\":"
+            + juce::String(sample) + ",\"value\":" + juce::String(gain->get() / 2, 8) + "}\n");
+    }
+    void timerCallback() override {
+        if (!gestureTest->get() && gestureStep == 0) { gestureArmed = true; return; }
+        if (gestureStep == 0) {
+            if (!gestureArmed) return;
+            gestureArmed = false;
+            traceGesture("begin");
+            gain->beginChangeGesture();
+        }
+        else if (gestureStep <= 10) {
+            gain->setValueNotifyingHost(.5f - .02f * gestureStep);
+            traceGesture("value");
+        }
+        else {
+            traceGesture("end");
+            gain->endChangeGesture();
+            gestureTest->setValueNotifyingHost(0);
+            gestureStep = 0;
+            return;
+        }
+        ++gestureStep;
+    }
+    int gestureStep = 0;
+    bool gestureArmed = true;
+    juce::AudioParameterBool* gestureTest = new juce::AudioParameterBool({"gesture_test", 1}, "Gesture Test", false);
     void observe(const juce::MidiBuffer& midi) {
         juce::int64 blockSample = 0;
         if (auto* playhead = getPlayHead()) if (auto position = playhead->getPosition()) {

@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
+#include "AutomationModes.h"
 
 namespace afm {
 using namespace juce;
@@ -40,6 +41,7 @@ bool updateEntity(var& cached, var next) {
 }
 
 void Session::detachStateListeners() {
+    automationModes.reset();
     for (auto& [id, gesture] : liveGestures)
         gesture.parameter->setLiveParameter(gesture.before, false);
     liveGestures.clear();
@@ -57,6 +59,7 @@ void Session::detachStateListeners() {
     observedState = {};
 }
 void Session::attachStateListeners() {
+    automationModes = std::make_unique<AutomationModes>(*this);
     isolationInitialHistoryPending = true;
     observedState = edit->state;
     observedState.addListener(this);

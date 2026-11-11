@@ -3,6 +3,7 @@
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "MidiExchange.h"
+#include "AutomationModes.h"
 
 namespace afm {
 using namespace juce;
@@ -76,7 +77,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("rack.")) return executeParallelRacks(method, p);
     if (method.startsWith("articulation.")) return executeArticulations(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
-    if (method.startsWith("automation.")) return executeAutomation(method, p);
+    if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
         || method == "transport.midi_cycle")
         return executeRecording(method, p);
@@ -92,6 +93,13 @@ var Session::execute(const String& method, const var& p) {
         stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
+        // A completed automation pass is the next undo action after stop.
+        if (!play && automationModes && automationModes->hasPass()) {
+            automationModes->finishPass();
+            transport.stop(false, false);
+            captureNativeParameterState();
+            return true;
+        }
         if (!play && transport.isRecording()) { stopRecordingPass(); return true; }
         if (!play) {
             collectSceneCapture(true);
@@ -101,6 +109,7 @@ var Session::execute(const String& method, const var& p) {
         auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
         edit->getUndoManager().perform(new CallbackAction([this, setPlaying, play] {
             setPlaying(play);
+            if (play && automationModes) automationModes->playbackStarted();
             if (!play) captureNativeParameterState();
         }, [this, setPlaying, wasPlaying] {
             setPlaying(wasPlaying);

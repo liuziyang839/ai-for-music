@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AutomationModes.h"
 #include "PluginIsolation.h"
 #include "AudioDevices.h"
 #include "TrackVersions.h"
@@ -130,6 +131,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
+        {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())

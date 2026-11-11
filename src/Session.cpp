@@ -10,6 +10,7 @@
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
+#include "AutomationModes.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -393,6 +394,7 @@ void Session::prepareForShutdown() {
     if (!recovery || !recovery->pending) save();
 }
 void Session::finishRecording(bool keepPlaying) {
+    if (automationModes && !keepPlaying) automationModes->finishPass();
     if (edit && edit->getTransport().isRecording()) {
         edit->getUndoManager().beginNewTransaction("Record");
         if (keepPlaying) edit->getTransport().stopRecording(false);
@@ -647,11 +649,19 @@ var Session::executeLiveParameter(const var& p) {
             gesture.parameter = send->gain;
             gesture.field = "db";
             gesture.staticProperty = staticSendProperty;
+        } else if (gesture.method == "macro.set") {
+            auto* owner = track(stringField(args, "trackId"));
+            require(!isFrozenTrack(*owner) && !isFreezing(*owner), String::fromUTF8("请先解冻轨道再编辑宏"));
+            for (auto macro : trackMacros(*owner))
+                if (macro->paramID == stringField(args, "macroId")) gesture.parameter = macro;
+            gesture.track = owner;
+            gesture.owner = owner->getVolumePlugin();
+            gesture.field = "normalized";
         } else if (gesture.method == "plugin.parameter_set") {
             gesture.owner = plugin(stringField(args, "instanceId"));
             gesture.parameter = gesture.owner->getAutomatableParameterByID(stringField(args, "parameterId"));
             require(gesture.parameter != nullptr, "Parameter unavailable");
-            require(controllingMacro(*gesture.owner, gesture.parameter->paramID).isEmpty(), "Parameter controlled by macro");
+            require(controllingMacro(*gesture.owner, gesture.parameter->paramID).isEmpty(), String::fromUTF8("此参数由宏控制，请使用对应宏"));
             gesture.field = "normalized";
         } else require(false, "Unsupported live target");
         if (volume) {
@@ -666,6 +676,7 @@ var Session::executeLiveParameter(const var& p) {
             ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
             : gesture.parameter->getCurrentExplicitValue();
         gesture.finalValue = gesture.parameter->getCurrentValue();
+        if (automationModes) automationModes->begin(*gesture.parameter);
         gesture.parameter->setLiveParameter(gesture.finalValue, true);
         liveGestures.emplace(id, std::move(gesture));
     } else {
@@ -680,10 +691,17 @@ var Session::executeLiveParameter(const var& p) {
                 : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
             g.finalValue = g.parameter->snapToState(g.parameter->getValueRange().clipValue(g.finalValue));
             g.parameter->setLiveParameter(g.finalValue, true);
+            if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
         }
         if (phase == "end" || phase == "cancel") {
             const auto gesture = g;
             liveGestures.erase(it);
+            if (automationModes && automationModes->owns(*gesture.parameter)) {
+                automationModes->end(*gesture.parameter, phase == "cancel");
+                markStateDirty(gesture.owner->state);
+                return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0},
+                    {"automationTimeSeconds", automationModes->clockPosition()}});
+            }
             auto set = [gesture](float value) {
                 gesture.parameter->setLiveParameter(value, false);
                 if (gesture.staticProperty.isNotEmpty())
@@ -701,7 +719,8 @@ var Session::executeLiveParameter(const var& p) {
             markStateDirty(gesture.owner->state);
         }
     }
-    return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0}});
+    return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0},
+        {"automationTimeSeconds", automationModes ? automationModes->clockPosition() : edit->getTransport().getPosition().inSeconds()}});
 }
 
 static bool editsMusicalState(const String& method) {
@@ -746,7 +765,8 @@ var Session::request(const var& envelope, Source source) {
             return report(cached.second.second);
         }
         if (!live) for (auto& job : jobs) updateJob(*job);
-        const bool readOnly = isReadOnly(method);
+        const bool readOnly = isReadOnly(method) || (method == "track.automation_mode"
+            && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
         const bool startsTrackRender = method == "track.freeze" || method == "track.bounce"
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
         const bool chainStop = method == "chain.stop" || (chainPlayback
@@ -799,6 +819,7 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
+        if (automationModes && !live && !readOnly && editsMusicalState(method)) automationModes->refresh();
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.

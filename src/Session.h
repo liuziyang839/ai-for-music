@@ -19,6 +19,7 @@ class TransientAnalysis;
 class MidiRecall;
 class AudioTestTone;
 class ProjectRecovery;
+class AutomationModes;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -71,11 +72,13 @@ private:
     void collectIsolationReloads();
     struct LiveGesture {
         te::Plugin::Ptr owner;
+        te::Track::Ptr track;
         te::AutomatableParameter::Ptr parameter;
         String method, field, staticProperty;
         float before = 0, finalValue = 0;
     };
     std::map<String, LiveGesture> liveGestures;
+    std::unique_ptr<AutomationModes> automationModes;
     var executeLiveParameter(const var&);
     bool requestActive = false;
     bool isolationInitialHistoryPending = true;

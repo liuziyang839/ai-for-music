@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
+#include "AutomationModes.h"
 #include <algorithm>
 #include <limits>
 
@@ -53,12 +54,39 @@ Array<var> automationSnapshot(te::AudioTrack& track) {
 }
 
 var Session::executeAutomation(const String& method, const var& p) {
+    if (method == "track.automation_mode") {
+        Array<te::AudioTrack*> tracks;
+        if ((bool)p["all"]) tracks = te::getAudioTracks(*edit);
+        else if (auto* ids = p["trackIds"].getArray()) {
+            require(!ids->isEmpty() && ids->size() <= 512, "trackIds must contain 1 to 512 tracks");
+            for (const auto& id : *ids) tracks.addIfNotAlreadyThere(track(id.toString()));
+        } else tracks.add(track(stringField(p, "trackId")));
+        const auto mode = p.hasProperty("mode") ? stringField(p, "mode") : String();
+        require(mode.isEmpty() || mode == "off" || mode == "read" || mode == "touch" || mode == "latch" || mode == "write", "Unknown automation mode");
+        require(!edit->getTransport().isPlaying() || mode.isEmpty(), String::fromUTF8("停止播放后再切换自动化模式"));
+        const double glideMs = p.hasProperty("glideMs") ? numberField(p, "glideMs", 1, 2000) : (double)edit->state.getProperty("AFM_AUTOMATION_GLIDE_MS", 50.0);
+        if (p.hasProperty("glideMs")) edit->state.setProperty("AFM_AUTOMATION_GLIDE_MS", glideMs, &edit->getUndoManager());
+        Array<var> list;
+        for (auto* t : tracks) {
+            if (mode.isNotEmpty()) t->state.setProperty("AFM_AUTOMATION_MODE", mode, &edit->getUndoManager());
+            list.add(object({{"trackId", t->itemID.toString()}, {"mode", automationMode(*t)}, {"glideMs", glideMs}}));
+        }
+        if (automationModes) automationModes->refresh();
+        return list;
+    }
     auto* t = track(stringField(p, "trackId"));
     auto targets = automationTargets(*t);
     if (method == "automation.params") {
         Array<var> list;
         for (const auto& target : targets) {
-            list.add(object({{"param", target.param}, {"name", target.name},
+            const bool frozenMacro = isFrozenTrack(*t) && dynamic_cast<te::MacroParameter*>(target.parameter);
+            const bool mapped = target.parameter->getPlugin()
+                && controllingMacro(*target.parameter->getPlugin(), target.parameter->paramID).isNotEmpty();
+            list.add(object({{"param", target.param}, {"name", target.name}, {"mode", automationMode(*t)},
+                {"writing", target.parameter->isCurrentlyRecording()},
+                {"writable", !frozenMacro && !mapped},
+                {"restriction", frozenMacro ? String::fromUTF8("请先解冻轨道再编辑宏")
+                    : mapped ? String::fromUTF8("此参数由宏控制，请使用对应宏") : String()},
                 {"value", target.parameter->getCurrentNormalisedValue()},
                 {"valueText", target.parameter->getCurrentValueAsString()}}));
             if (list.size() == 400) break;
@@ -83,8 +111,8 @@ var Session::executeAutomation(const String& method, const var& p) {
     auto& parameter = *found->parameter;
     auto* macro = dynamic_cast<te::MacroParameter*>(&parameter);
     if (auto* plugin = parameter.getPlugin())
-        require(controllingMacro(*plugin, parameter.paramID).isEmpty(), "This parameter is controlled by a track macro");
-    if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), "Unfreeze the track before editing macros");
+        require(controllingMacro(*plugin, parameter.paramID).isEmpty(), String::fromUTF8("This parameter is controlled by a track macro；请使用对应宏"));
+    if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing macros；请先解冻轨道再编辑宏"));
     auto& curve = parameter.getCurve();
     const auto current = parameter.getCurrentValue();
     auto* undo = &edit->getUndoManager();
