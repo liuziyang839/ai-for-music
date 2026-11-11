@@ -1,5 +1,6 @@
 #include "RecordingTestDevice.h"
 #include "../src/VcaControls.h"
+#include "../src/MidiMapping.h"
 #include <cmath>
 
 namespace afm {
@@ -80,8 +81,8 @@ void RecordingTestDevice::hiResTimerCallback() {
             buffer.setSample(0, i, 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 220.0 / 48000.0));
             buffer.setSample(1, i, pairedInputs ? 0.125f * (float)std::sin(frame * juce::MathConstants<double>::twoPi * 330.0 / 48000.0) : 0.0f);
         }
-        if (!scriptedMidi && frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
-        if (!scriptedMidi && frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
+        if (!scriptedMidi && !session.midiMapping->testing() && frame % 24000 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), i);
+        if (!scriptedMidi && !session.midiMapping->testing() && frame % 24000 == 12000) midi.addEvent(juce::MidiMessage::noteOff(1, 69), i);
     }
     if (const auto origin = midiOrigin.load(); scriptedMidi && origin >= 0) {
         const auto first = start - origin, last = first + buffer.getNumSamples();
@@ -90,6 +91,7 @@ void RecordingTestDevice::hiResTimerCallback() {
             midi.addEvent(it->message, (int)(it->frame - first));
     }
     const auto processingStarted = juce::Time::getMillisecondCounterHiRes();
+    session.midiMapping->processTestInput(midi);
     device.processBlock(buffer, midi);
     const auto micros = (juce::Time::getMillisecondCounterHiRes() - processingStarted) * 1000.0;
     maxProcessingMicros.store(juce::jmax(maxProcessingMicros.load(), micros));

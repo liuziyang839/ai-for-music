@@ -6,6 +6,7 @@
 #include "AutomationModes.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
+#include "MidiMapping.h"
 
 namespace afm {
 using namespace juce;
@@ -45,6 +46,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("midi_map.") || method.startsWith("test.midi.")) return midiMapping->command(method, p);
     if (method.startsWith("vca.")) return executeVca(method, p);
     if (method.startsWith("folder.")) return executeFolders(method,p);
     if (method == "track.arm" && isFolderTrack(*track(stringField(p,"trackId")))) return executeFolders("folder.arm",p);

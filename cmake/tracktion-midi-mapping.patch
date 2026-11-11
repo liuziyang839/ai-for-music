@@ -1,0 +1,25 @@
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -191,6 +191,10 @@
+     virtual bool isMidiDriverUsedForIncommingMessageTiming()                        { return true; }
+     virtual void setMidiDriverUsedForIncommingMessageTiming (bool)                  {}
+ 
++    /// Host controller filter, before keyboard state, aggregation and recording.
++    /// Called on the input thread. Must be bounded and must not open devices.
++    virtual bool consumeIncomingMidiMessage (MidiInputDevice&, const juce::MidiMessage&) { return false; }
++
+     virtual bool shouldPlayMidiGuideNotes()                                         { return false; }
+ 
+     virtual int getNumberOfCPUsToUseForAudio()                                      { return juce::jmax (1, juce::SystemStats::getNumCpus()); }
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -546,6 +546,9 @@
+ 
+ void MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+ {
++    if (isEnabled() && engine.getEngineBehaviour().consumeIncomingMidiMessage (*this, m))
++        return;
++
+     const juce::ScopedValueSetter<bool> svs (eventReceivedFromDevice, true, false);
+     handleIncomingMidiMessage (m, midiSourceID);
+     keyboardState.processNextMidiEvent (m);

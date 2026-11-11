@@ -9,6 +9,7 @@
 #include "AudioDriverProbe.h"
 #include "SlicePads.h"
 #include "AutomationModes.h"
+#include "MidiMapping.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
 #include <cmath>
@@ -82,11 +83,14 @@ public:
         if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
         try {
             const bool testInputs = args.contains("--test-inputs");
+            require(!args.contains("--test-midi") || (testInputs && args.contains("--headless")),
+                "--test-midi requires --headless --test-inputs");
             if (testInputs && settingsDirectory == File()
                 && SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim().isEmpty())
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
             session = std::make_unique<Session>(workspace,
                 (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
+            if (args.contains("--test-midi")) session->midiMapping->enableTest();
             if (args.contains("--isolation-gate")) {
                 require(testInputs && args.contains("--headless"), "Gate requires --headless --test-inputs");
                 auto index = args.indexOf("--isolation-gate");

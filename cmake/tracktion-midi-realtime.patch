@@ -1,0 +1,91 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -86,6 +86,10 @@
+ 
+     // Non-writing Touch override. Values use the native parameter range.
+     void setLiveParameter (float value, bool touching);
++
++    // Input-thread publication; DSP consumes this at its normal block boundary.
++    // Never calls plugins, attached values, listeners or the undo manager.
++    void setRealtimeLiveParameter (float value, bool touching) noexcept;
+     // Optional message-thread host policy for native editor gestures.
+     std::function<bool(float)> liveEditHandler;
+     void setAutomationReadEnabled (bool enabled) { automationReadEnabled.store (enabled); }
+@@ -282,6 +286,8 @@
+     std::atomic<bool> automationReadEnabled { true };
+     std::atomic<bool> liveTouch { false };
+     std::atomic<float> liveValue { 0.0f };
++    std::atomic<bool> realtimeTouch { false };
++    std::atomic<float> realtimeValue { 0.0f };
+     int gestureCount = 0;
+ 
+     juce::ValueTree modifiersState;
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -1232,7 +1232,7 @@
+ 
+ float AutomatableParameter::getControlValueAt (TimePosition time, bool honourReadMode) const
+ {
+-    if (liveTouch.load())
++    if (realtimeTouch.load() || liveTouch.load())
+-        return liveValue.load();
++        return realtimeTouch.load() ? realtimeValue.load() : liveValue.load();
+     const auto fallback = currentParameterValue.load();
+     float base = ((honourReadMode && ! automationReadEnabled.load()) || isCurrentlyRecording())
+@@ -1256,10 +1256,10 @@
+ 
+     const juce::ScopedValueSetter<bool> svs (updateParametersRecursionCheck, true);
+ 
+-    if (liveTouch.load())
++    if (realtimeTouch.load() || liveTouch.load())
+     {
+         currentModifierValue = 0.0f;
+-        setParameterValue (liveValue.load(), true);
++        setParameterValue (realtimeTouch.load() ? realtimeValue.load() : liveValue.load(), true);
+         return;
+     }
+ 
+@@ -1489,7 +1489,7 @@
+         {
+             ed.getParameterChangeHandler().parameterChanged (*this, true);
+ 
+-            if (attachedValue != nullptr && ! liveTouch.load())
++            if (attachedValue != nullptr && ! liveTouch.load() && ! realtimeTouch.load())
+                 attachedValue->triggerAsyncUpdate();
+         }
+         else
+@@ -1563,6 +1563,13 @@
+     }
+ }
+ 
++void AutomatableParameter::setRealtimeLiveParameter (float value, bool touching) noexcept
++{
++    if (touching)
++        realtimeValue.store (value);
++    realtimeTouch.store (touching);
++}
++
+ void AutomatableParameter::setLiveParameter (float value, bool touching)
+ {
+     TRACKTION_ASSERT_MESSAGE_THREAD
+@@ -1574,7 +1581,7 @@
+     if (attachedValue != nullptr && touching)
+         attachedValue->cancelPendingUpdate();
+     currentModifierValue = 0.0f;
+-    setParameterValue (value, true);
++    setParameterValue (realtimeTouch.load() ? realtimeValue.load() : value, true);
+ }
+ 
+ void AutomatableParameter::setNormalisedParameter (float value, juce::NotificationType nt)
+@@ -1627,9 +1634,9 @@
+ void AutomatableParameter::updateToFollowCurve (TimePosition time)
+ {
+     TRACKTION_ASSERT_MESSAGE_THREAD
+-    if (liveTouch.load())
++    if (realtimeTouch.load() || liveTouch.load())
+     {
+         currentModifierValue = 0.0f;
+-        setParameterValue (liveValue.load(), true);
++        setParameterValue (realtimeTouch.load() ? realtimeValue.load() : liveValue.load(), true);
+         return;
+     }

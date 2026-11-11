@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(AIForMusic VERSION 0.1.0 LANGUAGES C CXX)
+option(AFM_ENABLE_MIDI_TESTS "Enable guarded headless MIDI injection/capture" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -29,7 +30,9 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-live-parameters.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-automation-modes.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-vca-db.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-native-edit-time.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-native-edit-time.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-mapping.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-realtime.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -78,7 +81,7 @@ juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
-target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/ControlServer.cpp
+target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/TrackFolders.cpp src/VcaControls.cpp
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
@@ -86,6 +89,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Sess
     src/DrumRack.cpp src/DrumPattern.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp src/RackZones.cpp
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp
     tests/RecordingTestDevice.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
+set_source_files_properties(src/MidiMapping.cpp PROPERTIES COMPILE_DEFINITIONS "AFM_ENABLE_MIDI_TESTS=$<BOOL:${AFM_ENABLE_MIDI_TESTS}>")
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1

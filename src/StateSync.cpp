@@ -4,6 +4,7 @@
 #include "AutomationModes.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
+#include "MidiMapping.h"
 
 namespace afm {
 using namespace juce;
@@ -80,7 +81,10 @@ void Session::attachStateListeners() {
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
     }
 }
-void Session::changeListenerCallback(ChangeBroadcaster*) { syncHeaderDirty = true; }
+void Session::changeListenerCallback(ChangeBroadcaster* source) {
+    syncHeaderDirty = true;
+    if (midiMapping && (source == &engine.getDeviceManager() || source == &engine.getDeviceManager().deviceManager)) midiMapping->refreshInputs();
+}
 void Session::updatePluginCrashHistory(te::ExternalPlugin& source) {
     if (!edit || &source.edit != edit.get() || !notePluginIsolationChange(source)) return;
     // A crash changes local per-plugin history for every instance of that binary.

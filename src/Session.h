@@ -20,6 +20,7 @@ class MidiRecall;
 class AudioTestTone;
 class ProjectRecovery;
 class AutomationModes;
+class MidiMapping;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -41,6 +42,7 @@ public:
     // Test-device callbacks quiesce the hosted callback before replacing an Edit.
     std::function<void()> onEditWillChange, onEditDidChange;
     bool aiEndpoint = false;
+    std::unique_ptr<MidiMapping> midiMapping;
     void newProject();
     void openProject(juce::File manifest);
     void save();
@@ -62,6 +64,7 @@ public:
     juce::int64 revision = 0;
     int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
+    friend class MidiMapping;
     var snapshotHeader(double length, bool incremental = false);
     void attachStateListeners();
     void detachStateListeners();
@@ -79,7 +82,8 @@ private:
     };
     std::map<String, LiveGesture> liveGestures;
     std::unique_ptr<AutomationModes> automationModes;
-    var executeLiveParameter(const var&);
+    LiveGesture resolveLiveTarget(const var&);
+    var executeLiveParameter(const var&, const LiveGesture* resolved = nullptr);
     var executeVca(const String&, const var&);
     bool requestActive = false;
     bool isolationInitialHistoryPending = true;

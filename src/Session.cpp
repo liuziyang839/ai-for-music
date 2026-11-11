@@ -11,6 +11,7 @@
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
 #include "AutomationModes.h"
+#include "MidiMapping.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include <cmath>
@@ -44,6 +45,16 @@ public:
     std::function<void(te::ExternalPlugin&)> onExternalPluginCreated;
     void doAdditionalInitialisation(te::ExternalPlugin& plugin) override {
         if (onExternalPluginCreated) onExternalPluginCreated(plugin);
+    }
+    SpinLock midiHandlerLock;
+    std::function<bool(te::MidiInputDevice&, const MidiMessage&)> onMidiInput;
+    void setMidiHandler(std::function<bool(te::MidiInputDevice&, const MidiMessage&)> handler) {
+        const SpinLock::ScopedLockType guard(midiHandlerLock);
+        onMidiInput = std::move(handler);
+    }
+    bool consumeIncomingMidiMessage(te::MidiInputDevice& device, const MidiMessage& message) override {
+        const SpinLock::ScopedLockType guard(midiHandlerLock);
+        return onMidiInput && onMidiInput(device, message);
     }
     // The bridge and MIDI API consistently use quarter notes, including in 6/8.
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
@@ -205,6 +216,10 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
         // Observe immediately, but defer history/dirty-state work until it is ours.
         if (observedPlugins.insert(&plugin).second) plugin.addSelectableListener(this);
     };
+    midiMapping = std::make_unique<MidiMapping>(*this);
+    static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).setMidiHandler([this](auto& input, const auto& message) {
+        return midiMapping && midiMapping->hasInputWork() && midiMapping->input(input.getDeviceID(), message, input.isEnabled());
+    });
     audioDevicesInitialised = devices;
     if (devices) {
         auto& manager = engine.getDeviceManager().deviceManager;
@@ -257,6 +272,8 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
 }
 Session::~Session() {
     remotePlugin::setRecording(false);
+    static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).setMidiHandler({});
+    midiMapping.reset();
     static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).onExternalPluginCreated = {};
     stopTimer();
     detachStateListeners();
@@ -330,6 +347,7 @@ void Session::openProject(File manifest) {
 void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
     const auto previousState = edit ? edit->state.createCopy() : ValueTree();
     const auto previousFile = projectFolder.getChildFile("session.tracktionedit");
+    if (midiMapping) midiMapping->detach();
     if (onEditWillChange) onEditWillChange();
     const ScopeGuard resume([&] { if (onEditDidChange) onEditDidChange(); });
     if (edit) {
@@ -388,6 +406,7 @@ void Session::prepareEdit() {
     restoreInputAssignments();
     undo->clearUndoHistory();
     attachStateListeners();
+    if (midiMapping) midiMapping->refresh();
 }
 void Session::prepareForShutdown() {
     require(!requestActive, "Wait for the current request before closing the project");
@@ -552,7 +571,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    return method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
+    return method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
         || method == "preset.list" || method == "tempo.convert" || method == "section.preview" || method == "warp.get"
@@ -621,7 +640,58 @@ void endParameterEdit(te::Edit& edit, std::function<void()> afterRefresh, te::Pl
     edit.getUndoManager().perform(new ParameterRefreshAction(edit, false, std::move(afterRefresh), target));
 }
 // Live updates retain a resolved parameter, so update cost is independent of the edit size.
-var Session::executeLiveParameter(const var& p) {
+Session::LiveGesture Session::resolveLiveTarget(const var& target) {
+    const auto args = target["params"];
+    LiveGesture gesture;
+    gesture.method = stringField(target, "method");
+    te::VolumeAndPanPlugin* volume = nullptr;
+    if (gesture.method == "track.gain" || gesture.method == "track.pan" || gesture.method == "vca.gain") {
+        const auto trackId = stringField(args, gesture.method == "vca.gain" ? "vcaId" : "trackId");
+        auto* owner = trackId == "master" ? nullptr : track(trackId);
+        require(gesture.method != "vca.gain" || (owner && isVcaTrack(*owner)), "Select a VCA controller");
+        volume = owner ? owner->getVolumePlugin() : edit->getMasterVolumePlugin().get();
+        gesture.field = gesture.method == "track.pan" ? "pan" : "db";
+    } else if (gesture.method == "rack.branch_set") {
+        auto* rack = parallelRack(*plugin(stringField(args, "rackId")));
+        require(rack != nullptr, "Parallel rack unavailable");
+        volume = findParallelBranch(*rack, stringField(args, "branchId")).mix;
+        gesture.field = stringField(args, "parameter");
+        require(gesture.field == "gainDb" || gesture.field == "pan", "Unknown branch parameter");
+    } else if (gesture.method == "routing.send_set") {
+        auto* destination = track(stringField(args, "returnId"));
+        auto* input = destination->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
+        require(input != nullptr, "Return unavailable");
+        auto* send = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
+        require(send != nullptr, "Send not found");
+        gesture.owner = send;
+        gesture.parameter = send->gain;
+        gesture.field = "db";
+        gesture.staticProperty = staticSendProperty;
+    } else if (gesture.method == "macro.set") {
+        auto* owner = track(stringField(args, "trackId"));
+        require(!isFrozenTrack(*owner) && !isFreezing(*owner), String::fromUTF8("请先解冻轨道再编辑宏"));
+        for (auto macro : trackMacros(*owner))
+        if (macro->paramID == stringField(args, "macroId")) gesture.parameter = macro;
+        gesture.track = owner;
+        gesture.owner = owner->getVolumePlugin();
+        gesture.field = "normalized";
+    } else if (gesture.method == "plugin.parameter_set") {
+        gesture.owner = plugin(stringField(args, "instanceId"));
+        gesture.parameter = gesture.owner->getAutomatableParameterByID(stringField(args, "parameterId"));
+        require(gesture.parameter != nullptr, "Parameter unavailable");
+        require(controllingMacro(*gesture.owner, gesture.parameter->paramID).isEmpty(), String::fromUTF8("此参数由宏控制，请使用对应宏"));
+        gesture.field = "normalized";
+    } else require(false, "Unsupported live target");
+    if (volume) {
+        gesture.owner = volume;
+        gesture.parameter = gesture.field == "pan" ? volume->panParam : volume->volParam;
+        gesture.staticProperty = gesture.field == "pan" ? "AFM_STATIC_PAN" : "AFM_STATIC_VOLUME";
+    }
+    require(gesture.parameter != nullptr, "Parameter unavailable");
+    return gesture;
+}
+
+var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
     const auto started = Time::getMillisecondCounterHiRes();
     const auto id = stringField(p, "gestureId");
     const auto phase = stringField(p, "phase");
@@ -629,54 +699,7 @@ var Session::executeLiveParameter(const var& p) {
     if (phase == "begin") {
         require(!liveGestures.contains(id), "Gesture already active");
         require(liveGestures.size() < 32, "Too many live gestures");
-        const auto target = p["target"];
-        const auto args = target["params"];
-        LiveGesture gesture;
-        gesture.method = stringField(target, "method");
-        te::VolumeAndPanPlugin* volume = nullptr;
-        if (gesture.method == "track.gain" || gesture.method == "track.pan" || gesture.method == "vca.gain") {
-            const auto trackId = stringField(args, gesture.method == "vca.gain" ? "vcaId" : "trackId");
-            auto* owner = trackId == "master" ? nullptr : track(trackId);
-            require(gesture.method != "vca.gain" || (owner && isVcaTrack(*owner)), "Select a VCA controller");
-            volume = owner ? owner->getVolumePlugin() : edit->getMasterVolumePlugin().get();
-            gesture.field = gesture.method == "track.pan" ? "pan" : "db";
-        } else if (gesture.method == "rack.branch_set") {
-            auto* rack = parallelRack(*plugin(stringField(args, "rackId")));
-            require(rack != nullptr, "Parallel rack unavailable");
-            volume = findParallelBranch(*rack, stringField(args, "branchId")).mix;
-            gesture.field = stringField(args, "parameter");
-            require(gesture.field == "gainDb" || gesture.field == "pan", "Unknown branch parameter");
-        } else if (gesture.method == "routing.send_set") {
-            auto* destination = track(stringField(args, "returnId"));
-            auto* input = destination->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
-            require(input != nullptr, "Return unavailable");
-            auto* send = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
-            require(send != nullptr, "Send not found");
-            gesture.owner = send;
-            gesture.parameter = send->gain;
-            gesture.field = "db";
-            gesture.staticProperty = staticSendProperty;
-        } else if (gesture.method == "macro.set") {
-            auto* owner = track(stringField(args, "trackId"));
-            require(!isFrozenTrack(*owner) && !isFreezing(*owner), String::fromUTF8("请先解冻轨道再编辑宏"));
-            for (auto macro : trackMacros(*owner))
-                if (macro->paramID == stringField(args, "macroId")) gesture.parameter = macro;
-            gesture.track = owner;
-            gesture.owner = owner->getVolumePlugin();
-            gesture.field = "normalized";
-        } else if (gesture.method == "plugin.parameter_set") {
-            gesture.owner = plugin(stringField(args, "instanceId"));
-            gesture.parameter = gesture.owner->getAutomatableParameterByID(stringField(args, "parameterId"));
-            require(gesture.parameter != nullptr, "Parameter unavailable");
-            require(controllingMacro(*gesture.owner, gesture.parameter->paramID).isEmpty(), String::fromUTF8("此参数由宏控制，请使用对应宏"));
-            gesture.field = "normalized";
-        } else require(false, "Unsupported live target");
-        if (volume) {
-            gesture.owner = volume;
-            gesture.parameter = gesture.field == "pan" ? volume->panParam : volume->volParam;
-            gesture.staticProperty = gesture.field == "pan" ? "AFM_STATIC_PAN" : "AFM_STATIC_VOLUME";
-        }
-        require(gesture.parameter != nullptr, "Parameter unavailable");
+        LiveGesture gesture = resolved ? *resolved : resolveLiveTarget(p["target"]);
         for (const auto& [key, active] : liveGestures)
             require(active.parameter != gesture.parameter, "Parameter already touched");
         gesture.before = gesture.staticProperty.isNotEmpty()
@@ -736,7 +759,7 @@ static bool editsMusicalState(const String& method) {
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
-        || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
+        || method.startsWith("midi_map.") || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
         || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.") || method.startsWith("vca.");
 }
 
@@ -748,6 +771,7 @@ var Session::request(const var& envelope, Source source) {
     const ScopedValueSetter<bool> operation(requestActive, true);
     String id, method = envelope["method"].toString();
     const bool live = method == "parameter.live";
+    if (midiMapping && !nestedRequest) midiMapping->drain();
     const bool liveCommit = live && envelope["params"]["phase"].toString() == "end";
     bool transaction = false;
     auto report = [&](var response) {
@@ -787,7 +811,7 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
@@ -826,6 +850,9 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
+        if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
+            || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
+            || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set")) midiMapping->refresh();
         if (!live && !readOnly) {
             syncFolderControls(*edit);
             syncVcaMuteSolo(*edit);

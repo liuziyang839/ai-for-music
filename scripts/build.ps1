@@ -1,4 +1,4 @@
-param([int]$Jobs = 2, [switch]$SkipUI)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -12,7 +12,8 @@ foreach ($entry in $compilerEnvironment) {
     $index = $entry.IndexOf('=')
     if ($index -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0,$index), $entry.Substring($index+1), 'Process') }
 }
-& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release
+$midiTestOption = if ($TestMidi) { 'ON' } else { 'OFF' }
+& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption"
 if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
 & $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
