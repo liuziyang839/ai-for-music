@@ -1,4 +1,4 @@
-param([int]$Jobs = 2)
+param([int]$Jobs = 2, [switch]$MultiOut)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -13,8 +13,14 @@ foreach ($entry in $compilerEnvironment) {
     if ($index -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0, $index), $entry.Substring($index + 1), 'Process') }
 }
 $buildDirectory = Join-Path $projectRoot 'build'
-& $cmakeExe -S $projectRoot -B $buildDirectory -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release -DAFM_BUILD_CRASH_TEST=ON
+$fixtureOptions = @('-DAFM_BUILD_CRASH_TEST=ON')
+$targets = @('AFMCrashTest_VST3')
+if ($MultiOut) {
+    $fixtureOptions += '-DAFM_BUILD_MULTI_OUT_TEST=ON'
+    $targets += 'AFMMultiOutTest_VST3'
+}
+& $cmakeExe -S $projectRoot -B $buildDirectory -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release @fixtureOptions
 if ($LASTEXITCODE -ne 0) { throw 'Crash fixture configuration failed.' }
-& $cmakeExe --build $buildDirectory --target AFMCrashTest_VST3 --parallel $Jobs
+& $cmakeExe --build $buildDirectory --target @targets --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Crash fixture build failed.' }
 Write-Output (Join-Path $buildDirectory 'AFMCrashTest_artefacts\Release\VST3\AFM Crash Test.vst3')
