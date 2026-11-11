@@ -889,6 +889,24 @@ clock at handling time (one device block of precision). The writer never rejects
 short gestures. Stopped native edits use the existing parameter undo path; Read
 releases restore a prior value only when a curve actually exists.
 
+Use the live end reply's `automationTimeSeconds` to measure the release boundary.
+The transport display fields `positionSeconds` and `positionBeats` use the engine's
+50 Hz cached display position.
+
+Isolated VST3/VST2 editor gestures carry the child audio-block playhead time through
+an ordered, bounded queue. Child playhead holds extend the touched interval while
+input edits determine interpolation knots. Parameter notifications and non-parameter
+state refreshes have separate delivery paths. Timestamped native gestures use source
+edits as writing input. `plugin.isolation.status.audioDiagnostics.parameterEventsDropped`
+reports queue overflow. The same-executable IPC version is 3.
+
+In-process message-thread editor callbacks sample the plugin playhead and deliver
+their values synchronously. Held intervals sample that playhead as well. Bulk
+parameter refreshes have explicit refresh provenance for the writing policy.
+
+Stopping playback drains published isolated edits before committing the pass's
+curve undo action. Loop boundaries preserve the live override and recording state.
+
 Continuous gestures use straight segments and RDP thinning. The time budget is
 min(device block duration, 10 ms), normalized-value budget 0.0005, and the
 vertical error ceiling is 0.0035. Same-time input keeps the newest value; timer
@@ -909,3 +927,19 @@ Folder headers are audio-track states with `AFM_KIND=folder`. Snapshot tracks in
 - `folder.delete {folderId, mode: keep_tracks|delete_tracks}` explicitly selects member preservation.
 
 Track mute/solo/arm/color operate on folder descendants. Own mute/solo flags survive ancestor overrides. Track move/duplicate handles the entire subtree. Folder operations reject recording-time structural changes and roll back validation failures. Summing members output to the closest summing ancestor. Original outputs are restored upon leaving. Folder headers cannot freeze, and organizational headers cannot host plugins. Existing groups keep their bus behavior. All musical folder mutations share the standard revision, retry and undo rules.
+
+## VCA commands
+
+`vca.create {name, trackIds?}` returns `{vcaId}`. `vca.assign {vcaId, trackIds}` and `vca.unassign {vcaId, trackIds}` update direct memberships atomically. Track IDs may identify tracks, folders or nested VCAs. Cycles are rejected. `vca.gain {vcaId, db}` accepts -100..12 dB. `vca.delete {vcaId}` removes the controller and references. `vca.combine {vcaId}` copies lost control contributions into member envelopes and removes the controller in one undo transaction, while stopped.
+
+Track snapshots use `kind=vca`, `vcaMembers` for direct member IDs, `vcaControllers` for resolved `{id,name}` ancestors and `effectiveGainDb` for the effective level at the cursor. `afm_transport.effectiveGains` streams effective levels by track ID. Member `gainDb` remains its own static fader position. Common track mute/solo and automation commands apply to VCA heads. Their sole automation target is `volume`.
+
+VCA control faders span silence through +12 dB. `-100` denotes silence. Their normalized `volume` automation spans this full range. Member faders retain their existing +6 dB maximum. A hidden, zero-latency `afm_vca_gain` processor follows member volume/pan and precedes all post-fader sends. It sums distinct controllers, ancestors and baked envelopes in dB, caps the total VCA contribution at +24 dB, then applies a 15 ms gain ramp. Pre-fader sends retain their signal. Post-fader sends follow VCA gain and automation. Live updates retain the existing graph and processor. The processor and envelope stores are excluded from user plugin lists and chains.
+
+Snapshots expose boolean `vcaGainLimited`. `afm_transport.vcaGainLimited` contains the IDs currently reaching the +24 dB contribution limit, including during automation/live gestures. The UI displays “已达 VCA 增益上限”. The limit applies after summing live and combined contributions, so combining saturated controllers preserves output.
+
+`parameter.live` accepts `{method:"vca.gain",params:{vcaId}}` as well as the existing track-gain target. The same begin/update/end/cancel and one-gesture undo rules apply. VCA playback modes, recording ranges and one-pass undo follow stage A.
+
+Distinct VCA ancestors add once in dB. Organizational folders expand to descendants, stopping gain inheritance at summing buses. Summing folders receive their own control offset at the bus. Muting and soloing propagate through the complete membership graph. VCA heads have no clips, inserts, sends or audio routes and are excluded from stems.
+
+Combine preserves each lost source's original fader-domain interpolation in a hidden member envelope. Members expose these editable curves as `vca:<envelopeId>` automation targets. The source's original read policy is retained at combine time. Explicit member-mode selection releases that policy, and explicit envelope-curve editing releases it for that curve. Existing member faders, automation and surviving controller paths continue to contribute. Current inherited mute/solo flags are copied into members. Normal deletion releases those flags through the common control synchronizer.

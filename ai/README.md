@@ -475,8 +475,19 @@ Off skips curves, Touch writes until release, Latch until stop after first touch
 Write throughout playback. Latch/Write keep their saved mode after stopping.
 Glide defaults to 50 ms and one completed playback pass is one curve undo step.
 
+Native plugin-origin edits use source playhead timestamps, including isolated
+VST3/VST2 gestures. Native acceptance covers delayed delivery at the 10 ms bound.
+
 ## Folder tools
 
 `create_folder(name, track_ids, folder_type, parent_id)` creates an organizational or summing folder. `add_tracks_to_folder` and `remove_tracks_from_folder` move complete subtrees. `set_folder_collapsed` controls arranger/mixer visibility. `set_folder_type` converts routing, restoring original outputs when members leave summing ancestry. Remove folder plugins before converting to organizational. `delete_folder(folder_id, mode)` requires `keep_tracks` or `delete_tracks`. Each mutation is one undo step. `get_project` includes `folder_id`, `folder_depth`, folder type, collapsed state and direct children.
 
 Folder move/duplicate uses the track commands and includes descendants. Folder freeze is rejected, freeze individual members. Track stems skip folder headers. Selecting an organizational folder expands eligible descendants. Mix stems treat top-level summing folders as buses.
+
+## VCA tools
+
+`create_vca(name, track_ids)` returns `vca_id`. `assign_vca` and `unassign_vca` accept a VCA ID and track IDs, including folder and VCA heads. `set_vca_gain(vca_id, db)` changes the control offset. `delete_vca` releases control and preserves tracks. `combine_vca` requires stopped playback and writes lost control curves into member gain envelopes before removing the VCA. All six commands use the existing revision, retry and undo boundary.
+
+VCA offsets span silence (`-100`) through +12 dB per controller. The aggregate of controllers, ancestors and combined envelopes is capped at +24 dB in a hidden, zero-latency member gain processor with 15 ms smoothing. Member faders retain their +6 dB maximum. Pre-fader sends retain their original signal, and post-fader sends follow VCA gain. `get_project` reports `vca_gain_limited` alongside effective gain when the aggregate reaches its limit.
+
+Use normal track automation-mode tools and the `volume` automation target for VCA automation. `get_project` includes VCA direct members, resolved controllers and effective gain. Combine envelopes appear as `vca:<envelopeId>` member targets. Multiple distinct VCA ancestors add once in dB, while member faders retain their own values. The six folder tools and six VCA tools bring the typed tool catalog to 143 entries.
