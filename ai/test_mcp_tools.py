@@ -79,7 +79,7 @@ class ToolTests(unittest.TestCase):
         self.plugins = [{"id": "synth", "name": "Synth", "manufacturer": "Acme", "instrument": True, "category": "Synth"},
                         {"id": "eq", "name": "Equalizer", "manufacturer": "Other", "instrument": False, "category": "EQ"}]
         self.jobs = [{"jobId": "j1", "running": False,
-                      "result": {"ok": True, "path": "C:/mix.wav", "peak": 0.5, "rms": 0.1}}]
+                      "result": {"ok": True, "path": "C:/mix.wav", "peak": 0.5, "rms": 0.1, "audioFormat": "wav", "sampleRate": 48000, "bitDepth": 24}}]
         self.take_stack = {"crossfadeMs": 8, "takes": [
             {"takeId": 1, "startBeat": 8, "endBeat": 16, "name": "Original", "file": "C:/a.wav", "missing": False},
             {"takeId": 2, "startBeat": 8, "endBeat": 12, "name": "Another", "file": "C:/b.wav", "missing": False}],
@@ -365,9 +365,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_118_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_128_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 118)
+        self.assertEqual(len(tools), 128)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
         self.assertFalse(tools["set_audio_device"].annotations.readOnlyHint)
         self.assertFalse(tools["play_test_tone"].annotations.readOnlyHint)
@@ -644,7 +644,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 118)
+                self.assertEqual(len(tools), 128)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -925,10 +925,10 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         result = self.tool("render_and_analyze", chain_id=chain_id, tail_seconds=1)
         self.assertEqual(result["chain_id"], chain_id)
-        self.assert_request("render.start", {"chainId": chain_id, "tailSeconds": 1})
+        self.assert_request("render.start", {"chainId": chain_id, "tailSeconds": 1, "format": "wav", "sampleRate": 48000, "bitDepth": 24})
         self.tool("export_stems", mode="mix_stems", chain_id=chain_id)
         self.assert_request("render.stems", {"mode": "mix_stems", "chainId": chain_id, "sampleRate": 48000, "bitDepth": 32,
-                                             "tailSeconds": 0, "includeMix": True})
+                                             "tailSeconds": 0, "includeMix": True, "format": "wav"})
 
     def test_warp_uses_exact_reviewed_revision_and_converts_anchor_units(self):
         result = self.tool("edit_audio_warp", clip_id="a1", command={"action": "enable", "source_bpm": 96})
@@ -976,10 +976,10 @@ class ToolTests(unittest.TestCase):
         self.state["markers"] = [self.marker]
         self.tool("export_stems", mode="mix_stems", marker_id=self.marker["id"])
         self.assert_request("render.stems", {"mode": "mix_stems", "markerId": self.marker["id"],
-                                             "sampleRate": 48000, "bitDepth": 32, "tailSeconds": 0, "includeMix": True})
+                                             "sampleRate": 48000, "bitDepth": 32, "tailSeconds": 0, "includeMix": True, "format": "wav"})
         result = self.tool("render_and_analyze", marker_id=self.marker["id"])
         self.assertEqual((result["start_beat"], result["end_beat"]), (4, 7.5))
-        self.assert_request("render.start", {"markerId": self.marker["id"]})
+        self.assert_request("render.start", {"markerId": self.marker["id"], "format": "wav", "sampleRate": 48000, "bitDepth": 24})
         with self.assertRaisesRegex(ToolError, "or explicit"):
             self.tool("export_stems", mode="tracks", marker_id=self.marker["id"], start_beat=0)
         with self.assertRaisesRegex(ToolError, "requires a range"):
@@ -1529,7 +1529,7 @@ class ToolTests(unittest.TestCase):
                            start_beat=1, sample_rate=44100, bit_depth=24, include_mix=False)
         self.assert_request("render.stems", {"mode": "tracks", "trackIds": ["t1", "t2"], "startBeat": 1,
                                             "endBeat": 16, "sampleRate": 44100, "bitDepth": 24,
-                                            "tailSeconds": 0, "includeMix": False})
+                                            "tailSeconds": 0, "includeMix": False, "format": "wav"})
         self.assertEqual((result["job_id"], result["total_files"]), ("s1", 3))
         self.jobs = [{"jobId": "s1", "kind": "stems", "running": True, "result": {"completed": 1, "total": 3}}]
         status = self.tool("get_stem_export", job_id="s1")
@@ -1743,7 +1743,7 @@ class ToolTests(unittest.TestCase):
         self.jobs.insert(0, {"jobId": "j1", "running": True, "result": None})
         with patch.object(server, "JOB_POLL_SECONDS", 0):
             result = self.tool("render_and_analyze")
-        self.assert_request("render.start", {"startBeat": 0, "endBeat": 16})
+        self.assert_request("render.start", {"startBeat": 0, "endBeat": 16, "format": "wav", "sampleRate": 48000, "bitDepth": 24})
         self.assertEqual((result["path"], result["peak_dbfs"], result["rms_dbfs"]), ("C:/mix.wav", -6.02, -20))
         self.assertEqual(len(self.calls("jobs.get")), 2)
         self.assertEqual(self.calls("jobs.get")[0].args[1], {"jobId": "j1"})
@@ -1751,7 +1751,7 @@ class ToolTests(unittest.TestCase):
     def test_render_explicit_range_and_silence_are_json_safe(self):
         self.jobs[0]["result"].update(peak=0, rms=0)
         result = self.tool("render_and_analyze", start_beat=2, end_beat=6)
-        self.assert_request("render.start", {"startBeat": 2, "endBeat": 6})
+        self.assert_request("render.start", {"startBeat": 2, "endBeat": 6, "format": "wav", "sampleRate": 48000, "bitDepth": 24})
         self.assertEqual((result["peak_dbfs"], result["rms_dbfs"]), ("-inf", "-inf"))
         json.dumps(result, allow_nan=False)
 
@@ -1802,7 +1802,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 118)
+                self.assertEqual(len(tools.tools), 128)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
