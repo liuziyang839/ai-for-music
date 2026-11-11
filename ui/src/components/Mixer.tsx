@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { AutomationMode, GlobalAutomationModes } from "./AutomationMode";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
 import { cmd, useStore } from "../store";
@@ -54,8 +55,9 @@ function Peak({ id }: { id: string }) {
 
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   return (
-    <div className={"strip" + (selected ? " selected" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
+    <div className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}>
       <Slots plugins={t.plugins} trackId={t.id} />
+      <AutomationMode track={t} />
       <div className="panrow">
         <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
           onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
@@ -121,6 +123,7 @@ export function Mixer() {
   return (
     <div className="mixer-view">
       <div className="mixer-toolbar">
+        <GlobalAutomationModes />
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
         <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
       </div>

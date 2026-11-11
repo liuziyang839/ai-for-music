@@ -1299,8 +1299,32 @@ def remove_send(track_id: TrackId, return_id: TrackId) -> dict[str, Any]:
 
 
 @_tool(annotations=READ_ONLY)
+def get_track_automation_mode(track_id: TrackId) -> dict[str, Any]:
+    """Read the saved Off/Read/Touch/Latch/Write mode and the project's return glide in milliseconds."""
+    return _read("track.automation_mode", {"trackId": track_id})[0]
+
+
+@_tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def set_track_automation_mode(
+    mode: Literal["off", "read", "touch", "latch", "write"],
+    track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=512)] = None,
+    all_tracks: bool = False,
+    glide_ms: Annotated[float | None, Field(ge=1, le=2000)] = None,
+) -> dict[str, Any]:
+    """Set track modes atomically while stopped. Use all_tracks for global Read/Off. A written playback pass is one undo action; Touch returns to the original curve over glide_ms (default 50)."""
+    if all_tracks == (track_ids is not None):
+        raise ValueError("Supply track_ids or all_tracks=True")
+    params: dict[str, Any] = {"mode": mode, "all": all_tracks}
+    if track_ids is not None:
+        params["trackIds"] = track_ids
+    if glide_ms is not None:
+        params["glideMs"] = glide_ms
+    return _result(_mutate("track.automation_mode", params), "Updated track automation modes.")
+
+
+@_tool(annotations=READ_ONLY)
 def get_automation_params(track_id: TrackId) -> dict[str, Any]:
-    """Discover up to 400 automatable parameters: volume, pan, sends and user plugins. Values are normalized 0..1; volume and sends use Tracktion's native fader (0.740818 = 0 dB), pan 0.5 is center."""
+    """Discover up to 400 targets: volume, pan, sends, macros and user plugins, with mode, writing, writable and restriction. Values are normalized 0..1; volume and sends use Tracktion's native fader (0.740818 = 0 dB), pan 0.5 is center."""
     parameters = _read("automation.params", {"trackId": track_id})
     return {"track_id": track_id, "parameters": parameters, "count": len(parameters)}
 

@@ -152,6 +152,10 @@ class ToolTests(unittest.TestCase):
             result = copy.deepcopy(self.plugins)
         elif method == "plugin.parameters":
             result = copy.deepcopy(self.parameters)
+        elif method == "track.automation_mode":
+            if expected_revision is not None:
+                self.state['revision'] += 1
+            result = [{'trackId': params.get('trackId', 't1'), 'mode': params.get('mode', 'read'), 'glideMs': params.get('glideMs', 50)}]
         elif method == "automation.params":
             result = copy.deepcopy(self.automation_params)
         elif method == "plugin.state":
@@ -365,9 +369,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_129_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_131_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 129)
+        self.assertEqual(len(tools), 131)
+        self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
+        self.assertFalse(tools['set_track_automation_mode'].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
         self.assertFalse(tools["set_audio_device"].annotations.readOnlyHint)
         self.assertFalse(tools["play_test_tone"].annotations.readOnlyHint)
@@ -644,13 +650,28 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 129)
+                self.assertEqual(len(tools), 131)
                 self.assertFalse(task.done())
             finally:
                 release.set()
                 await task
 
         asyncio.run(probe())
+
+    def test_automation_mode_queries_batch_and_global_commands(self):
+        self.assertEqual(self.tool('get_track_automation_mode', track_id='t1')['mode'], 'read')
+        self.assertEqual(self.mutations(), [])
+        self.tool('set_track_automation_mode', mode='touch', track_ids=['t1'], glide_ms=75)
+        self.assert_request('track.automation_mode', {'mode':'touch','all':False,'trackIds':['t1'],'glideMs':75})
+        self.tool('set_track_automation_mode', mode='off', all_tracks=True)
+        self.assert_request('track.automation_mode', {'mode':'off','all':True})
+        count = len(self.mutations())
+        for invalid in ({'mode':'invalid','track_ids':['t1']}, {'mode':'read'},
+                        {'mode':'touch','track_ids':['t1'],'all_tracks':True},
+                        {'mode':'write','track_ids':['t1'],'glide_ms':0}):
+            with self.subTest(invalid=invalid), self.assertRaises(ToolError):
+                self.tool('set_track_automation_mode', **invalid)
+        self.assertEqual(len(self.mutations()), count)
 
     def test_all_transport_request_shapes(self):
         cases = [({"action": "play"}, "transport.play", {}),
@@ -1802,7 +1823,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 129)
+                self.assertEqual(len(tools.tools), 131)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

@@ -860,3 +860,39 @@ The report labels this variant `beforeInstrumented` and records its provenance.
 The separate original executable remains the TCP round-trip reference.
 The live test's two-second 60 Hz ramp holds its turning point for four frames,
 allowing native smoothing to reach the minimum before reversing direction.
+
+## Per-track automation modes (P1 A)
+
+`track.automation_mode {trackId? | trackIds? | all?:true, mode?, glideMs?}`
+returns `[{trackId,mode,glideMs}]`. A query omitting mode/glideMs is read-only.
+Modes are `off`, `read` (default for old projects), `touch`, `latch`, `write`.
+Batch validation resolves every ID before mutation. Set modes while stopped.
+`glideMs` is a project setting from 1 to 2000 ms, default 50 ms.
+Snapshots expose `automationMode` and `automationWriting`; each entry of the
+existing `automation.params` array adds `mode` and `writing`.
+
+Off uses the explicit value and skips curve reading. Read retains non-writing
+live Touch behavior. Touch writes from begin through end, then glides to the
+pre-segment curve. Latch writes from first touch through stop, holding after
+release. Write starts every available target at play and continues through stop.
+Both Latch and Write retain their modes after stop, and resume their defined
+behavior on the next play. Release/stop time is the final written value's time;
+a glide endpoint follows that time. Loop passes split at the loop boundaries.
+A playback pass writes curves without per-update undo actions and commits one
+curve snapshot action at stop. `automation.set` retains its explicit replacement
+semantics. `parameter.live` additionally accepts `macro.set {trackId,macroId}`
+with normalized values. Frozen macros and macro-owned target parameters retain
+host editing restrictions. Frozen pre-fader audio retains writable mixer/send parameters.
+`automation.params` also exposes `writable` and a Chinese `restriction` message.
+`parameter.live` replies include `automationTimeSeconds`, the native playback-context
+clock at handling time (one device block of precision). The writer never rejects
+short gestures. Stopped native edits use the existing parameter undo path; Read
+releases restore a prior value only when a curve actually exists.
+
+Continuous gestures use straight segments and RDP thinning. The time budget is
+min(device block duration, 10 ms), normalized-value budget 0.0005, and the
+vertical error ceiling is 0.0035. Same-time input keeps the newest value; timer
+hold endpoints are provisional rather than recorded input. Test point counts and
+reconstruction errors are in the P1 report. Off/Read never write curves.
+Test fixture Gesture Test is a latched one-shot; a short external control pulse
+starts a complete native Gain begin/perform/end gesture without opening an editor.

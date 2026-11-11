@@ -62,7 +62,8 @@ function MacroKnob({ macro, track, disabled }: { macro: Macro; track: Track; dis
       { label: "在编曲区显示自动化", action: () => { close(); toggleLane(track, macro.automationParam); } },
       { label: "还原旋钮初值", disabled: disabled || macro.automated, action: () => set(macro.default) },
     ])}>
-    <Knob value={macro.value} min={0} max={1} size={34} disabled={disabled || macro.automated} onCommit={set} />
+    <Knob live={{ method: "macro.set", params: { trackId: track.id, macroId: macro.id } }} automated={macro.automated}
+      value={macro.value} min={0} max={1} size={34} disabled={disabled} onCommit={set} />
     <button className="btn flat macro-knob-name" onClick={() => openTrackMacros(track.id, macro.id)} title={macro.name}>{macro.name}</button>
     <small>{percent(macro.value)}%{macro.automated ? " · 自动化" : ""}</small>
   </div>;

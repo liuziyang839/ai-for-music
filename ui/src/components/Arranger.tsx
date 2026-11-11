@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
+import { AutomationMode } from "./AutomationMode";
 import { beginWaveformFrame, getWaveform, waveformVersion } from "../lib/arrangerWaveforms";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
@@ -406,7 +407,7 @@ export function Arranger() {
       const vy = (v: number) => top + (1 - v) * hh;
       ctx.strokeStyle = rgba(T.text, 0.08); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, vy(0.5) + 0.5); ctx.lineTo(w, vy(0.5) + 0.5); ctx.stroke();
-      const col = r.t.color;
+      const col = r.t.automationWriting ? "#ed5b62" : r.t.color;
       if (!pts.length) {
         const cur = paramCache.get(r.t.id)?.find((p2) => p2.param === r.lane)?.value ?? 0.5;
         ctx.setLineDash([4, 4]); ctx.strokeStyle = rgba(col, 0.6);
@@ -1029,9 +1030,10 @@ const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
     <div className="autolane" style={{ ["--lane-h" as any]: LANE_H + "px" }}>
       <select className="input" value={lane} onChange={(e) => toggleLane(track, e.target.value)} title="选择要自动化的参数">
         {!params.some((p) => p.param === lane) && <option value={lane}>{cur?.name ?? lane}</option>}
-        {params.map((p) => <option key={p.param} value={p.param}>{has.has(p.param) ? "● " : ""}{p.name}</option>)}
+        {params.map((p) => <option key={p.param} value={p.param} title={p.restriction}>{has.has(p.param) ? "● " : ""}{p.name}{p.writable === false ? "（受限）" : ""}</option>)}
       </select>
-      {cur && <button className="btn flat icon small" title="清除这条自动化曲线" onClick={() => cmd("automation.set", { trackId: track.id, param: lane, points: [] })}><I.Trash size={12} /></button>}
+      {cur && <button className="btn flat icon small" disabled={params.find((p) => p.param === lane)?.writable === false}
+        title={params.find((p) => p.param === lane)?.restriction || "清除这条自动化曲线"} onClick={() => cmd("automation.set", { trackId: track.id, param: lane, points: [] })}><I.Trash size={12} /></button>}
       <button className="btn flat icon small" title="收起自动化" onClick={() => toggleLane(track)}><I.X size={12} /></button>
     </div>
   );
@@ -1081,7 +1083,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     { label: "删除轨道", danger: true, icon: <I.Trash />, action: () => cmd("track.delete", { trackId: t.id }) },
   ]);
   return (
-    <div className={"track-head" + (selected ? " selected" : "")} style={{ top, height: height + (lane ? LANE_H : 0) }}
+    <div className={"track-head" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0) }}
       onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={menu}>
       <div className="main" style={{ height, flex: "none" }}>
         <div className="num">{index + 1}</div>
@@ -1091,6 +1093,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             <span className="kind" title={`${trackKindNames[t.kind]}轨`}>{t.kind === "instrument" ? <I.Note size={13} />
               : t.kind === "group" ? <I.Folder size={13} /> : t.kind === "return" ? <I.Chain size={13} /> : <I.Wave size={13} />}</span>
             <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
+            <AutomationMode track={t} />
             {height < 48 && failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
               disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}

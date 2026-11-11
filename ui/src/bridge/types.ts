@@ -308,6 +308,8 @@ export interface Send {
 }
 
 export interface Track {
+  automationMode?: "off" | "read" | "touch" | "latch" | "write";
+  automationWriting?: boolean;
   gainAutomated?: boolean;
   panAutomated?: boolean;
   version?: number;
@@ -342,7 +344,11 @@ export interface AutomationLane {
   valueText?: string;
 }
 
-export interface AutomationParam { param: string; name: string; value: number; valueText?: string }
+export interface AutomationParam {
+  param: string; name: string; value: number; valueText?: string;
+  mode?: "off" | "read" | "touch" | "latch" | "write";
+  writing?: boolean; writable?: boolean; restriction?: string;
+}
 
 export type StemMode = "tracks" | "mix_stems";
 

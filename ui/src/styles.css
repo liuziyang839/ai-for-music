@@ -925,3 +925,15 @@ kbd { font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; background: 
 .audio-note { margin: 0; color: var(--text-3); font-size: 11px; line-height: 1.6; }
 .hintbar .audio-status { height: 20px; color: var(--text-3); font-size: 11px; }
 .hintbar .audio-status.warn { color: var(--solo); }
+
+/* Per-track automation state shares the existing compact control styling. */
+.automation-mode { font: inherit; font-size: 10px; background: var(--inset); border: 1px solid currentColor; border-radius: 3px; padding: 2px 3px; max-width: 62px; }
+.automation-mode.mode-off { color: var(--text3); }
+.automation-mode.mode-read { color: #70bd86; }
+.automation-mode.mode-touch { color: #e1c363; }
+.automation-mode.mode-latch { color: #e69b59; }
+.automation-mode.mode-write { color: #ed5b62; }
+.automation-mode.writing { box-shadow: 0 0 0 1px #ed5b62; }
+.strip > .automation-mode { align-self: center; margin: 4px 0; }
+.automation-writing .faderzone { box-shadow: inset 0 0 0 1px #ed5b6280; }
+.track-head.automation-writing { box-shadow: inset 2px 0 #ed5b62; }

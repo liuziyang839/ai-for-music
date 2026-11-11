@@ -465,3 +465,12 @@ test launches the actual server, completes the MCP handshake, discovers the 111
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
+
+P1 automation mode tools: `get_track_automation_mode(track_id)`
+and `set_track_automation_mode(mode, track_ids=None, all_tracks=False, glide_ms=None)`.
+Choose exactly one of track_ids or all_tracks=True; stop playback before setting.
+`get_automation_params` includes each parameter's mode, writing state, writable flag and restriction message.
+`write_automation` remains explicit whole-curve replacement. Read is the default;
+Off skips curves, Touch writes until release, Latch until stop after first touch,
+Write throughout playback. Latch/Write keep their saved mode after stopping.
+Glide defaults to 50 ms and one completed playback pass is one curve undo step.
