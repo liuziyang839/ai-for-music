@@ -650,8 +650,8 @@ var Session::executeLiveParameter(const var& p) {
                 g.field == "normalized" || g.field == "pan" ? 1 : g.method == "track.gain" ? 12 : 6);
             g.finalValue = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
                 : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
+            g.finalValue = g.parameter->snapToState(g.parameter->getValueRange().clipValue(g.finalValue));
             g.parameter->setLiveParameter(g.finalValue, true);
-            g.finalValue = g.parameter->getCurrentValue();
         }
         if (phase == "end" || phase == "cancel") {
             const auto gesture = g;
@@ -687,6 +687,7 @@ static bool editsMusicalState(const String& method) {
 }
 
 var Session::request(const var& envelope, Source source) {
+    const auto requestStarted = Time::getMillisecondCounterHiRes();
     const bool nestedRequest = requestActive;
     // Remote control waits pump JUCE messages. Keep this guard alive through the
     // catch/rollback path too, so a nested request cannot replace its processor.
@@ -789,6 +790,9 @@ var Session::request(const var& envelope, Source source) {
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();
         }
+        if (live && result.isObject())
+            result.getDynamicObject()->setProperty("elapsedMicros",
+                (Time::getMillisecondCounterHiRes() - requestStarted) * 1000.0);
         auto response = object({{"id", id}, {"ok", true}, {"revision", revision}, {"result", result}});
         responses.emplace_back(id, std::make_pair(fingerprint, response));
         if (responses.size() > 256) responses.pop_front();

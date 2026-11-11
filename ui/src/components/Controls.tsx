@@ -50,8 +50,8 @@ function useWheelValue(value: number, options: WheelOptions) {
         if (!response.ok) throw new Error(response.error ?? "参数调节失败");
       },
       refresh: async () => { await refreshSession(); await control.live?.onSettled?.(); },
-      frame: requestAnimationFrame,
-      cancelFrame: cancelAnimationFrame,
+      frame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (id) => cancelAnimationFrame(id),
     });
   };
   const change = (next: number) => {

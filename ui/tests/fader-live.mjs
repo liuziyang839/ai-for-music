@@ -88,8 +88,16 @@ globalThis.__faderHooks = {
     }
   },
 };
-globalThis.requestAnimationFrame = frame;
-globalThis.cancelAnimationFrame = cancelFrame;
+// Browser scheduling methods require a Window receiver or a bare global call.
+// Calling a saved method as transport.frame(...) causes Illegal invocation.
+globalThis.requestAnimationFrame = function (callback) {
+  assert.ok(this === undefined || this === globalThis, "requestAnimationFrame receiver");
+  return frame(callback);
+};
+globalThis.cancelAnimationFrame = function (id) {
+  assert.ok(this === undefined || this === globalThis, "cancelAnimationFrame receiver");
+  return cancelFrame(id);
+};
 globalThis.window = { addEventListener() {}, removeEventListener() {}, setTimeout, devicePixelRatio: 1 };
 const calls = [];
 let releaseEnd;

@@ -818,7 +818,7 @@ retries. Each request uses a distinct request ID. TCP retains expectedRevision
 validation. Begin/update/cancel retain the project revision. End advances it once
 and creates one undo action capturing the explicit value before the gesture and
 the final value. Undo/redo use the resolved parameter and retain its owner.
-The result includes `elapsedMicros` measured inside the native gesture handler.
+The result includes `elapsedMicros` measured across the native request boundary, including validation and dispatch.
 
 Begin resolves the target once. Update only sets that parameter through a
 Tracktion atomic Touch override. It neither records automation nor changes a
