@@ -1,6 +1,7 @@
 #include "AutomationModes.h"
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "RemotePluginInstance.h"
 #include <cmath>
 #include <algorithm>
 
@@ -86,6 +87,10 @@ double AutomationModes::position() const {
         return context->getPosition().inSeconds();
     return transport.getPosition().inSeconds();
 }
+double AutomationModes::gesturePosition() const {
+    if (auto event = te::AutomatableParameter::nativeEdit) return event->seconds;
+    return position();
+}
 double AutomationModes::glide() const {
     return (double)session.edit->state.getProperty("AFM_AUTOMATION_GLIDE_MS", 50.0) / 1000.0;
 }
@@ -112,6 +117,9 @@ void AutomationModes::refresh() {
                 const auto it = bindings.find(parameter);
                 if (internal || it == bindings.end() || !it->second.nativeTouch) return false;
                 if (!writable(it->second)) return true;
+                // Generic plugin/display refreshes have no source edit time.
+                // A timestamped native gesture supplies its own ordered values.
+                if (it->second.nativeTimed && te::AutomatableParameter::nativeParameterRefresh) return true;
                 if (owns(*parameter)) update(*parameter, value);
                 else parameter->setLiveParameter(value, true);
                 return true;
@@ -151,7 +159,8 @@ void AutomationModes::startSegment(Recording& r, double time) {
 }
 bool AutomationModes::begin(te::AutomatableParameter& parameter) {
     const auto it = bindings.find(&parameter);
-    if (it == bindings.end() || !session.edit->getTransport().isPlaying()) return false;
+    if (it == bindings.end() || !(session.edit->getTransport().isPlaying()
+        || (playing && te::AutomatableParameter::nativeEdit))) return false;
     const auto mode = automationMode(*it->second.track);
     if (mode != "touch" && mode != "latch" && mode != "write") return false;
     require(writable(it->second), String::fromUTF8("请先解冻轨道；宏控制的参数请使用对应宏"));
@@ -164,19 +173,26 @@ bool AutomationModes::begin(te::AutomatableParameter& parameter) {
         r.initial = parameter.getCurrentExplicitValue();
     }
     r.value = r.latest = parameter.getCurrentValue();
-    startSegment(r, position());
+    if (auto event = te::AutomatableParameter::nativeEdit) r.nativeClock = event->seconds;
+    startSegment(r, gesturePosition());
     return true;
 }
 void AutomationModes::advance(Recording& r, double time, float value, bool input) {
     auto& parameter = *r.binding.parameter;
     auto& curve = parameter.getCurve();
-    if (time + 0.000001 < r.lastClock) {
+    const bool sourceTimed = te::AutomatableParameter::nativeEdit.has_value();
+    const auto previousClock = sourceTimed ? r.nativeClock.value_or(time) : r.lastClock;
+    if ((bool)session.edit->getTransport().looping && time + 0.000001 < previousClock) {
         // Split the written interval at the actual loop edges, not timer times.
         const auto loop = session.edit->getTransport().getLoopRange();
         closeSegment(r, loop.getEnd().inSeconds(), false);
         startSegment(r, loop.getStart().inSeconds());
     }
-    time = std::max(time, r.lastClock);
+    // Source edits may precede a provisional message-thread hold. Replace that
+    // hold, including its old endpoint, while retaining the source event time.
+    const auto previousEnd = r.lastClock;
+    time = std::max(time, sourceTimed ? r.lastChange : r.lastClock);
+    if (sourceTimed) r.nativeClock = time;
     if (input) {
         // Never drop a short gesture. Within one block the newest value wins.
         if (time == r.samples.back().first) r.samples.back().second = value;
@@ -193,7 +209,7 @@ void AutomationModes::advance(Recording& r, double time, float value, bool input
     // drag update replaces this provisional hold with a straight segment.
     if (time > points.back().first) points.emplace_back(time, value);
     points = simplify(points, parameter);
-    curve.removePointsInRegion({seconds(r.start), seconds(time + 0.0000001)}, nullptr);
+    curve.removePointsInRegion({seconds(r.start), seconds(std::max(time, previousEnd) + 0.0000001)}, nullptr);
     for (const auto& [stamp, v] : points) curve.addPoint(seconds(stamp), v, 0, nullptr);
     r.lastClock = time;
     parameter.updateStream();
@@ -203,7 +219,8 @@ void AutomationModes::update(te::AutomatableParameter& parameter, float value) {
     if (it == recorded.end() || !it->second.active) return;
     value = parameter.snapToState(parameter.getValueRange().clipValue(value));
     it->second.latest = value;
-    advance(it->second, position(), value, true);
+    const auto event = te::AutomatableParameter::nativeEdit;
+    advance(it->second, gesturePosition(), value, !event || event->input);
     // Follow every control update even if the curve point is below the thinning threshold.
     parameter.setLiveParameter(value, true);
 }
@@ -212,14 +229,14 @@ void AutomationModes::closeSegment(Recording& r, double time, bool returnToCurve
     auto& curve = parameter.getCurve();
     time = std::max(time, r.lastChange);
     advance(r, time, r.latest);
-    if (returnToCurve) {
-        te::AutomationCurve original(session.monitoredEdit(), curve.timeBase);
-        original.state.copyPropertiesAndChildrenFrom(r.reference, nullptr);
-        const double end = time + glide();
-        const auto originalValue = original.getValueAt(seconds(end), r.initial);
-        curve.removePointsInRegion({seconds(time + 0.0000001), seconds(end + 0.0000001)}, nullptr);
-        curve.addPoint(seconds(end), originalValue, 0, nullptr);
-    }
+    // A loop boundary continues the same live gesture and recording status.
+    if (!returnToCurve) return;
+    te::AutomationCurve original(session.monitoredEdit(), curve.timeBase);
+    original.state.copyPropertiesAndChildrenFrom(r.reference, nullptr);
+    const double end = time + glide();
+    const auto originalValue = original.getValueAt(seconds(end), r.initial);
+    curve.removePointsInRegion({seconds(time + 0.0000001), seconds(end + 0.0000001)}, nullptr);
+    curve.addPoint(seconds(end), originalValue, 0, nullptr);
     r.active = false;
     parameter.resetRecordingStatus();
     parameter.setLiveParameter(r.value, false);
@@ -237,7 +254,7 @@ void AutomationModes::end(te::AutomatableParameter& parameter, bool cancel) {
         parameter.resetRecordingStatus();
         if (r.before.isEquivalentTo(parameter.getCurve().state)) recorded.erase(it);
     } else if (automationMode(*r.binding.track) == "touch") {
-        closeSegment(r, position(), true);
+        closeSegment(r, gesturePosition(), true);
     }
 }
 void AutomationModes::playbackStarted() {
@@ -248,6 +265,11 @@ void AutomationModes::playbackStarted() {
         if (automationMode(*binding.track) == "write" && writable(binding)) begin(*parameter);
 }
 bool AutomationModes::finishPass() {
+    std::set<juce::AudioPluginInstance*> instances;
+    for (auto& [parameter, binding] : bindings)
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(binding.owner.get()))
+            if (auto* instance = external->getAudioPluginInstance(); instance && instances.insert(instance).second)
+                remotePlugin::flushParameterEvents(*instance);
     const auto stop = position();
     playing = false;
     for (auto& [parameter, r] : recorded)
@@ -277,16 +299,41 @@ void AutomationModes::timerCallback() {
     if (!nowPlaying && playing) { finishPass(); return; }
     if (!nowPlaying) return;
     const auto now = position();
-    for (auto& [parameter, r] : recorded) if (r.active) advance(r, now, r.latest);
+    for (auto& [parameter, r] : recorded) if (r.active) {
+        // Child playhead samples advance timestamped native gestures. Local
+        // timers resume for Latch/Write after the native gesture is released.
+        const auto binding = bindings.find(parameter);
+        if (r.nativeClock && binding != bindings.end() && binding->second.nativeTouch) {
+            if (binding->second.nativeHolds) continue;
+            auto* external = dynamic_cast<te::ExternalPlugin*>(binding->second.owner.get());
+            auto* instance = external ? external->getAudioPluginInstance() : nullptr;
+            if (auto* head = instance ? instance->getPlayHead() : nullptr)
+                if (auto position = head->getPosition()) if (auto time = position->getTimeInSeconds()) {
+                    const ScopedValueSetter<std::optional<te::AutomatableParameter::NativeEdit>> timeScope(
+                        te::AutomatableParameter::nativeEdit, te::AutomatableParameter::NativeEdit{*time, false, false});
+                    advance(r, *time, r.latest);
+                    continue;
+                }
+        }
+        advance(r, now, r.latest);
+    }
 }
 void AutomationModes::parameterChangeGestureBegin(te::AutomatableParameter& parameter) {
     auto it = bindings.find(&parameter);
-    if (it == bindings.end() || internal || !session.edit->getTransport().isPlaying()) return;
+    if (it == bindings.end() || internal || !(session.edit->getTransport().isPlaying()
+        || (playing && te::AutomatableParameter::nativeEdit))) return;
     auto& binding = it->second;
     binding.nativeTouch = true;
+    binding.nativeTimed = te::AutomatableParameter::nativeEdit.has_value();
+    binding.nativeHolds = binding.nativeTimed && te::AutomatableParameter::nativeEdit->sourceHolds;
     binding.nativeBefore = parameter.getCurrentExplicitValue();
     if (writable(binding)) {
         begin(parameter);
+        if (auto recording = recorded.find(&parameter); recording != recorded.end())
+            if (auto event = te::AutomatableParameter::nativeEdit) {
+                recording->second.nativeClock = event->seconds;
+                advance(recording->second, event->seconds, recording->second.latest);
+            }
         parameter.setLiveParameter(parameter.getCurrentValue(), true);
     }
 }

@@ -138,7 +138,9 @@ struct RemoteParameter final : HostedAudioProcessorParameter {
     bool discrete = false, boolean = false, automatable = true, inverted = false, meta = false;
     std::atomic<uint64_t> current{0};
     std::atomic<float> coherent{0};
-    uint32_t childRevision = 0, gestureRevision = 0;
+    uint32_t childRevision = 0;
+    inline static thread_local const RemoteParameter* delivering = nullptr;
+    inline static thread_local float deliveredValue = 0;
     std::atomic<bool> notify{false};
     StringArray valueStrings;
     RemoteParameter(Proxy& p, int i, const var& data);
@@ -483,9 +485,8 @@ public:
                     auto retired = std::move(generation);
                     generation = std::move(g);
                     for (auto* parameter : getParameters()) {
-                        auto* p = static_cast<RemoteParameter*>(parameter); p->childRevision = p->gestureRevision = 0;
+                        auto* p = static_cast<RemoteParameter*>(parameter); p->childRevision = 0;
                     }
-                    guiGestureRevision.fill(0);
                     generationNumber = generation->number; cacheIdentity(*generation); active = generation.get();
                     // Every raw-pointer reader is excluded by Barrier. The old
                     // child has exited and its slot can now be recycled safely.
@@ -524,7 +525,7 @@ public:
                 catch (...) {}
             }
             if (!g->reaped && !g->fault.load()) {
-                bool dirty = false;
+                bool dirty = false, display = false;
                 for (int i = 0; i < getParameters().size(); ++i) {
                     auto* p = static_cast<RemoteParameter*>(getParameters()[i]); auto& s = g->mapping.s->parameters[i];
                     auto revision = (uint32_t)read32(s.childVersion);
@@ -540,13 +541,13 @@ public:
                             p->notify = true; dirty = true;
                         }
                     }
-                    auto gesture = (uint32_t)read32(s.gestureVersion);
-                    if (gesture != p->gestureRevision) { p->gestureRevision = gesture; dirty = true; }
                 }
+                if (read(g->mapping.s->parameterEventWrite) != read(g->mapping.s->parameterEventRead)) dirty = true;
                 auto lat = read32(g->mapping.s->latency), ed = read32(g->mapping.s->editorOpen);
-                if (reportedLatency.exchange(lat) != lat) dirty = true;
-                if (editorState.exchange(ed) != ed) { dirty = true; if (!ed && !recording.load() && !recordingActive.load()) { try { capture(); } catch (...) {} } }
-                if (dirty) changed();
+                if (reportedLatency.exchange(lat) != lat) display = true;
+                if (editorState.exchange(ed) != ed) { display = true; if (!ed && !recording.load() && !recordingActive.load()) { try { capture(); } catch (...) {} } }
+                if (display) changed();
+                else if (dirty) triggerAsyncUpdate();
             }
         }
         // Audio requests are bounded, so an exiting proxy can wait here without
@@ -568,46 +569,127 @@ public:
     void handleAsyncUpdate() override {
         if (exiting.load(std::memory_order_acquire)) return;
         setLatencySamples(reportedLatency.load());
-        struct Notice { RemoteParameter* parameter; float value; uint32_t previous, next; bool changed; };
+        struct Notice { RemoteParameter* parameter; float value; };
         std::vector<Notice> notices;
+        std::vector<ParameterEvent> events;
+        std::set<int> eventParameters;
+        uint64_t observedGeneration = 0;
+        int64_t dropped = 0;
         {
             ReadGuard guard(*this);
             auto* g = guard ? active.load(std::memory_order_acquire) : nullptr;
-            if (g && !g->fault.load()) for (auto* parameter : getParameters()) {
-                auto* p = static_cast<RemoteParameter*>(parameter);
-                auto& source = g->mapping.s->parameters[p->index];
-                const auto next = (uint32_t)read32(source.gestureVersion);
-                const auto previous = guiGestureRevision[p->index];
-                const bool changed = p->notify.exchange(false);
-                if (changed || previous != next) notices.push_back({p, p->getValue(), previous, next, changed});
-                guiGestureRevision[p->index] = next;
-            }
-        }
-        // Never retain a generation reader across listeners. Begin must precede
-        // its value and end must follow it, including a short begin/end pair
-        // coalesced into one message. Keep the adopted value across begin: the
-        // host's Touch policy can synchronously reassert the preceding value.
-        for (const auto& notice : notices) {
-            auto* p = notice.parameter;
-            auto version = notice.previous;
-            if (notice.next - version > 64) version = notice.next - 2 + (notice.next & 1);
-            while (version != notice.next) {
-                ++version;
-                if (version & 1) {
-                    p->beginChangeGesture();
-                    p->setHostValue(notice.value);
-                    p->sendValueChangedMessageToListeners(notice.value);
-                } else {
-                    p->sendValueChangedMessageToListeners(notice.value);
-                    p->endChangeGesture();
+            if (g && !g->fault.load()) {
+                observedGeneration = g->number;
+                auto& shared = *g->mapping.s;
+                dropped = read(shared.parameterEventsDropped);
+                if (guiGeneration != observedGeneration) nextGestureDispatch = 0;
+                const bool pending = read(shared.parameterEventWrite) != read(shared.parameterEventRead);
+                if (pending && !nextGestureDispatch)
+                    nextGestureDispatch = Time::getMillisecondCounterHiRes() + gestureDispatchDelayMs;
+                if (pending && (flushingGestures || Time::getMillisecondCounterHiRes() >= nextGestureDispatch)) {
+                    ParameterEvent event;
+                    while (events.size() < parameterEventCapacity && popParameterEvent(shared, event)) {
+                        if (event.index >= (uint32_t)getParameters().size()) continue;
+                        InterlockedDecrement(&shared.parameters[event.index].eventsPending);
+                        events.push_back(event);
+                        eventParameters.insert((int)event.index);
+                    }
+                    nextGestureDispatch = 0;
+                }
+                for (auto* parameter : getParameters()) {
+                    auto* p = static_cast<RemoteParameter*>(parameter);
+                    auto& source = shared.parameters[p->index];
+                    const bool changed = p->notify.exchange(false);
+                    if (changed && !read32(source.eventsPending) && !read32(source.gesture) && !guiGestureActive[p->index]
+                        && !eventParameters.contains(p->index)) notices.push_back({p, p->getValue()});
+                    // Close an interrupted gesture after a bounded-queue overflow.
+                    // The drop counter remains visible to verification/diagnostics.
+                    if (dropped != guiEventDrops && guiGestureActive[p->index] && !read32(source.gesture))
+                        events.push_back({(uint32_t)p->index, ParameterEventType::end, p->getValue(), -1});
                 }
             }
-            if (notice.changed && notice.previous == notice.next)
-                p->sendValueChangedMessageToListeners(notice.value);
         }
+        // Release the generation reader before calling listeners, which can
+        // synchronously request control work or replace the native instance.
+        if (guiGeneration != observedGeneration) {
+            for (auto* parameter : getParameters()) if (guiGestureActive[parameter->getParameterIndex()]) {
+                guiGestureActive[parameter->getParameterIndex()] = false;
+                parameter->endChangeGesture();
+            }
+            guiGeneration = observedGeneration;
+        }
+        guiEventDrops = dropped;
+        // Expose historical values only to synchronous listeners. The latest
+        // revision-protected parameter state remains owned by the supervisor,
+        // and recording a delayed event never echoes its old value to the child.
+        for (auto event : events) {
+            auto* p = static_cast<RemoteParameter*>(getParameters()[(int)event.index]);
+            auto& touching = guiGestureActive[event.index];
+            if (event.type == ParameterEventType::hold && !touching) continue;
+            if (event.type == ParameterEventType::hold) event.value = guiGestureValue[event.index];
+            else guiGestureValue[event.index] = event.value;
+            const ScopedValueSetter<const RemoteParameter*> parameterScope(RemoteParameter::delivering, p);
+            const ScopedValueSetter<float> valueScope(RemoteParameter::deliveredValue, event.value);
+            std::optional<te::AutomatableParameter::NativeEdit> source;
+            if (event.seconds >= 0) source = te::AutomatableParameter::NativeEdit{
+                event.seconds, event.type != ParameterEventType::hold, true};
+            const ScopedValueSetter<std::optional<te::AutomatableParameter::NativeEdit>> timeScope(
+                te::AutomatableParameter::nativeEdit, source);
+            if (gestureDeliveryTrace.isNotEmpty() && event.type != ParameterEventType::hold) {
+                double arrival = -1;
+                if (auto* head = getPlayHead()) if (auto position = head->getPosition())
+                    if (auto seconds = position->getTimeInSeconds()) arrival = *seconds;
+                const char* phases[]{"begin", "value", "hold", "end"};
+                File(gestureDeliveryTrace).appendText(JSON::toString(object({
+                    {"phase", phases[(int)event.type]}, {"value", event.value},
+                    {"sourceSeconds", event.seconds}, {"arrivalSeconds", arrival}}), true) + "\n");
+            }
+            if (event.type == ParameterEventType::begin && !touching) {
+                touching = true;
+                p->beginChangeGesture();
+            }
+            p->sendValueChangedMessageToListeners(event.value);
+            if (event.type == ParameterEventType::end && touching) {
+                touching = false;
+                p->endChangeGesture();
+            }
+        }
+        for (const auto& notice : notices) notice.parameter->sendValueChangedMessageToListeners(notice.value);
         if (displayDirty.exchange(false)) updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     }
-    std::array<uint32_t, maxParameters> guiGestureRevision{};
+    void flushNativeEdits() {
+        bool pending = false;
+        {
+            ReadGuard guard(*this);
+            auto* g = guard ? active.load(std::memory_order_acquire) : nullptr;
+            pending = g && !g->fault.load()
+                && (read(g->mapping.s->parameterEventWrite) != read(g->mapping.s->parameterEventRead)
+                    || std::any_of(guiGestureActive.begin(), guiGestureActive.begin() + getParameters().size(),
+                                   [](bool touching) { return touching; }));
+        }
+        if (!pending) return;
+        // Complete preceding child UI callbacks before committing the pass.
+        String error;
+        sync([this] {
+            if (auto* g = active.load(); g && !g->fault.load())
+                control(*g, Command::flushParameters, {}, 500);
+        }, error);
+        if (error.isNotEmpty()) { lastError = error; changed(); }
+        const ScopedValueSetter<bool> flushScope(flushingGestures, true);
+        cancelPendingUpdate();
+        handleAsyncUpdate();
+    }
+    std::array<bool, maxParameters> guiGestureActive{};
+    std::array<float, maxParameters> guiGestureValue{};
+    uint64_t guiGeneration = 0;
+    int64_t guiEventDrops = 0;
+    // Opt-in diagnostic used to verify that edit timestamps survive delayed IPC
+    // dispatch. It postpones queue draining without blocking either audio thread.
+    const int gestureDispatchDelayMs = jlimit(0, 250,
+        SystemStats::getEnvironmentVariable("AFM_GESTURE_DISPATCH_DELAY_MS", "0").getIntValue());
+    const String gestureDeliveryTrace = SystemStats::getEnvironmentVariable("AFM_GESTURE_DELIVERY_TRACE", "");
+    double nextGestureDispatch = 0;
+    bool flushingGestures = false;
     const String getName() const override { return description.name; }
     void fillInPluginDescription(PluginDescription& d) const override { d = description; }
     bool acceptsMidi() const override { return midiIn; }
@@ -721,7 +803,7 @@ public:
         sync([this, index, valueIn, parse, &result] {
             auto* g = active.load(); if (!g || g->fault.load()) return;
             MemoryOutputStream request; request.writeInt(index); request.writeFloat(valueIn); request.writeBool(parse != nullptr); request.writeString(parse ? *parse : String());
-            auto response = control(*g, (Command)7, request.getMemoryBlock());
+            auto response = control(*g, Command::text, request.getMemoryBlock());
             result = String::fromUTF8((const char*)response.getData(), (int)response.getSize());
         }, error);
         return result;
@@ -735,7 +817,10 @@ RemoteParameter::RemoteParameter(Proxy& p, int i, const var& d) : proxy(p), inde
     automatable = (bool)d["automatable"]; inverted = (bool)d["inverted"]; meta = (bool)d["meta"];
     if (auto* a = d["strings"].getArray()) for (const auto& v : *a) valueStrings.add(v.toString());
 }
-float RemoteParameter::getValue() const { return proxy.state.load() == 0 ? parameterValue(current.load()) : coherent.load(); }
+float RemoteParameter::getValue() const {
+    if (delivering == this) return deliveredValue;
+    return proxy.state.load() == 0 ? parameterValue(current.load()) : coherent.load();
+}
 bool RemoteParameter::setHostValue(float v) {
     auto previous = current.load(std::memory_order_acquire);
     while (parameterValue(previous) != v) {
@@ -801,6 +886,8 @@ var status(AudioPluginInstance& instance) {
         {"lastFault", object({{"pid", (int64)p->lastFaultPid.load()}, {"generation", (int64)p->lastFaultGeneration.load()}, {"exitCode", (int64)p->lastFaultExitCode.load()},
             {"reason", p->lastFaultReason.load() == 1 ? "process_exited" : p->lastFaultReason.load() == 2 ? "deadline_exceeded" : p->lastFaultReason.load() == 3 ? "native_state_rejected" : ""}})},
         {"audioDiagnostics", object({{"request", (int64)p->lastRequest.load()}, {"entered", (int64)p->lastEntered.load()}, {"complete", (int64)p->lastComplete.load()},
+            {"parameterEventsDropped", g ? (int64)read(g->mapping.s->parameterEventsDropped) : 0},
+            {"parameterEventDispatchDelayMs", p->gestureDispatchDelayMs},
             {"entryBudgetUs", micros(p->lastEntryBudgetTicks.load())}, {"submissionBudgetUs", micros(p->lastBudgetTicks.load())}, {"waitUs", micros(p->lastWaitTicks.load())},
             {"childProcessUs", micros(p->lastChildTicks.load())}, {"concurrentCalls", (int64)p->concurrentCalls.load()}, {"stageAtDeadline", p->lastChildStage.load()},
             {"childStage", g ? (int)read32(g->mapping.s->audioStage) : 0}, {"nativeValues", nativeValues},
@@ -834,11 +921,19 @@ void closeEditor(AudioPluginInstance& p) {
     });
 }
 void refreshStateCache(AudioPluginInstance& p) { if (auto* remote = dynamic_cast<Proxy*>(&p); remote && !recordingActive.load()) { String error; remote->sync([remote] { if (!recordingActive.load()) remote->capture(); }, error); } }
+void flushParameterEvents(AudioPluginInstance& instance) {
+    if (auto* remote = dynamic_cast<Proxy*>(&instance)) remote->flushNativeEdits();
+}
 
 namespace {
 class ChildPlayHead final : public AudioPlayHead {
 public:
     Position data;
+    std::atomic<int64_t> gestureSamples{-1};
+    void setPosition(const Position& next) {
+        data = next;
+        gestureSamples.store((next.valid & 1) && next.playing ? next.samples : -1, std::memory_order_release);
+    }
     Optional<PositionInfo> getPosition() const override {
         PositionInfo p;
         if (data.valid & 1) p.setTimeInSamples(data.samples);
@@ -852,7 +947,7 @@ public:
         return p;
     }
 };
-class ChildRuntime final : private AudioProcessorListener {
+class ChildRuntime final : private AudioProcessorListener, private Timer {
 public:
     Mapping mapping;
     AudioPluginFormatManager formats;
@@ -943,8 +1038,10 @@ public:
         audio = std::thread([this] { audioLoop(); });
         while (read32(mapping.s->mmcssError) == -1) Sleep(1);
         InterlockedExchange(&mapping.s->ready, 1);
+        startTimer(10);
     }
     ~ChildRuntime() override {
+        stopTimer();
         InterlockedExchange(&mapping.s->stop, 1); SetEvent(mapping.request);
         while (!audioDone.load()) MessageManager::getInstance()->runDispatchLoopUntil(2);
         if (audio.joinable()) audio.join();
@@ -957,13 +1054,33 @@ public:
         auto& p = mapping.s->parameters[index];
         InterlockedExchange64(&p.childState, (LONG64)parameterState(v, (uint32_t)read32(p.appliedHostVersion)));
         InterlockedIncrement(&p.childVersion);
+        if (read32(p.gesture)) publishParameterEvent(index, ParameterEventType::value, v);
     }
     void audioProcessorParameterChangeGestureBegin(AudioProcessor*, int index) override { gesture(index, true); }
     void audioProcessorParameterChangeGestureEnd(AudioProcessor*, int index) override { gesture(index, false); }
     void gesture(int index, bool begin) {
         if (index < 0 || index >= (int)mapping.s->parameterCount) return;
-        auto& p = mapping.s->parameters[index]; InterlockedExchange(&p.gesture, begin); InterlockedIncrement(&p.gestureVersion);
+        auto& p = mapping.s->parameters[index];
+        if (!begin) InterlockedExchange(&p.gesture, 0);
+        publishParameterEvent(index, begin ? ParameterEventType::begin : ParameterEventType::end,
+                              plugin->getParameters()[index]->getValue());
+        if (begin) InterlockedExchange(&p.gesture, 1);
     }
+    void publishParameterEvent(int index, ParameterEventType type, float value) {
+        const auto samples = playhead.gestureSamples.load(std::memory_order_acquire);
+        auto& pending = mapping.s->parameters[index].eventsPending;
+        InterlockedIncrement(&pending);
+        if (!pushParameterEvent(*mapping.s, {(uint32_t)index, type, value,
+            samples >= 0 ? samples / mapping.s->sampleRate : -1})) InterlockedDecrement(&pending);
+    }
+    void publishGestureHolds() {
+        for (int i = 0; i < (int)mapping.s->parameterCount; ++i) {
+            auto& parameter = mapping.s->parameters[i];
+            if (read32(parameter.gesture))
+                publishParameterEvent(i, ParameterEventType::hold, parameterValue(read(parameter.childState)));
+        }
+    }
+    void timerCallback() override { publishGestureHolds(); }
     void audioProcessorChanged(AudioProcessor*, const AudioProcessorListener::ChangeDetails&) override { InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples()); }
     void publishAll() {
         for (int i = 0; i < plugin->getParameters().size(); ++i) audioProcessorParameterChanged(plugin.get(), i, plugin->getParameters()[i]->getValue());
@@ -1000,7 +1117,7 @@ public:
                     applyParameters();
                     barrierAudio.clear(); midi.clear();
                     auto saved = playhead.data;
-                    playhead.data = mapping.s->position;
+                    playhead.setPosition(mapping.s->position);
                     // The first checkpoint precedes any graph callback. VST3
                     // requires a valid sample position even for a silent flush.
                     if (playhead.data.valid == 0) playhead.data.valid = 1 | 2 | 4 | 8 | 16 | 32;
@@ -1010,7 +1127,7 @@ public:
                     InterlockedExchange(&mapping.s->audioStage, 2);
                     plugin->processBlock(buffer, midi);
                     InterlockedExchange(&mapping.s->audioStage, 3);
-                    playhead.data = saved;
+                    playhead.setPosition(saved);
                     InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
                     barrierComplete.store(requestedBarrier, std::memory_order_release);
                     SetEvent(mapping.done);
@@ -1027,7 +1144,7 @@ public:
                 applyParameters();
                 for (int i = 0; i < jmin(diagnosticParameters, plugin->getParameters().size()); ++i) value(s.observedParameters[i], plugin->getParameters()[i]->getValue());
                 InterlockedExchange(&s.audioStage, 20);
-                playhead.data = s.position;
+                playhead.setPosition(s.position);
                 InterlockedExchange(&s.audioStage, 30);
                 plugin->setNonRealtime(s.nonRealtime != 0);
                 InterlockedExchange(&s.audioStage, 40);
@@ -1147,13 +1264,14 @@ public:
                 }
                 case Command::editorClose: window.reset(); InterlockedExchange(&s.editorOpen, 0); break;
                 case Command::program: { MemoryInputStream stream(input, false); plugin->setCurrentProgram(stream.readInt()); break; }
-                default: {
-                    if (s.command != 7) throw std::runtime_error("Unknown remote control command");
+                case Command::flushParameters: publishGestureHolds(); break;
+                case Command::text: {
                     MemoryInputStream stream(input, false); auto index = stream.readInt(); auto v = stream.readFloat(); auto parse = stream.readBool(); auto text = stream.readString();
                     if (index < 0 || index >= plugin->getParameters().size()) throw std::runtime_error("Invalid native parameter index");
                     auto* p = plugin->getParameters()[index]; auto result = parse ? String(p->getValueForText(text), 9) : p->getText(v, 1024);
                     response = MemoryBlock(result.toRawUTF8(), result.getNumBytesAsUTF8()); break;
                 }
+                default: throw std::runtime_error("Unknown remote control command");
             }
             if (response.getSize() > controlBytes) throw std::runtime_error("Plugin state exceeds 64 MiB control limit");
             s.controlError = 0;

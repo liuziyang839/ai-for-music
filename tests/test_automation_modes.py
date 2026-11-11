@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import os
 from unittest.mock import patch
 
 from test_v3 import ROOT, native_host
-from test_fader_live import live, target
+from test_fader_live import live, target, clock_anchor
 
 
 def mode_contract(exe):
@@ -46,8 +47,11 @@ def gesture_contract(exe, mode):
         for i in range(12):
             live(h, gesture, 'update', value=-12-i, revision=revision)
             time.sleep(.02)
-        live(h, gesture, 'end', value=-23, revision=revision)
-        release = h.read()['positionBeats']
+        end_reply = live(h, gesture, 'end', value=-23, revision=revision)
+        # Transport snapshots use a 50 Hz display-position cache. The live
+        # reply uses the same audio-context clock as the automation writer.
+        release = end_reply['automationTimeSeconds'] * 2
+        release_snapshot = h.read()['positionBeats']
         time.sleep(.2)
         h.edit('transport.stop')
         after = h.track(track)['automation']
@@ -60,7 +64,7 @@ def gesture_contract(exe, mode):
             written = [x for x in lane['points'] if x['value'] != .5]
             assert written, lane
             if mode == 'touch':
-                assert max(x['beat'] for x in written) <= release + .02, (release, written)
+                assert release - .02 <= max(x['beat'] for x in written) <= release + .02, (release, written)
             else:
                 assert max(x['beat'] for x in written) > release + .2, (release, written)
             h.edit('edit.undo')
@@ -68,13 +72,16 @@ def gesture_contract(exe, mode):
             h.edit('edit.redo')
             assert h.track(track)['automation'] == after
         return {'workspace': str(h.workspace), 'mode': mode, 'before': before, 'after': after,
-                'releaseBeat': release}
+                'releaseBeat': release, 'releaseSnapshotBeat': release_snapshot}
 
 
-def isolated_gesture(exe, format, isolation='per_instance'):
+def isolated_gesture(exe, format, isolation='per_instance', dispatch_delay_ms=0, stop_on_native_end=False):
     from test_isolation_phase1 import scan, parameter
     trace = ROOT/'.runtime'/('gesture-'+uuid.uuid4().hex+'.jsonl')
-    with patch.dict(os.environ, {'AFM_GESTURE_TRACE':str(trace)}), native_host(exe, inputs=True, audio_config={}) as h:
+    delivery_trace = trace.with_suffix('.delivery.jsonl')
+    with patch.dict(os.environ, {'AFM_GESTURE_TRACE': str(trace),
+                                'AFM_GESTURE_DELIVERY_TRACE': str(delivery_trace),
+                                'AFM_GESTURE_DISPATCH_DELAY_MS': str(dispatch_delay_ms)}), native_host(exe, inputs=True, audio_config={}) as h:
         fixture = ROOT/('build/AFMCrashTest_artefacts/Release/VST3/AFM Crash Test.vst3' if format == 'vst3'
                         else 'build/AFMCrashTest_artefacts/Release/VST/AFM Crash Test.dll')
         desc = scan(h, fixture, 'AFM Crash Test')
@@ -86,15 +93,34 @@ def isolated_gesture(exe, format, isolation='per_instance'):
         h.edit('automation.set', {'trackId': track, 'param': param,
                                  'points': [{'beat': 0, 'value': .5}, {'beat': 20, 'value': .5}]})
         h.edit('track.automation_mode', {'trackId': track, 'mode': 'touch'})
+        if stop_on_native_end:
+            h.edit('transport.loop', {'startBeat': 0, 'endBeat': 1, 'enabled': True})
         before = h.track(track)['automation']
         h.edit('transport.play')
         time.sleep(.2)
-        revision = h.read()['revision']; key = uuid.uuid4().hex
-        live(h, key, 'begin', {'method': 'plugin.parameter_set', 'params': {'instanceId': instance, 'parameterId': trigger['id']}}, revision=revision)
-        live(h, key, 'update', value=1, revision=revision)
-        time.sleep(.07)
-        live(h, key, 'end', value=1, revision=revision)
-        time.sleep(.8)
+        if stop_on_native_end:
+            # Keep the fixture trigger asserted until its first native gesture
+            # ends. Clearing a Touch trigger curve can release it before the
+            # fixture's next 30 ms timer callback observes the value.
+            h.edit('automation.set', {'trackId': track, 'param': instance+':'+trigger['id'],
+                                     'points': [{'beat': 0, 'value': 1}, {'beat': 20, 'value': 1}]})
+            before = h.track(track)['automation']
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if trace.exists() and '"phase":"end"' in trace.read_text(encoding='utf-8-sig'):
+                    break
+                time.sleep(.001)
+            else:
+                raise AssertionError('Native fixture gesture did not finish')
+            pending_end = not delivery_trace.exists() or '"phase": "end"' not in delivery_trace.read_text(encoding='utf-8-sig')
+            assert pending_end, 'Stop regression requires an end still pending in IPC'
+        else:
+            revision = h.read()['revision']; key = uuid.uuid4().hex
+            live(h, key, 'begin', {'method': 'plugin.parameter_set', 'params': {'instanceId': instance, 'parameterId': trigger['id']}}, revision=revision)
+            live(h, key, 'update', value=1, revision=revision)
+            time.sleep(.07)
+            live(h, key, 'end', value=1, revision=revision)
+            time.sleep(.8)
         h.edit('transport.stop')
         lane = next(x for x in h.track(track)['automation'] if x['param'] == param)
         assert 4 <= len(lane['points']) <= 30, lane
@@ -105,15 +131,29 @@ def isolated_gesture(exe, format, isolation='per_instance'):
         assert [e['phase'] for e in events] == ['begin'] + ['value']*10 + ['end'], events
         errors = []
         for event in events[1:-1]:
-            assert event['sample'] > 0, event
+            assert event['sample'] >= 0 if stop_on_native_end else event['sample'] > 0, event
             crossings = []
             for a, b in zip(lane['points'], lane['points'][1:]):
                 if a['value'] > b['value'] and b['value']-1e-6 <= event['value'] <= a['value']+1e-6:
                     fraction = (a['value']-event['value'])/(a['value']-b['value'])
                     crossings.append((a['beat']+(b['beat']-a['beat'])*fraction)/2)
+            if stop_on_native_end:
+                # A loop-start knot can be followed by a flat hold, with its
+                # incoming segment at the opposite end of the loop.
+                crossings.extend(p['beat']/2 for p in lane['points']
+                                 if abs(p['value']-event['value']) <= 1e-6)
             assert crossings, (event, lane)
             errors.append(min(abs(t-event['sample']/48000) for t in crossings))
         assert max(errors) <= .010001, ('Plugin-origin write time exceeds one block', errors, events, lane)
+        delivery = []
+        if isolation == 'per_instance':
+            diagnostics = h.read('plugin.isolation.status', {'instanceId': instance})['audioDiagnostics']
+            assert diagnostics['parameterEventsDropped'] == 0, diagnostics
+            delivery = [json.loads(line) for line in delivery_trace.read_text(encoding='utf-8-sig').splitlines()]
+            assert [e['phase'] for e in delivery] == ['begin'] + ['value']*10 + ['end'], delivery
+            if dispatch_delay_ms:
+                assert diagnostics['parameterEventDispatchDelayMs'] == dispatch_delay_ms, diagnostics
+                assert max(e['arrivalSeconds']-e['sourceSeconds'] for e in delivery) >= .06, delivery
         after = h.track(track)['automation']
         h.edit('edit.undo')
         assert h.track(track)['automation'] == before
@@ -121,7 +161,9 @@ def isolated_gesture(exe, format, isolation='per_instance'):
         assert h.track(track)['automation'] == after
         return {'workspace': str(h.workspace), 'format': format, 'isolation': isolation,
                 'nativePluginOriginGesture': True, 'lane': lane, 'nativeEvents':events,
-                'maxTimingErrorSeconds':max(errors), 'blockSeconds':.01}
+                'maxTimingErrorSeconds':max(errors), 'timingErrorsSeconds': errors, 'blockSeconds':.01,
+                'dispatchDelayMs': dispatch_delay_ms, 'deliveryEvents': delivery,
+                'stoppedWithPendingNativeEnd': stop_on_native_end}
 
 
 def quality_contract(exe):
@@ -339,17 +381,17 @@ def audio_contract(exe):
             live(h, gesture, 'begin', target(track), revision=revision)
             live(h, gesture, 'update', value=-24, revision=revision)
             time.sleep(.15)
-            first = metrics(h)['frames']
+            first = clock_anchor(h)[1]
             start_seconds = h.read()['positionSeconds']
-            time.sleep(.15)
-            last = metrics(h)['frames']
+            # Measure an actual 150 ms capture window. Repeated reads of the
+            # 100 ms metrics cache can return the same frame under UI stalls.
+            last = first + round(.15 * RATE)
             during, jump = levels(h, first, last)
             assert all(abs(x['db'] + 24) < .1 for x in during), (mode, during)
             live(h, gesture, 'end', value=-24, revision=revision)
             time.sleep(.2)
-            first = metrics(h)['frames']
-            time.sleep(.15)
-            last = metrics(h)['frames']
+            first = clock_anchor(h)[1]
+            last = first + round(.15 * RATE)
             after, release_jump = levels(h, first, last)
             _, transition_jump = levels(h, transition_first, last)
             expected = -12 if mode in ('read', 'touch') else -24
@@ -373,16 +415,33 @@ def audio_contract(exe):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')
-    parser.add_argument('--only', default='contract,off,read,touch,latch,write,loop,audio,vst3,vst2,in_process_vst3,in_process_vst2,quality,targets,restrictions,short')
+    parser.add_argument('--only', default='contract,off,read,touch,latch,write,loop,audio,vst3,vst2,in_process_vst3,in_process_vst2,quality,targets,restrictions,short,delayed_vst3,delayed_vst2,stop_vst3,stop_vst2')
     args = parser.parse_args()
+    cases = {name: partial(gesture_contract, args.exe, name)
+             for name in ('off', 'read', 'touch', 'latch', 'write')}
+    cases.update({
+        'contract': partial(mode_contract, args.exe),
+        'loop': partial(loop_contract, args.exe),
+        'audio': partial(audio_contract, args.exe),
+        'vst3': partial(isolated_gesture, args.exe, 'vst3'),
+        'vst2': partial(isolated_gesture, args.exe, 'vst2'),
+        'in_process_vst3': partial(isolated_gesture, args.exe, 'vst3', 'in_process'),
+        'in_process_vst2': partial(isolated_gesture, args.exe, 'vst2', 'in_process'),
+        'quality': partial(quality_contract, args.exe),
+        'targets': partial(targets_contract, args.exe),
+        'restrictions': partial(restrictions_contract, args.exe),
+        'short': partial(short_contract, args.exe),
+        'delayed_vst3': partial(isolated_gesture, args.exe, 'vst3', dispatch_delay_ms=75),
+        'delayed_vst2': partial(isolated_gesture, args.exe, 'vst2', dispatch_delay_ms=75),
+        'stop_vst3': partial(isolated_gesture, args.exe, 'vst3', dispatch_delay_ms=250, stop_on_native_end=True),
+        'stop_vst2': partial(isolated_gesture, args.exe, 'vst2', dispatch_delay_ms=250, stop_on_native_end=True),
+    })
     report = {'executableSha256': hashlib.sha256(args.exe.read_bytes()).hexdigest(),
               'cases': {}, 'passed': False}
     for name in args.only.split(','):
         print('START', name, flush=True)
         try:
-            result = (short_contract(args.exe) if name == 'short' else restrictions_contract(args.exe) if name == 'restrictions' else isolated_gesture(args.exe, name.removeprefix('in_process_'), 'in_process') if name.startswith('in_process_') else targets_contract(args.exe) if name == 'targets' else quality_contract(args.exe) if name == 'quality' else mode_contract(args.exe) if name == 'contract' else loop_contract(args.exe) if name == 'loop'
-                      else audio_contract(args.exe) if name == 'audio' else isolated_gesture(args.exe, name)
-                      if name in ('vst3', 'vst2') else gesture_contract(args.exe, name))
+            result = cases[name]()
             result['passed'] = True
         except Exception:
             result = {'passed': False, 'error': traceback.format_exc()}

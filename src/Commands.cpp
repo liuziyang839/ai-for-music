@@ -99,8 +99,7 @@ var Session::execute(const String& method, const var& p) {
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
         // A completed automation pass is the next undo action after stop.
-        if (!play && automationModes && automationModes->hasPass()) {
-            automationModes->finishPass();
+        if (!play && automationModes && automationModes->finishPass()) {
             transport.stop(false, false);
             captureNativeParameterState();
             return true;

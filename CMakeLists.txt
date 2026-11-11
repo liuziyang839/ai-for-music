@@ -28,7 +28,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-pdc-automation.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-live-parameters.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-automation-modes.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-vca-db.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-vca-db.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-native-edit-time.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)

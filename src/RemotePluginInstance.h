@@ -23,4 +23,5 @@ bool reload(juce::AudioPluginInstance&, juce::String& error);
 void openEditor(juce::AudioPluginInstance&, uintptr_t owner);
 void closeEditor(juce::AudioPluginInstance&);
 void refreshStateCache(juce::AudioPluginInstance&);
+void flushParameterEvents(juce::AudioPluginInstance&);
 }

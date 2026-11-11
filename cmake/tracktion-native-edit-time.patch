@@ -1,0 +1,73 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -24,6 +24,12 @@
+ 
+     using Ptr   = juce::ReferenceCountedObjectPtr<AutomatableParameter>;
+     using Array = juce::ReferenceCountedArray<AutomatableParameter>;
++
++    // Scoped by a host replaying native edits on the message thread. A hold
++    // extends a touched interval without adding an input interpolation knot.
++    struct NativeEdit { double seconds; bool input; bool sourceHolds; };
++    inline static thread_local std::optional<NativeEdit> nativeEdit;
++    inline static thread_local bool nativeParameterRefresh = false;
+ 
+     const juce::String paramID;
+     const juce::NormalisableRange<float> valueRange;
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
+@@ -304,12 +304,36 @@
+         getEdit().pluginChanged (*plugin);
+     }
+ 
++    std::optional<NativeEdit> nativeEditContext() const
++    {
++        if (nativeEdit)
++            return nativeEdit;
++        if (auto instance = getPlugin())
++            if (auto head = instance->getPlayHead())
++                if (auto position = head->getPosition(); position && position->getIsPlaying())
++                    if (auto seconds = position->getTimeInSeconds())
++                        return NativeEdit { *seconds, true, false };
++        return {};
++    }
++
+     void parameterValueChanged (int index, float /*newValue*/) override
+     {
+         if (instanceDisconnected.load (std::memory_order_acquire))
+             return;
+         if (parameterIndex == index)
+-            triggerAsyncUpdate();
++        {
++            // A timestamped replay must reach the host inside its source-time
++            // scope. Another AsyncUpdater would discard that scope and coalesce
++            // separate native values into the most recently received value.
++            if (juce::MessageManager::existsAndIsCurrentThread())
++            {
++                const juce::ScopedValueSetter<std::optional<NativeEdit>> timeScope (nativeEdit, nativeEditContext());
++                cancelPendingUpdate();
++                handleAsyncUpdate();
++            }
++            else
++                triggerAsyncUpdate();
++        }
+         else
+             jassertfalse;
+     }
+@@ -323,6 +347,7 @@
+ 
+         if (parameterIndex == index)
+         {
++            const juce::ScopedValueSetter<std::optional<NativeEdit>> timeScope (nativeEdit, nativeEditContext());
+             if (gestureIsStarting)
+             {
+                 parameterChangeGestureBegin();
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
+@@ -877,6 +877,7 @@
+ 
+ void ExternalPlugin::refreshParameterValues()
+ {
++    const juce::ScopedValueSetter<bool> refreshScope (AutomatableParameter::nativeParameterRefresh, true);
+     for (auto p : autoParamForParamNumbers)
+         if (p != nullptr)
+             p->valueChangedByPlugin();

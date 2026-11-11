@@ -17,14 +17,13 @@ public:
     void update(te::AutomatableParameter&, float);
     void end(te::AutomatableParameter&, bool cancel = false);
     bool owns(te::AutomatableParameter&) const;
-    bool hasPass() const { return !recorded.empty(); }
     double clockPosition() const { return position(); }
 private:
     struct Binding {
         te::Plugin::Ptr owner;
         te::AutomatableParameter::Ptr parameter;
         te::Track::Ptr track;
-        bool nativeTouch = false;
+        bool nativeTouch = false, nativeTimed = false, nativeHolds = false;
         float nativeBefore = 0;
     };
     struct Recording {
@@ -32,6 +31,7 @@ private:
         juce::ValueTree before, reference, segmentBefore;
         float initial = 0, value = 0, latest = 0;
         double start = 0, lastChange = 0, lastClock = 0;
+        std::optional<double> nativeClock;
         std::vector<std::pair<double, float>> samples;
         bool active = false;
     };
@@ -40,6 +40,7 @@ private:
     std::map<te::AutomatableParameter*, Recording> recorded;
     bool playing = false, internal = false;
     double position() const;
+    double gesturePosition() const;
     double glide() const;
     bool writable(const Binding&) const;
     void startSegment(Recording&, double);

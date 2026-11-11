@@ -5,11 +5,12 @@
 #include <bit>
 namespace afm::remotePlugin::ipc {
 using namespace isolation;
-constexpr uint32_t magic = 0x504d4641, version = 2;
+constexpr uint32_t magic = 0x504d4641, version = 3;
 constexpr int maxFrames = 32768, maxParameters = 32768, midiBytes = 65536;
 constexpr int diagnosticParameters = 16;
+constexpr int parameterEventCapacity = 8192;
 constexpr size_t controlBytes = 64 * 1024 * 1024;
-enum class Command : uint32_t { describe, snapshot, restore, prepare, editorOpen, editorClose, program };
+enum class Command : uint32_t { describe, snapshot, restore, prepare, editorOpen, editorClose, program, text, flushParameters };
 struct MidiEvent { int32_t offset; uint32_t bytes; };
 struct Position {
     uint32_t valid = 0, playing = 0, recording = 0, looping = 0;
@@ -22,7 +23,19 @@ struct Parameter {
     // acknowledging either half separately can roll automation back a block.
     volatile LONG64 hostState = 0, childState = 0;
     volatile LONG appliedHostVersion = 0, childVersion = 0;
-    volatile LONG gesture = 0, gestureVersion = 0;
+    volatile LONG gesture = 0;
+    volatile LONG eventsPending = 0;
+};
+enum class ParameterEventType : uint32_t { begin, value, hold, end };
+struct ParameterEvent {
+    uint32_t index = 0;
+    ParameterEventType type = ParameterEventType::value;
+    float value = 0;
+    double seconds = -1;
+};
+struct ParameterEventSlot {
+    volatile LONG64 sequence = 0;
+    ParameterEvent event;
 };
 struct alignas(64) Shared {
     uint32_t tag = magic, protocol = version, bytes = sizeof(Shared), frames = 0;
@@ -42,11 +55,44 @@ struct alignas(64) Shared {
     float audio[2][maxFrames]{};
     uint8_t midi[midiBytes]{}, midiOutput[midiBytes]{};
     Parameter parameters[maxParameters];
+    volatile LONG64 parameterEventWrite = 0, parameterEventRead = 0, parameterEventsDropped = 0;
+    ParameterEventSlot parameterEvents[parameterEventCapacity];
     uint32_t command = 0, controlSize = 0, responseSize = 0, controlError = 0;
     volatile LONG controlStage = 0, controlParameter = -1;
     uint64_t owner = 0;
+    Shared() {
+        for (int i = 0; i < parameterEventCapacity; ++i) parameterEvents[i].sequence = i;
+    }
 };
 inline LONG read32(volatile LONG& v) { return InterlockedCompareExchange(&v, 0, 0); }
+// Bounded MPSC queue. Plugin callbacks may originate on the UI or audio thread.
+// Reservation and publication are separate, so a consumer never reads a partial
+// event or skips an earlier producer. A full queue never waits on the audio thread.
+inline bool pushParameterEvent(Shared& shared, const ParameterEvent& event) {
+    for (;;) {
+        const auto position = read(shared.parameterEventWrite);
+        auto& slot = shared.parameterEvents[position % parameterEventCapacity];
+        const auto available = read(slot.sequence) - position;
+        if (available < 0) {
+            InterlockedIncrement64(&shared.parameterEventsDropped);
+            return false;
+        }
+        if (available != 0 || InterlockedCompareExchange64(&shared.parameterEventWrite, position + 1, position) != position)
+            continue;
+        slot.event = event;
+        InterlockedExchange64(&slot.sequence, position + 1);
+        return true;
+    }
+}
+inline bool popParameterEvent(Shared& shared, ParameterEvent& event) {
+    const auto position = read(shared.parameterEventRead);
+    auto& slot = shared.parameterEvents[position % parameterEventCapacity];
+    if (read(slot.sequence) != position + 1) return false;
+    event = slot.event;
+    InterlockedExchange64(&slot.sequence, position + parameterEventCapacity);
+    InterlockedExchange64(&shared.parameterEventRead, position + 1);
+    return true;
+}
 inline uint64_t parameterState(float v, uint32_t revision) { return (uint64_t(revision) << 32) | std::bit_cast<uint32_t>(v); }
 inline float parameterValue(uint64_t state) { return std::bit_cast<float>((uint32_t)state); }
 inline uint32_t parameterRevision(uint64_t state) { return (uint32_t)(state >> 32); }
