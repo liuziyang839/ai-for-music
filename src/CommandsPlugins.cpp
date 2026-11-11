@@ -7,6 +7,7 @@
 #include "RemotePluginRecovery.h"
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
+#include "Vst2Migration.h"
 
 namespace afm {
 using namespace juce;
@@ -159,6 +160,97 @@ var Session::executePlugins(const String& method, const var& p) {
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
+    if (method == "plugin.convert_to_vst2") {
+        auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get());
+        require(external && external->desc.name.containsIgnoreCase("Ildaeil"), "Select an Ildaeil wrapper to convert");
+        require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback and recording before conversion");
+        require(!parallelRackForPlugin(*plug) && !instrumentRackForPlugin(*plug), "Convert wrappers on an ordinary track");
+        if (auto* owner = deviceOwnerTrack(*plug)) require(!isFrozenTrack(*owner) && !isFreezing(*owner), "Unfreeze the track before conversion");
+        refreshPluginIsolationCache(*external);
+        MemoryBlock wrapped;
+        if (auto* processor = external->getAudioPluginInstance()) processor->getStateInformation(wrapped);
+        else require(wrapped.fromBase64Encoding(external->state[te::IDs::state].toString()), "Wrapper has no readable saved state");
+        const auto source = extractWrappedVst2(wrapped);
+        PluginDescription description; bool found = false;
+        for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
+            if (d.pluginFormatName == "VST" && d.uniqueId == source.uid && File(d.fileOrIdentifier) == source.binary) {
+                description = d; found = true; break;
+            }
+        require(found, "Scan the embedded VST2 DLL before conversion: " + source.binary.getFullPathName());
+        String error;
+        auto candidate = remotePlugin::create(description, 48000, 512, error);
+        require(candidate != nullptr, "Native VST2 validation failed: " + error);
+        MemoryBlock bank;
+        if (source.chunk.getSize() != 0) {
+            bank = wrappedChunkBank(source);
+            candidate->setStateInformation(bank.getData(), (int)bank.getSize());
+        } else {
+            require((int)source.parameters.size() == candidate->getParameters().size(), "Carla parameter state is incomplete for this VST2 version");
+            for (const auto& [index, value] : source.parameters) {
+                require(index < candidate->getParameters().size(), "Carla parameter index is out of range");
+                candidate->getParameters()[index]->setValueNotifyingHost(value);
+            }
+            remotePlugin::refreshStateCache(*candidate);
+            candidate->getStateInformation(bank);
+        }
+        require(remotePlugin::status(*candidate)["status"].toString() == "running", "Native VST2 rejected the embedded state");
+        auto before = external->state.createCopy();
+        before.setProperty(te::IDs::state, wrapped.toBase64Encoding(), nullptr);
+        if (external->getAudioPluginInstance()) {
+            if (auto old = before.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) before.removeChild(old, nullptr);
+            before.addChild(captureNativeParameters(*external), -1, nullptr);
+        }
+        const auto previousDescription = external->desc;
+        auto after = before.createCopy();
+        auto identity = te::ExternalPlugin::create(engine, description);
+        for (int i=0;i<identity.getNumProperties();++i) {
+            const auto key = identity.getPropertyName(i); after.setProperty(key, identity[key], nullptr);
+        }
+        after.setProperty(te::IDs::state, bank.toBase64Encoding(), nullptr);
+        after.setProperty(pluginIsolationModeProperty, "per_instance", nullptr);
+        after.setProperty(te::IDs::enabled, external->isEnabled() && source.active, nullptr);
+        after.removeProperty(te::IDs::layout, nullptr);
+        if (auto old = after.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) after.removeChild(old, nullptr);
+        // Curves with native targets are retained only when their identity is
+        // provable. Host wet/dry automation keeps its original ID and curve.
+        Array<var> mappings;
+        for (auto* ap : external->getAutomatableParameters()) {
+            if (ap == external->dryGain.get() || ap == external->wetGain.get()) continue;
+            if (ap->getCurve().getNumPoints() == 0 && controllingMacro(*external, ap->paramID).isEmpty()
+                && !edit->getParameterControlMappings().isParameterMapped(*ap)) continue;
+            int target = -1;
+            for (int i=0;i<candidate->getParameters().size();++i)
+                if (catalogName(ap->getParameterName()) == catalogName(candidate->getParameters()[i]->getName(512))) {
+                    require(target < 0, "Ambiguous native automation target: " + ap->getParameterName()); target = i;
+                }
+            require(target >= 0 && ap->paramID == String(target), "Wrapper automation cannot be mapped safely: " + ap->getParameterName());
+            mappings.add(object({{"from", ap->paramID}, {"to", String(target)}}));
+        }
+        candidate.reset();
+        auto replace = [this, keepAlive = plug](const ValueTree& next, const PluginDescription& desc) {
+            auto* target = static_cast<te::ExternalPlugin*>(keepAlive.get());
+            // Preserve curve handles, host IDs, position and controller bindings.
+            for (const Identifier key : {te::IDs::uniqueId, te::IDs::uid, te::IDs::filename, te::IDs::name,
+                    te::IDs::manufacturer, te::IDs::state, te::IDs::enabled, te::IDs::layout, Identifier(pluginIsolationModeProperty)}) {
+                if (next.hasProperty(key)) target->state.setProperty(key, next[key], nullptr);
+                else target->state.removeProperty(key, nullptr);
+            }
+            if (auto old = target->state.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) target->state.removeChild(old, nullptr);
+            if (auto values = next.getChildWithName("AFM_NATIVE_PARAMETERS"); values.isValid()) target->state.addChild(values.createCopy(), -1, nullptr);
+            target->desc = desc;
+            target->recreatePluginInstance();
+            require(target->getAudioPluginInstance() != nullptr, "Converted plugin could not be loaded: " + target->getLoadError());
+            restoreNativeParameterState(target);
+            resetPluginCrashObservation(target->itemID.toString());
+        };
+        auto forward = [replace, before, after, description, previousDescription] {
+            try { replace(after, description); }
+            catch (...) { replace(before, previousDescription); throw; }
+        };
+        edit->getUndoManager().perform(new CallbackAction(forward, [replace, before, previousDescription] { replace(before, previousDescription); }));
+        seedParameterState(*external);
+        return object({{"instanceId", plug->itemID.toString()}, {"name", description.name}, {"format", "VST2"}, {"automationMappings", mappings}});
+    }
     if (method.startsWith("plugin.isolation.")) {
         auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get());
         require(external != nullptr, "Isolation is available for external VST2/VST3 plugins only");

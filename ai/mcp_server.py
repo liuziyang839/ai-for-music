@@ -1840,6 +1840,12 @@ def set_plugin_scan_paths(paths: Annotated[list[HostPath] | None, Field(max_leng
 
 
 @_tool()
+def convert_plugin_to_native_vst2(instance_id: Id) -> dict[str, Any]:
+    """Convert a single Ildaeil/Carla VST2 chunk to native VST2. Scan its DLL first and stop playback. Preserves the instance ID, bypass and safely mapped automation; undo restores the wrapper. Unsupported states remain unchanged."""
+    return _result(_mutate("plugin.convert_to_vst2", {"instanceId": instance_id}), "Converted wrapper to native VST2.")
+
+
+@_tool()
 def add_plugin(track_id: MixTrackId | None = None,
                 plugin_id: Annotated[str | None, Field(min_length=1, description="Scanned VST2/VST3 ID from list_available_plugins; supply this OR builtin_type.")] = None,
                 builtin_type: Annotated[BuiltinType | None, Field(description="Built-in plugin type; supply this OR plugin_id.")] = None,

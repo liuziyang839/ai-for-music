@@ -365,9 +365,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_128_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_129_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 128)
+        self.assertEqual(len(tools), 129)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
         self.assertFalse(tools["set_audio_device"].annotations.readOnlyHint)
         self.assertFalse(tools["play_test_tone"].annotations.readOnlyHint)
@@ -644,7 +644,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 128)
+                self.assertEqual(len(tools), 129)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1486,7 +1486,7 @@ class ToolTests(unittest.TestCase):
                  ("control_plugin", {"instance_id": "p1", "command": {"action": "set_enabled"}}),
                  ("set_plugin_parameters", {"instance_id": "p1", "values": [{"parameter_id": "gain", "normalized": float("inf")}]})]
         for pitch, start, length, velocity in [(128, 0, 1, 100), (True, 0, 1, 100), ("G#9", 0, 1, 100),
-                                               (60, -1, 1, 100), (60, 0, 0, 100), (60, 0, 1, 128)]:
+                                               (60, -1, 1, 100), (60, 0, 0, 100), (60, 0, 1, 129)]:
             cases.append(("create_midi_clip", {"track_id": "t1", "start_beat": 0, "length_beats": 4,
                           "notes": [{"pitch": pitch, "start_beat": start, "length_beats": length, "velocity": velocity}]}))
         for tool, args in cases:
@@ -1802,7 +1802,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 128)
+                self.assertEqual(len(tools.tools), 129)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

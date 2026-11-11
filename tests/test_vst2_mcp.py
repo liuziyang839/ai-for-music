@@ -47,6 +47,11 @@ class Vst2Tools(unittest.TestCase):
             self.call('set_plugin_scan_paths', show_all_formats=True)
             mutate.assert_called_once_with('plugins.settings_set', {'showAllFormats': True})
 
+    def test_native_conversion_command(self):
+        with patch.object(server, '_mutate', return_value={'revision': 1, 'result': {'format': 'VST2'}}) as mutate:
+            self.call('convert_plugin_to_native_vst2', instance_id='p1')
+            mutate.assert_called_once_with('plugin.convert_to_vst2', {'instanceId': 'p1'})
+
 
 if __name__ == '__main__':
     unittest.main()

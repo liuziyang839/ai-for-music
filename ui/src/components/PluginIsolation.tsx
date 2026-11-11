@@ -16,7 +16,12 @@ export function isolationMenuItems(plugin: Plugin): MenuItem[] {
   if (plugin.builtin || plugin.branches) return [];
   const session = useStore.getState().session;
   const isolated = plugin.isolation?.mode === "per_instance";
-  return [{ sep: true }, {
+  const conversion: MenuItem[] = plugin.name.toLowerCase().includes("ildaeil") ? [{
+    label: "转为原生 VST2",
+    disabled: !!session?.playing || !!session?.recording,
+    action: () => { void cmd("plugin.convert_to_vst2", { instanceId: plugin.id }); },
+  }] : [];
+  return [{ sep: true }, ...conversion, {
     label: `${isolated ? "✓ " : ""}在独立进程运行`,
     disabled: !!session?.playing || !!session?.recording || plugin.isolation?.status === "loading",
     action: () => { void cmd("plugin.isolation.set", { instanceId: plugin.id, mode: isolated ? "in_process" : "per_instance" }); },
