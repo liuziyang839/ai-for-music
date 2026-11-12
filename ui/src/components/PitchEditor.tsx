@@ -156,23 +156,32 @@ function PitchPanel({ clipId, color }: { clipId: string; color: string }) {
   }
   const selectedIds = { blobIds: selection };
   return <section className="pitch-editor" aria-label="人声音高编辑">
-    <div className="pitch-toolbar">
-      <button className="btn" disabled={busy} onClick={() => void submit("pitch.analyze")}>检测音符</button>
-      <label>量化 <input aria-label="量化强度" type="number" min="0" max="100" value={quantize}
-        onChange={(event) => setQuantize(Math.max(0, Math.min(100, Number(event.target.value))))} />%</label>
-      <button className="btn" disabled={busy || !selection.length} onClick={() => void submit("pitch.quantize", { ...selectedIds, strength: quantize / 100 })}>量化到工程调式</button>
-      <button className="btn" disabled={busy || selected.length !== 1} onClick={() => void submit("pitch.split", { blobId: current.id, sourceSeconds: (current.first + current.end) / 2 })}>切开</button>
-      <button className="btn" disabled={busy || selection.length < 2} onClick={() => void submit("pitch.merge", selectedIds)}>粘合</button>
-      <button className="btn" disabled={busy || !selection.length} onClick={() => void submit("pitch.reset", selectedIds)}>重置所选</button>
-      <button className="btn" disabled={busy || !blobs.length} onClick={() => void submit("pitch.reset")}>全部重置</button>
-      <button className="btn" disabled={busy || !blobs.length} onClick={() => void submit("pitch.bounce")}>固化为新音频</button>
-      {busy && <span role="status">正在处理 {Math.round(progress * 100)}%</span>}
-      {!!data?.model && !data.ready && !busy && <button className="btn" onClick={() => void submit("pitch.render")}>重新生成缓存</button>}
+    <div className="pitch-toolbar dev-controls">
+      <div className="dev-group"><span className="dev-group-title">分析</span><div className="dev-row">
+        <button className="btn small" disabled={busy} onClick={() => void submit("pitch.analyze")}>检测音符</button>
+        {!!data?.model && !data.ready && !busy && <button className="btn small" onClick={() => void submit("pitch.render")}>重新生成缓存</button>}
+        {busy && <span role="status" className="pitch-progress"><i style={{ width: `${Math.round(progress * 100)}%` }} />{Math.round(progress * 100)}%</span>}
+      </div></div>
+      <div className="dev-group"><span className="dev-group-title">调式</span><div className="dev-row">
+        <label className="dev-field">强度<input aria-label="量化强度" type="number" min="0" max="100" value={quantize}
+          onChange={(event) => setQuantize(Math.max(0, Math.min(100, Number(event.target.value))))} /><small>%</small></label>
+        <button className="btn small" disabled={busy || !selection.length} onClick={() => void submit("pitch.quantize", { ...selectedIds, strength: quantize / 100 })}>量化到工程调式</button>
+      </div></div>
+      <div className="dev-group"><span className="dev-group-title">音符</span><div className="dev-row">
+        <button className="btn small" disabled={busy || selected.length !== 1} onClick={() => void submit("pitch.split", { blobId: current.id, sourceSeconds: (current.first + current.end) / 2 })}>切开</button>
+        <button className="btn small" disabled={busy || selection.length < 2} onClick={() => void submit("pitch.merge", selectedIds)}>粘合</button>
+      </div></div>
+      <div className="dev-group"><span className="dev-group-title">重置</span><div className="dev-row">
+        <button className="btn small" disabled={busy || !selection.length} onClick={() => void submit("pitch.reset", selectedIds)}>所选</button>
+        <button className="btn small" disabled={busy || !blobs.length} onClick={() => void submit("pitch.reset")}>全部</button>
+      </div></div>
+      <div className="dev-group"><span className="dev-group-title">输出</span>
+        <button className="btn small" disabled={busy || !blobs.length} onClick={() => void submit("pitch.bounce")}>固化为新音频</button></div>
     </div>
     {(error || data?.error) && <div role="alert" className="pitch-message">{error || translateError(data!.error!)}</div>}
     {data?.warning && <div role="status" className="pitch-message">{data.warning}</div>}
-    {!!blobs.length && <div className="pitch-controls">
-      <span>纵向移调 · Alt 自由音高 · Shift 移动时间 · 右边缘伸缩 · Ctrl+Shift 多选</span>
+    {!!blobs.length && <div className="pitch-controls dev-controls">
+      <span className="pitch-hint">纵向移调 · Alt 自由音高 · Shift 移动时间 · 右边缘伸缩 · Ctrl+Shift 多选</span>
       {current && <>
         <PitchNumber key={`${current.id}:drift:${current.drift}`} label="拉直漂移" value={current.drift * 100} min={0} max={100} unit="%" disabled={busy}
           onCommit={(value) => void submit("pitch.edit", { ...selectedIds, driftStrength: value / 100 })} />
@@ -180,8 +189,8 @@ function PitchPanel({ clipId, color }: { clipId: string; color: string }) {
           onCommit={(value) => void submit("pitch.edit", { ...selectedIds, vibratoScale: value / 100 })} />
         <PitchNumber key={`${current.id}:formant:${current.formant}`} label="共振峰偏移" value={current.formant} min={-24} max={24} step={.1} unit="半音" disabled={busy}
           onCommit={(value) => void submit("pitch.edit", { ...selectedIds, formantSemitones: value })} />
-        <label><input type="checkbox" checked={current.preserveFormants} disabled={busy}
-          onChange={(event) => void submit("pitch.edit", { ...selectedIds, preserveFormants: event.target.checked })} />保持共振峰</label>
+        <button type="button" className="dev-toggle" aria-pressed={current.preserveFormants} disabled={busy}
+          onClick={() => void submit("pitch.edit", { ...selectedIds, preserveFormants: !current.preserveFormants })}>保持共振峰</button>
       </>}
     </div>}
     {!data?.model && !busy && <div className="empty">点击“检测音符”载入音高曲线。</div>}
@@ -221,7 +230,7 @@ function PitchPanel({ clipId, color }: { clipId: string; color: string }) {
 function PitchNumber({ label, value, min, max, step = 1, unit, disabled, onCommit }: {
   label: string; value: number; min: number; max: number; step?: number; unit: string; disabled: boolean; onCommit: (value: number) => void;
 }) {
-  return <label>{label}<input aria-label={label} type="number" defaultValue={value.toFixed(2)} min={min} max={max} step={step} disabled={disabled}
+  return <label className="dev-field">{label}<input aria-label={label} type="number" defaultValue={value.toFixed(2)} min={min} max={max} step={step} disabled={disabled}
     onBlur={(event) => { const next = event.currentTarget.valueAsNumber; if (Number.isFinite(next) && next >= min && next <= max && next !== value) onCommit(next); }}
-    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />{unit}</label>;
+    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /><small>{unit}</small></label>;
 }

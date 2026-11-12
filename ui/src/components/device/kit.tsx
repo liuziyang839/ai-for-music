@@ -3,7 +3,7 @@
 // Kept free of heavy imports: panels that are bundled by the UI tests import it.
 import { useState, type ReactNode } from "react";
 import type { Plugin } from "../../bridge/types";
-import { Knob } from "../Controls";
+import { Knob } from "../Knob";
 import type { Param } from "../Devices";
 
 export type DeviceContext = {

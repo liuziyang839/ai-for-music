@@ -106,7 +106,7 @@ export function mockBuiltinText(type: string, id: string, normalized: number) {
 }
 
 // Synthetic, slowly moving telemetry so meters and curves animate in preview.
-const pink = (f: number, t: number, tilt = 0) => -18 - 4.5 * Math.log2(f / 1000) + tilt
+const pink = (f: number, t: number, tilt = 0) => -46 - 3 * Math.log2(f / 1000) + tilt
   + 6 * Math.exp(-((Math.log2(f / 110)) ** 2) * 2) + 4 * Math.exp(-((Math.log2(f / 2600)) ** 2) * 3)
   + 2 * Math.sin(t * 1.7 + Math.log2(f) * 2.3);
 export function mockBuiltinTelemetry(type: string, instanceId: string, values: Record<string, number>): BuiltinTelemetry {
@@ -125,7 +125,26 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   };
   if (type === "afm_spectrum") return { ...base, fftFrames: Math.floor(t * 30), spectrum };
   if (type === "afm_spectral_eq") {
-    return { ...base, fftFrames: Math.floor(t * 30), spectrum: { ...spectrum, channels: [
+    const responseHz = Array.from({ length: 200 }, (_, i) => 20 * Math.pow(1200, i / 199));
+    const bands = Array.from({ length: 8 }, (_, i) => {
+      const get = (name: string, min: number, max: number, fallback: number) => min + (values[`b${i + 1}.${name}`] ?? (fallback - min) / (max - min)) * (max - min);
+      return { enabled: get("enabled", 0, 1, 0), type: get("type", 0, 7, 0), frequency: get("frequency", 20, 24000, eqDefaults[i]),
+        gain: get("gain", -24, 24, 0), q: get("q", .1, 18, .70710678), slope: get("slope", 6, 96, 12), channel: get("channel", 0, 4, 0), solo: get("solo", 0, 1, 0) };
+    });
+    const shape = (f: number) => bands.reduce((sum, b) => {
+      if (b.enabled < .5) return sum;
+      const octaves = Math.log2(f / b.frequency), width = 1 / Math.max(.1, b.q);
+      const kind = Math.round(b.type);
+      if (kind === 1) return sum + b.gain / (1 + Math.exp(octaves * 4));
+      if (kind === 2) return sum + b.gain / (1 + Math.exp(-octaves * 4));
+      if (kind === 3) return sum + (octaves < 0 ? octaves * b.slope : 0);
+      if (kind === 4) return sum + (octaves > 0 ? -octaves * b.slope : 0);
+      return sum + b.gain * Math.exp(-((octaves / width) ** 2) * 2);
+    }, 0);
+    const curve = responseHz.map(shape);
+    const response = { frequenciesHz: responseHz, leftDb: curve, rightDb: curve, midDb: curve, sideDb: curve.map(() => 0),
+      bands: bands as unknown as Record<string, number>[] };
+    return { ...base, fftFrames: Math.floor(t * 30), response, spectrum: { ...spectrum, channels: [
       { ...spectrum.channels[0], name: "输入前", averageDb: frequenciesHz.map((f) => pink(f, t, -2)) },
       { ...spectrum.channels[0], name: "输出后" }] } };
   }
@@ -136,4 +155,21 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
       integrated: -14.9, lra: 5.2, truePeakDbTP: -1.3, maximumMomentary: -9.8, maximumShortTerm: -11.6, history } };
   }
   return base;
+}
+
+/** Preview-only sample content: synthetic waveforms named like the generated 808 kit. */
+export function mockSamplerContent(type: string, instanceId: string) {
+  const names = type === "afm_drum_machine"
+    ? ["底鼓", "军鼓", "拍手", "闭镲", "开镲", "低通鼓", "中通鼓", "牛铃", "边击", "沙锤", "高通鼓", "镲片"]
+    : ["钢琴 C3"];
+  const wave = (kind: number) => Array.from({ length: 220 }, (_, i) => {
+    const t = i / 220;
+    const decay = Math.exp(-t * (kind === 0 ? 6 : kind < 3 ? 12 : 22 + kind));
+    return Math.min(1, decay * (kind === 0 ? .95 : .7 + .3 * Math.abs(Math.sin(i * 1.7 + kind))));
+  });
+  return { instanceId, type, pads: names.map((name, slot) => ({
+    slot, note: type === "afm_drum_machine" ? 36 + slot : 60, name, file: `${name}.wav`, missing: false,
+    seconds: type === "afm_drum_machine" ? .4 + (slot % 4) * .15 : 2.4, sampleRate: 48000, waveform: wave(type === "afm_drum_machine" ? slot : 1),
+    detectedRoot: 60, gainDb: 0, pan: 0, tune: 0, choke: slot === 3 || slot === 4 ? 1 : 0, startSeconds: 0, endSeconds: 0, muted: false, gated: false,
+  })) };
 }

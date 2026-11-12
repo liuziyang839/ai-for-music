@@ -28,6 +28,7 @@ import type { DeviceContext } from "./device/kit";
 export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[]; defaultValue?: number; step?: number; unit?: string }
 const PAGE = 16;
+const ANALYSIS_WIDTH: Record<string, number> = { afm_spectral_eq: 900, afm_spectrum: 760, afm_lufs: 900 };
 
 type BranchContext = { rack: Plugin; branch: RackBranch };
 
@@ -132,8 +133,11 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   const dynamics = isDynamicsType(p.builtinType);
+  const analysis = isAnalysisType(p.builtinType);
   const [allParams, showAllParams] = useState(false);
   const designed = dynamics && !allParams && p.ready && !p.error && !fault;
+  /** Designed analysis panels carry their own controls; the raw list is one click away. */
+  const hideGrid = designed || ((analysis || sampler) && !allParams && p.ready && !p.error && !fault);
   const paramMenu = (e: React.MouseEvent, x: Param) => openMenu(e, [
     x.macroId
       ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
@@ -146,13 +150,13 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   ]);
   const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
   const width = detached ? "100%" : dynamics && !allParams ? DYNAMICS_WIDTH[p.builtinType!]
-    : isAnalysisType(p.builtinType) || sampler ? 620 : 24 + cols * 66;
+    : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
   return (
     <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
-        {dynamics && <button className={"btn flat small" + (allParams ? " on" : "")} aria-pressed={allParams}
+        {(dynamics || analysis || sampler) && <button className={"btn flat small" + (allParams ? " on" : "")} aria-pressed={allParams}
           title={allParams ? "返回设备面板" : "显示全部参数列表"} onClick={() => showAllParams(!allParams)}>{allParams ? "面板" : "参数"}</button>}
         {p.hasEditor && !p.builtinType && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
           onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
@@ -170,18 +174,18 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <PluginFault plugin={p} />
-      {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set}
+      {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set} menu={paramMenu}
         select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
       {designed && <BuiltinPanel ctx={ctx} params={params} />}
       {p.builtinType && !sampler && !designed && (isAnalysisType(p.builtinType)
-        ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
+        ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} menu={paramMenu} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
         <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
       </div>}
-      {!designed && <><div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
+      {!hideGrid && <><div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
         {!p.ready && !p.error && !fault && <div className="empty">加载中…</div>}
         {p.error && !fault && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
         {!fault && shown.map((x) => (
@@ -210,6 +214,11 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
       ) : null}</>}
     </div>
   );
+}
+
+/** Dev gallery entry point (ui/gallery.html): the real device panel for one plugin. */
+export function DeviceForGallery({ plugin, trackId }: { plugin: Plugin; trackId: string }) {
+  return <Device p={plugin} trackId={trackId} />;
 }
 
 function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: string; order: number }) {

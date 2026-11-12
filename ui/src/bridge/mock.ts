@@ -5,7 +5,7 @@ import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
 import { barAt, isMixTrack } from "../lib/music";
-import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText } from "./mockBuiltins";
+import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -705,6 +705,7 @@ export function createMockBackend(): Backend {
       if (device) {
         const created = plugin(device.name, device.instrument ? "instrument" : "effect", true, "内置");
         created.builtinType = p.type;
+        if (p.type === "afm_sampler" || p.type === "afm_drum_machine") created.sampler = mockSamplerContent(p.type, created.id);
         return insertPlugin(p, created);
       }
       const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];

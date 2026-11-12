@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const require = createRequire(import.meta.url);
+const stubs = {
+  store: `export const useStore = Object.assign((selector) => selector({}), { getState: () => ({ toast() {} }) });
+    export const backend = { native: false, request: async () => ({ ok: true }) }; export const refreshSession = async () => {};`,
+  canvas: `export const useCanvas = () => ({ current: null }); export const dragPointer = () => () => {};`,
+};
+async function bundle(path) {
+  const result = await build({ entryPoints: [fileURLToPath(new URL(path, import.meta.url))], bundle: true, write: false,
+    platform: "node", format: "cjs", jsx: "automatic", plugins: [{ name: "kit-host", setup(builder) {
+      builder.onResolve({ filter: /\/store$/ }, () => ({ path: "store", namespace: "kit" }));
+      builder.onResolve({ filter: /\/lib\/canvas$/ }, () => ({ path: "canvas", namespace: "kit" }));
+      builder.onLoad({ filter: /.*/, namespace: "kit" }, (args) => ({ contents: stubs[args.path] }));
+    } }] });
+  const module = { exports: {} };
+  new Function("require", "module", "exports", result.outputFiles[0].text)(require, module, module.exports);
+  return module.exports;
+}
+
+const kit = await bundle("../src/components/device/kit.tsx");
+const param = (minimum, maximum, unit = "", extra = {}) => ({ id: "x", name: "x", normalized: 0, text: "", minimum, maximum, unit, ...extra });
+
+// Value formatting follows the unit, keeps signs only for bipolar ranges and switches to k/s units.
+assert.equal(kit.formatValue(param(20, 20000, "Hz"), 440), "440 Hz");
+assert.equal(kit.formatValue(param(20, 20000, "Hz"), 2500), "2.5 kHz");
+assert.equal(kit.formatValue(param(20, 20000, "Hz"), 12000), "12 kHz");
+assert.equal(kit.formatValue(param(5, 2000, "ms"), 4.5), "4.5 ms");
+assert.equal(kit.formatValue(param(5, 2000, "ms"), 1500), "1.5 s");
+assert.equal(kit.formatValue(param(-24, 24, "dB"), 3), "+3.0 dB");
+assert.equal(kit.formatValue(param(0, 120, "dB"), 80), "80.0 dB", "unipolar dB ranges have no plus sign");
+assert.equal(kit.formatValue(param(0, 1), .25), "25%");
+assert.equal(kit.formatValue(param(0, 2, "", { choices: ["关闭", "2 倍", "4 倍"] }), 1.2), "2 倍");
+assert.equal(kit.formatValue(param(1, 64, "", { step: 1 }), 16.4), "16");
+
+// Log knobs: position and value round-trip across the range and clamp outside it.
+for (const value of [20, 63, 1000, 8000, 20000]) assert.ok(Math.abs(kit.logValue(kit.logPosition(value, 20, 20000), 20, 20000) - value) < 1e-6);
+assert.equal(kit.logPosition(10, 20, 20000), 0);
+assert.equal(kit.logValue(2, 20, 20000), 20000);
+assert.ok(Math.abs(kit.logPosition(632.46, 20, 20000) - .5) < 1e-4, "geometric midpoint sits at half travel");
+
+// Normalisation and helpers.
+const gain = param(-24, 24, "dB", { normalized: .75 });
+assert.equal(kit.valueOf(gain), 12);
+assert.equal(kit.normalize(gain, 0), .5);
+assert.equal(kit.normalize(gain, 99), 1);
+assert.equal(kit.choiceIndex(param(0, 4, "", { normalized: .5 })), 2);
+assert.equal(kit.formatDb(-130), "−∞");
+assert.equal(kit.formatDb(1.234), "+1.2");
+
+const panels = await bundle("../src/components/device/DynamicsPanels.tsx");
+for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband"]) {
+  assert.ok(panels.isDynamicsType(type), type);
+  assert.ok(panels.DYNAMICS_WIDTH[type] > 0, `${type} has a docked width`);
+}
+assert.equal(panels.isDynamicsType("afm_spectral_eq"), false);
+console.log("Device kit formatting, log scaling, normalisation and dynamics panel registry passed");

@@ -1,5 +1,6 @@
 // Dev-only design gallery for the built-in device panels: /gallery.html?type=afm_limiter&h=170
-// Renders a panel with mock parameters and telemetry, independent of the session.
+// Loads the device into the browser mock and renders the real device chain
+// panel, so what is reviewed here is exactly what the app shows.
 import "@fontsource-variable/inter";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
@@ -7,31 +8,44 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./device.css";
-import type { BuiltinTelemetry, Plugin } from "./bridge/types";
-import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry } from "./bridge/mockBuiltins";
-import type { Param } from "./components/Devices";
-import { DynamicsPanel, DYNAMICS_WIDTH } from "./components/device/DynamicsPanels";
-import type { DeviceContext } from "./components/device/kit";
+import type { Plugin, Session } from "./bridge/types";
+import { backend, refreshSession, useStore } from "./store";
+import { DeviceForGallery } from "./components/Devices";
 
 const query = new URLSearchParams(location.search);
 const type = query.get("type") ?? "afm_limiter";
 const height = Number(query.get("h") ?? 170);
 
 function Gallery() {
-  const [values, setValues] = useState<Record<string, number>>({});
-  const [telemetry, setTelemetry] = useState<BuiltinTelemetry | null>(null);
+  const [plugin, setPlugin] = useState<{ plugin: Plugin; trackId: string } | null>(null);
   useEffect(() => {
-    const timer = setInterval(() => setTelemetry(mockBuiltinTelemetry(type, "gallery", values)), 66);
-    return () => clearInterval(timer);
-  }, [values]);
-  const info = MOCK_BUILTINS[type];
-  const plugin = { id: "gallery", name: info?.name ?? type, builtinType: type, builtin: true, enabled: true, ready: true } as Plugin;
-  const params = (mockBuiltinParameters(type, values) ?? []) as Param[];
-  const ctx: DeviceContext = { plugin, reload: () => {}, set: (param, normalized) => setValues((v) => ({ ...v, [param.id]: normalized })) };
-  return <div style={{ padding: 16, background: "var(--app)", minHeight: "100vh", display: "grid", gap: 16, alignContent: "start" }}>
-    <div className="device builtin" style={{ width: DYNAMICS_WIDTH[type] ?? 640, height, display: "flex" }}>
-      <div className="dhead"><button className="pw on" /><span className="t">{plugin.name}</span><span className="badge">内置</span></div>
-      <DynamicsPanel ctx={ctx} params={params} telemetry={telemetry} />
+    void (async () => {
+      const session = (await backend.request<Session>("session.get")).result!;
+      const track = session.tracks.find((t) => t.kind !== "group" && t.kind !== "return") ?? session.tracks[0];
+      const added = await backend.request<{ instanceId: string }>("plugin.builtin", { trackId: track.id, type });
+      const demo: Record<string, [number, number, number][]> = {
+        // [band, parameter value pairs] for a realistic EQ preview: low cut, a cut, a boost and a shelf.
+        afm_spectral_eq: [],
+      };
+      const set = (parameterId: string, value: number, min: number, max: number) => backend.request("plugin.parameter_set",
+        { instanceId: added.result!.instanceId, parameterId, normalized: (value - min) / (max - min) });
+      if (type === "afm_spectral_eq") {
+        for (const [band, kind, frequency, gain, q] of [[1, 3, 70, 0, .7], [2, 0, 280, -3.5, 1.2], [3, 0, 3200, 4, .9], [4, 2, 10000, 2.5, .7]]) {
+          await set(`b${band}.enabled`, 1, 0, 1); await set(`b${band}.type`, kind, 0, 7);
+          await set(`b${band}.frequency`, frequency, 20, 24000); await set(`b${band}.gain`, gain, -24, 24); await set(`b${band}.q`, q, .1, 18);
+        }
+      }
+      void demo;
+      await refreshSession();
+      const latest = useStore.getState().session!;
+      const found = latest.tracks.flatMap((t) => t.plugins.map((p) => ({ p, t }))).find(({ p }) => p.id === added.result?.instanceId)
+        ?? latest.tracks.flatMap((t) => t.plugins.map((p) => ({ p, t }))).find(({ p }) => p.builtinType === type);
+      if (found) setPlugin({ plugin: found.p, trackId: found.t.id });
+    })();
+  }, []);
+  return <div style={{ padding: 16, background: "var(--app)", minHeight: "100vh" }}>
+    <div className="devices" style={{ position: "relative", height, padding: 0 }}>
+      {plugin ? <DeviceForGallery plugin={plugin.plugin} trackId={plugin.trackId} /> : <span className="label">加载中…</span>}
     </div>
   </div>;
 }
