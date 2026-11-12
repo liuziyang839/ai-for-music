@@ -164,6 +164,9 @@ BUILTIN_PDC_CONFIGURATIONS = {
     'builtin_saturator_4x': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 2}),
     'builtin_limiter_bypass': ('afm_limiter', {'lookahead': 5}),
     'builtin_saturator_bypass': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 2}),
+    'builtin_eq_zero': ('afm_spectral_eq', {}),
+    'builtin_lufs_zero': ('afm_lufs', {}),
+    'builtin_spectrum_zero': ('afm_spectrum', {}),
 }
 
 

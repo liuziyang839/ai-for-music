@@ -1,5 +1,9 @@
 # 延迟补偿验收
 
+## 频谱 EQ 与表
+
+`afm_spectral_eq`、`afm_lufs` 和 `afm_spectrum` 的处理延迟均为 0。EQ 采用最小相位 IIR，两个分析表逐采样直通。FFT 在消息线程处理，数据观察和主输出响度测量不增加音频延迟。`tests/test_pdc.py` 增加的 `builtin_eq_zero`、`builtin_lufs_zero`、`builtin_spectrum_zero` 三项均通过到达位置和波形的 0 样本误差门槛。阶段 B 完整 PDC 为 42/44 对齐，失败项为允许的 `dynamic`、`isolated_dynamic`，逐项证据见 `.runtime/builtin-plugins.json`。
+
 ## 自带动态插件
 
 新增限制器、门限与饱和使用 `te::Plugin::getLatencySeconds()` 向播放图报告当前 DSP 延迟。门限的前瞻关闭时为 0，饱和关闭过采样时为 0，多段压缩始终为 0。限制器的前瞻按采样率取整，真峰值模式至少保留 11 个采样的检测窗口。饱和使用 −100 dB FIR 和 ADAA，2 倍／4 倍的严格整数群延迟为 61／76 个采样，干信号按同样的采样数延迟。通过选择 FIR 阶数使群延迟本身为整数，避免分数延迟全通补偿引起干湿高频相位误差。

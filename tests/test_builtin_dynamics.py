@@ -29,6 +29,8 @@ from test_fader_live import live
 REPORT = ROOT / '.runtime/builtin-plugins.json'
 FIXTURE = ROOT / 'build/AFMBuiltinDSPTest_artefacts/Release/AFMBuiltinDSPTest.exe'
 TYPES = ['afm_limiter', 'afm_gate', 'afm_saturator', 'afm_multiband']
+CONTROL_PARAMETERS = {'afm_limiter': 'gain', 'afm_gate': 'threshold', 'afm_saturator': 'drive',
+                      'afm_multiband': 'b2.gain', 'afm_spectral_eq': 'b1.gain', 'afm_lufs': 'target', 'afm_spectrum': 'slope'}
 
 # Independently transcribed row-wise from BS.1770-4 Annex 2's coefficient table.
 # Keeping this independent of the implementation detects transposition/sign errors.
@@ -80,7 +82,7 @@ class DSP:
         self.index = 0
         assert FIXTURE.is_file(), 'Build with scripts/build.ps1 -BuiltinTests'
 
-    def run(self, kind, audio, parameters=None, rate=48000, sidechain=None, block=128):
+    def run(self, kind, audio, parameters=None, rate=48000, sidechain=None, block=128, spectrum=False, trace=False):
         self.index += 1
         prefix = self.directory / str(self.index)
         audio = np.asarray(audio, dtype=np.float32)
@@ -94,7 +96,8 @@ class DSP:
         assert audio.shape == sidechain.shape and audio.shape[1] == 2
         np.column_stack([audio, sidechain]).astype('<f4').tofile(prefix.with_suffix('.input'))
         request = dict(type=kind, parameters=parameters or {}, sampleRate=rate, blockSize=block,
-                       input=str(prefix.with_suffix('.input')), output=str(prefix.with_suffix('.output')))
+                       input=str(prefix.with_suffix('.input')), output=str(prefix.with_suffix('.output')),
+                       spectrum=spectrum, trace=trace, traceOutput=str(prefix.with_suffix('.trace.json')))
         prefix.with_suffix('.json').write_text(json.dumps(request), encoding='utf8')
         result = subprocess.run([str(FIXTURE), str(prefix.with_suffix('.json'))], cwd=ROOT,
                                 capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -517,6 +520,7 @@ def host(exe):
         h.edit('audio.import', dict(trackId=track, path=str(source), startBeat=0))
         assert h.read('preset.list') == dict(presets=[], unreadable=0)
         factory = h.read('preset.list', dict(includeFactory=True))['presets']
+        factory = [preset for preset in factory if preset['devices'][0]['key'] in ['builtin:'+kind for kind in TYPES]]
         assert len(factory) == 13 and any(p['name'] == 'OTT 风格' for p in factory), factory
         for kind in TYPES:
             instance = h.edit('plugin.builtin', dict(trackId=track, type=kind))['instanceId']
@@ -573,14 +577,13 @@ def host(exe):
     return dict(plugins=results, sidechainRouting=True)
 
 
-def automation(exe):
+def automation(exe, types=TYPES):
     cases = []
     with native_host(exe, inputs=True, audio_config={}) as h:
         track = h.edit('track.add', dict(name='Builtin automation', kind='audio'))['trackId']
-        for kind in TYPES:
+        for kind in types:
             instance = h.edit('plugin.builtin', dict(trackId=track, type=kind))['instanceId']
-            parameter = {'afm_limiter': 'gain', 'afm_gate': 'threshold', 'afm_saturator': 'drive',
-                         'afm_multiband': 'b2.gain'}[kind]
+            parameter = CONTROL_PARAMETERS[kind]
             lane_id = instance + ':' + parameter
             points = [dict(beat=0, value=.5), dict(beat=20, value=.5)]
             for mode in ['off', 'read', 'touch', 'latch', 'write']:
@@ -616,15 +619,15 @@ def automation(exe):
     return dict(cases=cases, modes=5, entirePassUndo=True)
 
 
-def midi(exe):
+def midi(exe, types=TYPES):
     from test_midi_learn import mapping, cc, settled
     with native_host(exe, inputs=True, test_midi=True) as h:
         track = h.edit('track.add', dict(name='Builtin MIDI Learn', kind='audio'))['trackId']
         cases = []
-        for index, kind in enumerate(TYPES):
+        for index, kind in enumerate(types):
             instance = h.edit('plugin.builtin', dict(trackId=track, type=kind))['instanceId']
-            parameter = {'afm_limiter': 'gain', 'afm_gate': 'threshold', 'afm_saturator': 'drive',
-                         'afm_multiband': 'b2.gain'}[kind]
+            parameter = CONTROL_PARAMETERS[kind]
+            initial = next(p for p in h.read('plugin.parameters', dict(instanceId=instance)) if p['id'] == parameter)
             target = dict(method='plugin.parameter_set', params=dict(instanceId=instance, parameterId=parameter))
             mapping(h, target, number=20 + index, takeover='jump')
             h.edit('project.save')
@@ -635,8 +638,9 @@ def midi(exe):
             assert abs(value['normalized'] - 96 / 127) < .001, (kind, value)
             h.edit('edit.undo')
             restored = next(p for p in h.read('plugin.parameters', dict(instanceId=instance)) if p['id'] == parameter)
-            assert abs(restored['normalized'] - value['normalized']) > .01
-            cases.append(dict(type=kind, normalized=value['normalized'], undo=True, mappingReopened=True))
+            assert restored['normalized'] == initial['normalized'], (kind, initial, value, restored)
+            cases.append(dict(type=kind, normalized=value['normalized'], initialNormalized=initial['normalized'],
+                              restoredNormalized=restored['normalized'], undo=True, mappingReopened=True))
     return dict(cases=cases)
 
 
@@ -670,7 +674,9 @@ def mcp(exe):
                         assert len(telemetry['gainReductionDb']) == 4
                         checked.append(kind)
                     presets = await call('list_sound_presets', dict(include_factory=True))
-                    assert presets['count'] == 13
+                    dynamics = [preset for preset in presets['presets']
+                                if any(device['key'] in ['builtin:'+kind for kind in TYPES] for device in preset['devices'])]
+                    assert len(dynamics) == 13
             return checked
         return dict(officialSdk=True, types=asyncio.run(exercise()))
 
@@ -681,7 +687,7 @@ def publish(report):
     temporary.replace(REPORT)
 
 
-def regressions(report):
+def regressions(report, stage='A', publish_report=publish):
     from run_midi_regressions import validate_pdc
     commands = [
         ('isolation', [sys.executable, 'tests/run_isolation_regressions.py']),
@@ -709,29 +715,33 @@ def regressions(report):
         print('START regression', name, flush=True)
         started = time.monotonic()
         result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        log = ROOT / '.runtime' / ('builtin-A-resumed-regression-' + name + '.log')
+        prefix = 'builtin-A-resumed' if stage == 'A' else 'builtin-'+stage
+        log = ROOT / '.runtime' / (prefix+'-regression-' + name + '.log')
         log.write_bytes(result.stdout)
         case = dict(command=command, exitCode=result.returncode, passed=result.returncode == 0,
                     seconds=round(time.monotonic() - started, 3), log=str(log))
         if name == 'pdc':
             pdc = json.loads((ROOT / '.runtime/pdc-verification.json').read_text(encoding='utf8'))
             accepted, failures = validate_pdc(pdc, report['executableSha256'], result.returncode)
-            artifact = ROOT / '.runtime/builtin-A-resumed-pdc.json'
+            artifact = ROOT / '.runtime' / (prefix+'-pdc.json')
             artifact.write_text(json.dumps(pdc, ensure_ascii=False, indent=2), encoding='utf8')
             case.update(passed=accepted, failedCases=failures, report=str(artifact), completedCases=len(pdc['cases']))
         cases[name] = case
         assert hashlib.sha256((ROOT / 'app/AIForMusic.exe').read_bytes()).hexdigest() == report['executableSha256']
-        publish(report)
+        publish_report(report)
         print('DONE regression', name, case['passed'], flush=True)
     report['regressionsPassed'] = len(cases) == len(commands) and all(c['passed'] for c in cases.values())
 
 
 def main():
+    global REPORT
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT / 'app/AIForMusic.exe')
     parser.add_argument('--only', default='limiter,limiter_music,gate,saturation,wet_alignment,multiband,cpu,wrapper_cpu,latency_switches,host,automation,midi,mcp')
     parser.add_argument('--regressions', action='store_true')
+    parser.add_argument('--report', type=Path, default=REPORT)
     args = parser.parse_args()
+    REPORT = args.report
     report = dict(baseCommit='82adf0bf7cb1c1c7522fc1368a9e2c52a379c928', stage='A', passed=False,
                   executableSha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),
                   dspFixtureSha256=hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), acceptance={},

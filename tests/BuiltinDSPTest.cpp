@@ -1,4 +1,5 @@
 #include "../src/BuiltinDynamicsDSP.h"
+#include "../src/BuiltinAnalysisDSP.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -11,7 +12,7 @@ DynamicsKind kindFor(const String& type) {
         if (type == typeName(kind)) return kind;
     throw std::runtime_error("Unknown processor type");
 }
-var run(const var& request) {
+var runDynamics(const var& request) {
     const auto kind = kindFor(request["type"].toString());
     auto values = defaultValues(kind);
     const auto specs = parameterSpecs(kind);
@@ -74,6 +75,88 @@ var run(const var& request) {
     for (size_t b = 0; b < 4; ++b) { reductions.add(reduction[b]); boosts.add(upward[b]); }
     result->setProperty("gainReductionDb", reductions); result->setProperty("upwardGainDb", boosts);
     return var(result);
+}
+var runAnalysis(const var& request) {
+    const auto type = request["type"].toString();
+    const auto kind = type == analysisTypeName(AnalysisKind::equaliser) ? AnalysisKind::equaliser
+        : type == analysisTypeName(AnalysisKind::loudness) ? AnalysisKind::loudness : AnalysisKind::spectrum;
+    auto values = analysisDefaultValues(kind);
+    const auto specs = analysisParameterSpecs(kind);
+    if (const auto* parameters = request["parameters"].getDynamicObject())
+        for (const auto& item : parameters->getProperties()) {
+            const auto found = std::find_if(specs.begin(), specs.end(), [&](const auto& spec) { return item.name.toString() == spec.id; });
+            check(found != specs.end(), "Unknown analysis parameter");
+            const auto value = (float)item.value;
+            check(std::isfinite(value) && value >= found->minimum && value <= found->maximum, "Analysis parameter out of range");
+            values[(size_t)std::distance(specs.begin(), found)] = value;
+        }
+    const double rate = request.getProperty("sampleRate", 48000.0);
+    const int blockSize = request.getProperty("blockSize", 128);
+    check(rate >= 8000 && rate <= 192000 && blockSize > 0 && blockSize <= 8192, "Invalid processing configuration");
+    MemoryBlock bytes;
+    check(File(request["input"].toString()).loadFileAsData(bytes) && bytes.getSize() > 0
+          && bytes.getSize() % (4*sizeof(float)) == 0, "Expected four-channel float32 input");
+    const auto frames = (int)(bytes.getSize()/(4*sizeof(float)));
+    const auto* input = static_cast<const float*>(bytes.getData());
+    AudioBuffer<float> audio(2, blockSize), before(2, blockSize);
+    std::vector<float> rendered((size_t)frames*2);
+    std::vector<double> audioTimes;
+    EqualiserDSP equaliser;
+    equaliser.prepare(rate);
+    AnalysisPipeline analysis(kind == AnalysisKind::loudness);
+    analysis.prepare(rate);
+    if (kind != AnalysisKind::loudness) {
+        const size_t at = kind == AnalysisKind::equaliser ? analysisFirst : 0;
+        analysis.configure({roundToInt(values[at]), roundToInt(values[at+5]), values[at+1], values[at+2],
+            values[at+3] >= .5f, values[at+4] >= .5f, values[at+6] >= .5f});
+        analysis.setSpectrumActive((bool)request.getProperty("spectrum", false));
+    }
+    const bool trace = request.getProperty("trace", false);
+    Array<var> readings;
+    double lastReading = -1;
+    const auto scale = 1.e6/Time::getHighResolutionTicksPerSecond();
+    for (int offset = 0; offset < frames; offset += blockSize) {
+        const auto count = std::min(blockSize, frames-offset);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < count; ++i) {
+            audio.setSample(c, i, input[(offset+i)*4+c]);
+            before.setSample(c, i, input[(offset+i)*4+c]);
+        }
+        const auto started = Time::getHighResolutionTicks();
+        if (kind == AnalysisKind::equaliser) equaliser.process(audio, count, values);
+        analysis.process(before.getReadPointer(0), before.getReadPointer(1), audio.getReadPointer(0), audio.getReadPointer(1), count);
+        const auto elapsed = (Time::getHighResolutionTicks()-started)*scale;
+        if (offset >= blockSize*20 && count == blockSize) audioTimes.push_back(elapsed);
+        analysis.drain();
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < count; ++i)
+            rendered[(size_t)(offset+i)*2+(size_t)c] = audio.getSample(c, i);
+        const auto& reading = analysis.loudness();
+        if (trace && reading.seconds != lastReading) {
+            readings.add(Array<var>{reading.seconds, reading.momentary, reading.shortTerm, reading.integrated, reading.range,
+                                   reading.truePeak, reading.maximumMomentary, reading.maximumShortTerm});
+            lastReading = reading.seconds;
+        }
+    }
+    check(File(request["output"].toString()).replaceWithData(rendered.data(), rendered.size()*sizeof(float)), "Could not write analysis output");
+    auto result = analysis.statistics();
+    if (kind == AnalysisKind::equaliser) result.getDynamicObject()->setProperty("response", equaliserResponse(values, rate));
+    std::sort(audioTimes.begin(), audioTimes.end());
+    if (!audioTimes.empty()) {
+        result.getDynamicObject()->setProperty("medianMicros", audioTimes[audioTimes.size()/2]);
+        result.getDynamicObject()->setProperty("p95Micros", audioTimes[(audioTimes.size()-1)*95/100]);
+        result.getDynamicObject()->setProperty("maximumMicros", audioTimes.back());
+    }
+    if (trace) {
+        const File file(request["traceOutput"].toString());
+        check(file.replaceWithText(JSON::toString(readings, true)), "Could not write loudness trace");
+        result.getDynamicObject()->setProperty("trace", file.getFullPathName());
+    }
+    return result;
+}
+var run(const var& request) {
+    const auto type = request["type"].toString();
+    if (type == analysisTypeName(AnalysisKind::equaliser) || type == analysisTypeName(AnalysisKind::loudness)
+        || type == analysisTypeName(AnalysisKind::spectrum)) return runAnalysis(request);
+    return runDynamics(request);
 }
 }
 int main(int argc, char** argv) {

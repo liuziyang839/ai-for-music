@@ -6,6 +6,16 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
+## Equaliser and meters
+
+`add_plugin` accepts `afm_spectral_eq`, `afm_lufs` and `afm_spectrum`, including the master and parallel branches. Read physical ranges and persistent IDs with `get_plugin_parameters`, then use normalized `set_plugin_parameters`. The equaliser has eight `b1.*`–`b8.*` bands and reports zero latency. New factory sounds are included by `list_sound_presets(include_factory=True)`.
+
+`get_builtin_plugin_telemetry(instance_id)` returns EQ response curves or momentary, short-term, integrated LUFS, LRA, true peak and recent history. Use `instance_id="master"` for final output loudness. `get_builtin_spectrum(instance_id)` acquires a temporary FFT subscription, waits for a new frame and releases the subscription. It returns stereo or M/S average and peak-hold arrays, calibrated peak frequency/level, bin width and `status` with `ready` or `waiting_for_audio`. Frozen spectra retain their existing frame. FFT processing stops after all subscriptions close.
+
+`reset_builtin_analysis(instance_id)` clears integrated/LRA statistics, maxima, history and spectrum peak hold. It accepts `master` and preserves project revision. The LUFS factory targets are −14, −16 and −23. EQ uses minimum phase with a frequency clamp at 0.49 of sample rate. Linear phase is unimplemented. The native protocol and measured scope are documented in DEVELOPMENT.md and the bridge protocol.
+
+Stage B passes 14 feature groups and all 28 P1 regression groups after correcting a post-measurement MIDI stop revision race in the fixture. PDC aligns 42/44 cases with the two authorized dynamic exceptions. True peak uses the signed +0.2/−0.4 dB limits in EBU Tech 3341 (2023), section 2.9 Table 1 cases 15–23, printed page 9. All 27 generated signals pass. Meter events carry a 256-point logarithmic display grid, while direct telemetry and MCP retain every FFT bin. EQ XY gestures commit frequency and gain as one undo action. [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf)
+
 ## Built-in dynamics
 
 `add_plugin` accepts `builtin_type="afm_limiter"`, `"afm_gate"`, `"afm_saturator"` and `"afm_multiband"` on audio/instrument tracks, parallel branches, new tracks and `track_id="master"`. These effects run in process. Read their IDs and parameter ranges with `get_plugin_parameters`, then use `set_plugin_parameters` with normalized values. All settings support the host automation modes and MIDI Learn.
@@ -14,7 +24,7 @@ The tools are:
 
 `list_sound_presets(include_factory=True)` includes the generated Chinese factory sounds. Apply them with `load_sound_preset` and save edited sounds using the existing library tools. The multiband presets include “OTT 风格”. Calling the existing list tool with its default arguments retains the user-library query.
 
-These devices render in the React device chain with detachable application-internal panels. Native `plugin.editor` returns an embedded-editor descriptor for the frontend. Stage A acceptance and all regression results are recorded in `.runtime/builtin-plugins.json`. LUFS and spectrum reads depend on the pending stage B implementation.
+These devices render in the React device chain with detachable application-internal panels. Native `plugin.editor` returns an embedded-editor descriptor for the frontend. Stage A acceptance and all regression results are recorded in `.runtime/builtin-plugins.json`.
 
 The resumed stage A implementation passes all 13 feature groups. All five saturation curves at 44.1/48 kHz and +12/+24/+36 dB exceed the unchanged 20 dB alias gate (minimum 31.857 dB). The music-signal true-peak mean reduction penalty is at most 0.232 dB against the 0.5 dB gate. Wet/dry phase, complete native wrapper cost and continuous-play latency changes are now covered. The complete regression/commit gate and subsequent stages are recorded in the report.
 
@@ -38,7 +48,7 @@ The catalog includes the native names `midi.quantize`, `midi.restore_timing`, `m
 
 `arp.set` queries with track_id alone and updates enabled, mode, rate, rate_type, gate, octaves, swing, latch, sync, rate_hz, velocity, fixed_velocity and seed. Rate is in quarter-note beats when sync is true and Hz otherwise. The pre-instrument processor reports zero latency. Tracks without an arpeggiator have no processor, and disabled arpeggiators are omitted from the audio graph. Stopped audition anchors its advancing sample clock at the current playhead and follows subsequent tempo changes. `arp.render` takes track_id and optional clip_ids/range/name while stopped. It copies the instrument track, disables the copy's arpeggiator, writes a new MIDI clip and mutes source clips in one undo step. Render timing uses the current audio sample rate. Native parameter details and snapshot fields are in [the bridge protocol](../docs/bridge-protocol.md).
 
-The typed catalog contains 162 tools. Feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
+The typed catalog contains 165 tools. MIDI feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
 
 The current run passes six feature groups in both default and test builds, all 13 native-named editing tools through the official SDK, 117 MCP tests and all 29 regression groups. MIDI realtime passed two consecutive ten-pair replays after the initial full-run latency failure, with final MIDI/fader medians of 10.5/13.5 ms under the unchanged fader-plus-1-ms gate. Stopped audition after tempo changes is sample-exact. The two specified dynamic PDC failures remain allowed. Full attempts and coverage limits are recorded in `.runtime/midi-tools.json`.
 

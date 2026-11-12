@@ -289,10 +289,22 @@ def midi_realtime_case(exe):
         assert delay <= 1920, ('Follow delay exceeds one block plus smoothing', measurements)
         assert statistics.mean(residual) < .8 and max(residual) < 2, measurements
         assert h.read('test.midi.capture')['droppedEvents'] == 0
-        h.edit('transport.stop')
+        # Measurement has ended. A MIDI idle timeout can commit its gesture
+        # between the revision read and stop request. Retry that exact optimistic
+        # concurrency conflict, retaining every response and all timing samples.
+        stop_requests = []
+        for _ in range(3):
+            revision = h.read()['revision']
+            response = h.client.request('transport.stop', expected_revision=revision)
+            stop_requests.append({'expectedRevision': revision, 'response': response})
+            if response['ok']:
+                break
+            assert response.get('error') == 'Project changed; read state again', (response, measurements)
+        else:
+            raise AssertionError('Stop revision conflict persisted', stop_requests, measurements)
         return {**measurements, 'workspace': str(h.workspace),
                 'maxAdjacentSampleDelta': jump, 'meanLevelErrorDb': statistics.mean(residual), 'maxLevelErrorDb': max(residual),
-                'updates': updates, 'outputLevels': trace, 'diagnostics': h.read('test.midi.capture')}
+                'updates': updates, 'outputLevels': trace, 'diagnostics': h.read('test.midi.capture'), 'stopRequests': stop_requests}
 
 
 def callback_direct(exe):

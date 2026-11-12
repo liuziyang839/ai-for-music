@@ -1,12 +1,28 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## Spectral equaliser, loudness and spectrum built-ins
+
+`plugin.builtin` accepts `afm_spectral_eq`, `afm_lufs` and `afm_spectrum` at the existing track, master, new-track and parallel-branch destinations. They use the embedded editor, automation, MIDI Learn, preset and parameter-metadata paths. All three report zero latency. The spectral equaliser has eight bands with stable `b1.enabled`, `b1.type`, `b1.frequency`, `b1.gain`, `b1.q`, `b1.slope`, `b1.channel`, `b1.solo` IDs through `b8.*`. Filter types are bell, low shelf, high shelf, low cut, high cut, notch, bandpass and tilt. Channel values are stereo, Mid, Side, left and right. Cut slope is 6–96 dB/oct in steps of 6. Effective frequency is clamped to `0.49 * sampleRate`. The implementation uses minimum phase. Linear phase is unimplemented.
+
+Analysis parameters are `fftSize` with choices 1024/2048/4096/8192/16384, `averageMs`, `slope` in dB/oct, `channelMode` for stereo/M/S, `freeze`, `source` for pre/post/both and `peakHold`. EQ defaults to both spectra and the analyser defaults to post. The loudness meter exposes `target` in LUFS and `running` for integrated/LRA accumulation. Momentary, short-term and true peak continue while accumulation is paused.
+
+Read-only `plugin.telemetry {instanceId}` returns common sample-rate/latency fields, `fftFrames`, `spectrumActive`, `frozen`, `droppedSamples`, `droppedPackets`, `messageThreadMeanMicros` and `messageThreadMaximumMicros`. The equaliser adds `response {frequenciesHz,leftDb,rightDb,midDb,sideDb,bands}` computed from the audio coefficient design. Active spectrum subscriptions add `spectrum {fftSize,binWidthHz,slopeDbPerOctave,channelMode,channels}`. Each channel contains `name`, `averageDb`, `peakHoldDb`, `peakFrequencyHz` and `peakLevelDbFS`. Loudness adds `loudness {seconds,momentary,shortTerm,integrated,lra,truePeakDbTP,maximumMomentary,maximumShortTerm,history}`. History rows contain elapsed seconds, momentary, short-term and integrated LUFS, covering the latest minute. Values at or below −120 represent silence or a measurement awaiting enough audio.
+
+`plugin.analysis_subscribe {instanceId,subscriptionId,enabled}` manages transient FFT subscriptions. Each ID is 1–100 characters, up to 64 IDs per instance. Renew enabled subscriptions at least once per 2500 ms. Closing a panel releases its ID immediately. The audio producer and 30 Hz consumer use bounded SPSC queues. FFT runs on the message thread while a subscription is active and freeze is off. Queue loss remains observable in telemetry. These commands preserve project revision and history.
+
+The `afm_meters` display spectrum adds `frequenciesHz` with 256 logarithmically spaced points. Each interval retains its maximum and levels are rounded to 0.1 dB. Direct telemetry and MCP return the complete uniform FFT grid. Numerical peak-frequency and peak-level readouts retain the FFT calibration. Native function `afm_analysis_stats` returns the last 300 emitted meter frames with `collectionMicros`, `serializationAndEmitMicros` and `totalMicros`. Emission timing covers JUCE JSON encoding, escaping and WebView submission. Analysis timer costs are reported separately in plugin telemetry.
+
+`plugin.analysis_reset {instanceId}` clears integrated loudness, LRA, maxima, history and spectrum peak hold. `instanceId:"master"` is accepted by reset and telemetry for the final output loudness observer. The `afm_meters` event includes analysis devices in `plugins` and master data in `masterLoudness`. Measurements use the host's live stereo buses. Stage B evidence is stored under `stageB` in `.runtime/builtin-plugins.json`.
+
+Stage B passes all 14 feature groups and 28 P1 regression groups. PDC aligns 42/44 cases with the authorized dynamic exceptions. The loudness meter uses a 4x, 64-tap-per-phase Kaiser-windowed sinc detector. All 27 generated true-peak cases pass the signed +0.2/−0.4 dB limits from EBU Tech 3341 (2023), section 2.9 Table 1 cases 15–23, printed page 9. Every signal retains its signed error in the report. Original failed attempts and the post-measurement MIDI stop revision-race correction remain in the evidence. [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf)
+
 ## AI for Music dynamics built-ins
 
 `plugin.builtin` accepts `afm_limiter`, `afm_gate`, `afm_saturator` and `afm_multiband` with the existing track, master, new-track or parallel-branch destination. Plugin snapshots include `builtinType` for these types. They run in the main process. Isolation commands apply to external plugins.
 
 `plugin.parameters {instanceId}` adds `minimum`, `maximum`, `defaultValue`, `step`, `unit` and `choices` for each new parameter. Parameter IDs are persistent. Values accepted by `plugin.parameter_set` and `parameter.live` remain normalized 0–1. Every setting is automatable and supports MIDI Learn. LR4 bands use stable IDs such as `b2.downThreshold`, `b2.upRatio`, `b2.solo` and `b2.bypass`. Their effective frequency order and DSP equations are described in DEVELOPMENT.md.
 
-Read-only `plugin.telemetry {instanceId}` returns `{instanceId,type,sampleRate,latencySamples,gainReductionDb,upwardGainDb}`. Gain arrays have four entries, with inactive bands at zero. `afm_meters` additionally carries `plugins`, a record keyed by plugin instance ID with these telemetry objects, sampled on the message thread at the existing 30 Hz rate. Audio callbacks publish fixed-size atomic meter values. These measurements cover gain reduction and upward gain. Loudness and spectrum telemetry belong to the pending stage B implementation.
+Read-only `plugin.telemetry {instanceId}` returns `{instanceId,type,sampleRate,latencySamples,gainReductionDb,upwardGainDb}` for dynamics devices. Gain arrays have four entries, with inactive bands at zero. `afm_meters` additionally carries `plugins`, a record keyed by plugin instance ID with these telemetry objects, sampled on the message thread at the existing 30 Hz rate. Audio callbacks publish fixed-size atomic meter values. Analysis devices return their loudness and spectrum fields through the same telemetry entry point.
 
 `routing.sidechain_set` accepts the new gate and multiband instances. The main stereo pair stays on inputs 0–1 and the detector uses inputs 2–3. The gate exposes detector filters, listen and ducking as ordinary parameters. Gate default lookahead is zero, limiter lookahead is 0.5–5 ms, and saturation oversampling is off/2x/4x with 2x as default. Exact active delay can be read from telemetry and participates in PDC.
 
@@ -889,6 +905,15 @@ A separate command keeps their revision and retry contracts explicit.
 
 Begin with `{gestureId, phase:"begin", target:{method,params}}`. Target methods
 and parameters are listed below.
+
+For a shared XY gesture, begin with `{gestureId,phase:"begin",targets:[{method,params},...]}`
+and send `{gestureId,phase:"update"|"end",values:[...]}` in the same target order.
+Groups contain 1–16 distinct parameters. The host resolves all targets at begin
+and validates every value before applying an update. End creates one undo action
+for all explicit values. Cancel restores every target without adding an undo
+action. Automation recording retains the existing whole-pass undo behavior. EQ
+node frequency and gain use this shared transaction and the existing 60 Hz
+coalescing scheduler.
 
 | method | target.params | update/end value |
 | --- | --- | --- |

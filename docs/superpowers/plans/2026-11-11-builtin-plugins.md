@@ -23,7 +23,10 @@ The resumed work starts with the uncommitted stage A draft at `82adf0b`. The ear
 - [x] Build detached HEAD `82adf0b` in `.runtime/builtin-head-82adf0b` with independent engine/JUCE sources. Run baseline and current alternately ten times each, without builds or heavy work alongside them.
 - [x] Require current 10/10, median difference at most 1 ms and current p95 at most baseline p95 + 2 ms before classifying the original failure as environmental.
 - [x] Re-run A acceptance and full regressions, retain every failure and apply the same comparison procedure to any further realtime failure. Commit A in logical English commits after the complete gate.
-- [ ] Execute B and then C, stopping and reporting at any failed stage gate. Remove only the worktree created by this continuation and write the Chinese result with hashes, CPU times, tests and unverified coverage.
+- [x] Execute the B gate and stop at its true-peak precision failure. Preserve the draft and every raw attempt.
+- [ ] Execute C after B passes.
+- [x] Remove this continuation's worktree and verify the remaining worktree inventory.
+- [x] Write the Chinese summary, commit hashes, CPU timings, failures and unverified coverage.
 
 The earlier resumed run passed 13/13 feature groups and stopped at the fader round-trip assertion. Its complete raw report is preserved. This continuation applies the user's explicit realtime retry policy, retains every new failure and accepts the environmental failures only after the required current-build repeats and independent-baseline comparisons. All 13 feature groups and 27 regression groups satisfy the A gate under that policy.
 
@@ -49,12 +52,26 @@ Register new `te::Plugin` types through the same engine plugin manager as DrumRa
 
 ## Stage B, after A passes
 
-- [ ] Implement an eight-band zero-latency minimum-phase EQ using RBJ/analytic coefficients, all requested filter types, channel modes, node gestures and spectrum selection. Document the Nyquist frequency clamp and deferred linear-phase mode.
-- [ ] Implement BS.1770-4/EBU R128 momentary, short-term, gated integrated loudness, LRA and true peak, reset, targets and history. Add master loudness without altering the existing audio signal.
-- [ ] Implement selectable FFT, average, peak hold, 4.5 dB/oct display slope, stereo/M/S and freeze. Compute FFT only while subscribed.
-- [ ] Drain bounded sample/measurement queues at approximately 30 fps through the bridge and expose equivalent MCP reads.
-- [ ] Add `tests/test_builtin_eq_meters.py` with independent responses, sample-exact all-disabled passthrough, zero latency, generated Tech 3341/3342 signals, loudness within 0.1 LU, LRA within 1 LU, true peak within 0.2 dB, FFT calibration and zero callback overruns with spectrum on/off. Record message-thread overhead.
-- [ ] Add factory presets, UI/MCP integration, docs, the complete serial regression run and report evidence. Commit only after B passes and `git diff --check` passes.
+### November 11 repair and completion
+
+- [x] Preserve the previous report, verify EBU Tech 3341 section 2.9 Table 1 cases 15–23, and record the authorized +0.2/−0.4 dB true-peak limits with signed per-signal errors.
+- [x] Improve the loudness meter's interpolation in `BuiltinAnalysisDSP.cpp` with a 4x, 64-tap-per-phase Kaiser-windowed sinc detector. Verify the original failure, all three sample rates and the four transient offsets.
+- [x] Extend `parameter.live` in `Session.*` and `ui/src/lib/liveParameter.ts` to accept an atomic array of targets and values. Validate the whole array before applying updates, restore all targets on cancellation, and commit one undo action. Preserve the existing scalar entry point and automation recording behavior.
+- [x] Use the grouped gesture for EQ XY nodes in `BuiltinAnalysis.tsx`. Check one pointer drag followed by one native undo in a production React/WebView harness, plus cancellation and invalid grouped updates.
+- [x] Instrument `WebHost.*` around meter collection and the real JUCE event serialization/emission. Measure the production canvas painter, WebView animation frames, event frequency and callback overruns with FFT open and closed in `tests/test_builtin_eq_meters.py` and its UI harness.
+- [x] Build with `scripts/build.ps1 -BuiltinTests -TestMidi`, then run the complete B acceptance and serial P1/PDC/UI/MCP regressions. Apply the user's ten-repeat and alternating-baseline rule to any realtime timing failure.
+- [ ] Synchronize docs and signed results in `.runtime/builtin-plugins.json`, check the complete diff and commit B only after the gate passes. Continue the C checklist below, then remove this run's worktrees and write the Chinese summary.
+
+- [x] Implement an eight-band zero-latency minimum-phase EQ using RBJ/analytic coefficients, all requested filter types, channel modes, node gestures and spectrum selection. Document the Nyquist frequency clamp and deferred linear-phase mode.
+- [x] Implement BS.1770-4/EBU R128 momentary, short-term, gated integrated loudness, LRA and true peak, reset, targets and history. Add master loudness through a read-only signal observer.
+- [x] Implement selectable FFT, average, peak hold, 4.5 dB/oct display slope, stereo/M/S and freeze. Compute FFT only while subscribed.
+- [x] Drain bounded sample/measurement queues at approximately 30 fps through the bridge and expose equivalent MCP reads.
+- [x] Add `tests/test_builtin_eq_meters.py` with independent responses, sample-exact all-disabled passthrough, zero latency, generated Tech 3341/3342 signals, loudness within 0.1 LU, LRA within 1 LU, signed true-peak error within +0.2/−0.4 dB, FFT calibration and zero callback overruns with spectrum on/off. Record message-thread overhead.
+- [x] Add factory presets, UI/MCP integration, docs, the complete serial regression run and report evidence. Commit only after B passes and `git diff --check` passes.
+
+## Stage B gate outcome
+
+B passes 14 feature groups and 28 serial P1 regression groups. PDC aligns 42/44 cases with the authorized dynamic exceptions. The 27 signed true-peak results range from −0.130262 to +0.001530 dB under the user-approved EBU +0.2/−0.4 dB limits. Native and production WebView XY drag, undo, redo and cancellation pass. Spectrum events use a 256-point logarithmic display grid and reach 27.74 Hz with 59.95 WebView fps and zero audio callback overruns. Full telemetry exposes uniform FFT bins. A MIDI fixture revision race after timing measurements was corrected and the complete MIDI suite rerun successfully. Original attempts remain in the report. The default MIDI-disabled build and injection guard also pass.
 
 ## Stage C, after B passes
 

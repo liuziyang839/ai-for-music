@@ -369,9 +369,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_163_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_165_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 163)
+        self.assertEqual(len(tools), 165)
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
         self.assertFalse(tools['set_track_automation_mode'].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
@@ -650,7 +650,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 163)
+                self.assertEqual(len(tools), 165)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1379,7 +1379,7 @@ class ToolTests(unittest.TestCase):
     def test_external_and_all_builtin_plugin_types(self):
         self.assertEqual(self.tool("add_plugin", track_id="master", plugin_id="eq")["instance_id"], "p2")
         self.assert_request("plugin.load", {"trackId": "master", "pluginId": "eq"})
-        for kind in ["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack"]:
+        for kind in ["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack", "afm_spectral_eq", "afm_lufs", "afm_spectrum"]:
             with self.subTest(kind=kind):
                 self.tool("add_plugin", track_id="t1", builtin_type=kind)
                 self.assert_request("plugin.builtin", {"trackId": "t1", "type": kind})
@@ -1398,6 +1398,23 @@ class ToolTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.tool("control_plugin", instance_id="p1", command=command)
                 self.assert_request(method, {"instanceId": "p1", **extras})
+
+    def test_spectrum_read_releases_subscription_and_master_reset_is_transient(self):
+        with patch.object(server, '_read', side_effect=[{}, {'fftFrames': 2, 'frozen': True}, {}]) as read:
+            result = self.tool('get_builtin_spectrum', instance_id='p1')
+            self.assertEqual(result['status'], 'ready')
+            self.assertEqual(read.call_args_list[0].args[0], 'plugin.analysis_subscribe')
+            self.assertTrue(read.call_args_list[0].args[1]['enabled'])
+            self.assertFalse(read.call_args_list[-1].args[1]['enabled'])
+        with patch.object(server, '_read', return_value={'instanceId': 'master'}) as read:
+            self.tool('reset_builtin_analysis', instance_id='master')
+            read.assert_called_once_with('plugin.analysis_reset', {'instanceId': 'master'})
+
+    def test_spectrum_subscription_released_after_read_failure(self):
+        with patch.object(server, '_read', side_effect=[{}, RuntimeError('measurement unavailable'), {}]) as read:
+            with self.assertRaises(ToolError):
+                self.tool('get_builtin_spectrum', instance_id='p1')
+            self.assertFalse(read.call_args_list[-1].args[1]['enabled'])
 
     def test_parameter_search_and_batch_shapes(self):
         result = self.tool("get_plugin_parameters", instance_id="p1", search="HZ")
@@ -1861,7 +1878,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 163)
+                self.assertEqual(len(tools.tools), 165)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
