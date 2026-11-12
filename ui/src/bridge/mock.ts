@@ -5,6 +5,7 @@ import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
 import { barAt, isMixTrack } from "../lib/music";
+import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -106,6 +107,11 @@ export function createMockBackend(): Backend {
   const pluginParams = (id: string) => {
     if (!paramValues.has(id)) paramValues.set(id, Object.fromEntries(PARAM_NAMES.map((n, i) => [n.toLowerCase(), ((i * 37) % 100) / 100])));
     return paramValues.get(id)!;
+  };
+  const builtinState = new Map<string, Record<string, number>>();
+  const builtinValues = (id: string) => {
+    if (!builtinState.has(id)) builtinState.set(id, {});
+    return builtinState.get(id)!;
   };
   const fmt = (n: string, v: number) => (n === "cutoff" ? `${Math.round(20 * Math.pow(1000, v))} Hz` : n === "volume" ? `${(v * 66 - 60).toFixed(1)} dB` : `${Math.round(v * 100)} %`);
 
@@ -382,8 +388,13 @@ export function createMockBackend(): Backend {
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": () => clone(s),
     "plugins.list": () => clone(AVAILABLE),
+    "plugin.telemetry": (p) => {
+      const [, found] = findPlugin(p.instanceId);
+      return mockBuiltinTelemetry(found.builtinType ?? "", found.id, builtinValues(found.id));
+    },
     "plugin.parameters": (p) => {
-      findPlugin(p.instanceId);
+      const [, found] = findPlugin(p.instanceId);
+      if (found.builtinType && MOCK_BUILTINS[found.builtinType]) return mockBuiltinParameters(found.builtinType, builtinValues(found.id));
       return Object.entries(pluginParams(p.instanceId)).map(([id, v]) => ({ id, name: PARAM_NAMES.find((n) => n.toLowerCase() === id)!, label: "", normalized: v, text: fmt(id, v) }));
     },
     "automation.params": (p) => {
@@ -690,6 +701,13 @@ export function createMockBackend(): Backend {
       return insertPlugin(p, plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer));
     },
     "plugin.builtin": (p) => {
+      const device = MOCK_BUILTINS[p.type];
+      if (device) {
+        const created = plugin(device.name, device.instrument ? "instrument" : "effect", true, "内置");
+        created.builtinType = p.type;
+        if (p.type === "afm_sampler" || p.type === "afm_drum_machine") created.sampler = mockSamplerContent(p.type, created.id);
+        return insertPlugin(p, created);
+      }
       const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];
       return insertPlugin(p, plugin(name, type, true));
     },
@@ -701,6 +719,11 @@ export function createMockBackend(): Backend {
     "plugin.enable": (p) => { findPlugin(p.instanceId)[1].enabled = p.enabled; },
     "plugin.move": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); list.splice(p.index, 0, pl); },
     "plugin.parameter_set": (p) => {
+      const [, found] = findPlugin(p.instanceId);
+      if (found.builtinType && MOCK_BUILTINS[found.builtinType]) {
+        builtinValues(found.id)[p.parameterId] = p.normalized;
+        return { normalized: p.normalized, text: mockBuiltinText(found.builtinType, p.parameterId, p.normalized) };
+      }
       const vals = pluginParams(p.instanceId);
       vals[p.parameterId] = p.normalized;
       return { normalized: p.normalized, text: fmt(p.parameterId, p.normalized) };
