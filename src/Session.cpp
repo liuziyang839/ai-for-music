@@ -3,6 +3,8 @@
 #include "ParallelRacks.h"
 #include "AudioTransients.h"
 #include "DrumRack.h"
+#include "BuiltinDynamics.h"
+#include "BuiltinContinuity.h"
 #include "Articulations.h"
 #include "AudioDevices.h"
 #include "AudioDriverProbe.h"
@@ -258,6 +260,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
         }
     }
     registerDrumRack(engine);
+    registerBuiltinDynamics(engine);
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
     registerArpeggiator(engine);
@@ -305,6 +308,7 @@ Session::~Session() {
     }
     recovery.reset();
     commandTransactions.reset();
+    builtinContinuity.reset();
     edit.reset();
 }
 void Session::newProject() {
@@ -369,6 +373,7 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
     detachStateListeners();
     pendingNativeRestores.clear();
     commandTransactions.reset();
+    builtinContinuity.reset();
     edit.reset();
     // Old processors must finish deletion before the replacement constructors
     // can pump messages or re-enter a shared native plugin module.
@@ -408,6 +413,7 @@ void Session::prepareEdit() {
     transport.loopPoint2.referTo(transport.state, te::IDs::loopPoint2, undo);
     transport.looping.referTo(transport.state, te::IDs::looping, undo);
     transport.addListener(this);
+    builtinContinuity = std::make_unique<BuiltinContinuity>(*edit);
     recordingNotice.clear();
     restoreLegacyTakes();
     for (auto p : te::getAllPlugins(*edit, true)) seedParameterState(*p);
@@ -582,6 +588,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "plugin.telemetry") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"

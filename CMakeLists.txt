@@ -34,7 +34,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-mapping.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-realtime.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-consolidation.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-arpeggiator-bypass.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-arpeggiator-bypass.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-builtin-pdc.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -88,9 +89,9 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Sess
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/Harmony.cpp
-    src/DrumRack.cpp src/DrumPattern.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp src/RackZones.cpp
+    src/DrumRack.cpp src/DrumPattern.cpp src/BuiltinDynamics.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinContinuity.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp src/RackZones.cpp
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp src/MidiTools.cpp src/Arpeggiator.cpp
-    tests/RecordingTestDevice.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
+    tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
 set_source_files_properties(src/MidiMapping.cpp PROPERTIES COMPILE_DEFINITIONS "AFM_ENABLE_MIDI_TESTS=$<BOOL:${AFM_ENABLE_MIDI_TESTS}>")
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
@@ -98,13 +99,20 @@ target_compile_definitions(AIForMusic PRIVATE
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_link_libraries(AIForMusic PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra avrt psapi dbghelp)
+    juce::juce_gui_extra juce::juce_dsp avrt psapi dbghelp)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
     target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
+juce_add_console_app(AFMBuiltinDSPTest PRODUCT_NAME "AFM Builtin DSP Test")
+target_sources(AFMBuiltinDSPTest PRIVATE tests/BuiltinDSPTest.cpp src/BuiltinDynamicsDSP.cpp)
+target_link_libraries(AFMBuiltinDSPTest PRIVATE juce::juce_dsp juce::juce_audio_formats)
+target_compile_definitions(AFMBuiltinDSPTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+if(MSVC)
+    target_compile_options(AFMBuiltinDSPTest PRIVATE /utf-8 /W3)
+endif()
 option(AFM_BUILD_ISOLATION_PROBE "Build the standalone phase 0 isolation probe" OFF)
 if(AFM_BUILD_ISOLATION_PROBE AND WIN32)
     juce_add_console_app(AFMIsolationProbe PRODUCT_NAME "AFM Isolation Probe")

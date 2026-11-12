@@ -1,0 +1,191 @@
+#include "BuiltinDynamics.h"
+#include "BuiltinContinuity.h"
+
+namespace afm {
+using namespace juce;
+using namespace builtin;
+namespace {
+class DynamicsPlugin : public te::Plugin, private Timer {
+public:
+    DynamicsPlugin(te::PluginCreationInfo info, DynamicsKind type) : Plugin(info), kind(type), dsp(type) {
+        const auto specs = parameterSpecs(kind);
+        parameters.reserve(specs.size());
+        for (const auto& spec : specs) {
+            parameters.emplace_back(*this, spec.id, Identifier(spec.id), String::fromUTF8(spec.name), spec.initial,
+                NormalisableRange<float>(spec.minimum, spec.maximum, spec.step),
+                [spec](float value) {
+                    const auto options = StringArray::fromTokens(String::fromUTF8(spec.choices), "|", "");
+                    if (!options.isEmpty()) return options[jlimit(0, options.size() - 1, roundToInt(value))];
+                    return String(value, spec.step >= 1 ? 0 : 2) + (String(spec.unit).isEmpty() ? "" : " " + String(spec.unit));
+                });
+        }
+        startTimerHz(30);
+    }
+    ~DynamicsPlugin() override { stopTimer(); notifyListenersOfDeletion(); parameters.clear(); }
+    String getName() const override { return String::fromUTF8(displayName(kind)); }
+    String getPluginType() override { return typeName(kind); }
+    String getVendor() override { return "AI for Music"; }
+    String getSelectableDescription() override { return getName(); }
+    bool takesAudioInput() override { return true; }
+    bool producesAudioWhenNoAudioInput() override { return false; }
+    bool canBeAddedToClip() override { return false; }
+    int getNumOutputChannelsGivenInputs(int) override { return 2; }
+    bool canSidechain() override { return sidechainChannels() > 0; }
+    int sidechainChannels() const { return kind == DynamicsKind::gate || kind == DynamicsKind::multiband ? 2 : 0; }
+    BusLayout getBusses() const override {
+        auto layout = BusLayout::singleStereoInOut();
+        if (sidechainChannels()) layout.inputs.push_back(te::ChannelConfiguration::stereo());
+        return layout;
+    }
+    void getChannelNames(StringArray* inputs, StringArray* outputs) override {
+        Plugin::getChannelNames(inputs, outputs);
+        if (inputs && sidechainChannels()) { inputs->add("Sidechain L"); inputs->add("Sidechain R"); }
+    }
+    Values values() const noexcept {
+        Values result{};
+        for (size_t i = 0; i < parameters.size(); ++i) result[i] = parameters[i].getCurrentValue();
+        return result;
+    }
+    double getLatencySeconds() override {
+        return dsp.latency(values()) / preparedRate.load(std::memory_order_relaxed);
+    }
+    void initialise(const te::PluginInitialisationInfo& info) override {
+        blockSize = std::max(1, info.blockSizeSamples);
+        scratch.setSize(2, blockSize); sidechain.setSize(2, blockSize);
+        dsp.prepare(info.sampleRate, blockSize);
+        preparedRate.store(info.sampleRate, std::memory_order_relaxed);
+        lastLatency = dsp.latency(values());
+    }
+    void deinitialise() override {}
+    void reset() override { resetPending.store(true, std::memory_order_relaxed); }
+    void applyToBuffer(const te::PluginRenderContext& context) override {
+        auto* buffer = context.destBuffer;
+        if (!buffer || buffer->getNumChannels() == 0 || blockSize == 0) return;
+        if (resetPending.exchange(false, std::memory_order_relaxed)) dsp.reset();
+        const auto settings = values();
+        const auto channels = buffer->getNumChannels();
+        const bool externalKey = sidechainChannels() && channels > 2;
+        for (int offset = 0; offset < context.bufferNumSamples; offset += blockSize) {
+            const auto frames = std::min(blockSize, context.bufferNumSamples - offset);
+            const auto first = context.bufferStartSample + offset;
+            for (int c = 0; c < 2; ++c) {
+                scratch.copyFrom(c, 0, *buffer, std::min(c, channels - 1), first, frames);
+                sidechain.copyFrom(c, 0, *buffer, externalKey ? std::min(c + 2, channels - 1) : std::min(c, channels - 1), first, frames);
+            }
+            dsp.process(scratch, sidechain, frames, settings);
+            for (int c = 0; c < std::min(2, channels); ++c) buffer->copyFrom(c, first, scratch, c, 0, frames);
+            const auto reduction = dsp.gainReduction(), upward = dsp.upwardGain();
+            for (size_t b = 0; b < 4; ++b) {
+                gainReduction[b].store(reduction[b], std::memory_order_relaxed);
+                upwardGain[b].store(upward[b], std::memory_order_relaxed);
+            }
+        }
+        for (int c = 2; c < channels; ++c) buffer->clear(c, context.bufferStartSample, context.bufferNumSamples);
+    }
+    void restorePluginStateFromValueTree(const ValueTree& source) override {
+        for (auto& p : parameters) p.setFromValueTree(source);
+    }
+    var statistics() {
+        juce::Array<var> reduction, upward;
+        for (size_t b = 0; b < 4; ++b) {
+            reduction.add(gainReduction[b].load(std::memory_order_relaxed));
+            upward.add(upwardGain[b].load(std::memory_order_relaxed));
+        }
+        return object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"latencySamples", dsp.latency(values())},
+            {"sampleRate", preparedRate.load(std::memory_order_relaxed)}, {"gainReductionDb", reduction}, {"upwardGainDb", upward}});
+    }
+    const DynamicsKind kind;
+private:
+    void timerCallback() override {
+        if (blockSize == 0) return;
+        const auto next = dsp.latency(values());
+        if (next == lastLatency) return;
+        lastLatency = next;
+        requestBuiltinLatencyChange(edit);
+    }
+    std::vector<te::ParameterWithStateValue> parameters;
+    DynamicsDSP dsp;
+    AudioBuffer<float> scratch, sidechain;
+    std::array<std::atomic<float>, 4> gainReduction{}, upwardGain{};
+    std::atomic<double> preparedRate{48000};
+    std::atomic<bool> resetPending{false};
+    int blockSize = 0, lastLatency = 0;
+};
+
+template<DynamicsKind Kind>
+class BuiltinDynamicsPlugin final : public DynamicsPlugin {
+public:
+    explicit BuiltinDynamicsPlugin(te::PluginCreationInfo info) : DynamicsPlugin(info, Kind) {}
+    static inline const char* xmlTypeName = typeName(Kind);
+};
+}
+
+void registerBuiltinDynamics(te::Engine& engine) {
+    auto& manager = engine.getPluginManager();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::limiter>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::gate>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::saturator>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::multiband>>();
+}
+bool isBuiltinDynamics(const te::Plugin& plugin) { return dynamic_cast<const DynamicsPlugin*>(&plugin) != nullptr; }
+bool isBuiltinDynamicsType(const String& type) {
+    for (auto kind : {DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator, DynamicsKind::multiband})
+        if (type == typeName(kind)) return true;
+    return false;
+}
+int builtinDynamicsSidechainChannels(const te::Plugin& plugin) {
+    const auto* dynamics = dynamic_cast<const DynamicsPlugin*>(&plugin);
+    return dynamics ? dynamics->sidechainChannels() : 0;
+}
+var builtinDynamicsStatistics(te::Plugin& plugin) {
+    auto* dynamics = dynamic_cast<DynamicsPlugin*>(&plugin);
+    require(dynamics != nullptr, "Choose an AI for Music dynamics plugin");
+    return dynamics->statistics();
+}
+void addBuiltinDynamicsParameterMetadata(te::Plugin& plugin, const String& id, DynamicObject& row) {
+    if (const auto* dynamics = dynamic_cast<const DynamicsPlugin*>(&plugin))
+        for (const auto& spec : parameterSpecs(dynamics->kind)) if (id == spec.id) {
+            row.setProperty("minimum", spec.minimum); row.setProperty("maximum", spec.maximum);
+            row.setProperty("defaultValue", spec.initial); row.setProperty("step", spec.step);
+            row.setProperty("unit", spec.unit);
+            Array<var> options;
+            for (const auto& option : StringArray::fromTokens(String::fromUTF8(spec.choices), "|", "")) options.add(option);
+            row.setProperty("choices", options);
+            return;
+        }
+}
+
+const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds() {
+    static const auto sounds = [] {
+        std::vector<BuiltinFactorySound> result;
+        const auto add = [&](DynamicsKind kind, const char* name, std::initializer_list<std::pair<int, float>> changes) {
+            auto values = defaultValues(kind);
+            for (const auto& [index, value] : changes) values[(size_t)index] = value;
+            result.push_back({kind, name, values});
+        };
+        add(DynamicsKind::limiter, "透明峰值", {});
+        add(DynamicsKind::limiter, "流媒体真峰值", {{truePeak, 1}, {limiterLookahead, 3}, {ceiling, -1}});
+        add(DynamicsKind::limiter, "鼓组增厚", {{inputGain, 6}, {limiterRelease, 50}, {autoRelease, 0}});
+        add(DynamicsKind::gate, "轻柔降噪", {{threshold, -48}, {range, 24}, {gateRelease, 180}});
+        add(DynamicsKind::gate, "紧致鼓组", {{threshold, -30}, {gateAttack, .2f}, {hold, 25}, {gateRelease, 60}});
+        add(DynamicsKind::gate, "侧链闪避", {{duck, 1}, {threshold, -24}, {range, 12}, {gateLookahead, 2}});
+        add(DynamicsKind::saturator, "温暖磁带", {{curve, 2}, {drive, 6}});
+        add(DynamicsKind::saturator, "电子管染色", {{curve, 3}, {drive, 12}, {mix, .7f}});
+        add(DynamicsKind::saturator, "硬削波", {{curve, 1}, {drive, 9}, {oversampling, 2}});
+        add(DynamicsKind::saturator, "波形折叠", {{curve, 4}, {drive, 12}, {mix, .5f}});
+        add(DynamicsKind::multiband, "平坦分频", {});
+        add(DynamicsKind::multiband, "轻柔总线", {{firstBand + downRatio, 2}, {firstBand + bandParameterCount + downRatio, 2},
+            {firstBand + 2 * bandParameterCount + downRatio, 2}});
+        auto ott = defaultValues(DynamicsKind::multiband);
+        for (int b = 0; b < 3; ++b) {
+            const auto at = (size_t)(firstBand + b * bandParameterCount);
+            ott[at + downThreshold] = -24; ott[at + downRatio] = 8;
+            ott[at + upThreshold] = -36; ott[at + upRatio] = 4;
+            ott[at + bandAttack] = 1; ott[at + bandRelease] = 50;
+        }
+        result.push_back({DynamicsKind::multiband, "OTT 风格", ott});
+        return result;
+    }();
+    return sounds;
+}
+}

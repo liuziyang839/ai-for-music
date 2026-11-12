@@ -1,4 +1,4 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -17,6 +17,10 @@ $midiTestOption = if ($TestMidi) { 'ON' } else { 'OFF' }
 if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
 & $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+if ($BuiltinTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBuiltinDSPTest --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'Built-in DSP test build failed.' }
+}
 $applicationDirectory = Join-Path $projectRoot 'app'
 New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'build\AIForMusic_artefacts\Release\AIForMusic.exe') -Destination (Join-Path $applicationDirectory 'AIForMusic.exe') -Force

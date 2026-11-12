@@ -22,6 +22,7 @@ class ProjectRecovery;
 class AutomationModes;
 class MidiMapping;
 class MidiControllers;
+class BuiltinContinuity;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -45,6 +46,7 @@ public:
     bool aiEndpoint = false;
     std::unique_ptr<MidiMapping> midiMapping;
     std::unique_ptr<MidiControllers> midiControllers;
+    std::unique_ptr<BuiltinContinuity> builtinContinuity;
     void newProject();
     void openProject(juce::File manifest);
     void save();

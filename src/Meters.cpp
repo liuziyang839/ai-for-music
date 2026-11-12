@@ -1,4 +1,5 @@
 #include "Meters.h"
+#include "BuiltinDynamics.h"
 #include <cmath>
 
 namespace afm {
@@ -30,6 +31,9 @@ var Meters::sample(Session& session, bool playing) {
     if (!master && measurer) master = std::make_unique<Subscription>(*measurer);
     auto levels = object({});
     for (auto& [id, subscription] : tracks) levels.getDynamicObject()->setProperty(id, subscription->read(playing));
-    return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels}});
+    auto devices = object({});
+    for (auto* plugin : te::getAllPlugins(edit, true))
+        if (isBuiltinDynamics(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinDynamicsStatistics(*plugin));
+    return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels}, {"plugins", devices}});
 }
 }

@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "TrackMacros.h"
 #include "DrumRack.h"
+#include "BuiltinDynamics.h"
 #include "ParallelRacks.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
@@ -120,6 +121,11 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == "compressor") xmlType = te::CompressorPlugin::xmlTypeName;
             else if (type == "chorus") xmlType = te::ChorusPlugin::xmlTypeName;
             else if (type == drumRackType) xmlType = drumRackType;
+            else if (isBuiltinDynamicsType(type)) {
+                for (auto kind : {builtin::DynamicsKind::limiter, builtin::DynamicsKind::gate,
+                        builtin::DynamicsKind::saturator, builtin::DynamicsKind::multiband})
+                    if (type == builtin::typeName(kind)) xmlType = builtin::typeName(kind);
+            }
             require(xmlType != nullptr, "Unknown built-in plugin type");
             instance = edit->getPluginCache().createNewPlugin(xmlType, {});
         } else {
@@ -343,16 +349,18 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     auto* parentRack = parallelRackForPlugin(*plug);
     auto* rack = parallelRack(*plug);
-    if ((parentRack || rack) && method != "plugin.parameters") {
+    if ((parentRack || rack) && method != "plugin.parameters" && method != "plugin.telemetry") {
         if (auto* owner = deviceOwnerTrack(*plug))
             require(!isFreezing(*owner) && !isFrozenTrack(*owner), "Unfreeze the track before changing parallel racks");
         require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
     }
+    if (method == "plugin.telemetry") return builtinDynamicsStatistics(*plug);
     if (method == "plugin.parameters") {
         Array<var> list;
         for (auto* ap : plug->getAutomatableParameters()) {
             auto row = object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
                 {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
+            addBuiltinDynamicsParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             list.add(row);
@@ -425,6 +433,7 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
+        if (isBuiltinDynamics(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
         if (auto* owner = deviceOwnerTrack(*plug))

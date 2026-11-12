@@ -1,0 +1,11 @@
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -123,5 +123,6 @@ void PluginNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo&
+     canProcessBypassed = balanceLatency
+-                            && dynamic_cast<ExternalPlugin*> (plugin.get()) != nullptr
++                            && (dynamic_cast<ExternalPlugin*> (plugin.get()) != nullptr
++                                || plugin->getPluginType().startsWith ("afm_"))
+                             && latencyNumSamples > 0;
+ 
+     if (canProcessBypassed)

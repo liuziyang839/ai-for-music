@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "BuiltinDynamics.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "PluginIsolation.h"
@@ -22,7 +23,7 @@ String externalKey(const PluginDescription& desc) {
 }
 
 bool supportedBuiltin(const String& type) {
-    return type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
+    return isBuiltinDynamicsType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
 }
@@ -91,6 +92,32 @@ void writePreset(const File& file, const var& header, const ValueTree& payload, 
     }
     copyFrom.reset();
     require(temporary.overwriteTargetFileWithTemporary(), "Could not save the preset file");
+}
+
+void ensureDynamicsFactoryPresets(const File& directory) {
+    int index = 0;
+    for (const auto& preset : builtinDynamicsFactorySounds()) {
+        const auto id = String("afbfac700000400080000000") + String::toHexString(++index).paddedLeft('0', 8);
+        const auto file = directory.getChildFile("Factory").getChildFile(id + presetExtension);
+        if (file.existsAsFile()) continue;
+        const auto type = builtin::typeName(preset.kind);
+        auto header = object({{"schemaVersion", 1}, {"id", id}, {"kind", "device"}, {"name", String::fromUTF8(preset.name)},
+            {"favorite", false}, {"factory", true}, {"createdAt", (int64)0},
+            {"devices", Array<var>{object({{"key", "builtin:" + String(type)}, {"name", String::fromUTF8(builtin::displayName(preset.kind))},
+                {"instrument", false}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
+        ValueTree payload("PRESET_SOUND"), sound("DEVICE_SOUND"), parameters("HOST_PARAMETERS");
+        sound.setProperty(te::IDs::enabled, true, nullptr);
+        sound.addChild(ValueTree("BUILTIN_PROPERTIES"), -1, nullptr);
+        const auto specs = builtin::parameterSpecs(preset.kind);
+        for (size_t i = 0; i < specs.size(); ++i) {
+            const auto& spec = specs[i];
+            auto parameter = te::createValueTree("PARAM", "id", String(spec.id), "normalized",
+                (double)((preset.values[i] - spec.minimum) / (spec.maximum - spec.minimum)));
+            parameters.addChild(parameter, -1, nullptr);
+        }
+        sound.addChild(parameters, -1, nullptr); payload.addChild(sound, -1, nullptr);
+        writePreset(file, header, payload);
+    }
 }
 
 const PluginDescription* findPresetPlugin(const Array<PluginDescription>& catalog, const var& device) {
@@ -318,7 +345,12 @@ var Session::executePresets(const String& method, const var& p) {
     if (method == "preset.list") {
         Array<var> results;
         int unreadable = 0;
-        for (const auto& file : directory.findChildFiles(File::findFiles, false, "*" + String(presetExtension))) {
+        auto files = directory.findChildFiles(File::findFiles, false, "*" + String(presetExtension));
+        if (p.hasProperty("includeFactory") && boolField(p, "includeFactory")) {
+            ensureDynamicsFactoryPresets(directory);
+            files.addArray(directory.getChildFile("Factory").findChildFiles(File::findFiles, false, "*" + String(presetExtension)));
+        }
+        for (const auto& file : files) {
             try {
                 FileInputStream input(file);
                 auto header = readHeader(input);
@@ -413,6 +445,10 @@ var Session::executePresets(const String& method, const var& p) {
     const auto id = stringField(p, "presetId");
     require(validId(id), "Invalid preset ID");
     auto file = directory.getChildFile(id + presetExtension);
+    if (!file.existsAsFile() && id.startsWith("afbfac700000400080000000")) {
+        ensureDynamicsFactoryPresets(directory);
+        file = directory.getChildFile("Factory").getChildFile(id + presetExtension);
+    }
     require(file.existsAsFile(), "Preset not found");
     if (method == "preset.update") {
         require(p.hasProperty("name") || p.hasProperty("favorite"), "Choose a new preset name or favorite state");

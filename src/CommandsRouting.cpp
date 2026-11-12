@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "PluginIsolation.h"
 #include "TrackFolders.h"
+#include "BuiltinDynamics.h"
 
 namespace afm {
 using namespace juce;
@@ -67,6 +68,7 @@ void addReturnInput(te::AudioTrack& track, int bus) {
 }
 
 int sidechainChannels(te::Plugin& plugin) {
+    if (isBuiltinDynamics(plugin)) return builtinDynamicsSidechainChannels(plugin);
     if (dynamic_cast<te::CompressorPlugin*>(&plugin)) return 1;
     auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin);
     if (!external || plugin.isSynth() || !isPluginReady(plugin)) return 0;

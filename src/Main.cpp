@@ -13,6 +13,7 @@
 #include "MidiControllers.h"
 #include "WebHost.h"
 #include "../tests/RecordingTestDevice.h"
+#include "../tests/BuiltinHostBenchmark.h"
 #include <cmath>
 
 namespace afm {
@@ -84,6 +85,9 @@ public:
         if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
         try {
             const bool testInputs = args.contains("--test-inputs");
+            if (args.contains("--builtin-wrapper-benchmark"))
+                require(args.contains("--headless") && !testInputs && !args.contains("--audio-devices"),
+                    "Built-in benchmark requires --headless without audio devices or test inputs");
             require(!args.contains("--test-midi") || (testInputs && args.contains("--headless")),
                 "--test-midi requires --headless --test-inputs");
             if (testInputs && settingsDirectory == File()
@@ -91,6 +95,10 @@ public:
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
             session = std::make_unique<Session>(workspace,
                 (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
+            if (args.contains("--builtin-wrapper-benchmark")) {
+                workspace.getChildFile(".runtime/builtin-wrapper.json").replaceWithText(JSON::toString(benchmarkBuiltinWrappers(*session)));
+                quit(); return;
+            }
             if (args.contains("--test-midi")) { session->midiMapping->enableTest(); session->midiControllers->refresh(); }
             if (args.contains("--isolation-gate")) {
                 require(testInputs && args.contains("--headless"), "Gate requires --headless --test-inputs");
