@@ -70,7 +70,69 @@ Existing transformed, take-comp, frozen and ARA clips use the existing eligibili
 checks. Pending/failed renders retain the prior complete playback cache. Reopen
 automatically rebuilds pending/missing caches. Changed sources invalidate caches.
 Polyphonic/noisy routing reports `复音素材，音质可能下降`, including per-region fallback.
-ARA enable/disable follows A acceptance. [Design and evidence](vocal-pitch-editing.md)
+[Design and evidence](vocal-pitch-editing.md)
+
+## Clip-level ARA 2
+
+ARA uses the official Celemony SDK 2.3.0 with the existing JUCE and Tracktion host
+implementation. Audio-clip snapshots add optional `ara` with `enabled`, `ready`,
+`pluginId`, `name`, `version`, `warning` and `error` for opted-in clips. The UI shows
+`ARA 插件在主进程中运行`. Instances are marked in-process before construction.
+
+| Command | Parameters and result |
+|---|---|
+| `ara.plugins` | Read-only `{}` returns `{sdkVersion,inProcess:true,plugins:[{id,name,version,manufacturer}]}` from scanned ARA2-capable VST3 descriptions |
+| `ara.get` | Read-only `{clipId}` returns the clip summary, source/host seconds and active binding diagnostics |
+| `ara.enable` | `{clipId,pluginId}` binds a scanned ARA2 VST3, returns the summary and creates one undo step |
+| `ara.disable` | `{clipId}` releases the binding, retains saved state for history/re-enabling and returns the summary |
+| `ara.editor` | `{clipId,visible:boolean}` opens or closes the bound plugin editor |
+
+Mutations use standard revision validation. Enable/disable reject recording and
+noneditable tracks. Existing take comps, reverse, clip effects, warp, speed/pitch
+processing or active/pending vocal-pitch caches require a bounced audio source.
+Invalid capability/source/binding operations restore the captured prior state.
+
+`ara.get` adds `clipId`, `sourcePath`, `hostStartSeconds`, `hostDurationSeconds` and
+`sourceOffsetSeconds`. Bound clips also expose `sourceId`, `modificationId`,
+`documentArchiveId`, `instanceId`, `hasEditor`, `isolation` and `diagnostics`.
+Diagnostics contain `bound`, `analysing`, `sourceReadCalls`, `sourceReadFrames`,
+`sourceReadFailures`, `analysisStarts`, `analysisCompletions`, `analysisProgress`,
+`sourceSampleRate`, `sourceFrames`, `sourceChannels`, `sourcePath`, `content`,
+`analysisReportedComplete` and `regions`. Region objects record the last values
+actually submitted to the plugin with `modificationStart`, `modificationDuration`,
+`playbackStart`, `playbackDuration`, `transformationFlags`, `revision` and `valid`.
+All positions and durations are seconds. Move/trim/copy use these submitted values.
+
+Reported analysis completion requires actual source reads and available declared
+content or completed plugin analysis callbacks. An idle plugin with no declared
+analysis remains pending. The panel polls active clips every 250 ms.
+
+Use `plugin.parameters`, `plugin.parameter_set` and `plugin.editor` with the
+returned `instanceId`. Parameter history resolves the
+active recreated instance by clip ID. `plugin.remove` and disabling through
+`plugin.enable` delegate to clip ARA disable. Direct isolation changes, single
+instance reload and slot moves return a clip-ARA-specific restriction.
+
+The project stores the ARA document archive and source/modification IDs, plus
+`AFM_ARA_PROCESSOR` opaque processor/native-parameter state. Copy, save, save-as
+and history capture live state before reconstruction. Missing-plugin archives
+remain available for a later binding retry.
+
+`plugins.list` exposes `ara`, `ara2`, `araLowestApiGeneration` and
+`araHighestApiGeneration`. The generation values follow the SDK enum, where 2
+means ARA 1.0 Final and 4 means ARA 2.0 Final. A native factory plugInName fallback
+handles differing audio/ARA class names. Scanning Pro 9.1.0.5 now reports
+`ara:true,ara2:false` and bounds 2–2. The selector and enable command require ARA2.
+
+Six automated host groups pass, including source access through the JUCE
+reference fixture and fresh-process document/processor recovery. The user has
+approved committing the verified host. Auto-Tune and Melodyne each retain four
+pending checks for source analysis, processed playback, move/trim/copy and reopen.
+The installed commercial targets provide no ARA2 extension. Acceptance reports
+use `status:"pending",passed:null,reason` for these checks, count them separately,
+and return success when the completed run has no failures. Aggregate `passed`
+becomes true after every check has actually passed.
+[Acceptance and manual verification](vocal-pitch-editing.md)
 
 ## Sampler and drum machine
 

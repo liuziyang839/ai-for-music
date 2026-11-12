@@ -7,9 +7,12 @@ import shutil
 import subprocess
 import sys
 import time
+from acceptance_results import summarize_results
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = [
+    ('ara', [sys.executable, 'tests/test_ara.py', '--report',
+             '.runtime/p1-ara-acceptance.json'], 'p1-ara-acceptance.json'),
     ('pitch_engines', [sys.executable, 'tests/test_pitch_engines.py', '--report',
                        '.runtime/p1-pitch-engine-acceptance.json'], 'p1-pitch-engine-acceptance.json'),
     ('pitch_edit', [sys.executable, 'tests/test_pitch_edit.py', '--report',
@@ -59,7 +62,8 @@ def main():
     args = parser.parse_args()
     exe = ROOT/'app/AIForMusic.exe'
     digest = lambda: hashlib.sha256(exe.read_bytes()).hexdigest()
-    report = {'stage': args.stage, 'executableSha256': digest(), 'cases': {}, 'passed': False}
+    report = {'stage': args.stage, 'executableSha256': digest(), 'cases': {}}
+    report.update(summarize_results(report['cases'], len(SUITES)))
     out = ROOT/'.runtime'/f'p1-{args.stage}-regressions.json'
     for name, command, artifact in SUITES:
         print('START', name, flush=True)
@@ -73,17 +77,35 @@ def main():
             copy = ROOT/'.runtime'/f'p1-{args.stage}-{artifact}'
             shutil.copyfile(ROOT/'.runtime'/artifact, copy)
             case['artifact'] = str(copy)
+            archive = (ROOT/'.runtime'/artifact).with_suffix('.zip')
+            if archive.exists():
+                archived_copy = copy.with_suffix('.zip')
+                shutil.copyfile(archive, archived_copy)
+                case['evidence'] = str(archived_copy)
+            if name == 'ara':
+                data = json.loads(copy.read_text(encoding='utf8'))
+                real = data.get('cases', {}).get('real_plugins', {})
+                case.update(automatedPassed=data.get('automatedPassed', False),
+                            realPluginGates=real.get('gates', {}))
+                if (result.returncode == 0 and data.get('automatedPassed')
+                        and data.get('completeAutomatedCoverage') and data.get('completeAcceptanceCoverage')
+                        and data.get('accepted') and real.get('status') == 'pending'):
+                    case.update(status='pending', passed=None, reason=real['reason'])
+                else:
+                    case['passed'] = result.returncode == 0 and data.get('passed') is True
             if name == 'pdc':
                 from run_midi_regressions import validate_pdc
                 data = json.loads(copy.read_text(encoding='utf8'))
                 accepted, failures = validate_pdc(data, report['executableSha256'], result.returncode)
                 case.update(failedCases=failures, passed=accepted, completedCases=len(data.get('cases', {})))
         assert digest() == report['executableSha256'], 'Executable changed during regressions'
+        case.setdefault('status', 'passed' if case['passed'] is True else 'failed')
         report['cases'][name] = case
-        report['passed'] = len(report['cases']) == len(SUITES) and all(c['passed'] for c in report['cases'].values())
+        report.update(summarize_results(report['cases'], len(SUITES)))
         out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
-        print('DONE', name, case['passed'], flush=True)
-    return 0 if report['passed'] else 1
+        print('DONE', name, case['status'], flush=True)
+    print('SUMMARY', report['summary'], flush=True)
+    return 0 if report['accepted'] else 1
 
 
 if __name__ == '__main__':

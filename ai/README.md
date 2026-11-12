@@ -28,7 +28,21 @@ project scale with strength 0–1. `pitch.split`, `pitch.merge`, `pitch.reset`,
 Reset without IDs applies to every blob. A gesture is one edit command and one undo
 step. Edits save immediately while the prior complete cache plays. Background
 completion updates the managed cache. Solidification creates a new asset.
-ARA tools follow stage-A acceptance. See [design and current verification](../docs/vocal-pitch-editing.md).
+ARA adds five typed tools, bringing the catalog to 194 entries. `ara.plugins()`
+returns scanned ARA-capable VST3 IDs, versions and SDK metadata. `ara.get(clip_id)`
+reads binding, source access, reported analysis and actual submitted regions.
+`ara.enable(clip_id,plugin_id)` and `ara.disable(clip_id)` each use one history
+step. `ara.editor(clip_id,visible)` opens or closes the editor. Hosted instances
+run in the main process and expose the existing parameter tools through their
+returned `instanceId`. State includes both ARA document and processor archives.
+
+Six automated host groups pass. Independent factory inspection confirms that
+Pro 9.1.0.5 provides ARA 1.0. The scanner's class-name mismatch is fixed and
+`list_available_plugins(show_all_formats=True)` reports ARA and ARA2 capability separately. Clip hosting requires
+ARA2. Auto-Tune and Melodyne each retain four pending real-plugin checks because
+the installed targets provide no ARA2 extension. Reports use passed=null with
+pending status and a reason. The verified host is approved for commit.
+See [design and current verification](../docs/vocal-pitch-editing.md).
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
@@ -555,7 +569,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 111
+test launches the actual server, completes the MCP handshake, discovers the 194
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.

@@ -12,11 +12,39 @@ PSOLA 在十五项上全部达到音高 ≤5 音分、共振峰变化 <5%，最�
 颤音、共振峰、切开/粘合、时间编辑、重置和固化。参数先保存，独立后台进程生成相对
 Assets 缓存，播放增加 0 样本延迟。后台期间保存、缺失缓存重建、并发撤销、另存工程、
 取消重试和源变化失效均进入专项。完整专项 10/10，完整 P1 42/42、MCP 129/129。
-PDC 仅保留原有两项动态例外。ARA 在 A 提交后继续实施。测量、设计、当前范围及证据见 [人声音高编辑](docs/vocal-pitch-editing.md)。
+PDC 仅保留原有两项动态例外。阶段 A 提交为 `81fe9c9`、`c12da18`。
+阶段 B 已接入 JUCE/Tracktion ARA 2 宿主、主进程提示、片段启停/区域同步和双层状态保存，
+六组宿主自动化通过，宿主与界面/MCP 提交为 `4a7a9f1`、`cd6f7a7`。独立 Win32 factory 探测确认
+Pro 9.1.0.5 提供 ARA 1.0，旧 JUCE 类名匹配漏报已修复。修复后的扫描报告 ara=true、
+ara2=false、API generation 2–2。Artist、Access、EFX 的探测均未发现 ARA 接口。
+本机没有暴露 ARA 2 扩展的 Auto-Tune 或 Melodyne 商业插件，真实插件检查记录为待验证。
+
+| 插件 | 源分析 | 处理后播放 | 移动/裁剪/复制 | 保存重开 |
+|---|---|---|---|---|
+| Auto-Tune | 待验证 | 待验证 | 待验证 | 待验证 |
+| Melodyne | 待验证 | 待验证 | 待验证 | 待验证 |
+
+完整 P1 用例复验为 43 项通过、1 项待验证，使用 passed/pending/failed 三态和显式原因。
+初次完整重放的 39 通过、1 待验证、4 失败及后续完整套件重放均保留。
+自动化夹具的持续触发复位缺陷已通过先失败再通过的回归修复，提交为 `c3f8934`。
+动态处理器捕获等待及旧鼓机基准依赖已修复，冻结 PCM 哈希为 e8cd43c9 开头。
+VCA 和频谱面板追加对照满足十次及基线比较规则。推子最后当前/HEAD 各 10/10，
+中位数差 −1.177083 ms、p95 差 −0.041667 ms。绝对差 ≤1 ms 的原始失败保留。
+按 2026-11-12 用户转达的 Claude 决定，约 1 ms / 11 ms 双峰作为“已知测量方法局限”
+记录并完成本轮 ARA 收尾，门槛不变。各轮数据见 [实时观测记录](docs/realtime-output-observation.md#ara-收尾的已知测量方法局限)，
+完整验收为 `.runtime/p1-ara-host-reviewed-verification.json`。推子、VCA 的内部时钟测量另行安排。
+有 ARA2 副本后，运行 factory 探测、带 --plugin 的专项，再按面板完成明确校音、播放、区域
+同步和保存重开。原始探测、版本/格式/Graph Mode 依据和补测步骤见下文链接。
+详见 [人声音高编辑](docs/vocal-pitch-editing.md)。
 
 构建使用 `scripts/build.ps1 -SkipUI -TestMidi -AnalysisTests -PitchTests`，UI 用已有依赖运行
 `npm.cmd run build`。原生应用和控制台比较共用实现。Rubber Band 固定官方源码、完整许可
-证和哈希在 `third_party/pitch/`，构建复制到开发应用并在“关于”展示。真实录音和人耳听感待验。
+证和哈希在 `third_party/pitch/`，构建复制到开发应用并在“关于”展示。ARA 构建另加 `-AraTests`，
+官方 SDK 2.3.0 的完整提交、归档哈希和 Apache-2.0 许可在 `third_party/ara/`。
+`python tests/probe_ara_factory.py --components` 使用独立原生探测器，记录全部 class/category、
+factory/组件接口和 moduleinfo.json。`python tests/test_ara.py` 包含 Auto-Tune 与 Melodyne
+四项检查，当前结果为 6 项通过、1 项待验证、0 项失败，退出码 0，顶层 passed=null。
+`--plugin` 可指定已安装副本，`--host-only` 运行六组宿主检查。真实录音和人耳听感待验。
 
 ## 原生音频分析
 

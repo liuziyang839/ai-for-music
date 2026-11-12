@@ -85,3 +85,46 @@
 按既定规则，同一构建的闭频谱子用例重跑 10/10，1200 次请求往返中位数 1.302 ms、p95 11.458 ms、最大 22.646 ms；独立基线交替各 10/10，中位数差 0 ms、p95 差 −1.125 ms。随后完整生产界面关闭／开启 20 轮及同一宿主共享时钟十对全部通过，保留原 1600 帧、40 ms、4 ms UI 推送占用和原分布门槛。证据为 `.runtime/realtime-production-closed-repeat.json`、`.runtime/realtime-production-closed-alternating.json`、`.runtime/realtime-production-fader-final.json` 和 `.runtime/builtin-C-fader-shared-clock.json`。
 
 据此记为环境偶发，最终接受报告 `.runtime/p1-realtime-internal-final-regressions.json` 达到 35/35 门槛，明确链接首次失败和复验；C 的 20/20 功能合并证据为 `.runtime/builtin-C-accepted-with-internal-timing.json`。PDC 完成 46 项，44 项对齐，仅保留获准的 `dynamic`、`isolated_dynamic`。所有结果使用同一 `10af588b…` 可执行文件，未修改门槛或把原始失败报告改为通过。
+
+## ARA 收尾的已知测量方法局限
+
+2026-11-12 用户转达 Claude 的决定：本轮推子端到端往返的约 1 ms / 11 ms 两簇记为
+“已知测量方法局限”。审阅结论是更新落在音频块边界前后影响端到端观测，独立基线也有
+同类波动；ARA 本轮改动未涉及推子路径。各轮原始采样率、块大小和逐更新数据以报告为准。
+本次完成已验证 ARA 宿主的收尾，推子与 VCA 的精细测量改用宿主内部时钟由后续独立任务安排。
+
+原始失败和判定保持原值，包括往返严格 `<1600` 帧、输出跟随 `40 ms`、比较程序采用的
+绝对中位数差 `≤1 ms`、p95 不超过基线 `+2 ms`。本次记录没有改变这些门槛。
+最终推子比较的 `qualifiedEnvironmentalFlake=false` 仍保留；验收汇总单独记录用户决定和
+`acceptedAsKnownMeasurementLimitation=true`，因此可以追溯本次宿主收尾接受的依据。
+
+本轮应用 SHA-256 为 `320d084bdbea2f75d6438b3e393ef817c5f18a12cd5aea872b10af6f4efdf6ac`。
+独立 `c12da18` 基线为 `e019c5ae8470bcc9429c250a9346bc877b88d612fb8974740bb8d94cb345cfd8`，
+使用冻结的 Tracktion/JUCE 本地源码快照单独构建。下表差值均为当前减基线；失败轮次包含在
+完整分布内。报告位于 `.runtime/`，临时捕获另归档到本轮证据包。
+
+| 轮次 | 保留的结果 | 中位数差 / p95 差（ms） | 原始报告 |
+|---|---|---:|---|
+| 首次完整回归尝试 | MIDI 底层推子最大 7239 帧 / 150.8125 ms，失败 | — | [初始失败](../.runtime/ara-review-initial-failures.json) |
+| 首次同构建十次 | 推子 7/10 | — | [current-ten](../.runtime/ara-review-current-ten.json) |
+| 首次交替十次 | 推子当前 10/10、基线 10/10 | −0.114583 / +0.041667 | [alternating](../.runtime/ara-review-alternating.json) |
+| 后续同构建十次 | 推子 3/10，最大 204.041667 ms | — | [fader-current-ten](../.runtime/ara-review-fader-current-ten.json) |
+| 全部 44 组原始重放 | 39 通过、1 待验证、4 失败；VCA 最大 4251 帧，MIDI 底层推子最大 4858 帧 | — | [完整原始重放](../.runtime/p1-ara-host-reviewed-final-regressions.json)、[失败实际值](../.runtime/ara-review-final-realtime-failures.json) |
+| 第二轮同构建十次 | 推子 9/10，VCA 10/10 | — | [final-current-ten](../.runtime/ara-review-final-current-ten.json) |
+| 第二轮交替十次 | 推子当前 9/10、基线 9/10；最大 74.645833 / 114.291667 ms | −0.041667 / −0.270833 | [final-alternating](../.runtime/ara-review-final-alternating.json) |
+| 第二轮交替十次 | VCA 当前 9/10、基线 8/10；最大 145.020833 / 132.375 ms | 0 / −0.145833 | [final-alternating](../.runtime/ara-review-final-alternating.json) |
+| 推子确认十次 | 当前 10/10 | — | [fader-confirmation-current-ten](../.runtime/ara-review-fader-confirmation-current-ten.json) |
+| 推子确认交替十次 | 当前 9/10、基线 10/10；中位数 10.708333 / 1.083333 ms | +9.625 / −0.083333 | [fader-confirmation-alternating](../.runtime/ara-review-fader-confirmation-alternating.json) |
+| VCA 最后交替十次 | 当前 10/10、基线 10/10，达到原比较规则 | +0.020833 / +0.041667 | [vca-confirmation-alternating](../.runtime/ara-review-vca-confirmation-alternating.json) |
+| 推子最后交替十次 | 当前 10/10、基线 10/10；中位数 1.093750 / 2.270833 ms，绝对差判定仍失败 | −1.177083 / −0.041667 | [fader-final-alternating](../.runtime/ara-review-fader-final-alternating.json) |
+| 频谱面板首次开/关 | 20/20 单轮通过，开/关中位数差 +1.010417 ms 的集合比较失败 | — | [spectrum-initial](../.runtime/ara-review-spectrum-initial.json) |
+| 频谱面板复测 | 18/20；交替当前与基线各 10/10，仍未满足全部复测条件 | −0.010417 / −1.333333 | [spectrum-current-ten](../.runtime/ara-review-spectrum-current-ten.json)、[spectrum-alternating](../.runtime/ara-review-spectrum-alternating.json) |
+| 频谱面板最终确认 | 完整开/关 20/20、共享时钟 10 对通过；交替当前/基线各 10/10，达到原规则 | −0.802083 / +0.208333 | [确认十次](../.runtime/ara-review-spectrum-confirmation-current-ten.json)、[共享时钟](../.runtime/ara-review-spectrum-confirmation-shared-clock.json)、[最终交替](../.runtime/ara-review-spectrum-confirmation-alternating.json) |
+
+完整重放中的动态处理器空捕获窗口通过等待已落盘的 `capturedFrames` 覆盖观察区间修复，
+200 ms 稳定窗口及原采样差/延迟门槛保留。旧鼓机工程从上轮归档恢复并随测试保存，冻结
+PCM SHA-256 仍为 `e8cd43c93f40f8448104edd84f2124b04d9f369c7653829788724989fdd0d47b`，
+渲染逐采样一致。完整套件重放在 [suite-rechecks](../.runtime/ara-review-suite-rechecks.json) 和
+[sampler-recheck](../.runtime/ara-review-sampler-recheck.json)；最终完整计数在
+[验收汇总](../.runtime/p1-ara-host-reviewed-verification.json)，为 **43 通过、1 待验证**。
+待验证的是 Auto-Tune/Melodyne 的真实 ARA2 插件门槛，原因是本机没有暴露 ARA2 扩展的目标插件。
