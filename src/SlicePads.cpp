@@ -37,7 +37,7 @@ void writeSlicePadFiles(AudioFormatReader& audio, const File& folder, const Stri
     const auto counts = StringArray::fromTokens(frameCounts, ",", "");
     require(counts.size() >= 3 && counts.size() <= drumPadLimit + 1
         && audio.usesFloatingPointData && (audio.numChannels == 1 || audio.numChannels == 2) && audio.bitsPerSample == 32
-        && audio.sampleRate == slicePadSampleRate, "Unexpected slice render format");
+        && audio.sampleRate >= 8000 && audio.sampleRate <= 192000, "Unexpected slice render format");
     WavAudioFormat wav;
     const auto options = AudioFormatWriterOptions{}.withSampleRate(audio.sampleRate).withNumChannels((int)audio.numChannels)
         .withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint);

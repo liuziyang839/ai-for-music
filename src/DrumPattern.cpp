@@ -10,7 +10,7 @@ constexpr int maxPatterns = 128, maxSteps = 128, maxLanes = 32, maxNotes = 10000
 
 struct Step {
     int index = 0, velocity = 100, repeats = 1;
-    double offset = 0, gate = 0.8;
+    double offset = 0, gate = 0.8, probability = 1;
     bool operator==(const Step&) const = default;
 };
 struct Lane {
@@ -22,6 +22,7 @@ struct Pattern {
     String id, name;
     int count = 16;
     double grid = 0.25, swing = 0;
+    uint32_t seed = 0;
     std::vector<Lane> lanes;
     double length() const { return grid * count; }
 };
@@ -34,23 +35,24 @@ ValueTree patternState(const te::Edit& edit, const String& id) {
 
 Pattern readPattern(ValueTree state, bool full = true) {
     Pattern p{state["id"].toString(), state["name"].toString(), (int)state["stepCount"], (double)state["stepBeats"], (double)state["swing"]};
+    p.seed = (uint32_t)(int)state.getProperty("seed", 0);
     if (!full) return p;
     for (const auto& row : state) {
         Lane lane{(int)row["note"], (int)row["cycle"]};
         for (const auto& hit : row)
-            lane.steps.push_back({(int)hit["index"], (int)hit["velocity"], (int)hit["repeats"], (double)hit["offset"], (double)hit["gate"]});
+            lane.steps.push_back({(int)hit["index"], (int)hit["velocity"], (int)hit["repeats"], (double)hit["offset"], (double)hit["gate"], (double)hit.getProperty("probability", 1.0)});
         p.lanes.push_back(std::move(lane));
     }
     return p;
 }
 
 ValueTree storePattern(const Pattern& p) {
-    auto state = te::createValueTree(patternType, "id", p.id, "name", p.name, "stepCount", p.count, "stepBeats", p.grid, "swing", p.swing);
+    auto state = te::createValueTree(patternType, "id", p.id, "name", p.name, "stepCount", p.count, "stepBeats", p.grid, "swing", p.swing, "seed", (int)p.seed);
     for (const auto& row : p.lanes) {
         auto lane = te::createValueTree(laneType, "note", row.note, "cycle", row.cycle);
         for (const auto& hit : row.steps)
             lane.appendChild(te::createValueTree(stepType, "index", hit.index, "velocity", hit.velocity,
-                "repeats", hit.repeats, "offset", hit.offset, "gate", hit.gate), nullptr);
+                "repeats", hit.repeats, "offset", hit.offset, "gate", hit.gate, "probability", hit.probability), nullptr);
         state.appendChild(lane, nullptr);
     }
     return state;
@@ -67,6 +69,7 @@ Pattern draftPattern(const var& params, Pattern p) {
     if (params.hasProperty("stepCount")) p.count = integerField(params, "stepCount", 1, maxSteps);
     if (params.hasProperty("stepBeats")) p.grid = numberField(params, "stepBeats", 0.125, 1.0);
     if (params.hasProperty("swing")) p.swing = numberField(params, "swing", 0, 0.4);
+    if (params.hasProperty("seed")) p.seed = (uint32_t)integerField(params, "seed", 0, 2147483647);
     if (params.hasProperty("lanes")) {
         const auto* rows = params["lanes"].getArray();
         require(rows && rows->size() <= maxLanes, "Use up to 32 drum lanes");
@@ -88,6 +91,7 @@ Pattern draftPattern(const var& params, Pattern p) {
                 if (item.hasProperty("repeats")) hit.repeats = integerField(item, "repeats", 1, 8);
                 if (item.hasProperty("offset")) hit.offset = numberField(item, "offset", -0.25, 0.25);
                 if (item.hasProperty("gate")) hit.gate = numberField(item, "gate", 0.1, 1.0);
+                if (item.hasProperty("probability")) hit.probability = numberField(item, "probability", 0, 1);
                 lane.steps.push_back(hit);
             }
             std::sort(lane.steps.begin(), lane.steps.end(), [](const auto& a, const auto& b) { return a.index < b.index; });
@@ -104,13 +108,13 @@ Pattern draftPattern(const var& params, Pattern p) {
 
 var describe(const Pattern& p, bool full, int references = 0) {
     auto data = object({{"id", p.id}, {"name", p.name}, {"stepCount", p.count}, {"stepBeats", p.grid}, {"swing", p.swing},
-        {"lengthBeats", p.length()}, {"references", references}});
+        {"lengthBeats", p.length()}, {"references", references}, {"seed", (int)p.seed}});
     if (full) {
         Array<var> rows;
         for (const auto& row : p.lanes) {
             Array<var> hits;
             for (const auto& hit : row.steps)
-                hits.add(object({{"index", hit.index}, {"velocity", hit.velocity}, {"repeats", hit.repeats}, {"offset", hit.offset}, {"gate", hit.gate}}));
+                hits.add(object({{"index", hit.index}, {"velocity", hit.velocity}, {"repeats", hit.repeats}, {"offset", hit.offset}, {"gate", hit.gate}, {"probability", hit.probability}}));
             rows.add(object({{"note", row.note}, {"cycle", row.cycle}, {"steps", hits}}));
         }
         data.getDynamicObject()->setProperty("lanes", rows);
@@ -123,12 +127,18 @@ Array<var> compile(const Pattern& p) {
     struct Cell { const Step* step; int index; double at; };
     std::vector<Hit> hits;
     const auto beat = [&](int index) { return (index + (index % 2 == 1 ? p.swing : 0.0)) * p.grid; };
+    const auto accepted = [&](const Step& step, int note, int index) {
+        if (step.probability >= 1) return true;
+        uint32_t hash = p.seed ^ ((uint32_t)note * 0x9e3779b9u) ^ ((uint32_t)index * 0x85ebca6bu);
+        hash ^= hash >> 16; hash *= 0x7feb352du; hash ^= hash >> 15; hash *= 0x846ca68bu; hash ^= hash >> 16;
+        return (hash + .5) / 4294967296.0 < step.probability;
+    };
     for (const auto& lane : p.lanes) {
         std::vector<Cell> cells;
         const auto cycle = lane.cycle == 0 ? p.count : lane.cycle;
         require(cycle > 0, "Invalid drum lane length");
         for (int base = 0; base < p.count; base += cycle)
-            for (const auto& step : lane.steps) if (const auto index = base + step.index; index < p.count)
+            for (const auto& step : lane.steps) if (const auto index = base + step.index; index < p.count && accepted(step, lane.note, index))
                 cells.push_back({&step, index, std::max(0.0, beat(index) + step.offset * p.grid)});
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& [step, index, at] = cells[i];
@@ -177,7 +187,7 @@ struct Update {
 
 std::vector<Update> planUpdates(te::Edit& edit, const Pattern& old, const Pattern& next) {
     std::vector<Update> updates;
-    if (old.count == next.count && old.grid == next.grid && old.swing == next.swing && old.lanes == next.lanes) return updates;
+    if (old.count == next.count && old.grid == next.grid && old.swing == next.swing && old.lanes == next.lanes && old.seed == next.seed) return updates;
     visitLinks(edit, [&](const ValueTree& state, te::MidiClip* clip, te::AudioTrack& track) {
         if (state[drumPatternProperty].toString() != old.id) return;
         require(clip && !isFrozenTrack(track), "Unfreeze tracks that use this pattern before changing its steps");

@@ -82,6 +82,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("harmony.")) return executeHarmony(method, p);
     if (method.startsWith("groove.")) return executeGroove(method, p);
     if (method.startsWith("drum.pattern_")) return executeDrumPattern(method, p);
+    if (method.startsWith("sampler.")) return executeDrumRack(method, p);
     if (method.startsWith("drum.")) return executeDrumRack(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);

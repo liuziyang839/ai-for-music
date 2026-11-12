@@ -45,6 +45,8 @@ bool updateEntity(var& cached, var next) {
 }
 
 void Session::detachStateListeners() {
+    for (const auto& [id, upload] : sampleUploads) upload.file.deleteFile();
+    sampleUploads.clear();
     automationModes.reset();
     for (auto& [id, gestures] : liveGestures)
         for (auto& gesture : gestures) gesture.parameter->setLiveParameter(gesture.before, false);

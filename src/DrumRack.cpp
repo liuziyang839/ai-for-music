@@ -1,9 +1,17 @@
 #include "DrumRack.h"
 #include "Commands.h"
+#include "SamplerDSP.h"
+#include "RackZones.h"
+#include "TrackMacros.h"
+#include "ParallelRacks.h"
+#include "AudioTransients.h"
+#include "SlicePads.h"
+#include "SyntheticDrums.h"
 #include <array>
 
 namespace afm {
 using namespace juce;
+using namespace builtin;
 namespace {
 constexpr int maxVoices = 64;
 constexpr int releaseFrames = 32;
@@ -11,6 +19,8 @@ constexpr int releaseFrames = 32;
 struct Sample {
     AudioBuffer<float> audio;
     double rate = 0;
+    DetectedRoot root;
+    std::array<float, 256> waveform{};
 };
 
 std::shared_ptr<const Sample> readSample(te::Engine& engine, const File& file) {
@@ -24,6 +34,12 @@ std::shared_ptr<const Sample> readSample(te::Engine& engine, const File& file) {
     sample->audio.setSize((int)reader->numChannels, (int)reader->lengthInSamples);
     require(reader->read(&sample->audio, 0, sample->audio.getNumSamples(), 0, true, reader->numChannels == 2),
         "Could not decode the drum sample");
+    sample->root = detectSampleRoot(sample->audio, sample->rate);
+    for (int channel = 0; channel < sample->audio.getNumChannels(); ++channel)
+        for (int frame = 0; frame < sample->audio.getNumSamples(); ++frame) {
+            auto& peak = sample->waveform[(size_t)((int64)frame * sample->waveform.size() / sample->audio.getNumSamples())];
+            peak = std::max(peak, std::abs(sample->audio.getSample(channel, frame)));
+        }
     return sample;
 }
 
@@ -34,6 +50,8 @@ struct Pad {
     float left = 1, right = 1;
     double rateRatio = 1;
     bool muted = false, gated = false;
+    int slot = 0;
+    RackZones zones;
 };
 
 struct Kit {
@@ -49,21 +67,60 @@ struct Voice {
     uint64 age = 0;
 };
 
-class DrumRack final : public te::Plugin, private AsyncUpdater {
+enum class SamplerKind { legacy, sampler, drums };
+class DrumRack : public te::Plugin, private AsyncUpdater {
 public:
-    explicit DrumRack(te::PluginCreationInfo info) : Plugin(info) { triggerAsyncUpdate(); }
-    ~DrumRack() override { cancelPendingUpdate(); notifyListenersOfDeletion(); }
+    explicit DrumRack(te::PluginCreationInfo info, SamplerKind type = SamplerKind::legacy) : Plugin(info), kind(type) {
+        if (modern()) {
+            state.setProperty("AFM_SAMPLER_VERSION", 2, nullptr);
+            const auto specs = samplerParameterSpecs(drums());
+            parameters.reserve(specs.size());
+            for (const auto& spec : specs)
+                parameters.emplace_back(*this, spec.id, Identifier(spec.id), String::fromUTF8(spec.name), spec.initial,
+                    NormalisableRange<float>(spec.minimum, spec.maximum, spec.step), [spec](float value) {
+                        const auto choices = StringArray::fromTokens(String::fromUTF8(spec.choices), "|", "");
+                        return choices.isEmpty() ? String(value, spec.step >= 1 ? 0 : 3) + " " + spec.unit
+                            : choices[jlimit(0, choices.size() - 1, roundToInt(value))];
+                    });
+        }
+        triggerAsyncUpdate();
+    }
+    ~DrumRack() override { cancelPendingUpdate(); notifyListenersOfDeletion(); parameters.clear(); }
     static constexpr auto xmlTypeName = drumRackType;
-    String getName() const override { return String::fromUTF8("鼓组采样器"); }
-    String getPluginType() override { return xmlTypeName; }
+    bool modern() const { return kind != SamplerKind::legacy; }
+    bool drums() const { return kind == SamplerKind::drums; }
+    String getName() const override { return String::fromUTF8(drums() ? "鼓机" : modern() ? "采样器" : "鼓组采样器"); }
+    String getPluginType() override { return drums() ? drumMachineType : modern() ? samplerType : drumRackType; }
     String getSelectableDescription() override { return getName(); }
     bool isSynth() override { return true; }
     bool takesMidiInput() override { return true; }
-    bool takesAudioInput() override { return true; }
+    bool takesAudioInput() override { return !modern(); }
     bool producesAudioWhenNoAudioInput() override { return true; }
-    int getNumOutputChannelsGivenInputs(int) override { return 2; }
-    BusLayout getBusses() const override { return BusLayout::singleStereoInOut(); }
-    void initialise(const te::PluginInitialisationInfo&) override { handleUpdateNowIfNeeded(); }
+    int getNumOutputChannelsGivenInputs(int) override { return drums() ? 64 : 2; }
+    BusLayout getBusses() const override {
+        if (!modern()) return BusLayout::singleStereoInOut();
+        BusLayout layout;
+        for (int bus = 0; bus < (drums() ? 32 : 1); ++bus) layout.outputs.push_back(te::ChannelConfiguration::stereo());
+        return layout;
+    }
+    void getChannelNames(StringArray* inputs, StringArray* outputs) override {
+        if (!modern()) { Plugin::getChannelNames(inputs, outputs); return; }
+        if (inputs) inputs->clear();
+        if (outputs) {
+            outputs->clear();
+            for (int bus = 0; bus < (drums() ? 32 : 1); ++bus) {
+                outputs->add("Pad " + String(bus + 1) + " L"); outputs->add("Pad " + String(bus + 1) + " R");
+            }
+        }
+    }
+    void initialise(const te::PluginInitialisationInfo&) override {
+        handleUpdateNowIfNeeded();
+        if (modern()) { const SpinLock::ScopedLockType guard(lock); sampler.prepare(sampleRate); }
+    }
+    void restorePluginStateFromValueTree(const ValueTree& source) override {
+        for (auto& parameter : parameters) parameter.setFromValueTree(source);
+        triggerAsyncUpdate();
+    }
     void deinitialise() override { reset(); }
     void reset() override { panic.store(true, std::memory_order_relaxed); }
     void midiPanic() override { reset(); }
@@ -71,6 +128,23 @@ public:
     const Pad& pad(int note) {
         handleUpdateNowIfNeeded();
         return kit->pads[(size_t)note];
+    }
+    void readControls() noexcept {
+        if (!modern()) return;
+        for (size_t i = 0; i < global.size(); ++i) global[i] = parameters[i].getCurrentValue();
+        const auto count = samplerPadSpecs(drums()).size();
+        for (int slot = 0; slot < samplerPads; ++slot) {
+            controls[(size_t)slot] = samplerDefaults(drums());
+            for (size_t i = 0; i < count; ++i)
+                controls[(size_t)slot][i] = parameters[samplerGlobalCount + (size_t)slot * count + i].getCurrentValue();
+        }
+    }
+    String parameterId(int slot, int index) const { return "p" + String(slot + 1) + "." + samplerPadSpecs(drums())[(size_t)index].id; }
+    int auditionKey(int note) {
+        const auto& selected = pad(note);
+        if (!modern() || drums()) return note;
+        const auto root = getAutomatableParameterByID(parameterId(selected.slot, sampleRoot))->getCurrentValue();
+        return jlimit(selected.zones.keys.low, selected.zones.keys.high, roundToInt(root));
     }
 
     void setKit(const File& loadedPath = {}, std::shared_ptr<const Sample> decoded = {}) {
@@ -105,6 +179,10 @@ public:
                 pad.choke = jlimit(0, 16, (int)node["choke"]);
                 pad.muted = (bool)node["muted"];
                 pad.gated = (bool)node["gated"];
+                if (modern()) {
+                    pad.slot = jlimit(0, samplerPads - 1, (int)node["slot"]);
+                    if (node.hasProperty("zone")) pad.zones = parseRackZones(JSON::parse(node["zone"].toString()));
+                }
                 const auto gain = Decibels::decibelsToGain((float)node["gainDb"]);
                 const auto pan = jlimit(-1.0f, 1.0f, (float)node["pan"]);
                 pad.left = gain * std::sqrt(std::min(1.0f, 1.0f - pan));
@@ -118,6 +196,7 @@ public:
         {
             const SpinLock::ScopedLockType guard(lock);
             voices.fill({});
+            sampler.reset();
             kit.swap(next);
         }
     }
@@ -135,6 +214,7 @@ public:
         if (!context.destBuffer || context.destBuffer->getNumChannels() == 0) return;
         const SpinLock::ScopedTryLockType guard(lock);
         if (!guard.isLocked()) return;
+        if (modern()) { applySampler(context); return; }
         auto* midi = context.bufferForMidiMessages;
         if (panic.exchange(false, std::memory_order_relaxed) || (midi && midi->isAllNotesOff))
             voices.fill({});
@@ -159,8 +239,40 @@ public:
         }
         render(context, rendered, context.bufferNumSamples);
     }
+    const SamplerKind kind;
+    SamplerControls controls{};
+    SamplerGlobals global{16, 0, 0};
+    std::vector<te::ParameterWithStateValue> parameters;
 
 private:
+    void applySampler(const te::PluginRenderContext& context) noexcept {
+        readControls();
+        context.destBuffer->clear(context.bufferStartSample, context.bufferNumSamples);
+        auto* midi = context.bufferForMidiMessages;
+        if (panic.exchange(false, std::memory_order_relaxed) || (midi && midi->isAllNotesOff)) sampler.reset();
+        int rendered = 0;
+        if (midi && midi->size() > 1) midi->sortByTimestamp();
+        if (midi) for (const auto& message : *midi) {
+            if (!(message.isNoteOnOrOff() || message.isAllNotesOff() || message.isAllSoundOff())) continue;
+            const auto at = jlimit(rendered, context.bufferNumSamples, roundToInt((message.getTimeStamp() - context.midiBufferOffset) * sampleRate));
+            sampler.render(*context.destBuffer, context.bufferStartSample + rendered, at - rendered, controls, global);
+            rendered = at;
+            if (message.isNoteOn()) {
+                for (int note = 0; note < 128; ++note) {
+                    const auto& pad = kit->pads[(size_t)note];
+                    if (!pad.sample || (drums() && note != message.getNoteNumber())) continue;
+                    const auto mapped = pad.zones.route(message.getNoteNumber(), message.getVelocity(), 0);
+                    if (mapped.velocity == 0) continue;
+                    const auto& audio = pad.sample->audio;
+                    sampler.noteOn(pad.slot, {audio.getReadPointer(0), audio.getReadPointer(audio.getNumChannels() - 1),
+                        audio.getNumSamples(), pad.sample->rate}, mapped.pitch, message.getChannel(), mapped.velocity / 127.0f,
+                        controls, global, message.getNoteNumber());
+                }
+            } else if (message.isNoteOff()) sampler.noteOff(message.getNoteNumber(), message.getChannel(), controls);
+            else sampler.allNotesOff(message.getChannel());
+        }
+        sampler.render(*context.destBuffer, context.bufferStartSample + rendered, context.bufferNumSamples - rendered, controls, global);
+    }
     void valueTreeChanged() override {
         triggerAsyncUpdate();
         Plugin::valueTreeChanged();
@@ -223,11 +335,18 @@ private:
     SpinLock lock;
     std::atomic<bool> panic{false};
     uint64 serial = 0;
+    SamplerEngine sampler;
+};
+
+template<SamplerKind Kind> class ModernSampler final : public DrumRack {
+public:
+    explicit ModernSampler(te::PluginCreationInfo info) : DrumRack(info, Kind) {}
+    static constexpr auto xmlTypeName = Kind == SamplerKind::drums ? drumMachineType : samplerType;
 };
 
 DrumRack* rackOn(te::AudioTrack& track) {
     for (auto* plugin : track.pluginList)
-        if (auto* rack = dynamic_cast<DrumRack*>(plugin)) return rack;
+        if (auto* rack = dynamic_cast<DrumRack*>(displayedPlugin(*plugin))) return rack;
     return nullptr;
 }
 
@@ -237,13 +356,40 @@ var padsSnapshot(DrumRack& rack) {
         const auto note = (int)state["note"];
         if (!isPositiveAndBelow(note, 128)) continue;
         const auto& pad = rack.pad(note);
-        pads.add(object({{"note", note}, {"name", state[te::IDs::name]}, {"file", pad.file.getFullPathName()},
+        auto row = object({{"note", note}, {"name", state[te::IDs::name]}, {"file", pad.file.getFullPathName()},
             {"missing", !pad.sample}, {"seconds", pad.sample ? pad.sample->audio.getNumSamples() / pad.sample->rate : 0.0},
             {"gainDb", (double)state["gainDb"]}, {"pan", (double)state["pan"]}, {"tune", (double)state["tune"]}, {"choke", (int)state["choke"]},
             {"startSeconds", (double)state["startSeconds"]}, {"endSeconds", (double)state["endSeconds"]},
-            {"muted", (bool)state["muted"]}, {"gated", (bool)state["gated"]}}));
+            {"muted", (bool)state["muted"]}, {"gated", (bool)state["gated"]}});
+        if (rack.modern()) {
+            row.getDynamicObject()->setProperty("slot", pad.slot);
+            row.getDynamicObject()->setProperty("zone", describeRackZones(pad.zones));
+            row.getDynamicObject()->setProperty("detectedRoot", pad.sample ? pad.sample->root.note : 60);
+            row.getDynamicObject()->setProperty("detectedFrequency", pad.sample ? pad.sample->root.frequency : 0);
+            row.getDynamicObject()->setProperty("sampleRate", pad.sample ? pad.sample->rate : 48000);
+            const auto specs = samplerPadSpecs(rack.drums());
+            for (size_t index = 0; index < specs.size(); ++index)
+                row.getDynamicObject()->setProperty(specs[index].id, rack.getAutomatableParameterByID(rack.parameterId(pad.slot, (int)index))->getCurrentValue());
+            row.getDynamicObject()->setProperty("gainDb", row["gain"]);
+            row.getDynamicObject()->setProperty("startSeconds", row["start"]);
+            row.getDynamicObject()->setProperty("endSeconds", std::min((double)row["end"], (double)row["seconds"]));
+            row.getDynamicObject()->setProperty("gated", (double)row["mode"] < .5);
+            row.getDynamicObject()->setProperty("muted", (double)row["muted"] >= .5);
+            Array<var> waveform;
+            if (pad.sample) for (const auto peak : pad.sample->waveform) waveform.add(peak);
+            row.getDynamicObject()->setProperty("waveform", waveform);
+        }
+        pads.add(row);
     }
-    return object({{"instanceId", rack.itemID.toString()}, {"pads", pads}});
+    auto result = object({{"instanceId", rack.itemID.toString()}, {"pads", pads}});
+    if (rack.modern()) {
+        result.getDynamicObject()->setProperty("type", rack.getPluginType());
+        result.getDynamicObject()->setProperty("version", 2);
+        const auto source = rack.state["AFM_SAMPLER_SOURCE"].toString();
+        result.getDynamicObject()->setProperty("sourceFile", source.isEmpty() ? String()
+            : te::SourceFileReference::findFileFromString(rack.edit, source).getFullPathName());
+    }
+    return result;
 }
 
 void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree previous) {
@@ -267,7 +413,7 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
         set(field, p.hasProperty(field) ? boolField(p, field) : (bool)previous.getProperty(field, false));
     set("gainDb", p.hasProperty("gainDb") ? numberField(p, "gainDb", -60, 12) : (double)previous.getProperty("gainDb", 0.0));
     set("pan", p.hasProperty("pan") ? numberField(p, "pan", -1, 1) : (double)previous.getProperty("pan", 0.0));
-    set("tune", p.hasProperty("tune") ? numberField(p, "tune", -24, 24) : (double)previous.getProperty("tune", 0.0));
+    set("tune", p.hasProperty("tune") ? numberField(p, "tune", rack.modern() ? -48 : -24, rack.modern() ? 48 : 24) : (double)previous.getProperty("tune", 0.0));
     set("choke", p.hasProperty("choke") ? integerField(p, "choke", 0, 16) : (int)previous.getProperty("choke", 0));
     const auto first = p.hasProperty("startSeconds") ? numberField(p, "startSeconds", 0, duration)
         : replacing ? 0.0 : (double)previous["startSeconds"];
@@ -277,6 +423,50 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
         "Leave at least 32 sample frames between trim points");
     set("startSeconds", first);
     set("endSeconds", last);
+    std::vector<std::pair<te::AutomatableParameter::Ptr, float>> updates;
+    if (rack.modern()) {
+        int slot = previous.isValid() ? (int)previous["slot"] : 0;
+        if (!previous.isValid()) {
+            std::set<int> used;
+            for (const auto& child : rack.state) if (child.hasType(drumPadType)) used.insert((int)child["slot"]);
+            while (used.contains(slot)) ++slot;
+            if (p.hasProperty("slot")) {
+                slot = integerField(p, "slot", 0, samplerPads - 1);
+                require(!used.contains(slot), "The sampler slot is already occupied");
+            }
+        }
+        require(slot < samplerPads, "Use up to 32 sampler zones or drum pads");
+        set("slot", slot);
+        if (p.hasProperty("zone")) set("zone", JSON::toString(describeRackZones(parseRackZones(p["zone"])), true));
+        const auto defaults = samplerDefaults(rack.drums());
+        const auto specs = samplerPadSpecs(rack.drums());
+        for (size_t index = 0; index < specs.size(); ++index) {
+            auto parameter = rack.getAutomatableParameterByID(rack.parameterId(slot, (int)index));
+            auto value = previous.isValid() ? parameter->getCurrentExplicitValue() : defaults[index];
+            if (replacing && index == sampleRoot) value = (float)sample->root.note;
+            if (replacing && (index == sampleStart || index == sampleLoopStart)) value = 0;
+            if (replacing && (index == sampleEnd || index == sampleLoopEnd)) value = 30;
+            if (index == sampleMode && p.hasProperty("gated") && !p.hasProperty("mode")) value = (bool)p["gated"] ? 0.0f : 1.0f;
+            if (p.hasProperty(specs[index].id)) {
+                if (index == sampleMode && p["mode"].isString()) {
+                    const auto mode = p["mode"].toString();
+                    require(mode == "classic" || mode == "one_shot" || mode == "slice", "Unknown sampler mode");
+                    value = mode == "classic" ? 0.0f : mode == "one_shot" ? 1.0f : 2.0f;
+                } else if (p[specs[index].id].isBool() && specs[index].minimum == 0 && specs[index].maximum == 1)
+                    value = (bool)p[specs[index].id] ? 1.0f : 0.0f;
+                else value = (float)numberField(p, specs[index].id, specs[index].minimum, specs[index].maximum);
+            }
+            if (index == sampleGain && p.hasProperty("gainDb")) value = (float)p["gainDb"];
+            if (index == sampleStart && p.hasProperty("startSeconds")) value = (float)first;
+            if (index == sampleEnd && p.hasProperty("endSeconds")) value = (float)last;
+            if (!controllingMacro(rack, parameter->paramID).isEmpty()) {
+                require(!p.hasProperty(specs[index].id) && !(index == sampleGain && p.hasProperty("gainDb")),
+                    "Sampler parameter is controlled by a macro");
+                continue;
+            }
+            if (value != parameter->getCurrentExplicitValue()) updates.emplace_back(parameter, value);
+        }
+    }
     auto destination = source;
     if (replacing) {
         const auto assets = project.getChildFile("Assets/Drums");
@@ -290,12 +480,200 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
     auto* undo = rack.getUndoManager();
     if (previous.isValid()) previous.copyPropertiesFrom(next, undo);
     else rack.state.appendChild(next, undo);
+    for (const auto& [parameter, value] : updates) parameter->setParameter(value, sendNotification);
     rack.setKit(destination, replacing ? std::move(sample) : nullptr);
 }
 }
 
-void registerDrumRack(te::Engine& engine) { engine.getPluginManager().createBuiltInType<DrumRack>(); }
+void registerDrumRack(te::Engine& engine) {
+    auto& manager = engine.getPluginManager();
+    manager.createBuiltInType<DrumRack>();
+    manager.createBuiltInType<ModernSampler<SamplerKind::sampler>>();
+    manager.createBuiltInType<ModernSampler<SamplerKind::drums>>();
+}
 bool isDrumRack(const te::Plugin& plugin) { return dynamic_cast<const DrumRack*>(&plugin) != nullptr; }
+bool isModernSampler(const te::Plugin& plugin) { const auto* rack = dynamic_cast<const DrumRack*>(&plugin); return rack && rack->modern(); }
+bool isDrumMachine(const te::Plugin& plugin) { const auto* rack = dynamic_cast<const DrumRack*>(&plugin); return rack && rack->drums(); }
+bool isModernSamplerType(const String& type) { return type == samplerType || type == drumMachineType; }
+var samplerSnapshot(te::Plugin& plugin) {
+    auto* rack = dynamic_cast<DrumRack*>(&plugin);
+    require(rack && rack->modern(), "Choose a sampler or drum machine");
+    return padsSnapshot(*rack);
+}
+ValueTree captureSamplerAssets(te::Plugin& plugin) {
+    auto* rack = dynamic_cast<DrumRack*>(&plugin);
+    require(rack && rack->modern(), "Choose a modern sampler for a portable preset");
+    ValueTree result("SAMPLER_ASSETS");
+    std::map<String, int> assets;
+    int64 total = 0;
+    const auto capture = [&](const File& file) {
+        const auto path = file.getFullPathName();
+        if (assets.contains(path)) return assets.at(path);
+        MemoryBlock data;
+        require(file.loadFileAsData(data) && data.getSize() > 0 && data.getSize() <= 256 * 1024 * 1024, "Sampler preset source is missing or too large");
+        total += (int64)data.getSize();
+        require(total <= 256 * 1024 * 1024, "Sampler preset assets exceed the preset size limit");
+        const auto index = (int)assets.size();
+        assets.emplace(path, index);
+        auto state = te::createValueTree("SAMPLE_ASSET", "filename", file.getFileName(), "data", var(data));
+        result.appendChild(state, nullptr);
+        return index;
+    };
+    for (const auto& node : rack->state) if (node.hasType(drumPadType)) {
+        const auto& sample = rack->pad((int)node["note"]);
+        auto state = node.createCopy();
+        state.setProperty("assetIndex", capture(sample.file), nullptr);
+        state.removeProperty(te::IDs::source, nullptr);
+        result.appendChild(state, nullptr);
+    }
+    const auto original = te::SourceFileReference::findFileFromString(rack->edit, rack->state["AFM_SAMPLER_SOURCE"].toString());
+    if (original.existsAsFile()) result.setProperty("originalAsset", capture(original), nullptr);
+    return result;
+}
+void restoreSamplerAssets(te::Plugin& plugin, const ValueTree& source, const File& project) {
+    if (!source.isValid()) return;
+    auto* rack = dynamic_cast<DrumRack*>(&plugin);
+    require(rack && rack->modern() && source.hasType("SAMPLER_ASSETS"), "Invalid sampler preset assets");
+    std::vector<ValueTree> assets, pads;
+    std::set<int> notes, slots;
+    int64 total = 0;
+    for (const auto& node : source) {
+        if (node.hasType("SAMPLE_ASSET")) {
+            const auto* data = node["data"].getBinaryData();
+            require(data && data->getSize() > 0 && data->getSize() <= 256 * 1024 * 1024, "Invalid sampler preset file");
+            total += (int64)data->getSize();
+            require(total <= 256 * 1024 * 1024 && assets.size() <= 32, "Sampler preset assets exceed their limits");
+            assets.push_back(node);
+        } else {
+            require(node.hasType(drumPadType) && pads.size() < samplerPads, "Invalid sampler preset pad");
+            const int note = node["note"], slot = node["slot"];
+            require(isPositiveAndBelow(note, 128) && isPositiveAndBelow(slot, samplerPads)
+                && notes.insert(note).second && slots.insert(slot).second, "Invalid sampler preset pad mapping");
+            if (node.hasProperty("zone")) parseRackZones(JSON::parse(node["zone"].toString()));
+            pads.push_back(node);
+        }
+    }
+    for (const auto& node : pads) require(isPositiveAndBelow((int)node["assetIndex"], (int)assets.size()), "Invalid sampler preset file reference");
+    const auto folder = project.getChildFile("Assets/Drums/Preset-" + Uuid().toString());
+    require(folder.createDirectory().wasOk(), "Could not create preset sample Assets");
+    std::vector<File> files;
+    for (size_t index = 0; index < assets.size(); ++index) {
+        const auto filename = File::createLegalFileName(assets[index]["filename"].toString());
+        require(filename.isNotEmpty(), "Invalid preset sample filename");
+        const auto file = folder.getChildFile(String((int)index) + "-" + filename);
+        const auto& data = *assets[index]["data"].getBinaryData();
+        require(file.replaceWithData(data.getData(), data.getSize()), "Could not restore a preset sample");
+        readSample(rack->engine, file);
+        files.push_back(file);
+    }
+    for (int index = rack->state.getNumChildren(); --index >= 0;)
+        if (rack->state.getChild(index).hasType(drumPadType)) rack->state.removeChild(index, rack->getUndoManager());
+    for (const auto& node : pads) {
+        auto state = node.createCopy();
+        state.setProperty(te::IDs::source, files[(size_t)(int)node["assetIndex"]].getRelativePathFrom(project), nullptr);
+        state.removeProperty("assetIndex", nullptr);
+        rack->state.appendChild(state, rack->getUndoManager());
+    }
+    const auto original = source.getProperty("originalAsset", -1);
+    rack->state.setProperty("AFM_SAMPLER_SOURCE", isPositiveAndBelow((int)original, (int)files.size())
+        ? files[(size_t)(int)original].getRelativePathFrom(project) : String(), rack->getUndoManager());
+    rack->setKit();
+}
+void addSamplerParameterMetadata(te::Plugin& plugin, const String& id, DynamicObject& row) {
+    if (!isModernSampler(plugin)) return;
+    for (const auto& spec : samplerParameterSpecs(isDrumMachine(plugin))) if (id == spec.id) {
+        row.setProperty("minimum", spec.minimum); row.setProperty("maximum", spec.maximum); row.setProperty("step", spec.step);
+        row.setProperty("defaultValue", spec.initial); row.setProperty("unit", spec.unit);
+        Array<var> choices;
+        for (const auto& choice : StringArray::fromTokens(String::fromUTF8(spec.choices), "|", "")) choices.add(choice);
+        row.setProperty("choices", choices);
+        break;
+    }
+}
+var benchmarkSamplerWrappers(Session& session) {
+    constexpr int block = 128, blocks = 4000, warmup = 200;
+    constexpr double rate = 48000;
+    AudioBuffer<float> source(2, 24000);
+    for (int channel = 0; channel < 2; ++channel) for (int frame = 0; frame < source.getNumSamples(); ++frame)
+        source.setSample(channel, frame, (float)(.2 * std::sin(MathConstants<double>::twoPi * (440 + channel * 110) * frame / rate)));
+    const auto file = session.root.getChildFile(".runtime/sampler-benchmark.wav");
+    {
+        std::unique_ptr<OutputStream> stream = file.createOutputStream();
+        WavAudioFormat wav;
+        const auto options = AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(2).withBitsPerSample(32)
+            .withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto writer = wav.createWriterFor(stream, options);
+        require(writer && writer->writeFromAudioSampleBuffer(source, 0, source.getNumSamples()), "Could not prepare sampler CPU fixture");
+    }
+    Array<var> rows;
+    for (const bool drums : {false, true}) for (int variant = 0; variant < 2; ++variant) {
+        auto plugin = session.edit->getPluginCache().createNewPlugin(drums ? drumMachineType : samplerType, {});
+        auto* rack = dynamic_cast<DrumRack*>(plugin.get());
+        require(rack != nullptr, "Could not create sampler benchmark plugin");
+        const int count = variant ? 16 : 1;
+        for (int slot = 0; slot < count; ++slot) {
+            auto fields = object({{"path", file.getFullPathName()}, {"root", 69}});
+            if (variant) {
+                auto* values = fields.getDynamicObject();
+                values->setProperty("mode", "classic"); values->setProperty("loop", true); values->setProperty("sustain", 1.0);
+                values->setProperty("filter", 1); values->setProperty("cutoff", 1000 + slot * 150);
+                values->setProperty("filterAmount", 2.0); values->setProperty("filterSustain", .3);
+            }
+            setPad(*rack, session.projectFolder, drums ? 36 + slot : 60 + slot, fields, {});
+            if (!drums && variant) {
+                auto node = rack->state.getChildWithProperty("note", 60 + slot);
+                node.setProperty("zone", JSON::toString(object({{"keys", object({{"low", 69 + slot}, {"high", 69 + slot}})}}), true), nullptr);
+            }
+        }
+        rack->setKit();
+        plugin->baseClassInitialise({te::TimePosition::fromSeconds(0), rate, block});
+        rack->readControls();
+        const auto controls = rack->controls;
+        const auto global = rack->global;
+        SamplerEngine reference;
+        reference.prepare(rate);
+        AudioBuffer<float> audio(drums ? 64 : 2, block), expected(drums ? 64 : 2, block);
+        te::MidiMessageArray midi;
+        std::vector<double> timings, dspTimings;
+        double maximumDelta = 0;
+        const auto scale = 1.e6 / Time::getHighResolutionTicksPerSecond();
+        for (int index = 0; index < blocks + warmup; ++index) {
+            midi.clear(); audio.clear(); expected.clear();
+            if ((variant && index == 0) || (!variant && index % 128 == 0)) {
+                for (int slot = 0; slot < count; ++slot) midi.addMidiMessage(MidiMessage::noteOn(1, drums ? 36 + slot : 69 + slot, (uint8)127), 0);
+            }
+            if (!variant && index % 128 == 96) midi.addMidiMessage(MidiMessage::noteOff(1, drums ? 36 : 69), 0);
+            const te::PluginRenderContext context(&audio, 0, block, &midi, 0,
+                te::TimeRange(te::TimePosition::fromSeconds(index * block / rate), te::TimePosition::fromSeconds((index + 1) * block / rate)),
+                true, false, false, false);
+            auto started = Time::getHighResolutionTicks();
+            plugin->applyToBufferWithAutomation(context);
+            const auto wrapperMicros = (Time::getHighResolutionTicks() - started) * scale;
+            started = Time::getHighResolutionTicks();
+            for (const auto& message : midi) {
+                if (message.isNoteOn()) {
+                    const int slot = message.getNoteNumber() - (drums ? 36 : 69);
+                    const auto& pad = rack->pad((drums ? 36 : 60) + slot);
+                    const auto& samples = pad.sample->audio;
+                    reference.noteOn(slot, {samples.getReadPointer(0), samples.getReadPointer(1), samples.getNumSamples(), rate},
+                        message.getNoteNumber(), 1, 1, controls, global);
+                } else if (message.isNoteOff()) reference.noteOff(message.getNoteNumber(), 1, controls);
+            }
+            reference.render(expected, 0, block, controls, global);
+            const auto dspMicros = (Time::getHighResolutionTicks() - started) * scale;
+            if (index >= warmup) { timings.push_back(wrapperMicros); dspTimings.push_back(dspMicros); }
+            for (int channel = 0; channel < audio.getNumChannels(); ++channel) for (int frame = 0; frame < block; ++frame)
+                maximumDelta = std::max(maximumDelta, (double)std::abs(audio.getSample(channel, frame) - expected.getSample(channel, frame)));
+        }
+        plugin->baseClassDeinitialise();
+        std::sort(timings.begin(), timings.end()); std::sort(dspTimings.begin(), dspTimings.end());
+        rows.add(object({{"type", drums ? drumMachineType : samplerType}, {"variant", variant}, {"voices", count},
+            {"wrapperMedianMicros", timings[blocks / 2]}, {"wrapperP95Micros", timings[blocks * 95 / 100]},
+            {"wrapperMaximumMicros", timings.back()}, {"dspMedianMicros", dspTimings[blocks / 2]}, {"maximumAudioDelta", maximumDelta}}));
+    }
+    return object({{"sampleRate", rate}, {"blockSize", block}, {"results", rows},
+        {"scope", "Complete te::Plugin::applyToBufferWithAutomation, parameter dispatch, output clearing, MIDI dispatch and sampler DSP; paired sample-exact reference"}});
+}
 
 var drumRackSnapshot(te::AudioTrack& track) {
     auto* rack = rackOn(track);
@@ -316,16 +694,220 @@ void Session::playPendingDrumAudition() {
     pendingDrumAudition.reset();
     if (auto* target = te::findAudioTrackForID(*edit, cue.trackId))
         if (auto* rack = rackOn(*target); rack && rack->isEnabled() && rack->pad(cue.note).sample && !rack->pad(cue.note).muted)
-            target->playGuideNote(cue.note, te::MidiChannel(1), cue.velocity, true, true, true);
+            target->playGuideNote(rack->auditionKey(cue.note), te::MidiChannel(1), cue.velocity, true, true, true);
 }
 
 var Session::executeDrumRack(const String& method, const var& p) {
+    if (method == "sampler.get") return samplerSnapshot(*plugin(stringField(p, "instanceId")));
+    if (method == "drum.kit_list") return Array<var>{object({{"id", 808}, {"name", "808 风格"}}), object({{"id", 909}, {"name", "909 风格"}})};
+    if (method == "sampler.upload") {
+        const auto phase = stringField(p, "phase");
+        if (phase == "begin") {
+            require(sampleUploads.size() < 4, "Finish the active sample uploads first");
+            const auto bytes = (int64)integerField(p, "bytes", 1, 64 * 1024 * 1024);
+            const auto filename = File::createLegalFileName(stringField(p, "filename"));
+            require(filename.isNotEmpty() && filename.length() <= 120, "Choose a sample filename of up to 120 characters");
+            const auto id = Uuid().toString();
+            const auto folder = root.getChildFile(".runtime/sampler-upload");
+            require(folder.createDirectory().wasOk(), "Could not create the upload folder");
+            const auto file = folder.getChildFile(id + "-" + filename);
+            require(file.create().wasOk(), "Could not create the sample upload");
+            sampleUploads.emplace(id, SampleUpload{file, bytes, 0});
+            return object({{"uploadId", id}, {"received", 0}});
+        }
+        const auto id = stringField(p, "uploadId");
+        auto found = sampleUploads.find(id);
+        if (phase == "cancel") {
+            if (found != sampleUploads.end()) { found->second.file.deleteFile(); sampleUploads.erase(found); }
+            return true;
+        }
+        require(found != sampleUploads.end(), "Sample upload is unavailable");
+        auto& upload = found->second;
+        if (phase == "chunk") {
+            const auto encoded = stringField(p, "dataBase64");
+            require(encoded.length() <= ((512 * 1024 + 2) / 3) * 4, "Use a base64 upload chunk of up to 512 KiB");
+            MemoryOutputStream decoded;
+            require(Base64::convertFromBase64(decoded, encoded) && decoded.getDataSize() > 0 && decoded.getDataSize() <= 512 * 1024,
+                "Use a base64 upload chunk of up to 512 KiB");
+            const auto data = decoded.getMemoryBlock();
+            const auto offset = (int64)integerField(p, "offset", 0, (int)upload.bytes);
+            require(offset + (int64)data.getSize() <= upload.bytes, "Upload exceeds its declared size");
+            if (offset < upload.received) {
+                MemoryBlock previous(data.getSize());
+                FileInputStream input(upload.file);
+                require(offset + (int64)data.getSize() <= upload.received && input.setPosition(offset)
+                    && input.read(previous.getData(), (int)data.getSize()) == (int)data.getSize() && previous == data,
+                    "Repeated upload chunk differs from the received bytes");
+            } else {
+                require(offset == upload.received, "Upload chunks must arrive in order");
+                FileOutputStream output(upload.file);
+                require(output.openedOk() && output.setPosition(offset), "Could not append the sample upload");
+                const auto written = output.write(data.getData(), data.getSize());
+                output.flush();
+                if (!written || output.getStatus().failed()) {
+                    output.setPosition(offset); output.truncate();
+                    require(false, "Could not write the sample upload");
+                }
+                upload.received += (int64)data.getSize();
+            }
+        } else require(phase == "end", "Unknown sample upload phase");
+        if (phase == "end") require(upload.received == upload.bytes, "Sample upload is incomplete");
+        return object({{"uploadId", id}, {"received", upload.received}, {"path", upload.file.getFullPathName()},
+            {"ready", upload.received == upload.bytes}});
+    }
+    const auto sourceFile = [&] {
+        if (p.hasProperty("uploadId")) {
+            const auto found = sampleUploads.find(stringField(p, "uploadId"));
+            require(found != sampleUploads.end() && found->second.received == found->second.bytes, "Sample upload is incomplete or unavailable");
+            return found->second.file;
+        }
+        require(File::isAbsolutePath(stringField(p, "path")), "Use an absolute sample path");
+        return File(stringField(p, "path"));
+    };
+    if (method == "sampler.slice_preview") {
+        const auto source = sourceFile();
+        std::unique_ptr<AudioFormatReader> reader(te::AudioFileUtils::createReaderFor(engine, source));
+        require(reader && reader->numChannels <= 2 && reader->sampleRate >= 8000 && reader->sampleRate <= 192000
+            && reader->lengthInSamples >= drumPadMinFrames && reader->lengthInSamples <= reader->sampleRate * drumPadMaxSeconds,
+            "Choose a mono or stereo sample up to 30 seconds long");
+        if (!transientAnalysis) transientAnalysis = std::make_unique<TransientAnalysis>();
+        return transientAnalysis->inspect(source, reader->sampleRate, 0, reader->lengthInSamples,
+            p.hasProperty("sensitivity") ? numberField(p, "sensitivity", 0, 1) : .5,
+            p.hasProperty("gapMs") ? numberField(p, "gapMs", 1, 1000) : 30);
+    }
+    if (method == "sampler.load") {
+        require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback before loading a sample");
+        const auto source = sourceFile();
+        const auto sample = readSample(engine, source);
+        const auto mode = p.hasProperty("mode") ? stringField(p, "mode") : String("classic");
+        require(mode == "classic" || mode == "one_shot" || mode == "slice", "Unknown sampler mode");
+        std::vector<int> boundaries{0};
+        if (mode == "slice") {
+            auto preview = executeDrumRack("sampler.slice_preview", p);
+            require(preview["status"].toString() == "ready", "Wait for sampler.slice_preview before loading slices");
+            for (const auto& marker : *preview["markers"].getArray()) {
+                const auto frame = roundToInt((double)marker["sourceSeconds"] * sample->rate);
+                if (frame - boundaries.back() >= drumPadMinFrames && sample->audio.getNumSamples() - frame >= drumPadMinFrames) {
+                    require(boundaries.size() < samplerPads, "Use up to 32 detected slices; reduce sensitivity or increase gapMs");
+                    boundaries.push_back(frame);
+                }
+            }
+        }
+        boundaries.push_back(sample->audio.getNumSamples());
+        te::AudioTrack* target = nullptr;
+        DrumRack* rack = nullptr;
+        if (p.hasProperty("instanceId")) {
+            rack = dynamic_cast<DrumRack*>(plugin(stringField(p, "instanceId")));
+            require(rack && rack->modern(), "Choose a sampler or drum machine");
+            target = deviceOwnerTrack(*rack);
+        } else if (p.hasProperty("trackId")) { target = track(stringField(p, "trackId")); rack = rackOn(*target); }
+        if (target) {
+            requireEditableClips(*target);
+            require(!isMixerTrack(*target), "Choose an instrument track for a sampler");
+            if (!rack || !rack->modern()) {
+                const auto slots = userPlugins(target->pluginList);
+                for (auto* slot : slots) if (isInstrumentSlot(*slot))
+                    executePlugins("plugin.remove", object({{"instanceId", displayedPlugin(*slot)->itemID.toString()}}));
+                rack = nullptr;
+            }
+        }
+        if (!rack) {
+            auto added = executePlugins("plugin.builtin", target ? object({{"trackId", target->itemID.toString()}, {"type", samplerType}})
+                : object({{"newTrack", true}, {"type", samplerType}, {"name", source.getFileNameWithoutExtension()}}));
+            target = track(added["trackId"].toString()); rack = rackOn(*target);
+        }
+        require(target && rack && rack->modern(), "Choose an editable sampler instrument track");
+        requireEditableClips(*target);
+        const auto firstNote = p.hasProperty("note") ? integerField(p, "note", 0, 127) : mode == "slice" || rack->drums() ? 36 : 60;
+        require(firstNote + (int)boundaries.size() - 2 <= 127, "Slice notes exceed the MIDI range");
+        if (mode == "slice" || (p.hasProperty("replaceAll") && boolField(p, "replaceAll"))) {
+            for (int index = rack->state.getNumChildren(); --index >= 0;)
+                if (rack->state.getChild(index).hasType(drumPadType)) rack->state.removeChild(index, rack->getUndoManager());
+            rack->setKit();
+        }
+        const auto assets = projectFolder.getChildFile("Assets/Drums");
+        require(assets.createDirectory().wasOk(), "Could not create the sampler assets folder");
+        auto original = source;
+        if (!source.isAChildOf(assets)) {
+            original = assets.getNonexistentChildFile(source.getFileNameWithoutExtension(), source.getFileExtension());
+            require(source.copyFileTo(original), "Could not copy the sample into project Assets");
+        }
+        rack->state.setProperty("AFM_SAMPLER_SOURCE", original.getRelativePathFrom(projectFolder), rack->getUndoManager());
+        File sliceFolder;
+        if (mode == "slice" && boundaries.size() > 2) {
+            sliceFolder = assets.getChildFile("Slices-" + Uuid().toString());
+            require(sliceFolder.createDirectory().wasOk(), "Could not create the slice assets folder");
+            const auto prepared = root.getChildFile(".runtime/sampler-slices-" + Uuid().toString() + ".wav");
+            const ScopeGuard cleanup([&] { prepared.deleteFile(); });
+            {
+                std::unique_ptr<OutputStream> stream = prepared.createOutputStream();
+                WavAudioFormat wav;
+                const auto options = AudioFormatWriterOptions{}.withSampleRate(sample->rate).withNumChannels(sample->audio.getNumChannels())
+                    .withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint);
+                auto writer = wav.createWriterFor(stream, options);
+                require(writer && writer->writeFromAudioSampleBuffer(sample->audio, 0, sample->audio.getNumSamples()), "Could not prepare the slice source");
+            }
+            std::unique_ptr<AudioFormatReader> reader(te::AudioFileUtils::createReaderFor(engine, prepared));
+            String counts("0");
+            for (size_t index = 1; index < boundaries.size(); ++index) counts += "," + String(boundaries[index] - boundaries[index - 1]);
+            writeSlicePadFiles(*reader, sliceFolder, counts);
+        }
+        for (size_t index = 1; index < boundaries.size(); ++index) {
+            const auto note = firstNote + (int)index - 1;
+            auto fields = object({{"path", sliceFolder == File() ? original.getFullPathName()
+                : sliceFolder.getChildFile("Slice-" + String((int)index).paddedLeft('0', 2) + ".wav").getFullPathName()}, {"mode", mode}});
+            if (mode == "slice") {
+                fields.getDynamicObject()->setProperty("keyTrack", false);
+                fields.getDynamicObject()->setProperty("zone", object({{"keys", object({{"low", note}, {"high", note}})}}));
+            } else if (p.hasProperty("zone")) fields.getDynamicObject()->setProperty("zone", p["zone"]);
+            if (p.hasProperty("root")) fields.getDynamicObject()->setProperty("root", integerField(p, "root", 0, 127));
+            if (mode != "slice" && p.hasProperty("slot")) fields.getDynamicObject()->setProperty("slot", integerField(p, "slot", 0, samplerPads - 1));
+            setPad(*rack, projectFolder, note, fields, rack->state.getChildWithProperty("note", note));
+        }
+        if (p.hasProperty("uploadId")) {
+            auto found = sampleUploads.find(p["uploadId"].toString());
+            found->second.file.deleteFile(); sampleUploads.erase(found);
+        }
+        return object({{"trackId", target->itemID.toString()}, {"instanceId", rack->itemID.toString()}, {"sampler", padsSnapshot(*rack)}});
+    }
     auto* target = track(stringField(p, "trackId"));
     auto* rack = rackOn(*target);
     require(rack, "This track has no drum rack");
     if (method == "drum.rack_get") return padsSnapshot(*rack);
     requireEditableClips(*target);
     require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback before changing or auditioning drum pads");
+    if (method == "drum.kit_load") {
+        require(rack->drums(), "Choose the drum machine for synthetic kits");
+        const auto style = integerField(p, "kit", 808, 909);
+        require(style == 808 || style == 909, "Choose kit 808 or 909");
+        const auto sounds = generateSyntheticKit(projectFolder.getChildFile("Assets/Drums/Factory-" + String(style)), style);
+        for (int index = rack->state.getNumChildren(); --index >= 0;)
+            if (rack->state.getChild(index).hasType(drumPadType)) rack->state.removeChild(index, rack->getUndoManager());
+        rack->setKit();
+        for (const auto& sound : sounds) setPad(*rack, projectFolder, sound.note,
+            object({{"path", sound.file.getFullPathName()}, {"name", sound.name}, {"choke", sound.choke}}), {});
+        rack->state.setProperty("AFM_FACTORY_KIT", style, rack->getUndoManager());
+        return padsSnapshot(*rack);
+    }
+    if (method == "drum.outputs_activate" || method == "drum.pad_send_set") {
+        require(rack->drums(), "Choose the drum machine for per-pad outputs");
+        Array<var> indices;
+        for (const auto& node : rack->state) if (node.hasType(drumPadType)) {
+            const auto slot = (int)node["slot"];
+            if (slot > 0) indices.add(slot);
+            rack->getAutomatableParameterByID(rack->parameterId(slot, sampleOutput))->setParameter((float)slot, sendNotification);
+        }
+        te::Plugin::Ptr keepAlive(rack);
+        const auto outputs = setInstrumentOutputs(object({{"instanceId", rack->itemID.toString()}, {"busIndices", indices}}));
+        if (method == "drum.outputs_activate") return outputs;
+        const auto note = integerField(p, "note", 0, 127);
+        const auto node = rack->state.getChildWithProperty("note", note);
+        require(node.isValid(), "Load a sample on this pad before adding a send");
+        for (const auto& bus : *outputs["outputBuses"].getArray()) if ((int)bus["index"] == (int)node["slot"])
+            return executeRouting("routing.send_set", object({{"trackId", bus["trackId"]}, {"returnId", stringField(p, "returnId")},
+                {"db", numberField(p, "db", -100, 6)}}));
+        require(false, "The pad output channel is unavailable");
+    }
     const auto note = integerField(p, "note", 0, 127);
     const auto previous = rack->state.getChildWithProperty("note", note);
     if (method == "drum.pad_audition") {
@@ -340,7 +922,7 @@ var Session::executeDrumRack(const String& method, const var& p) {
         const auto* context = edit->getCurrentPlaybackContext();
         require(context && context->isPlaybackGraphAllocated(), "Enable an audio output to audition drum pads");
         pendingDrumAudition.reset();
-        if (live) target->playGuideNote(note, te::MidiChannel(1), velocity, true, true, true);
+        if (live) target->playGuideNote(rack->auditionKey(note), te::MidiChannel(1), velocity, true, true, true);
         else {
             // Inject after the stopped graph has processed audio. A new graph
             // can discard live MIDI while it switches to the device clock.

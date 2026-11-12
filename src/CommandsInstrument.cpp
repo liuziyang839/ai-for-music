@@ -2,6 +2,7 @@
 #include "PluginIsolation.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
+#include "DrumRack.h"
 #include <algorithm>
 
 namespace afm {
@@ -15,6 +16,11 @@ struct OutputBus {
 };
 
 static std::vector<OutputBus> availableBuses(te::Plugin& plugin) {
+    if (isDrumMachine(plugin)) {
+        std::vector<OutputBus> outputs;
+        for (int slot = 0; slot < 32; ++slot) outputs.push_back({slot, slot * 2 + 1, 2, "Pad " + String(slot + 1)});
+        return outputs;
+    }
     auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin);
     if (!external || !plugin.isSynth() || !isPluginReady(plugin)) return {};
     auto* instance = external->getAudioPluginInstance();

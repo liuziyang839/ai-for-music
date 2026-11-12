@@ -1,6 +1,9 @@
 #include "Commands.h"
 #include "BuiltinDynamics.h"
 #include "BuiltinAnalysis.h"
+#include "DrumRack.h"
+#include "SamplerDSP.h"
+#include "SyntheticDrums.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "PluginIsolation.h"
@@ -24,7 +27,7 @@ String externalKey(const PluginDescription& desc) {
 }
 
 bool supportedBuiltin(const String& type) {
-    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
+    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || isModernSamplerType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
 }
@@ -98,14 +101,14 @@ void writePreset(const File& file, const var& header, const ValueTree& payload, 
 void ensureBuiltinFactoryPresets(const File& directory) {
     int index = 0;
     const auto write = [&](const char* type, const char* displayName, const char* name,
-                           std::span<const builtin::ParameterSpec> specs, std::span<const float> values) {
+                           std::span<const builtin::ParameterSpec> specs, std::span<const float> values, const ValueTree& assets = {}) {
         const auto id = String("afbfac700000400080000000") + String::toHexString(++index).paddedLeft('0', 8);
         const auto file = directory.getChildFile("Factory").getChildFile(id + presetExtension);
         if (file.existsAsFile()) return;
         auto header = object({{"schemaVersion", 1}, {"id", id}, {"kind", "device"}, {"name", String::fromUTF8(name)},
             {"favorite", false}, {"factory", true}, {"createdAt", (int64)0},
             {"devices", Array<var>{object({{"key", "builtin:" + String(type)}, {"name", String::fromUTF8(displayName)},
-                {"instrument", false}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
+                {"instrument", isModernSamplerType(type)}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
         ValueTree payload("PRESET_SOUND"), sound("DEVICE_SOUND"), parameters("HOST_PARAMETERS");
         sound.setProperty(te::IDs::enabled, true, nullptr);
         sound.addChild(ValueTree("BUILTIN_PROPERTIES"), -1, nullptr);
@@ -116,6 +119,7 @@ void ensureBuiltinFactoryPresets(const File& directory) {
             parameters.addChild(parameter, -1, nullptr);
         }
         sound.addChild(parameters, -1, nullptr); payload.addChild(sound, -1, nullptr);
+        if (assets.isValid()) sound.addChild(assets.createCopy(), -1, nullptr);
         writePreset(file, header, payload);
     };
     for (const auto& preset : builtinDynamicsFactorySounds())
@@ -124,6 +128,34 @@ void ensureBuiltinFactoryPresets(const File& directory) {
     for (const auto& preset : builtinAnalysisFactorySounds())
         write(builtin::analysisTypeName(preset.kind), builtin::analysisDisplayName(preset.kind), preset.name,
               builtin::analysisParameterSpecs(preset.kind), preset.values);
+    for (const bool drums : {false, true}) for (int variant = 0; variant < 3; ++variant) {
+        const auto specs = builtin::samplerParameterSpecs(drums);
+        std::vector<float> values;
+        for (const auto& spec : specs) {
+            auto value = spec.initial;
+            const auto id = String(spec.id);
+            if (!drums && variant == 1) {
+                if (id.endsWith(".attack")) value = 12;
+                if (id.endsWith(".filter")) value = 1;
+                if (id.endsWith(".cutoff")) value = 3000;
+            }
+            if (!drums && variant == 2) {
+                if (id == "mono") value = 1;
+                if (id == "glide") value = 80;
+                if (id.endsWith(".loop")) value = 1;
+            }
+            if (drums && variant == 2 && id.endsWith(".decay")) value = 90;
+            if (drums && id.endsWith(".choke") && (id.startsWith("p4.") || id.startsWith("p5.") || id.startsWith("p13."))) value = 1;
+            values.push_back(value);
+        }
+        ValueTree assets;
+        const auto nextId = String("afbfac700000400080000000") + String::toHexString(index + 1).paddedLeft('0', 8);
+        if (drums && !directory.getChildFile("Factory").getChildFile(nextId + presetExtension).existsAsFile())
+            assets = syntheticKitPresetAssets(directory.getChildFile("Factory/Kit-" + String(variant == 1 ? 909 : 808)), variant == 1 ? 909 : 808);
+        const char* samplerNames[]{"原音采样", "柔和低通", "单音滑奏"};
+        const char* drumNames[]{"808 风格", "909 风格", "紧凑鼓组"};
+        write(drums ? drumMachineType : samplerType, drums ? "鼓机" : "采样器", drums ? drumNames[variant] : samplerNames[variant], specs, values, assets);
+    }
 }
 
 const PluginDescription* findPresetPlugin(const Array<PluginDescription>& catalog, const var& device) {
@@ -245,6 +277,7 @@ ValueTree captureSound(te::Plugin& plugin) {
         for (const auto& property : values.getDynamicObject()->getProperties())
             properties.setProperty(property.name, property.value, nullptr);
         sound.addChild(properties, -1, nullptr);
+        if (isModernSampler(plugin)) sound.addChild(captureSamplerAssets(plugin), -1, nullptr);
     }
     ValueTree parameters("HOST_PARAMETERS");
     for (auto* parameter : plugin.getAutomatableParameters()) {
@@ -306,7 +339,7 @@ void restoreExternalSound(te::ExternalPlugin& plugin, const ValueTree& sound) {
         if (parameter->getValue() != value) parameter->setValueNotifyingHost(value);
 }
 
-void applySound(te::Plugin& plugin, const ValueTree& sound, bool currentInstance) {
+void applySound(te::Plugin& plugin, const ValueTree& sound, bool currentInstance, const File& project) {
     auto& undo = plugin.edit.getUndoManager();
     if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin)) {
         if (currentInstance) {
@@ -330,6 +363,7 @@ void applySound(te::Plugin& plugin, const ValueTree& sound, bool currentInstance
             values.set(name, properties[name]);
         }
         setBuiltinStateProperties(plugin, values, &undo);
+        if (isModernSampler(plugin)) restoreSamplerAssets(plugin, sound.getChildWithName("SAMPLER_ASSETS"), project);
     }
     plugin.setEnabled((bool)sound[te::IDs::enabled]);
     for (const auto& value : sound.getChildWithName("HOST_PARAMETERS")) {
@@ -507,7 +541,7 @@ var Session::executePresets(const String& method, const var& p) {
                 {"installedVersion", external->desc.version}}));
         versions = var(differences);
         beginParameterEdit(*edit);
-        applySound(*instance, sound, true);
+        applySound(*instance, sound, true, projectFolder);
         refreshMappedParameters(*instance);
         return result(owner ? owner->itemID.toString() : "master", {instance->itemID.toString()});
     }
@@ -569,7 +603,7 @@ var Session::executePresets(const String& method, const var& p) {
         require(instance->isSynth() == (bool)device["instrument"] && (!instance->isSynth() || trackKind == "instrument"),
             "Preset plugin type is incompatible with this track");
         seedParameterState(*instance);
-        applySound(*instance, sound, false);
+        applySound(*instance, sound, false, projectFolder);
         prepared.add(instance);
     }
     validateMacroBank(bank, prepared);

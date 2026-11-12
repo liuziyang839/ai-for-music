@@ -87,6 +87,8 @@ private:
         float before = 0, finalValue = 0;
     };
     std::map<String, std::vector<LiveGesture>> liveGestures;
+    struct SampleUpload { juce::File file; juce::int64 bytes = 0, received = 0; };
+    std::map<String, SampleUpload> sampleUploads;
     std::unique_ptr<AutomationModes> automationModes;
     LiveGesture resolveLiveTarget(const var&);
     var executeLiveParameter(const var&, const LiveGesture* resolved = nullptr);

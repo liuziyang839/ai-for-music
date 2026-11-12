@@ -127,6 +127,8 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == "compressor") xmlType = te::CompressorPlugin::xmlTypeName;
             else if (type == "chorus") xmlType = te::ChorusPlugin::xmlTypeName;
             else if (type == drumRackType) xmlType = drumRackType;
+            else if (type == samplerType) xmlType = samplerType;
+            else if (type == drumMachineType) xmlType = drumMachineType;
             else if (isBuiltinAnalysisType(type)) xmlType = builtinAnalysisType(type);
             else if (isBuiltinDynamicsType(type)) {
                 for (auto kind : {builtin::DynamicsKind::limiter, builtin::DynamicsKind::gate,
@@ -168,6 +170,7 @@ var Session::executePlugins(const String& method, const var& p) {
             list = &track(id)->pluginList;
         }
         if (instance->isSynth()) {
+            require(!isModernSampler(*instance) || id != "master", "Choose an instrument track for the sampler or drum machine");
             require(!destination || !isFrozenTrack(*destination), "Unfreeze the track before adding an instrument");
             require(id == "master" || !isMixerTrack(*track(id)), "Mixer channels accept effects only");
             if (!p.hasProperty("index")) index = 0;
@@ -175,6 +178,7 @@ var Session::executePlugins(const String& method, const var& p) {
         require(list->canInsertPlugin(), "The channel's plugin and send slots are full");
         require(list->insertPlugin(instance->state, pluginInsertIndex(*list, index)) != nullptr, "Could not insert the plugin");
         seedParameterState(*instance);
+        if (isDrumMachine(*instance)) executeDrumRack("drum.kit_load", object({{"trackId", id}, {"kit", 808}}));
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
@@ -372,6 +376,7 @@ var Session::executePlugins(const String& method, const var& p) {
                 {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
             addBuiltinDynamicsParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addBuiltinAnalysisParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addSamplerParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             list.add(row);
@@ -444,7 +449,7 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
-        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
+        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isModernSampler(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
         if (auto* owner = deviceOwnerTrack(*plug))
