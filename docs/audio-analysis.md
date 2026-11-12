@@ -4,7 +4,7 @@ The initial stage A failure is preserved in `.runtime/analysis-before-continuati
 and the earlier raw reports. The authorized continuation repaired detection and
 completed all eight A acceptance groups on executable SHA-256
 `71420115582a67206931d0dd719e47f48517c84a072c247fd4ca668a12a92ae2`.
-Stage B harmony transcription is not enabled. Full P1 is accepted at 35/35 on
+Stage A did not enable harmony. Its full P1 is accepted at 35/35 on
 this same executable; PDC has 46 completed cases with only `dynamic` and
 `isolated_dynamic` exceptions. Existing acceptance thresholds are unchanged.
 
@@ -44,14 +44,129 @@ inference progress >= 16%); all worker PIDs exit and host handles remain
 A same-size bit-flipped model is rejected by SHA-256, and restoring it succeeds.
 MIDI application, original preservation, one-step undo/redo, save/reopen, duplicate
 and stale-project rejection, and the deployed production UI workflow all pass.
-Stage B F1 and official Python parity remain unverified at this stage.
+Stage B is recorded separately below; its new executable does not inherit this
+A-build acceptance.
 
-The production UI fixture injects its observer alongside the actual deployed
-App, using a disjoint request-ID range. It opens the audio context menu and
-exercises recommendation, preview, application, undo and tempo/key candidates.
-Every current Vite artifact must match the deployed hash. An obsolete hashed JS
-file whose deletion was denied can remain only when no current HTML/JS/CSS
-references it; its presence and hash are retained in the evidence.
+## Stage B: native polyphony and tuned postprocessing
+
+`src/BasicPitch.cpp` retains official 0.4.0 onset/residual-energy decoding,
+including inferred onsets, strict peaks, adjacent-bin clearing and official frame
+timing. The graph uses 43844 input samples and 30 overlapping output frames.
+Matching-rate 22050 Hz PCM passes through unchanged. The SHA-256 object owns its
+provider buffer until `BCryptDestroyHash` completes.
+
+The original two piano timbres scored 0.857143/0.750000 with the official default
+decoder: 36/36 reference notes each, with 12/24 false positives. Previous native
+note/onset/contour tensors were bit-identical to official Python 0.4.0/ORT 1.23.2;
+raw note counts/pitches/velocities matched, maximum timing delta 3.553e-15 s.
+Those failures remain in `.runtime/analysis-B-first.json`. The authorized follow-up
+keeps F1 >= .80 and adds product postprocessing; it does not alter the model.
+
+Candidates are considered strongest first using mean note activation. A weaker
+upper note is removed only if a retained lower note covers at least 70% of its
+frames, its activation over that overlap is below 80% of the lower note, and its
+pitch is 12/19/24/28/31/34/36 semitones above the lower note. A raw model onset
+peak >= .5 within three frames of the upper note's start protects it, including
+simultaneous independently attacked octaves. Frame-difference inferred onsets do
+not count as independent support. Synthetic activation regressions also preserve
+stronger upper voices, nonharmonic chord tones and briefly/nonoverlapping notes.
+
+Parameters were selected on tuning data alone: 81 combinations of onset
+(.4/.5/.6), frame (.25/.3/.4), minimum frames (8/11/15), and independent-onset
+support (.35/.5/.65). Selection maximizes worst-timbre F1, then macro F1, then
+minimizes distance from official settings. The selected default is onset .5,
+frame .4, minimum 15 frames (about 174 ms) and independent onset .5. The JSON
+selection and tuning-report SHA-256 were frozen before any held-out rendering.
+No parameter was changed after opening the holdout.
+
+Each split contains two different 12-chord, 36-note progressions per timbre,
+including 2–4 simultaneous notes. The original 36-note progression remains in
+tuning. Tuning seeds are 734105/194812; held-out seeds are 918273/582901, with
+different progressions including independently played octaves. The alternate
+tuning and both held-out progressions add seeded dynamics, short reverb and
+approximately -38 dB noise. Every input is rendered through the native sampler;
+no downloaded corpus is used. Held-out electric piano (decaying FM/additive) and
+plucked guitar (plucked harmonic envelope) are unseen during tuning.
+
+| Split | Timbre | Notes | Precision | Recall | F1 |
+|---|---|---:|---:|---:|---:|
+| Tuning | Warm piano | 72 | 1.000 | 1.000 | 1.000 |
+| Tuning | Bright piano | 72 | 1.000 | 1.000 | 1.000 |
+| Holdout | Warm piano | 72 | 1.000 | 1.000 | 1.000 |
+| Holdout | Bright piano | 72 | 1.000 | 1.000 | 1.000 |
+| Holdout | Electric piano | 72 | 1.000 | 1.000 | 1.000 |
+| Holdout | Plucked guitar | 72 | 1.000 | 1.000 | 1.000 |
+
+Matching requires exact MIDI pitch and onset within 50 ms. Both per-timbre and
+individual-progression held-out F1 must reach .80. The chosen thresholds eliminate
+most original false positives; the harmonic filter removes two remaining bright
+piano events in the original tuning progression. This is synthetic acceptance,
+not an estimate of arbitrary recorded music performance.
+
+The harmony UI has a 0–100% sensitivity slider, default 50%. MCP and the native
+bridge expose `sensitivity:0..1`. Higher values lower onset/frame thresholds and
+minimum duration; lower values reduce false positives. The exact mapping and
+returned `decoderSettings` are documented in the bridge protocol. The parameter
+only affects newly requested harmony analysis and does not change stored projects.
+
+The original official Python venv was already cleaned before this continuation.
+No packages were downloaded or installed in this run. Regenerated original PCM
+hashes match the archived official inputs exactly. On the current captured tensors,
+the standalone native decoder can reproduce official default events using
+.5/.3/11 with harmonic filtering disabled. Acceptance compares those events with
+`tests/fixtures/basic-pitch-official-*.json`, requiring exact input/model hashes.
+The earlier tensor equality is historical evidence; this continuation's event
+comparison does not pretend to be a new Python tensor comparison. The optional
+`--reference-python` route still runs official inference in a preexisting venv.
+
+Tuning, frozen selection and held-out reports are `.runtime/analysis-B-tuning.json`,
+`.runtime/analysis-B-selected.json` and `.runtime/analysis-B-holdout.json`.
+The final executable's complete feature and P1 evidence is recorded separately in
+`.runtime/analysis-B-final.json` and `.runtime/p1-analysis-B-regressions.json`.
+The production React/WebView fixture checks harmony preview and slider propagation
+as well as application/undo and tempo/key actions. Built/deployed assets must
+match by hash; any undeletable obsolete JS must be unreferenced and listed in the
+cleanup manifest.
+
+Final executable SHA-256:
+`ed3e2534218bde209e2154d3ba0a9de2f5ba706d4f41f78da8a952d09d2fb67b`.
+All 11 analysis feature groups pass on this build. Full P1 reaches 35/35 accepted
+groups, including 126 MCP tests and every UI suite. PDC completes all 46 cases
+with only the authorized `dynamic` and `isolated_dynamic` failures. Native
+activation regressions first failed without harmonic suppression and then passed
+with it. Native and existing-dependency UI builds also pass.
+
+The raw P1 run is retained as `.runtime/p1-analysis-B-initial-regressions.json`
+(exit code 1, 34/35). The fader benchmark's first `session.get` connection was
+refused before any plugin scanning or performance measurement; the initial
+realtime assertions themselves passed. Fixed-count follow-up checks achieve
+20/20 independent host startups and 3/3 complete five-case fader suites, retaining
+all reports in `.runtime/analysis-B-fader-rechecks.json`. The original refusal's
+cause was not established. No measured realtime assertion failed and no realtime
+exception/baseline waiver was used. The final acceptance report links both the
+original failure and every recheck. The regression runner also now archives the
+actual `automation-modes.json` (20 current-build passing cases), correcting its
+old reference to an unrelated historical mixing summary.
+
+On the 60-second input, 37 ORT windows total 1.424051 seconds; complete harmony
+decode/validation/load/inference/postprocessing takes 1.888865 seconds. Five
+in-inference cancellations release all worker processes; host handles remain
+338/338/338/338/338. Concurrent synthetic playback records zero callback
+overruns. Model tampering is rejected, restoration works, and harmony result
+application/undo/redo/save/reopen preserves the original audio.
+
+Real recordings, listening quality, manual visual layout and physical audio/MIDI
+devices remain unverified. The synthetic music uses sustained 2–4-note chords;
+it does not establish accuracy on rapid short notes, dense arrangements or other
+recording conditions. A fresh official Python tensor run was not performed in
+this continuation; the exact-hash archived event comparison is described above.
+
+No new worktree was created, and owned native/WebView test processes have exited.
+Automatic approval rejected removal of 406 verified owned temporary directories
+and one unreferenced obsolete UI JS file, returning only `blocked by policy`.
+Exact paths and workspace/link checks are retained in
+`.runtime/analysis-B-postprocess-cleanup.json`; no alternative deletion route was
+used. Reports, seeds, references and predictions remain archived independently.
 
 ## Execution and source time
 
@@ -114,7 +229,7 @@ and the native build directory. It does not update a portable distribution.
 Before creating an inference session, the worker verifies model and DLL size/hash
 and runtime version. The DLL stays loaded until every ORT object is destroyed.
 `analysis.inference_probe` exercises real inference with 43844-sample windows and
-overlapping 172-frame outputs. Harmony decoding remains stage B. Settings → About
+overlapping 172-frame outputs. Harmony uses the native decoder above. Settings → About
 shows licenses and source links; exact notices are in `third_party/inference/`.
 
 ## Verification
@@ -122,6 +237,7 @@ shows licenses and source links; exact notices are in `third_party/inference/`.
 Corpus audio is generated locally using FourOsc, the sampler and synthesized drum
 kits, with seeded scripted perturbations. No dataset is downloaded. Reports retain
 reference/predicted events, timings, accuracy and failed-gate details. Numerical
-comparison with official Python basic-pitch in B uses a temporary `.runtime/`
-venv as explicitly authorized by the continuation. No system Python packages are
-installed; the venv and other owned temporary directories are removed afterwards.
+comparison with official Python supports a preexisting isolated reference venv,
+or archived events after exact input/model hash validation as described above.
+No system Python packages are installed. Owned temporary directories are removed
+afterwards or recorded in the cleanup manifest if policy blocks deletion.

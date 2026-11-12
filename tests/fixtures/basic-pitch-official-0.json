@@ -1,0 +1,341 @@
+{
+  "officialVersion": "0.4.0",
+  "runtimeVersion": "1.23.2",
+  "inputSha256": "e34daf494aaef6f9fe5b3cd6c56da8d94f2479ae67d79e2ad473e19d6df3b3ff",
+  "modelSha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+  "officialInferenceSeconds": 13.139999999984866,
+  "tensors": {
+    "note": {
+      "shape": [
+        1634,
+        88
+      ],
+      "maximumAbsoluteDifference": 0.0,
+      "meanAbsoluteDifference": 0.0
+    },
+    "onset": {
+      "shape": [
+        1634,
+        88
+      ],
+      "maximumAbsoluteDifference": 0.0,
+      "meanAbsoluteDifference": 0.0
+    },
+    "contour": {
+      "shape": [
+        1634,
+        264
+      ],
+      "maximumAbsoluteDifference": 0.0,
+      "meanAbsoluteDifference": 0.0
+    }
+  },
+  "officialNotes": [
+    {
+      "startSeconds": 0.25541950113378686,
+      "endSeconds": 1.5209070294784581,
+      "pitch": 48,
+      "velocity": 97
+    },
+    {
+      "startSeconds": 0.25541950113378686,
+      "endSeconds": 1.5209070294784581,
+      "pitch": 55,
+      "velocity": 99
+    },
+    {
+      "startSeconds": 0.25541950113378686,
+      "endSeconds": 0.3947392290249433,
+      "pitch": 79,
+      "velocity": 43
+    },
+    {
+      "startSeconds": 1.7647165532879818,
+      "endSeconds": 3.019878004535147,
+      "pitch": 50,
+      "velocity": 98
+    },
+    {
+      "startSeconds": 1.7647165532879818,
+      "endSeconds": 3.019878004535147,
+      "pitch": 57,
+      "velocity": 100
+    },
+    {
+      "startSeconds": 1.7647165532879818,
+      "endSeconds": 2.067859863945578,
+      "pitch": 74,
+      "velocity": 43
+    },
+    {
+      "startSeconds": 3.252077551020408,
+      "endSeconds": 4.507239002267574,
+      "pitch": 53,
+      "velocity": 98
+    },
+    {
+      "startSeconds": 3.252077551020408,
+      "endSeconds": 4.507239002267574,
+      "pitch": 60,
+      "velocity": 99
+    },
+    {
+      "startSeconds": 3.252077551020408,
+      "endSeconds": 3.56554693877551,
+      "pitch": 77,
+      "velocity": 48
+    },
+    {
+      "startSeconds": 4.751048526077097,
+      "endSeconds": 6.006209977324263,
+      "pitch": 55,
+      "velocity": 98
+    },
+    {
+      "startSeconds": 4.751048526077097,
+      "endSeconds": 6.006209977324263,
+      "pitch": 62,
+      "velocity": 99
+    },
+    {
+      "startSeconds": 6.250019501133787,
+      "endSeconds": 7.515507029478458,
+      "pitch": 48,
+      "velocity": 97
+    },
+    {
+      "startSeconds": 6.250019501133787,
+      "endSeconds": 7.515507029478458,
+      "pitch": 52,
+      "velocity": 102
+    },
+    {
+      "startSeconds": 6.250019501133787,
+      "endSeconds": 7.515507029478458,
+      "pitch": 55,
+      "velocity": 100
+    },
+    {
+      "startSeconds": 6.2732394557823135,
+      "endSeconds": 6.435779138321996,
+      "pitch": 79,
+      "velocity": 43
+    },
+    {
+      "startSeconds": 7.759316553287982,
+      "endSeconds": 9.002868027210884,
+      "pitch": 45,
+      "velocity": 94
+    },
+    {
+      "startSeconds": 7.759316553287982,
+      "endSeconds": 9.02608798185941,
+      "pitch": 48,
+      "velocity": 94
+    },
+    {
+      "startSeconds": 7.759316553287982,
+      "endSeconds": 9.02608798185941,
+      "pitch": 52,
+      "velocity": 93
+    },
+    {
+      "startSeconds": 7.875416326530613,
+      "endSeconds": 8.039239909297052,
+      "pitch": 33,
+      "velocity": 46
+    },
+    {
+      "startSeconds": 9.25828752834467,
+      "endSeconds": 10.501839002267575,
+      "pitch": 53,
+      "velocity": 96
+    },
+    {
+      "startSeconds": 9.25828752834467,
+      "endSeconds": 10.501839002267575,
+      "pitch": 57,
+      "velocity": 103
+    },
+    {
+      "startSeconds": 9.25828752834467,
+      "endSeconds": 10.501839002267575,
+      "pitch": 60,
+      "velocity": 101
+    },
+    {
+      "startSeconds": 9.269897505668935,
+      "endSeconds": 9.40921723356009,
+      "pitch": 84,
+      "velocity": 46
+    },
+    {
+      "startSeconds": 10.757258503401362,
+      "endSeconds": 12.000809977324263,
+      "pitch": 55,
+      "velocity": 98
+    },
+    {
+      "startSeconds": 10.757258503401362,
+      "endSeconds": 11.9892,
+      "pitch": 59,
+      "velocity": 102
+    },
+    {
+      "startSeconds": 10.757258503401362,
+      "endSeconds": 12.000809977324263,
+      "pitch": 62,
+      "velocity": 101
+    },
+    {
+      "startSeconds": 10.768868480725624,
+      "endSeconds": 10.919798185941044,
+      "pitch": 86,
+      "velocity": 49
+    },
+    {
+      "startSeconds": 11.140387755102042,
+      "endSeconds": 11.349367346938775,
+      "pitch": 86,
+      "velocity": 40
+    },
+    {
+      "startSeconds": 12.244619501133787,
+      "endSeconds": 12.476819047619047,
+      "pitch": 40,
+      "velocity": 42
+    },
+    {
+      "startSeconds": 12.244619501133787,
+      "endSeconds": 13.510107029478458,
+      "pitch": 59,
+      "velocity": 94
+    },
+    {
+      "startSeconds": 12.25622947845805,
+      "endSeconds": 13.486887074829932,
+      "pitch": 48,
+      "velocity": 92
+    },
+    {
+      "startSeconds": 12.25622947845805,
+      "endSeconds": 13.510107029478458,
+      "pitch": 52,
+      "velocity": 93
+    },
+    {
+      "startSeconds": 12.25622947845805,
+      "endSeconds": 13.510107029478458,
+      "pitch": 55,
+      "velocity": 90
+    },
+    {
+      "startSeconds": 13.753916553287983,
+      "endSeconds": 14.997468027210884,
+      "pitch": 60,
+      "velocity": 95
+    },
+    {
+      "startSeconds": 13.765526530612245,
+      "endSeconds": 14.974248072562357,
+      "pitch": 50,
+      "velocity": 88
+    },
+    {
+      "startSeconds": 13.765526530612245,
+      "endSeconds": 15.009078004535148,
+      "pitch": 53,
+      "velocity": 96
+    },
+    {
+      "startSeconds": 13.765526530612245,
+      "endSeconds": 15.009078004535148,
+      "pitch": 57,
+      "velocity": 99
+    },
+    {
+      "startSeconds": 15.25288752834467,
+      "endSeconds": 15.415427210884353,
+      "pitch": 45,
+      "velocity": 42
+    },
+    {
+      "startSeconds": 15.25288752834467,
+      "endSeconds": 16.49643900226757,
+      "pitch": 64,
+      "velocity": 99
+    },
+    {
+      "startSeconds": 15.264497505668935,
+      "endSeconds": 16.48482902494331,
+      "pitch": 53,
+      "velocity": 92
+    },
+    {
+      "startSeconds": 15.264497505668935,
+      "endSeconds": 16.49643900226757,
+      "pitch": 57,
+      "velocity": 97
+    },
+    {
+      "startSeconds": 15.264497505668935,
+      "endSeconds": 16.49643900226757,
+      "pitch": 60,
+      "velocity": 91
+    },
+    {
+      "startSeconds": 16.75185850340136,
+      "endSeconds": 17.9838,
+      "pitch": 55,
+      "velocity": 86
+    },
+    {
+      "startSeconds": 16.75185850340136,
+      "endSeconds": 17.9838,
+      "pitch": 62,
+      "velocity": 97
+    },
+    {
+      "startSeconds": 16.763468480725624,
+      "endSeconds": 16.949228117913833,
+      "pitch": 43,
+      "velocity": 47
+    },
+    {
+      "startSeconds": 16.763468480725624,
+      "endSeconds": 17.9838,
+      "pitch": 59,
+      "velocity": 96
+    },
+    {
+      "startSeconds": 16.763468480725624,
+      "endSeconds": 17.972190022675736,
+      "pitch": 65,
+      "velocity": 88
+    },
+    {
+      "startSeconds": 16.763468480725624,
+      "endSeconds": 17.355577324263038,
+      "pitch": 67,
+      "velocity": 42
+    }
+  ],
+  "nativeCount": 48,
+  "officialCount": 48,
+  "samePitchesAndEventCount": true,
+  "maximumEventTimeDifferenceSeconds": 3.552713678800501e-15,
+  "maximumVelocityDifference": 0,
+  "packages": {
+    "basic-pitch": "0.4.0",
+    "onnxruntime": "1.23.2",
+    "numpy": "2.2.6",
+    "librosa": "0.11.0",
+    "scipy": "1.18.1",
+    "pretty_midi": "0.2.11.post0",
+    "mir_eval": "0.8.2",
+    "resampy": "0.4.2"
+  },
+  "passed": true,
+  "evidenceScope": "Archived official Python run, regenerated PCM/model hashes required before reuse; not a new Python invocation",
+  "sourceReportSha256": "08929fac8e255e1bae5d0298583eda89078c0ae465b77de8b4adf6cf896b0f87"
+}

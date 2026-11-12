@@ -20,7 +20,49 @@ PDC 完成 46 项，只有原有两项动态例外；UI 全套和 125 项 MCP �
 MCP 目录的旧 171 工具断言失败；新增八个分析工具后更新为 179，并检查八个明确名称，
 完整 MCP 重跑 125/125。原始失败、修正与复测分别保留在 `.runtime/p1-analysis-A-initial-regressions.json`、
 `.runtime/analysis-A-mcp-final.log` 和 `.runtime/p1-analysis-A-regressions.json`。没有实时偶发失败，
-未触发基线重跑规则。阶段 B 尚未开放。
+未触发基线重跑规则。A 提交为 `ce93f97`、`fa70fd8`、`4d4aab3`。
+
+阶段 B 在官方默认解码下曾为 F1 0.857143/0.750000；原始失败保留于
+`.runtime/analysis-B-first.json`。续做采用原始 onset 支撑的泛音抑制，并仅在调参集
+扫描 81 组参数，锁定 onset .5、frame .4、最短 15 帧（约 174 ms）。原始起音峰值 ≥ .5
+保护独立音符；弱高音须与更强低音重叠至少 70%、激活小于其 80%，且相隔
+12/19/24/28/31/34/36 半音才会去除。UI 灵敏度默认 50%，MCP/桥接参数为 `sensitivity:0..1`。
+
+两套调参进行（种子 734105/194812）与两套留出进行（918273/582901）不同；留出另加未见
+电钢琴与拨弦吉他。各音色每集 72 个参考音符，调参两音色及留出四音色的 F1、精确率、
+召回率均为 1.000；每个单独进行也通过原 0.80 门槛。选择在读取留出结果前冻结，证据
+`.runtime/analysis-B-tuning.json`、`.runtime/analysis-B-selected.json`、`.runtime/analysis-B-holdout.json`。
+
+重新生成的原始 PCM 与已归档官方 Python 输入 SHA-256 完全一致。当前原生激活经关闭
+泛音过滤、恢复官方 .5/.3/11 设置后，与该归档事件比较。上一轮张量逐元素相同仍是历史
+证据，本轮没有重新调用 Python 模型，也没有安装依赖。详见 [分析说明](docs/audio-analysis.md)。
+
+构建使用已有依赖，避免重新安装 UI 包：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -TestMidi -AnalysisTests
+& build/AFMBasicPitchTest_artefacts/Release/AFMBasicPitchTest.exe
+# 在 ui/ 内运行 npm.cmd run build，再把 dist/ 当前资源复制到 app/ui/。
+python tests/tune_polyphony.py --phase tune
+python tests/tune_polyphony.py --phase holdout
+python tests/test_analysis.py --stage all --require-reference --report .runtime/analysis-B-final.json
+python tests/run_p1_regressions.py --stage analysis-B
+```
+
+调参脚本会拒绝覆盖已有冻结选择。复验应使用固定默认值，不再次依据留出结果选择参数。
+最终构建专项与完整 P1 结果分别写 `.runtime/analysis-B-final.json`、
+`.runtime/p1-analysis-B-regressions.json`；当前构建不能套用阶段 A 的旧构建证据。
+
+最终 B 构建 SHA-256 为 `ed3e2534218bde209e2154d3ba0a9de2f5ba706d4f41f78da8a952d09d2fb67b`。
+专项 11/11、完整 P1 最终 35/35 接受，MCP 126/126、UI 全套通过，PDC 46 项仅有上述两项
+动态例外。首轮 P1 为 34/35，推子性能用例在任何测量前遇到一次连接拒绝；原始退出码 1
+和报告保留。随后固定 20 次宿主启动及 3 次完整推子套件均通过；没有实时断言失败，未使用
+实时偶发放行。该次连接拒绝的根因仍未定位。自动化归档路径已由旧混音汇总改为真正的
+`automation-modes.json`，保留同构建 20 个通过用例。详见 `.runtime/analysis-B-fader-rechecks.json`。
+
+60 秒复音输入的 37 个 ORT 窗口耗时 1.424051 秒，完整流水线 1.888865 秒；五次推理中取消
+均释放子进程，句柄保持 338，播放中回调超时为 0。真实录音、快速短音和密集编配、人耳听感、
+人工视觉布局与实体设备未验证。本轮未重新运行官方 Python 张量比较。
 
 ## 开发基线
 

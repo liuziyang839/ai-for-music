@@ -102,6 +102,12 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
         bridge = Bridge(HostClient(endpoint), workspace)
         bridge.process = child
         yield bridge
+    except Exception as error:
+        startup_error = workspace / "startup-error.log"
+        detail = startup_error.read_text(encoding="utf8") if startup_error.exists() else "none"
+        error.add_note(f"Owned native host pid={child.pid}, workspace={workspace}, "
+                       f"exitCode={child.poll()}, startupError={detail}")
+        raise
     finally:
         if child.poll() is None:
             child.terminate()

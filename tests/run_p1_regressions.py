@@ -18,7 +18,7 @@ SUITES = [
     ('realtime_observation', [sys.executable, 'tests/test_realtime_observation.py'], None),
     ('realtime_latency', [sys.executable, 'tests/test_realtime_latency.py'], None),
     ('fader_ui', ['node', 'ui/tests/fader-live.mjs'], None),
-    ('automation', [sys.executable, 'tests/test_automation_modes.py'], 'p1-mixing.json'),
+    ('automation', [sys.executable, 'tests/test_automation_modes.py'], 'automation-modes.json'),
     ('write_same_value', [sys.executable, 'tests/test_write_same_value.py'], None),
     ('folders', [sys.executable, 'tests/test_folders.py'], 'folders.json'),
     ('vca', [sys.executable, 'tests/test_vca.py'], 'vca.json'),

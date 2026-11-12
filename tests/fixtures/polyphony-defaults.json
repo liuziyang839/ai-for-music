@@ -1,0 +1,35 @@
+{
+  "settings": {
+    "onsetThreshold": 0.5,
+    "frameThreshold": 0.4,
+    "minimumNoteFrames": 15,
+    "independentOnsetThreshold": 0.5
+  },
+  "sensitivity": 0.5,
+  "minimumF1": 0.8,
+  "gridCandidateCount": 81,
+  "selectionCriterion": "Max worst-timbre F1, then macro F1, then smallest distance from official settings",
+  "tuningProgressions": [
+    "tune-original",
+    "tune-alternate"
+  ],
+  "tuningSeeds": [
+    734105,
+    194812
+  ],
+  "heldoutProgressions": [
+    "holdout-minor",
+    "holdout-voicing"
+  ],
+  "heldoutSeeds": [
+    918273,
+    582901
+  ],
+  "unseenHeldoutTimbres": [
+    "electric-piano",
+    "plucked-guitar"
+  ],
+  "tuningReportSha256": "b330464982ec68e26e69fe05b7007917b7a35efe7e704997c9ffa22958e290fb",
+  "tuningCorpusSha256": "355de963c842658bc401162f8a0e1ee8adf020394b4e97120c4d6834f4af92c6",
+  "selectedBeforeHoldout": true
+}
