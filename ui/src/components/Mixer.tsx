@@ -17,6 +17,7 @@ import { openInstrumentOutputs } from "./InstrumentOutputs";
 import * as I from "./Icons";
 import { devicePresetItems } from "./Presets";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
+import { MasterLoudness } from "./BuiltinAnalysis";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
@@ -120,6 +121,7 @@ export function MasterStrip() {
       <div className="panv">{formatPan(master.pan)}</div>
       <div className="btns" style={{ height: 18 }} />
       <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
+      <MasterLoudness />
       <div className="faderzone">
         <Fader live={{ method: "track.gain", params: { trackId: "master" } }} automated={master.gainAutomated} db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
         <Meter trackId="master" width={14} />

@@ -38,5 +38,8 @@ private:
     int ticks = 0;
     double syncMilliseconds = 0;
     juce::int64 syncCalls = 0, syncMessages = 0, syncBytes = 0;
+    struct MeterFrameTiming { double collection = 0, emission = 0, total = 0; };
+    std::array<MeterFrameTiming, 300> meterTimings{};
+    juce::int64 meterFrames = 0;
 };
 }

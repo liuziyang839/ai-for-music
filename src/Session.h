@@ -86,7 +86,7 @@ private:
         String method, field, staticProperty;
         float before = 0, finalValue = 0;
     };
-    std::map<String, LiveGesture> liveGestures;
+    std::map<String, std::vector<LiveGesture>> liveGestures;
     std::unique_ptr<AutomationModes> automationModes;
     LiveGesture resolveLiveTarget(const var&);
     var executeLiveParameter(const var&, const LiveGesture* resolved = nullptr);

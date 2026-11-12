@@ -20,8 +20,9 @@ import { devicePresetItems, openPresetSave } from "./Presets";
 import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
+import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
 
-interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
+export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[] }
 const PAGE = 16;
 
@@ -66,10 +67,11 @@ function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
     return () => { active = false; unsubscribe(); };
   }, [plugin.id]);
   const bands = plugin.builtinType === "afm_multiband" ? 3 + Math.round(params.find((x) => x.id === "bands")?.normalized ?? 0) : 1;
+  const gainReductionDb = data?.gainReductionDb ?? [], upwardGainDb = data?.upwardGainDb ?? [];
   return <div className="builtin-meter" aria-label="动态处理表">
     {plugin.builtinType !== "afm_saturator" && Array.from({ length: bands }, (_, band) => {
-      const reduction = data?.gainReductionDb[band] ?? 0;
-      const upward = data?.upwardGainDb[band] ?? 0;
+      const reduction = gainReductionDb[band] ?? 0;
+      const upward = upwardGainDb[band] ?? 0;
       return <div className="builtin-gr" key={band}>
         <span>{bands > 1 ? `${band + 1} 段` : "衰减"}</span>
         <meter min={0} max={48} value={reduction} aria-label={`${band + 1} 段增益衰减`} />
@@ -110,7 +112,7 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : 24 + cols * 66 }}>
+    <div data-midi-plugin={p.id} className={"device" + (isAnalysisType(p.builtinType) ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : isAnalysisType(p.builtinType) ? 620 : 24 + cols * 66 }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
@@ -130,7 +132,9 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <PluginFault plugin={p} />
-      {p.builtinType && <BuiltinMeter plugin={p} params={params} />}
+      {p.builtinType && (isAnalysisType(p.builtinType)
+        ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
+        : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>

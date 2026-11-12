@@ -46,8 +46,8 @@ bool updateEntity(var& cached, var next) {
 
 void Session::detachStateListeners() {
     automationModes.reset();
-    for (auto& [id, gesture] : liveGestures)
-        gesture.parameter->setLiveParameter(gesture.before, false);
+    for (auto& [id, gestures] : liveGestures)
+        for (auto& gesture : gestures) gesture.parameter->setLiveParameter(gesture.before, false);
     liveGestures.clear();
     remotePlugin::setRecording(false);
     recoveryExportPins.clear();
@@ -124,8 +124,8 @@ void Session::selectableObjectChanged(te::Selectable* item) {
     if (auto* plugin = dynamic_cast<te::Plugin*>(item)) {
         if (!edit || &plugin->edit != edit.get()) return;
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
-        for (const auto& [id, gesture] : liveGestures)
-            if (gesture.owner.get() == plugin) return;
+        for (const auto& [id, gestures] : liveGestures)
+            for (const auto& gesture : gestures) if (gesture.owner.get() == plugin) return;
         markStateDirty(plugin->state);
     }
 }

@@ -4,6 +4,7 @@
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
 #include "Articulations.h"
 #include "AudioDevices.h"
@@ -261,6 +262,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     }
     registerDrumRack(engine);
     registerBuiltinDynamics(engine);
+    registerBuiltinAnalysis(engine);
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
     registerArpeggiator(engine);
@@ -588,7 +590,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    if (method == "plugin.telemetry") return true;
+    if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
@@ -717,54 +719,89 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
     if (phase == "begin") {
         require(!liveGestures.contains(id), "Gesture already active");
         require(liveGestures.size() < 32, "Too many live gestures");
-        LiveGesture gesture = resolved ? *resolved : resolveLiveTarget(p["target"]);
+        std::vector<LiveGesture> gestures;
+        if (p.hasProperty("targets")) {
+            const auto* targets = p["targets"].getArray();
+            require(targets && targets->size() > 0 && targets->size() <= 16, "Expected 1 to 16 live targets");
+            for (const auto& target : *targets) gestures.push_back(resolveLiveTarget(target));
+        } else gestures.push_back(resolved ? *resolved : resolveLiveTarget(p["target"]));
+        std::set<te::AutomatableParameter*> touched;
         for (const auto& [key, active] : liveGestures)
-            require(active.parameter != gesture.parameter, "Parameter already touched");
-        gesture.before = gesture.staticProperty.isNotEmpty()
-            ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
-            : gesture.parameter->getCurrentExplicitValue();
-        gesture.finalValue = gesture.parameter->getCurrentValue();
-        if (automationModes) automationModes->begin(*gesture.parameter);
-        gesture.parameter->setLiveParameter(gesture.finalValue, true);
-        liveGestures.emplace(id, std::move(gesture));
+            for (const auto& gesture : active) touched.insert(gesture.parameter.get());
+        for (auto& gesture : gestures) {
+            require(touched.insert(gesture.parameter.get()).second, "Parameter already touched");
+            gesture.before = gesture.staticProperty.isNotEmpty()
+                ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
+                : gesture.parameter->getCurrentExplicitValue();
+            gesture.finalValue = gesture.parameter->getCurrentValue();
+        }
+        try {
+            for (auto& gesture : gestures) {
+                if (automationModes) automationModes->begin(*gesture.parameter);
+                gesture.parameter->setLiveParameter(gesture.finalValue, true);
+            }
+        } catch (...) {
+            for (auto& gesture : gestures) {
+                if (automationModes) automationModes->end(*gesture.parameter, true);
+                gesture.parameter->setLiveParameter(gesture.before, false);
+            }
+            throw;
+        }
+        liveGestures.emplace(id, std::move(gestures));
     } else {
         require(phase == "update" || phase == "end" || phase == "cancel", "Unknown gesture phase");
         auto it = liveGestures.find(id);
         require(it != liveGestures.end(), "Gesture not found");
-        auto& g = it->second;
+        auto& gestures = it->second;
         if (phase != "cancel") {
-            const float value = (float)numberField(p, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
-                g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain") ? 12 : 6);
-            g.finalValue = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
-                : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
-            g.finalValue = g.parameter->snapToState(g.parameter->getValueRange().clipValue(g.finalValue));
-            g.parameter->setLiveParameter(g.finalValue, true);
-            if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
+            const auto* values = p["values"].getArray();
+            require(values ? values->size() == (int)gestures.size() : gestures.size() == 1 && !p.hasProperty("values"),
+                "Live values must match targets");
+            std::vector<float> next;
+            for (size_t index = 0; index < gestures.size(); ++index) {
+                const auto& g = gestures[index];
+                const auto input = values ? object({{"value", (*values)[(int)index]}}) : p;
+                const float value = (float)numberField(input, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
+                    g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain") ? 12 : 6);
+                const auto physical = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
+                    : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
+                next.push_back(g.parameter->snapToState(g.parameter->getValueRange().clipValue(physical)));
+            }
+            // Validate the entire update before any parameter can change.
+            for (size_t index = 0; index < gestures.size(); ++index) {
+                auto& g = gestures[index];
+                g.finalValue = next[index];
+                g.parameter->setLiveParameter(g.finalValue, true);
+                if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
+            }
         }
         if (phase == "end" || phase == "cancel") {
-            const auto gesture = g;
+            const auto completed = gestures;
             liveGestures.erase(it);
-            if (automationModes && automationModes->owns(*gesture.parameter)) {
-                automationModes->end(*gesture.parameter, phase == "cancel");
+            std::vector<LiveGesture> staticChanges;
+            for (const auto& gesture : completed) {
+                if (automationModes && automationModes->owns(*gesture.parameter))
+                    automationModes->end(*gesture.parameter, phase == "cancel");
+                else staticChanges.push_back(gesture);
                 markStateDirty(gesture.owner->state);
-                return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0},
-                    {"automationTimeSeconds", automationModes->clockPosition()}});
             }
-            auto set = [gesture](float value) {
-                gesture.parameter->setLiveParameter(value, false);
-                if (gesture.staticProperty.isNotEmpty())
-                    gesture.owner->state.setProperty(gesture.staticProperty, value, nullptr);
-                gesture.parameter->updateToFollowCurve(gesture.owner->edit.getTransport().getPosition());
-                gesture.owner->changed();
+            auto set = [staticChanges](bool before) {
+                for (const auto& gesture : staticChanges) {
+                    const auto value = before ? gesture.before : gesture.finalValue;
+                    gesture.parameter->setLiveParameter(value, false);
+                    if (gesture.staticProperty.isNotEmpty())
+                        gesture.owner->state.setProperty(gesture.staticProperty, value, nullptr);
+                    gesture.parameter->updateToFollowCurve(gesture.owner->edit.getTransport().getPosition());
+                    gesture.owner->changed();
+                }
             };
-            if (phase == "cancel") set(gesture.before);
-            else {
-                edit->getUndoManager().beginNewTransaction(gesture.method);
+            if (phase == "cancel") set(true);
+            else if (!staticChanges.empty()) {
+                edit->getUndoManager().beginNewTransaction(completed.front().method);
                 edit->getUndoManager().perform(new CallbackAction(
-                    [set, gesture] { set(gesture.finalValue); }, [set, gesture] { set(gesture.before); }));
+                    [set] { set(false); }, [set] { set(true); }));
                 edit->getUndoManager().beginNewTransaction();
             }
-            markStateDirty(gesture.owner->state);
         }
     }
     return object({{"elapsedMicros", (Time::getMillisecondCounterHiRes() - started) * 1000.0},

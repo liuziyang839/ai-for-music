@@ -6,6 +6,7 @@ export interface LiveTarget {
 }
 
 type Phase = "begin" | "update" | "end" | "cancel";
+type GestureValue = number | number[];
 export interface GestureTransport {
   send: (params: Record<string, unknown>) => Promise<void>;
   refresh: () => Promise<void>;
@@ -15,7 +16,7 @@ export interface GestureTransport {
 
 /** One in-flight update and one pending value, independent of pointer event rate. */
 export class LiveParameterGesture {
-  private pending: number | undefined;
+  private pending: GestureValue | undefined;
   private frameId = 0;
   private lastFrame = -Infinity;
   private closed = false;
@@ -23,7 +24,7 @@ export class LiveParameterGesture {
   private failure: unknown;
   private inFlight: Promise<void>;
 
-  constructor(private target: LiveTarget, private transport: GestureTransport,
+  constructor(private target: LiveTarget | LiveTarget[], private transport: GestureTransport,
     private gestureId = crypto.randomUUID()) {
     this.inFlight = this.send("begin").catch((error) => { this.failure = error; }).finally(() => {
       this.busy = false;
@@ -31,13 +32,22 @@ export class LiveParameterGesture {
     });
   }
 
-  private send(phase: Phase, value?: number) {
+  private send(phase: Phase, value?: GestureValue) {
+    if (Array.isArray(this.target)) {
+      if (value !== undefined && (!Array.isArray(value) || value.length !== this.target.length))
+        throw new Error("Live values must match targets");
+      const values = Array.isArray(value) ? value : undefined;
+      return this.transport.send({ gestureId: this.gestureId, phase,
+        ...(phase === "begin" ? { targets: this.target.map((target) => ({ method: target.method, params: target.params })) } : {}),
+        ...(values ? { values: this.target.map((target, index) => target.toValue?.(values[index]) ?? values[index]) } : {}) });
+    }
+    if (Array.isArray(value)) throw new Error("Expected one live value");
     return this.transport.send({ gestureId: this.gestureId, phase,
       ...(phase === "begin" ? { target: { method: this.target.method, params: this.target.params } } : {}),
       ...(value === undefined ? {} : { value: this.target.toValue?.(value) ?? value }) });
   }
 
-  update(value: number) {
+  update(value: GestureValue) {
     if (this.closed) return;
     this.pending = value;
     this.schedule();
@@ -62,7 +72,7 @@ export class LiveParameterGesture {
     });
   }
 
-  async finish(value: number, cancel = false) {
+  async finish(value: GestureValue, cancel = false) {
     this.closed = true;
     this.transport.cancelFrame(this.frameId);
     this.frameId = 0;

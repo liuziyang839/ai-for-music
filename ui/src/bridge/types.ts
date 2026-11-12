@@ -236,7 +236,7 @@ export interface Plugin {
   manufacturer: string;
   type: "instrument" | "effect";
   builtin: boolean;
-  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband";
+  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -605,6 +605,7 @@ export interface Meters {
   master: [number, number];
   tracks: Record<string, [number, number]>;
   plugins?: Record<string, BuiltinTelemetry>;
+  masterLoudness?: BuiltinTelemetry;
 }
 
 export interface BuiltinTelemetry {
@@ -612,8 +613,17 @@ export interface BuiltinTelemetry {
   type: string;
   latencySamples: number;
   sampleRate: number;
-  gainReductionDb: number[];
-  upwardGainDb: number[];
+  gainReductionDb?: number[];
+  upwardGainDb?: number[];
+  fftFrames?: number;
+  frozen?: boolean;
+  targetLUFS?: number;
+  loudness?: { seconds: number; momentary: number; shortTerm: number; integrated: number; lra: number;
+    truePeakDbTP: number; maximumMomentary: number; maximumShortTerm: number; history: number[][] };
+  spectrum?: { fftSize: number; binWidthHz: number; frequenciesHz?: number[]; slopeDbPerOctave: number; channelMode: string;
+    channels: { name: string; averageDb: number[]; peakHoldDb: number[]; peakFrequencyHz: number; peakLevelDbFS: number }[] };
+  response?: { frequenciesHz: number[]; leftDb: number[]; rightDb: number[]; midDb: number[]; sideDb: number[];
+    bands?: Record<string, number>[] };
 }
 
 export interface Activity {

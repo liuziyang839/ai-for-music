@@ -1,9 +1,46 @@
 #include "Meters.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinAnalysis.h"
+#include "BuiltinContinuity.h"
 #include <cmath>
 
 namespace afm {
 using namespace juce;
+namespace {
+// The display's logarithmic frequency axis has a bounded pixel budget. Retain
+// maxima in each display interval so narrow spectral peaks survive aggregation.
+// plugin.telemetry continues to expose every uniformly spaced FFT bin.
+var displayAnalysis(var data) {
+    auto spectrum = data["spectrum"];
+    if (!spectrum.isObject()) return data;
+    constexpr int points = 256;
+    const auto width = (double)spectrum["binWidthHz"];
+    const auto nyquist = (double)data["sampleRate"] * .5;
+    Array<var> frequencies;
+    for (int point = 0; point < points; ++point)
+        frequencies.add(20.0 * std::pow(nyquist / 20.0, (double)point / (points - 1)));
+    for (auto& channel : *spectrum["channels"].getArray()) {
+        for (const auto* field : {"averageDb", "peakHoldDb"}) {
+            const auto* bins = channel[field].getArray();
+            if (!bins || bins->isEmpty()) continue;
+            Array<var> levels;
+            for (int point = 0; point < points; ++point) {
+                const auto centre = (double)frequencies[point];
+                const auto low = point == 0 ? 0.0 : std::sqrt((double)frequencies[point - 1] * centre);
+                const auto high = point == points - 1 ? nyquist : std::sqrt(centre * (double)frequencies[point + 1]);
+                const auto first = jlimit(0, bins->size() - 1, (int)std::ceil(low / width));
+                const auto last = jlimit(first, bins->size() - 1, std::max(first, (int)std::ceil(high / width) - 1));
+                double maximum = -300;
+                for (int bin = first; bin <= last; ++bin) maximum = std::max(maximum, (double)(*bins)[bin]);
+                levels.add(std::round(maximum * 10) / 10.0);
+            }
+            channel.getDynamicObject()->setProperty(field, levels);
+        }
+    }
+    spectrum.getDynamicObject()->setProperty("frequenciesHz", frequencies);
+    return data;
+}
+}
 Meters::Subscription::Subscription(te::LevelMeasurer& m) : measurer(&m) { m.addClient(client); }
 Meters::Subscription::~Subscription() { if (measurer) measurer->removeClient(client); }
 var Meters::Subscription::read(bool playing) {
@@ -34,6 +71,8 @@ var Meters::sample(Session& session, bool playing) {
     auto devices = object({});
     for (auto* plugin : te::getAllPlugins(edit, true))
         if (isBuiltinDynamics(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinDynamicsStatistics(*plugin));
-    return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels}, {"plugins", devices}});
+        else if (isBuiltinAnalysis(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), displayAnalysis(builtinAnalysisStatistics(*plugin)));
+    return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels}, {"plugins", devices},
+        {"masterLoudness", session.builtinContinuity ? session.builtinContinuity->masterStatistics() : var()}});
 }
 }

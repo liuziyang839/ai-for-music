@@ -2115,7 +2115,8 @@ def add_plugin(track_id: MixTrackId | None = None,
     if builtin_type is not None:
         if isolation_mode is not None:
             raise ValueError("isolation_mode applies to external VST2/VST3 plugins only")
-        if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband"):
+        if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband",
+                                                        "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
             raise ValueError("The bridge documents master support for external VST2/VST3s and AI for Music effects only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
@@ -2153,8 +2154,34 @@ def get_plugin_parameters(instance_id: Id,
 
 @_tool(annotations=READ_ONLY)
 def get_builtin_plugin_telemetry(instance_id: Id) -> dict[str, Any]:
-    """Read AI for Music dynamics latency, per-band gain reduction and upward gain in dB. Built-ins run in process."""
+    """Read built-in latency, gain reduction, EQ response and LUFS/history. Use instance_id='master' for master loudness."""
     return _read("plugin.telemetry", {"instanceId": instance_id})
+
+
+@_tool(annotations=READ_ONLY)
+def get_builtin_spectrum(instance_id: Id) -> dict[str, Any]:
+    """Read calibrated stereo/M-S FFT averages and peak hold from afm_spectrum or afm_spectral_eq. Acquires a temporary subscription."""
+    subscription = uuid.uuid4().hex
+    params = {"instanceId": instance_id, "subscriptionId": subscription}
+    _read("plugin.analysis_subscribe", {**params, "enabled": True})
+    try:
+        initial = _read("plugin.telemetry", {"instanceId": instance_id})
+        deadline = time.monotonic()+2
+        result = initial
+        while not result.get("frozen") and result.get("fftFrames", 0) <= initial.get("fftFrames", 0) and time.monotonic() < deadline:
+            time.sleep(.04)
+            result = _read("plugin.telemetry", {"instanceId": instance_id})
+        updated = result.get("fftFrames", 0) > initial.get("fftFrames", 0)
+        result["status"] = "ready" if updated or (result.get("frozen") and result.get("fftFrames", 0) > 0) else "waiting_for_audio"
+        return result
+    finally:
+        _read("plugin.analysis_subscribe", {**params, "enabled": False})
+
+
+@_tool()
+def reset_builtin_analysis(instance_id: Id) -> dict[str, Any]:
+    """Reset integrated loudness, loudness range, maxima, history and spectrum peak hold. 'master' resets master loudness."""
+    return _read("plugin.analysis_reset", {"instanceId": instance_id})
 
 
 @_tool()

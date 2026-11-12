@@ -11,6 +11,7 @@
 #include "Harmony.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinAnalysis.h"
 #include "DrumPattern.h"
 #include "Groove.h"
 #include "Warp.h"
@@ -38,7 +39,7 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
         {"sidechainChannels", slot ? sidechainChannels(device) : 0}, {"sidechainSourceId", device.getSidechainSourceID().isValid()
             ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
     if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
-    if (isBuiltinDynamics(device)) {
+    if (isBuiltinDynamics(device) || isBuiltinAnalysis(device)) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
     }

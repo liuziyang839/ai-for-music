@@ -1,4 +1,5 @@
 #include "BuiltinContinuity.h"
+#include "BuiltinAnalysisDSP.h"
 #include <tracktion_graph/tracktion_graph.h>
 #include <array>
 
@@ -12,6 +13,8 @@ struct BuiltinContinuity::OutputState {
     int remaining = 0;
     bool armed = false;
     std::array<float, 64> last{};
+    builtin::AnalysisPipeline analysis{true};
+    double preparedRate = 0;
 };
 class BuiltinContinuity::OutputNode final : public te::graph::Node {
 public:
@@ -28,6 +31,9 @@ public:
         guardLength = std::max(1, (int)std::lround(info.sampleRate * .02));
         fadeLength = std::max(1, (int)std::lround(info.sampleRate * .005));
         coefficient = (float)std::exp(-1 / (info.sampleRate * .00025));
+        if (state->preparedRate != info.sampleRate) {
+            state->analysis.prepare(info.sampleRate); state->preparedRate = info.sampleRate;
+        }
     }
     void process(ProcessContext& pc) override {
         const auto source = input->getProcessedOutput();
@@ -57,6 +63,11 @@ public:
                 dest.getSample(c, i) = value;
             }
             if (state->remaining > 0) --state->remaining;
+            if (dest.getNumChannels() > 0) {
+                const float left = dest.getSample(0, i);
+                const float right = dest.getSample(std::min<choc::buffer::ChannelCount>(1, dest.getNumChannels()-1), i);
+                state->analysis.process(&left, &right, &left, &right, 1);
+            }
         }
         pc.buffers.midi.copyFrom(source.midi);
     }
@@ -71,8 +82,10 @@ BuiltinContinuity::BuiltinContinuity(te::Edit& owner) : edit(owner) {
     managers[&edit] = this;
     edit.getTransport().addListener(this);
     playbackContextChanged();
+    startTimerHz(30);
 }
 BuiltinContinuity::~BuiltinContinuity() {
+    stopTimer();
     edit.getTransport().removeListener(this);
     if (auto* context = edit.getCurrentPlaybackContext()) context->setInsertOptionalLastStageNodeForDeviceCallback({});
     managers.erase(&edit);
@@ -93,6 +106,20 @@ void BuiltinContinuity::playbackContextChanged() {
 void BuiltinContinuity::arm() {
     if (edit.getTransport().isPlaying())
         for (auto& [device, state] : outputs) state->requested.fetch_add(1, std::memory_order_relaxed);
+}
+void BuiltinContinuity::timerCallback() {
+    for (const auto& [device, state] : outputs) state->analysis.drain();
+}
+var BuiltinContinuity::masterStatistics() const {
+    if (outputs.empty()) return object({{"instanceId", "master"}, {"type", "master_lufs"}});
+    auto result = outputs.begin()->second->analysis.statistics();
+    result.getDynamicObject()->setProperty("instanceId", "master");
+    result.getDynamicObject()->setProperty("type", "master_lufs");
+    return result;
+}
+var BuiltinContinuity::resetMasterMeasurement() {
+    for (const auto& [device, state] : outputs) state->analysis.requestReset();
+    return masterStatistics();
 }
 void requestBuiltinLatencyChange(te::Edit& edit) {
     if (const auto found = managers.find(&edit); found != managers.end()) found->second->arm();

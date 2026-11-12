@@ -2,6 +2,8 @@
 #include "TrackMacros.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinAnalysis.h"
+#include "BuiltinContinuity.h"
 #include "ParallelRacks.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
@@ -14,6 +16,10 @@ namespace afm {
 using namespace juce;
 
 var Session::executePlugins(const String& method, const var& p) {
+    if ((method == "plugin.telemetry" || method == "plugin.analysis_reset") && p["instanceId"].toString() == "master") {
+        require(builtinContinuity != nullptr, "Master measurement is unavailable");
+        return method == "plugin.telemetry" ? builtinContinuity->masterStatistics() : builtinContinuity->resetMasterMeasurement();
+    }
     if ((method == "plugin.load" || method == "plugin.builtin") && p.hasProperty("trackId") && p["trackId"].toString() != "master") {
         auto* target=track(p["trackId"].toString());
         require(!isVcaTrack(*target), String::fromUTF8("VCA 是电平控制轨，请在成员轨添加插件"));
@@ -121,6 +127,7 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == "compressor") xmlType = te::CompressorPlugin::xmlTypeName;
             else if (type == "chorus") xmlType = te::ChorusPlugin::xmlTypeName;
             else if (type == drumRackType) xmlType = drumRackType;
+            else if (isBuiltinAnalysisType(type)) xmlType = builtinAnalysisType(type);
             else if (isBuiltinDynamicsType(type)) {
                 for (auto kind : {builtin::DynamicsKind::limiter, builtin::DynamicsKind::gate,
                         builtin::DynamicsKind::saturator, builtin::DynamicsKind::multiband})
@@ -349,18 +356,22 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     auto* parentRack = parallelRackForPlugin(*plug);
     auto* rack = parallelRack(*plug);
-    if ((parentRack || rack) && method != "plugin.parameters" && method != "plugin.telemetry") {
+    if ((parentRack || rack) && method != "plugin.parameters" && method != "plugin.telemetry"
+        && method != "plugin.analysis_subscribe" && method != "plugin.analysis_reset") {
         if (auto* owner = deviceOwnerTrack(*plug))
             require(!isFreezing(*owner) && !isFrozenTrack(*owner), "Unfreeze the track before changing parallel racks");
         require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
     }
-    if (method == "plugin.telemetry") return builtinDynamicsStatistics(*plug);
+    if (method == "plugin.telemetry") return isBuiltinAnalysis(*plug) ? builtinAnalysisStatistics(*plug) : builtinDynamicsStatistics(*plug);
+    if (method == "plugin.analysis_subscribe") return subscribeBuiltinAnalysis(*plug, p);
+    if (method == "plugin.analysis_reset") return resetBuiltinAnalysis(*plug);
     if (method == "plugin.parameters") {
         Array<var> list;
         for (auto* ap : plug->getAutomatableParameters()) {
             auto row = object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
                 {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
             addBuiltinDynamicsParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addBuiltinAnalysisParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             list.add(row);
@@ -433,7 +444,7 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
-        if (isBuiltinDynamics(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
+        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
         if (auto* owner = deviceOwnerTrack(*plug))

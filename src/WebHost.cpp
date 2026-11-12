@@ -36,6 +36,16 @@ WebBrowserComponent::Options WebHost::options() {
             complete(object({{"calls", syncCalls}, {"milliseconds", syncMilliseconds},
                 {"messages", syncMessages}, {"bytes", syncBytes}}));
         })
+        .withNativeFunction("afm_analysis_stats", [this](const Array<var>&, Completion complete) {
+            Array<var> frames;
+            const auto first = std::max(int64(0), meterFrames - (int64)meterTimings.size());
+            for (auto index = first; index < meterFrames; ++index) {
+                const auto& frame = meterTimings[(size_t)(index % meterTimings.size())];
+                frames.add(object({{"frame", index}, {"collectionMicros", frame.collection},
+                    {"serializationAndEmitMicros", frame.emission}, {"totalMicros", frame.total}}));
+            }
+            complete(object({{"frames", frames}, {"count", meterFrames}}));
+        })
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
             const auto request = args.size() == 1 ? args[0] : var();
             if (request["method"].toString() == "session.sync") incrementalState = true;
@@ -163,14 +173,27 @@ void WebHost::pushState() {
 }
 void WebHost::timerCallback() {
     if (session.isRequestActive()) return;
+    const auto started = Time::getMillisecondCounterHiRes();
     auto transport = session.transportSnapshot();
     const bool playing = transport["playing"];
     auto levels = meters.sample(session, playing);
+    const auto collected = Time::getMillisecondCounterHiRes();
+    double emissionMicros = 0;
+    const bool emitMeters = loaded && (playing || wasPlaying) && browser->isVisible();
     if (loaded) {
         browser->emitEventIfBrowserIsVisible("afm_transport", transport);
-        if (playing || wasPlaying) browser->emitEventIfBrowserIsVisible("afm_meters", levels);
+        if (emitMeters) {
+            const auto beforeEmit = Time::getMillisecondCounterHiRes();
+            browser->emitEventIfBrowserIsVisible("afm_meters", levels);
+            emissionMicros = (Time::getMillisecondCounterHiRes() - beforeEmit) * 1000;
+        }
         if (++ticks % 6 == 0) pushState();
     }
     wasPlaying = playing;
+    if (emitMeters) {
+        meterTimings[(size_t)(meterFrames % meterTimings.size())] = {
+            (collected - started) * 1000, emissionMicros, (Time::getMillisecondCounterHiRes() - started) * 1000};
+        ++meterFrames;
+    }
 }
 }

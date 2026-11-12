@@ -99,4 +99,5 @@ export function dragPointer(
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   if (cancel) window.addEventListener("pointercancel", onCancel);
+  return onCancel;
 }
