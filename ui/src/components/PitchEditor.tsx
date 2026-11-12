@@ -172,8 +172,8 @@ function PitchPanel({ clipId, color }: { clipId: string; color: string }) {
         <button className="btn small" disabled={busy || selection.length < 2} onClick={() => void submit("pitch.merge", selectedIds)}>粘合</button>
       </div></div>
       <div className="dev-group"><span className="dev-group-title">重置</span><div className="dev-row">
-        <button className="btn small" disabled={busy || !selection.length} onClick={() => void submit("pitch.reset", selectedIds)}>所选</button>
-        <button className="btn small" disabled={busy || !blobs.length} onClick={() => void submit("pitch.reset")}>全部</button>
+        <button className="btn small" disabled={busy || !selection.length} onClick={() => void submit("pitch.reset", selectedIds)}>重置所选</button>
+        <button className="btn small" disabled={busy || !blobs.length} onClick={() => void submit("pitch.reset")}>全部重置</button>
       </div></div>
       <div className="dev-group"><span className="dev-group-title">输出</span>
         <button className="btn small" disabled={busy || !blobs.length} onClick={() => void submit("pitch.bounce")}>固化为新音频</button></div>

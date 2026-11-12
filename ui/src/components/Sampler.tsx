@@ -158,8 +158,8 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
       <div className="sampler-source">
         <div className="sampler-toolbar">
           <button className="btn small" disabled={busy || playing} onClick={load}>载入采样</button>
-          {machine && <><button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.kit_load", { trackId, kit: 808 }))}>808 套件</button>
-            <button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.kit_load", { trackId, kit: 909 }))}>909 套件</button></>}
+          {machine && <><button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.kit_load", { trackId, kit: 808 }))}>808 风格</button>
+            <button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.kit_load", { trackId, kit: 909 }))}>909 风格</button></>}
           {busy && <span role="status">正在载入…</span>}
         </div>
         {machine ? <>
@@ -176,7 +176,7 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
             <button type="button" aria-pressed={bank === 0} onClick={() => { setBank(0); select(0); }}>1–16</button>
             <button type="button" aria-pressed={bank === 1} onClick={() => { setBank(1); select(16); }}>17–32</button></div>
             <button className="btn small" onClick={() => useStore.setState({ selectedTrackId: trackId, dock: "drums", dockOpen: true, drumTab: "patterns" })}>步进音序</button>
-            <button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.outputs_activate", { trackId }))}>展开输出</button></div>
+            <button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.outputs_activate", { trackId }))}>展开鼓垫输出</button></div>
         </> : <div className="sampler-zones">
           <label>区域 <select className="input" aria-label="采样区域" value={slot} onChange={(event) => select(Number(event.target.value))}>
             {pads.map((entry) => <option value={entry.slot} key={entry.slot}>{entry.name}</option>)}

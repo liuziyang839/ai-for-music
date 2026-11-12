@@ -79,8 +79,9 @@ async function main() {
   const rect = canvas.getBoundingClientRect();
   const gestures = await waveformGestures(request, plugin.id, calls);
   passed("Start, end, loop boundaries and crossfade each update live with one undo, redo and cancellation");
-  const mode = document.querySelector<HTMLSelectElement>("[aria-label='采样模式']")!;
-  mode.value = "1"; mode.dispatchEvent(new Event("change", { bubbles: true }));
+  // The mode control is a segmented switch (shared device design system); "单次" is one-shot.
+  const mode = [...document.querySelectorAll<HTMLButtonElement>("[aria-label='采样模式'] button")].find((entry) => entry.textContent?.trim() === "单次")!;
+  check(mode && !mode.disabled, "One-shot mode button"); mode.click();
   await waitFor(async () => (await request("sampler.get", { instanceId: plugin.id })).pads[0].mode === 1, "One-shot UI mode");
   passed("Sampler mode selector writes the automatable parameter");
   // Drop on the production sampler panel as a second normal browser File path.
