@@ -1,0 +1,56 @@
+--- a/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.h
++++ b/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.h
+@@ -73,6 +73,10 @@
+     // NB the units used here are slider position
+     AutomatableParameter::Ptr volParam, panParam;
+ 
++    // Private-test hook at actual gain consumption. Unset: no clock or logging.
++    using LiveGainObserver = void (*) (AutomatableParameter&, float, const PluginRenderContext&) noexcept;
++    static inline std::atomic<LiveGainObserver> liveGainObserver { nullptr };
++
+     /// This is the time over which volume changes will be ramped, to avoid
+     /// zipper noise.
+     double smoothingRampTimeSeconds = 0.015;
+@@ -85,7 +89,7 @@
+     juce::ReferenceCountedObjectPtr<AudioTrack> vcaTrack;
+     const bool isMasterVolume = false;
+ 
+-    void setSmoothedValueTargets (TimePosition, bool);
++    float setSmoothedValueTargets (TimePosition, bool);
+     void refreshVCATrack();
+     float getVCAPosDelta (TimePosition);
+ 
+--- a/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
++++ b/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
+@@ -206,9 +206,10 @@
+     return {};
+ }
+ 
+-void VolumeAndPanPlugin::setSmoothedValueTargets (TimePosition time, bool updateGain)
+-{
+-    auto sliderPos = getSliderPos() + getVCAPosDelta (time);
++float VolumeAndPanPlugin::setSmoothedValueTargets (TimePosition time, bool updateGain)
++{
++    const auto consumedSliderPos = getSliderPos();
++    auto sliderPos = consumedSliderPos + getVCAPosDelta (time);
+ 
+     float gainL, gainR;
+     getGainsFromVolumeFaderPositionAndPan (sliderPos, getPan(), getPanLaw(), gainL, gainR);
+@@ -231,6 +232,7 @@
+ 
+         smoothedGain.setTargetValue (gain);
+     }
++    return consumedSliderPos;
+ }
+ 
+ void VolumeAndPanPlugin::applyToBuffer (const PluginRenderContext& fc)
+@@ -246,6 +248,8 @@
+             if (numChansIn < 1)
+                 return;
+ 
+-            setSmoothedValueTargets (fc.editTime.getStart(), numChansIn > 2);
++            const auto consumedSliderPos = setSmoothedValueTargets (fc.editTime.getStart(), numChansIn > 2);
++            if (auto observer = liveGainObserver.load())
++                observer (*volParam, consumedSliderPos, fc);
+ 
+             smoothedGainL.applyGain (buffer->getWritePointer (0, fc.bufferStartSample), fc.bufferNumSamples);

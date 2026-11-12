@@ -6,9 +6,9 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
-## Sampler and drum-machine draft
+## Sampler and drum machine
 
-Stage C passes 20 feature groups, including production UI drags, five automation modes, MIDI Learn, save/reopen and realtime pressure. Complete P1 reaches 28/29 groups. The existing MIDI realtime comparison reaches 7/10 current-build passes against 5/10 for an independently built HEAD, so C remains a draft. PDC aligns 44/46 cases with the two authorized dynamic exceptions. Evidence and binary hashes are retained in `.runtime/builtin-plugins.json`.
+Stage C passes 20 feature groups, including production UI drags, five automation modes, MIDI Learn, save/reopen and realtime pressure, and has been accepted and committed after review. The original P1 run reached 28/29 groups: its end-to-end MIDI fine comparison passed 7/10 for current versus 5/10 for the independently built baseline (median difference 0.75 ms, identical p95). That known test defect is replaced by host-internal timing with median +1 ms/p95 +2 ms gates; the original 40 ms output checks remain. PDC aligns 44/46 cases with the two authorized dynamic exceptions. Historical evidence and binary hashes are retained in `.runtime/builtin-plugins.json`; see `docs/realtime-output-observation.md` for measurement roles.
 
 `add_plugin(builtin_type="afm_sampler", new_track_name="Sampler")` and `afm_drum_machine` create instruments. `load_sampler(source, revision=None)` imports project Assets into an existing `instance_id`, a `track_id`, or a new track when both are omitted. Source fields include an absolute `path`, `mode` (`classic`, `one_shot`, `slice`), optional root/note/slot/zone and `replace_all`. Slice analysis uses `sensitivity` and `gap_ms`. Loading onto an ordinary instrument track replaces its instrument in one undo transaction. `get_sampler(instance_id)` exposes source files, waveform peaks, detected roots and key/velocity zones. Use `get_plugin_parameters` and `set_plugin_parameters` for physical ranges and normalized automation controls.
 
@@ -56,7 +56,7 @@ The catalog includes the native names `midi.quantize`, `midi.restore_timing`, `m
 
 `arp.set` queries with track_id alone and updates enabled, mode, rate, rate_type, gate, octaves, swing, latch, sync, rate_hz, velocity, fixed_velocity and seed. Rate is in quarter-note beats when sync is true and Hz otherwise. The pre-instrument processor reports zero latency. Tracks without an arpeggiator have no processor, and disabled arpeggiators are omitted from the audio graph. Stopped audition anchors its advancing sample clock at the current playhead and follows subsequent tempo changes. `arp.render` takes track_id and optional clip_ids/range/name while stopped. It copies the instrument track, disables the copy's arpeggiator, writes a new MIDI clip and mutes source clips in one undo step. Render timing uses the current audio sample rate. Native parameter details and snapshot fields are in [the bridge protocol](../docs/bridge-protocol.md).
 
-The typed catalog contains 171 tools in the stage-C draft. MIDI feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
+The typed catalog contains 171 tools after stage C. MIDI feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
 
 The current run passes six feature groups in both default and test builds, all 13 native-named editing tools through the official SDK, 117 MCP tests and all 29 regression groups. MIDI realtime passed two consecutive ten-pair replays after the initial full-run latency failure, with final MIDI/fader medians of 10.5/13.5 ms under the unchanged fader-plus-1-ms gate. Stopped audition after tempo changes is sample-exact. The two specified dynamic PDC failures remain allowed. Full attempts and coverage limits are recorded in `.runtime/midi-tools.json`.
 

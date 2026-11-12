@@ -16,6 +16,7 @@ import time
 import traceback
 
 from test_fader_live import ROOT, failure_diagnostics, realtime_case, summary
+from realtime_latency import distribution
 
 
 def cpu_times():
@@ -29,8 +30,8 @@ def cpu_times():
 def distributions(case, results):
     measurements = [row['measurements'] for row in results if row.get('measurements')]
     if case == 'midi':
-        return {'followDelayMs': summary([pair['midi']['followDelayMs']
-                for result in measurements for pair in result['rounds']])} if measurements else {}
+        return {'internalLatencyMs': distribution([value for result in measurements for pair in result['rounds']
+                                             for value in pair['internal']['midi']['internalLatencyMs']])} if measurements else {}
     if not measurements:
         return {}
     series = {
@@ -39,7 +40,30 @@ def distributions(case, results):
         'perUpdateFollowMs': [value for result in measurements for value in result.get('perUpdateFollowMs', [])
                              if value is not None],
         'followDelayMs': [result['followDelayMs'] for result in measurements]}
-    return {name: summary(values) if values else None for name, values in series.items()}
+    if all('internalLatencyMs' in result for result in measurements):
+        series['internalLatencyMs'] = [v for result in measurements for v in result['internalLatencyMs']]
+    return {name: (distribution(values) if name == 'internalLatencyMs' else summary(values)) if values else None
+            for name, values in series.items()}
+
+
+def paired_fader_case(exe):
+    from test_midi_learn import internal_realtime_case
+    failure = None
+    try:
+        output = realtime_case(exe)
+    except Exception as error:
+        # A baseline output failure must not erase its independent internal
+        # measurement. Re-raise the gate failure after collecting that too.
+        failure = traceback.format_exc()
+        details = failure_diagnostics(error)
+        output = next((v for v in details if isinstance(v, dict) and 'followDelayMs' in v), {})
+        output = {**output, 'outputGateError': failure, 'outputGateDiagnostics': details}
+    internal = internal_realtime_case(exe, 'fader')
+    output['internalCase'] = internal
+    output['internalLatencyMs'] = internal['internalLatencyMs']
+    if failure:
+        raise AssertionError('End-to-end output gate failed', output)
+    return output
 
 
 def main():
@@ -47,16 +71,18 @@ def main():
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')
     parser.add_argument('--baseline-exe', type=Path)
     parser.add_argument('--case', choices=['fader', 'vca', 'midi'], default='fader')
-    parser.add_argument('--metric', action='append', choices=['requestRoundTripMs', 'perUpdateFollowMs', 'followDelayMs'],
-                        help='Repeat to compare each failing timing metric. Defaults to round trip, or MIDI follow delay.')
+    parser.add_argument('--metric', action='append', choices=['requestRoundTripMs', 'perUpdateFollowMs', 'followDelayMs', 'internalLatencyMs'],
+                        help='Defaults to internal gain latency for fader/MIDI, or VCA request round trip.')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
+    if args.case in ('midi', 'fader') and args.metric and args.metric != ['internalLatencyMs']:
+        parser.error('The 1/2 ms comparison requires internalLatencyMs; end-to-end data only gates 40 ms following')
     if args.case == 'vca':
         from test_vca import realtime as run
     elif args.case == 'midi':
         from test_midi_learn import realtime as run
     else:
-        run = realtime_case
+        run = paired_fader_case
     executables = {'current': args.exe.resolve()}
     if args.baseline_exe:
         executables['baseline'] = args.baseline_exe.resolve()
@@ -94,7 +120,7 @@ def main():
     report['passCounts'] = {name: sum(pair[name]['passed'] for pair in report['rounds']) for name in executables}
     report['passed'] = report['passCounts']['current'] == 10
     if args.baseline_exe:
-        metrics = args.metric or ['followDelayMs' if args.case == 'midi' else 'requestRoundTripMs']
+        metrics = args.metric or ['requestRoundTripMs' if args.case == 'vca' else 'internalLatencyMs']
         report['comparisons'] = {}
         for metric in metrics:
             current = report['distributions']['current'].get(metric)

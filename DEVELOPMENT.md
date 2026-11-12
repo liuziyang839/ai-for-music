@@ -2,7 +2,7 @@
 
 ## 开发基线
 
-### P1 采样器与鼓机草稿
+### P1 采样器与鼓机
 
 阶段 C 的波形问题根因为浏览器动画帧函数被当作传输对象的方法调用，产生 `TypeError: Illegal invocation`。采用绑定正确接收者的包装函数后，起点、终点、循环起止点与交叉淡化均完成 `begin/update/end`，单步撤销、重做与取消通过。实际指针使用捕获，窗口监听持续跟踪拖动，切换采样槽或卸载面板会取消手势。Alt 拖动循环点，新增 Shift 拖动交叉淡化。DSP 每块读取控制值，活动声部的采样起点会跟随新裁剪边界。
 
@@ -12,7 +12,7 @@
 
 鼓机默认 16 垫、上限 32 垫。每垫的立体声输出复用现有 managed rack 和混音台通道，单垫发送复用该输出通道的发送。`SyntheticDrums.*` 以确定性振荡器、噪声和包络生成 808／909 风格各 16 个 WAV。DrumPattern 新增步骤概率和显式种子，固定整数散列决定命中。三个采样器出厂预设和三个鼓机出厂预设通过现有 Presets 保存参数及内嵌采样资源。
 
-统一 C 原生构建 SHA-256 为 `cba642d51a409c84c8b64a2cc9331fccfa794c3e431e77e0d5efcacd4972849b`，功能验收 20/20。A、B 功能复验分别为 13/13、14/14。C 的五种自动化模式和两个新乐器的 MIDI Learn、撤销与重开通过。完整 P1 共 29 组，28 组通过。通用 MIDI 实时比较首次测得 MIDI／推子中位数 13.25／11.75 ms，超过 +1 ms 门槛。同构建十次复测为 5/10，独立 HEAD 交替对照为当前 7/10、基线 5/10，可用样本中位数差 +0.75 ms、p95 差 0 ms。当前构建未达到 10/10，阶段 C 停止提交。原始 MIDI 夹具与门槛用于最终判定，共享宿主测量探索另行归档。
+统一 C 原生构建 SHA-256 为 `cba642d51a409c84c8b64a2cc9331fccfa794c3e431e77e0d5efcacd4972849b`，功能验收 20/20。A、B 功能复验分别为 13/13、14/14。C 的五种自动化模式和两个新乐器的 MIDI Learn、撤销与重开通过。原完整 P1 共 29 组，28 组通过。通用 MIDI 端到端比较首次测得 MIDI／推子中位数 13.25／11.75 ms，超过 +1 ms 门槛。同构建十次复测为 5/10，独立 HEAD 交替对照为当前 7/10、基线 5/10，可用样本中位数差 +0.75 ms、p95 差 0 ms。阶段 C 已获明确审阅接受，拆分为 `28ed4c2`、`1f272c3`、`261d583`。原始失败保留；端到端测试不能可靠判断 1 ms 差异，精细比较改用宿主共同高精度时钟，端到端层保留原 40 ms 门槛，见 [两层观测](docs/realtime-output-observation.md)。
 
 本轮运行 `scripts/build.ps1 -BuiltinTests -TestMidi` 重新构建 `app/ui`，生产资产与 `ui/dist` 的逐文件哈希一致，生产 App 的采样器、鼓机与播放中拖动通过。新增 PDC 两项均零样本偏差，完整 PDC 为 44/46，例外为 `dynamic`、`isolated_dynamic`。16 采样声部加 16 鼓垫、16 输出的实时压力回调超时为 0，最大处理时间约 1.144 ms。48 kHz／128 帧完整封装 CPU 中位数为采样器 2.8 μs、鼓机 2.9 μs，16 声部压力为 56.9／48.3 μs。最终表、所有尝试与停止原因见 `.runtime/builtin-plugins.json` 和 `.runtime/codex-briefs/builtin-C-final.result.md`。
 
@@ -106,7 +106,7 @@ MIDI 合并展开循环、保留空白、静音、CC、弯音、通道和片段�
 
 默认构建 `AFM_ENABLE_MIDI_TESTS=OFF`。测试时执行 `powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -TestMidi`，再运行 `python tests/test_midi_learn.py` 和 `python tests/run_midi_regressions.py`。测试宿主必须同时带 `--headless --test-inputs --test-midi`；普通构建和正常启动均拒绝注入。独立测试 MIDI 线程解析注入消息，未吃掉的消息进入真实托管输入/录音。`test:1`–`test:4` 是内存端口，不打开系统 MIDI 设备。测试入口不导出到 MCP。
 
-延迟门槛交替配对测 10 轮，每轮各跑一次 MIDI 和推子，逐轮保留延迟及差值分布：MIDI 中位数必须 ≤ 推子中位数 + 1 ms。`test.midi.block_message` 仅测试模式可用，阻塞消息线程 250 ms 时也必须在捕获音频中跟随 CC。`tests/test_midi_timing.py` 对 `1577ce0`、旧草稿与修复构建各跑 10 次原 `targets`；`tests/test_write_same_value.py` 固定覆盖 Write 同值首输入，保持 480 样本时点门槛。抽稀保留每段首个输入时点。Ctrl+M 保持添加标记，Ctrl+Shift+M 切换映射模式。阶段状态、逐轮数据、回归和限制见 `.runtime/midi-learn.json`。
+延迟门槛交替配对测 10 轮，每轮各跑一次 MIDI 和推子，保留每次更新的宿主入口到音频增益应用时刻：MIDI 内部中位数必须 ≤ 推子中位数 + 1 ms，p95 必须 ≤ 推子 p95 + 2 ms，正式接受须连续两次通过。端到端拟合仅检查原 40 ms 输出跟随。`test.midi.block_message` 仅测试模式可用，阻塞消息线程 250 ms 时也必须在捕获音频中跟随 CC。`tests/test_midi_timing.py` 对 `1577ce0`、旧草稿与修复构建各跑 10 次原 `targets`；`tests/test_write_same_value.py` 固定覆盖 Write 同值首输入，保持 480 样本时点门槛。抽稀保留每段首个输入时点。Ctrl+M 保持添加标记，Ctrl+Shift+M 切换映射模式。阶段状态、逐轮数据、回归和限制见 `.runtime/midi-learn.json`。
 
 用户已确定开发独立桌面音乐宿主，有自己的界面和工程格式。优先兼容 Kontakt、Serum、Omnisphere、FabFilter，以及常用 Cubase 编曲、录音和混音流程。各插件仍需按具体版本实测，不能将目标清单视为已兼容清单。
 

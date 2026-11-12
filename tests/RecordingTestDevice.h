@@ -27,6 +27,8 @@ private:
     std::atomic<juce::int64> midiOrigin{-1};
     std::atomic<float> peak{0};
     std::atomic<juce::int64> frames{0};
+    std::atomic<unsigned> clockSequence{0};
+    std::atomic<juce::int64> clockFrame{0}, clockTicks{0};
     struct Pulse {
         juce::int64 frame = -1;
         float peak = 0;

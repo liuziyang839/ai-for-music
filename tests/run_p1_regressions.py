@@ -15,11 +15,31 @@ SUITES = [
     ('commands', [sys.executable, 'tests/test_commands_v2.py'], 'commands-v2.json'),
     ('webhost', [sys.executable, 'tests/test_webhost.py'], None),
     ('fader', [sys.executable, 'tests/test_fader_live.py'], 'fader-live.json'),
+    ('realtime_observation', [sys.executable, 'tests/test_realtime_observation.py'], None),
+    ('realtime_latency', [sys.executable, 'tests/test_realtime_latency.py'], None),
     ('fader_ui', ['node', 'ui/tests/fader-live.mjs'], None),
+    ('automation', [sys.executable, 'tests/test_automation_modes.py'], 'p1-mixing.json'),
+    ('write_same_value', [sys.executable, 'tests/test_write_same_value.py'], None),
+    ('folders', [sys.executable, 'tests/test_folders.py'], 'folders.json'),
+    ('vca', [sys.executable, 'tests/test_vca.py'], 'vca.json'),
+    ('midi_learn', [sys.executable, 'tests/test_midi_learn.py'], 'midi-learn.json'),
+    ('mcu', [sys.executable, 'tests/test_mcu.py'], None),
+    ('midi_tools', [sys.executable, 'tests/test_midi_tools.py'], 'midi-tools.json'),
+    ('builtin_dynamics', [sys.executable, 'tests/test_builtin_dynamics.py', '--report', '.runtime/p1-dynamics-acceptance.json'], 'p1-dynamics-acceptance.json'),
+    ('builtin_eq_meters', [sys.executable, 'tests/test_builtin_eq_meters.py', '--report', '.runtime/p1-eq-meters-acceptance.json'], 'p1-eq-meters-acceptance.json'),
+    ('sampler_drums', [sys.executable, 'tests/test_sampler_drums.py', '--report', '.runtime/p1-sampler-drums-acceptance.json'], 'p1-sampler-drums-acceptance.json'),
+    ('presets', [sys.executable, 'tests/test_presets.py'], None),
     ('basic', [sys.executable, 'tests/test_isolation_phase1.py', '--only', 'basic'], 'isolation-phase1-verification.json'),
     ('vst2', [sys.executable, 'tests/test_vst2.py', '--only', 'ott,serum,preference,fixture'], 'vst2-verification.json'),
     ('pdc', [sys.executable, 'tests/test_pdc.py'], 'pdc-verification.json'),
 ]
+SUITES.extend([
+    ('sync_store', ['node', 'tests/test_sync_store.mjs'], None),
+    ('sync_ui', [sys.executable, 'tests/test_sync_ui.py', '--synthetic'], None),
+    ('mcp', [sys.executable, '-m', 'unittest', 'discover', '-s', 'ai', '-p', 'test_*.py'], None),
+])
+SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
+              for p in sorted((ROOT/'ui/tests').glob('*.mjs')) if p.stem != 'fader-live')
 
 
 def main():
@@ -43,13 +63,13 @@ def main():
             shutil.copyfile(ROOT/'.runtime'/artifact, copy)
             case['artifact'] = str(copy)
             if name == 'pdc':
+                from run_midi_regressions import validate_pdc
                 data = json.loads(copy.read_text(encoding='utf8'))
-                cases = data.get('cases', {})
-                failures = [k for k, v in cases.items() if v.get('status') != 'aligned']
-                case.update(failedCases=failures, passed=bool(cases) and set(failures) <= {'dynamic', 'isolated_dynamic'})
+                accepted, failures = validate_pdc(data, report['executableSha256'], result.returncode)
+                case.update(failedCases=failures, passed=accepted, completedCases=len(data.get('cases', {})))
         assert digest() == report['executableSha256'], 'Executable changed during regressions'
         report['cases'][name] = case
-        report['passed'] = all(c['passed'] for c in report['cases'].values())
+        report['passed'] = len(report['cases']) == len(SUITES) and all(c['passed'] for c in report['cases'].values())
         out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
         print('DONE', name, case['passed'], flush=True)
     return 0 if report['passed'] else 1

@@ -35,7 +35,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-realtime.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-consolidation.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-arpeggiator-bypass.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-builtin-pdc.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-builtin-pdc.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-realtime-observation.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -84,7 +85,7 @@ juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
-target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/ControlServer.cpp
+target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/TrackFolders.cpp src/VcaControls.cpp
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp

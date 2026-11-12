@@ -4,6 +4,7 @@
 #include "ProjectRecovery.h"
 #include "AutomationModes.h"
 #include "MidiControllers.h"
+#include "RealtimeLatencyProbe.h"
 #include <array>
 #include <optional>
 
@@ -160,6 +161,7 @@ struct MidiMapping::Impl {
         }
     };
     std::unique_ptr<TestMidiThread> testThread;
+    std::unique_ptr<RealtimeLatencyProbe> latencyProbe;
 
     Impl(Session& s, MidiMapping& o) : session(s), owner(o) {
         const auto stored = JSON::parse(s.engine.getPropertyStorage().getPropertiesFile().getValue(globalsKey, "[]"));
@@ -433,10 +435,11 @@ struct MidiMapping::Impl {
                 : r.anchorValue + (next - r.anchorHardware) * r.anchorValue / std::max(1e-9, r.anchorHardware);
         }
         const auto value = mapped(r, next);
-        if (std::abs(value - (r.realtimeActive ? r.realtimeValue : current(r))) < 1e-8) return false;
         auto& g = *r.resolved;
         const float native = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1((float)value)
             : g.field == "pan" ? (float)value : te::decibelsToVolumeFaderPosition((float)value);
+        RealtimeLatencyProbe::publish(*g.parameter, native, value, RealtimeLatencyProbe::midiIngressTicks, true);
+        if (std::abs(value - (r.realtimeActive ? r.realtimeValue : current(r))) < 1e-8) return false;
         g.parameter->setRealtimeLiveParameter(native, true);
         r.realtimeValue = event.value = value;
         r.realtimeActive = true; r.lastChange = event.stamp;
@@ -560,6 +563,8 @@ void MidiMapping::refreshInputs() {
     impl->ports = std::move(ports);
 }
 bool MidiMapping::input(const String& device, const MidiMessage& message, bool enabled) {
+    const ScopedValueSetter<int64> stamp(RealtimeLatencyProbe::midiIngressTicks,
+        RealtimeLatencyProbe::enabled() ? Time::getHighResolutionTicks() : 0);
     if (impl->test && device == "MIDI Input") return false; // Already filtered on the test MIDI callback.
     if (enabled && impl->session.midiControllers && impl->session.midiControllers->input(device, message)) return true;
     return impl->parse(device, message, enabled);
@@ -650,6 +655,17 @@ var MidiMapping::command(const String& method, const var& p) {
     auto& state = *impl;
     if (method.startsWith("test.midi.")) {
         require(state.test, "MIDI test commands require --headless --test-inputs --test-midi");
+        if (method == "test.midi.latency_start") {
+            require(!state.latencyProbe, "Latency observation already started; use a new private host");
+            auto* volume = state.session.track(stringField(p, "trackId"))->getVolumePlugin();
+            require(volume != nullptr, "Track has no gain processor");
+            state.latencyProbe = std::make_unique<RealtimeLatencyProbe>(*volume->volParam);
+            return true;
+        }
+        if (method == "test.midi.latency") {
+            require(state.latencyProbe != nullptr, "Start latency observation first");
+            return state.latencyProbe->snapshot();
+        }
         if (method == "test.midi.quiesce") { detach(true); return true; }
         if (method == "test.midi.block_message") {
             // Deliberately stall only the private fixture's message thread, so

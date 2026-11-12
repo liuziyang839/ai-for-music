@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "RealtimeLatencyProbe.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "AudioTransients.h"
@@ -713,6 +714,7 @@ Session::LiveGesture Session::resolveLiveTarget(const var& target) {
 }
 
 var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
+    const auto ingressTicks = RealtimeLatencyProbe::enabled() ? Time::getHighResolutionTicks() : 0;
     const auto started = Time::getMillisecondCounterHiRes();
     const auto id = stringField(p, "gestureId");
     const auto phase = stringField(p, "phase");
@@ -771,7 +773,11 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
             // Validate the entire update before any parameter can change.
             for (size_t index = 0; index < gestures.size(); ++index) {
                 auto& g = gestures[index];
+                const bool changedAtEnd = phase == "end" && g.finalValue != next[index];
                 g.finalValue = next[index];
+                if ((phase == "update" || changedAtEnd) && !te::AutomatableParameter::nativeEdit)
+                    RealtimeLatencyProbe::publish(*g.parameter, g.finalValue,
+                        values ? (double)(*values)[(int)index] : (double)p["value"], ingressTicks, false);
                 g.parameter->setLiveParameter(g.finalValue, true);
                 if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
             }

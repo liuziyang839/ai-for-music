@@ -6,6 +6,7 @@ The before executable is optional, but a missing baseline makes comparison unver
 from __future__ import annotations
 
 import argparse
+import ctypes
 from contextlib import nullcontext
 from bisect import bisect_left, bisect_right
 import hashlib
@@ -73,7 +74,28 @@ def setup_signal(h):
     return ids[1]
 
 
+def callback_clock_anchor(data, perf_counter_offset):
+    assert data['audioClockFrequency'] > 0 and data['audioClockTicks'] > 0 and data['audioClockFrame'] >= 0, data
+    return data['audioClockTicks'] / data['audioClockFrequency'] + perf_counter_offset, data['audioClockFrame']
+
+
 def clock_anchor(h):
+    data = metrics(h)
+    if data.get('audioClockTicks', 0) > 0:
+        # Calibrate Python's origin to the same Windows QPC used by JUCE. Take
+        # the narrowest bracket; a delayed metrics-file publication then adds
+        # no bias to the stored callback/sample pair.
+        frequency, counter = ctypes.c_longlong(), ctypes.c_longlong()
+        assert ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(frequency))
+        assert frequency.value == data['audioClockFrequency'], data
+        brackets = []
+        for _ in range(12):
+            before = time.perf_counter()
+            assert ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(counter))
+            after = time.perf_counter()
+            brackets.append((after-before, (before+after)/2-counter.value/frequency.value))
+        return callback_clock_anchor(data, min(brackets)[1])
+    # Compatibility with archived, uninstrumented executables only.
     # Metrics publish each 100 ms. Detect the publication edge so its frame count
     # anchors wall time within one hosted block plus polling overhead.
     previous = metrics(h)["frames"]

@@ -1,8 +1,8 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
-## Sampler and drum-machine draft
+## Sampler and drum machine
 
-Stage C passes 20 feature groups and 28/29 complete P1 groups. Its existing MIDI realtime gate reaches 7/10 current-build passes and 5/10 for HEAD in alternating runs. C remains a draft pending the required 10/10 result. PDC aligns 44/46 cases with the authorized dynamic exceptions. The production UI exercises start, end, loop boundaries and crossfade through one live gesture each, including undo, redo and cancellation. Alt controls loop boundaries and Shift controls crossfade.
+Stage C passes 20 feature groups and originally 28/29 complete P1 groups. Its former end-to-end MIDI fine comparison reached 7/10 current-build passes and 5/10 for HEAD in alternating runs. Stage C was accepted by explicit review (commits `28ed4c2`, `1f272c3`, `261d583`). The unreliable fine comparison remains historical evidence; host-internal timing uses median +1 ms and p95 +2 ms, while output observation retains the 40 ms limit. See [measurement roles](realtime-output-observation.md). PDC aligns 44/46 cases with the authorized dynamic exceptions. The production UI exercises start, end, loop boundaries and crossfade through one live gesture each, including undo, redo and cancellation. Alt controls loop boundaries and Shift controls crossfade.
 
 `plugin.builtin` accepts `afm_sampler` and `afm_drum_machine` at instrument destinations. Snapshots add `sampler` with `version:2`, `type`, `instanceId`, `sourceFile` and `pads`. Pads include zero-based `slot`, MIDI `note`, copied `file`, `seconds`, `sampleRate`, `detectedRoot`, `detectedFrequency`, 256 waveform peaks, RackZones `zone` and physical parameter values. `sampler.get {instanceId}` reads the same metadata. The sampler has 867 automatable parameters and the drum machine has 899. Globals are `polyphony`, `mono`, `glide`. Pad IDs run from `p1.mode` through `p32.muted`, with each drum pad also exposing `output`. Query `plugin.parameters` for ranges, defaults and choices. Both processors use zero-latency sample rendering.
 

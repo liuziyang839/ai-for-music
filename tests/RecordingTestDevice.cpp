@@ -1,4 +1,5 @@
 #include "RecordingTestDevice.h"
+#include "../src/RealtimeLatencyProbe.h"
 #include "../src/VcaControls.h"
 #include "../src/MidiMapping.h"
 #include <cmath>
@@ -74,6 +75,13 @@ RecordingTestDevice::~RecordingTestDevice() {
 }
 void RecordingTestDevice::hiResTimerCallback() {
     auto start = frames.load();
+    // Pair the sample position with its actual callback time, not the later
+    // publication time of the metrics file (which can stall in filesystem I/O).
+    clockSequence.fetch_add(1, std::memory_order_acq_rel);
+    clockFrame.store(start, std::memory_order_relaxed);
+    clockTicks.store(juce::Time::getHighResolutionTicks(), std::memory_order_relaxed);
+    clockSequence.fetch_add(1, std::memory_order_release);
+    RealtimeLatencyProbe::beginDeviceBlock(start);
     midi.clear();
     for (int i = 0; i < buffer.getNumSamples(); ++i) {
         auto frame = start + i;
@@ -187,6 +195,17 @@ void RecordingTestDevice::timerCallback() {
     });
     auto data = object({{"frames", frames.load()}, {"peak", peak.exchange(0)}, {"routes", routes}, {"pulses", recentPulses},
         {"midiOrigin", midiOrigin.load()}});
+    juce::int64 observedFrame = 0, observedTicks = 0;
+    for (;;) {
+        const auto sequence = clockSequence.load(std::memory_order_acquire);
+        if (sequence & 1) continue;
+        observedFrame = clockFrame.load(std::memory_order_relaxed);
+        observedTicks = clockTicks.load(std::memory_order_relaxed);
+        if (clockSequence.load(std::memory_order_acquire) == sequence) break;
+    }
+    data.getDynamicObject()->setProperty("audioClockFrame", observedFrame);
+    data.getDynamicObject()->setProperty("audioClockTicks", observedTicks);
+    data.getDynamicObject()->setProperty("audioClockFrequency", juce::Time::getHighResolutionTicksPerSecond());
     if (audioCapture) {
         auto* fields = data.getDynamicObject();
         fields->setProperty("capturedFrames", capturedFrames);

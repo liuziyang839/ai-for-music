@@ -12,7 +12,7 @@ import time
 import traceback
 
 from test_v3 import ROOT, native_host, wait_until
-from test_fader_live import setup_signal, clock_anchor, levels, summary, realtime_case, failure_diagnostics
+from test_fader_live import setup_signal, clock_anchor, levels, summary, realtime_case, failure_diagnostics, metrics
 from test_isolation_phase1 import scan, parameter
 
 site.addsitedir(str(ROOT / '.tools/python'))
@@ -51,6 +51,7 @@ def guard(exe):
     with native_host(exe, inputs=True) as h:
         assert h.read('midi_map.list')['mappings'] == []
         for method, params in [('test.midi.inject', {'messages': [{'bytes': [176, 7, 64]}]}), ('test.midi.capture', {}),
+                               ('test.midi.latency_start', {'trackId': '1'}), ('test.midi.latency', {}),
                                ('test.midi.quiesce', {}), ('test.midi.block_message', {'milliseconds': 1})]:
             result = h.client.request(method, params)
             assert not result['ok'] and 'require' in result['error'], result
@@ -323,35 +324,120 @@ def callback_direct(exe):
                 'maxAdjacentSampleDelta': jump}
 
 
-def realtime(exe):
+def latency_contract(exe):
+    from test_fader_live import live, target as fader_target
+    from realtime_latency import observations, distribution
+    result = {}
+    for source in ('fader', 'midi'):
+        with native_host(exe, inputs=True, test_midi=True, audio_config={}) as h:
+            track = setup_signal(h)
+            if source == 'midi':
+                mapping(h, target(track), min=-24, max=0, takeover='jump')
+            h.client.call('test.midi.latency_start', {'trackId': track})
+            values = [-24 + raw / 127 * 24 for raw in (32, 96, 16, 112, 64)]
+            revision = h.read()['revision']
+            gesture = 'probe-contract'
+            if source == 'fader': live(h, gesture, 'begin', fader_target(track), revision=revision)
+            for raw, value in zip((32, 96, 16, 112, 64), values):
+                if source == 'midi': inject(h, (176, 7, raw))
+                else: live(h, gesture, 'update', value=value, revision=revision)
+                time.sleep(.03)
+            capture = h.read('test.midi.latency')
+            delay = observations(capture, source, values)
+            assert [r['deviceBlockFrame'] for r in capture['updates']] == sorted(r['deviceBlockFrame'] for r in capture['updates']), capture
+            result[source] = dict(capture=capture, delayMs=distribution(delay), workspace=str(h.workspace))
+            if source == 'fader': live(h, gesture, 'end', value=values[-1], revision=revision)
+    return result
+
+
+def internal_realtime_case(exe, source):
+    from test_fader_live import live, target as fader_target
+    from realtime_latency import observations, distribution
+    with native_host(exe, inputs=True, test_midi=True, audio_config={}) as h:
+        track = setup_signal(h)
+        if source == 'midi': mapping(h, target(track), min=-24, max=0, takeover='jump')
+        revision = h.read()['revision']
+        gesture = 'internal-latency'
+        if source == 'fader': live(h, gesture, 'begin', fader_target(track), revision=revision)
+        h.client.call('test.midi.latency_start', {'trackId': track})
+        before = metrics(h)
+        expected = []
+        capture = None
+        for index in range(120):
+            # This collection has no wall-clock deadline to catch up to. Wait
+            # for the previous actual application, then dither its next ingress
+            # phase over the 10 ms callback. The separate 60 Hz output-pressure
+            # fixture keeps its original sender and every original assertion.
+            time.sleep(((index * 7 + 3) % 11) / 1000)
+            raw = 16 + (index * 37) % 112
+            value = -24 + raw / 127 * 24
+            expected.append(value)
+            if source == 'midi': inject(h, (176, 7, raw))
+            else: live(h, gesture, 'update', value=value, revision=revision)
+            deadline = time.monotonic() + 1
+            while True:
+                capture = h.read('test.midi.latency')
+                assert capture['dropped'] == 0, capture
+                if len(capture['updates']) == len(expected):
+                    row = capture['updates'][-1]
+                    if row['status'] == 'applied': break
+                    assert row['status'] != 'superseded', ('Internal collection update coalesced', capture)
+                assert time.monotonic() < deadline, ('Internal collection application missing', capture)
+                time.sleep(.002)
+        delays = observations(capture, source, expected)
+        after = metrics(h)
+        result = dict(workspace=str(h.workspace), internalCapture=capture, internalLatencyMs=delays,
+                      internalDelayMs=distribution(delays),
+                      inputPacing='application acknowledgement then deterministic 0..10 ms phase dither; no catch-up',
+                      callbackOverruns=after['callbackOverruns']-before['callbackOverruns'],
+                      captureOverflows=after['captureOverflows'])
+        assert result['callbackOverruns'] == 0 and result['captureOverflows'] == 0, result
+        if source == 'fader': live(h, gesture, 'end', value=expected[-1], revision=revision)
+        h.edit('transport.stop')
+        return result
+
+
+def realtime(exe, *, destination=None):
     rounds = []
-    destination = ROOT/'.runtime/midi-latency-pairs.json'
+    destination = destination or ROOT/'.runtime/midi-latency-pairs.json'
+    destination.write_text('[]', encoding='utf8')
     for index in range(10):
         order = ('midi', 'fader') if index % 2 == 0 else ('fader', 'midi')
         pair = {'round': index+1, 'order': order}
-        for name in order:
-            pair[name] = midi_realtime_case(exe) if name == 'midi' else realtime_case(exe)
-        pair['differenceMs'] = pair['midi']['followDelayMs']-pair['fader']['followDelayMs']
+        pair['internal'] = {}
         rounds.append(pair)
+        for name in order:
+            try:
+                pair[name] = midi_realtime_case(exe) if name == 'midi' else realtime_case(exe)
+                pair['internal'][name] = internal_realtime_case(exe, name)
+            except Exception as error:
+                pair['failure'] = dict(path=name, diagnostics=failure_diagnostics(error), error=traceback.format_exc())
+                destination.write_text(json.dumps(rounds, ensure_ascii=False, indent=2), encoding='utf8')
+                raise
+            destination.write_text(json.dumps(rounds, ensure_ascii=False, indent=2), encoding='utf8')
+        pair['differenceMs'] = pair['internal']['midi']['internalDelayMs']['median']-pair['internal']['fader']['internalDelayMs']['median']
         destination.write_text(json.dumps(rounds, ensure_ascii=False, indent=2), encoding='utf8')
-        print('PAIR', index+1, 'MIDI', pair['midi']['followDelayMs'], 'fader', pair['fader']['followDelayMs'],
+        print('PAIR', index+1, 'MIDI', pair['internal']['midi']['internalDelayMs']['median'], 'fader', pair['internal']['fader']['internalDelayMs']['median'],
               'difference', round(pair['differenceMs'], 3), flush=True)
-    midi = [r['midi']['followDelayMs'] for r in rounds]
-    fader = [r['fader']['followDelayMs'] for r in rounds]
+    midi = [v for r in rounds for v in r['internal']['midi']['internalLatencyMs']]
+    fader = [v for r in rounds for v in r['internal']['fader']['internalLatencyMs']]
     differences = [r['differenceMs'] for r in rounds]
     result = {'rounds': rounds, 'midiMedianMs': statistics.median(midi), 'faderMedianMs': statistics.median(fader),
               'midiDelayMs': summary(midi), 'faderDelayMs': summary(fader),
-              'slowestMidiRound': rounds[max(range(len(rounds)), key=midi.__getitem__)],
+              'slowestMidiRound': max(rounds, key=lambda r: r['internal']['midi']['internalDelayMs']['max']),
               'allowedMedianExtraMs': 1, 'pairedDifferenceMs': {**summary(differences), 'min': min(differences), 'mean': statistics.mean(differences),
                   'negativeCount': sum(v < 0 for v in differences), 'zeroCount': sum(v == 0 for v in differences),
-                  'positiveCount': sum(v > 0 for v in differences)}, 'sampleRate': 48000, 'clockUncertaintyMs': 10}
-    assert result['midiMedianMs'] <= result['faderMedianMs']+1, ('MIDI median exceeds fader median + 1 ms', result)
+                  'positiveCount': sum(v > 0 for v in differences)}, 'sampleRate': 48000,
+              'clock': 'host high-resolution ticks; no Python-to-audio clock mapping',
+              'endToEndRole': '40 ms output-follow check only'}
+    from realtime_latency import compare
+    result['internalComparison'] = compare(midi, fader)
     return result
 
 
 CASES = {'guard': guard, 'learn': learn, 'resolution': resolution, 'pickup': pickup,
          'focus_persistence': focus_persistence, 'automation': automation, 'plugins': plugins, 'recording': recording,
-         'callback_direct': callback_direct, 'realtime': realtime}
+         'callback_direct': callback_direct, 'latency_contract': latency_contract, 'realtime': realtime}
 
 
 def main():
