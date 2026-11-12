@@ -18,7 +18,7 @@ function clipIdsFor(track: Session["tracks"][number]) {
 let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "scenes" | "drums";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -258,6 +258,11 @@ export async function togglePlayback() {
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Select a scanned ARA2-capable VST3 plugin/i, "请先扫描支持 ARA 2 的 VST3 插件"],
+    [/ARA plugin could not bind/i, "ARA 插件未能绑定，请检查插件可用性、授权和 ARA 模式"],
+    [/Finish and bounce cached vocal pitch edits before enabling ARA/i, "请先完成并固化人声音高编辑，再启用 ARA"],
+    [/Bounce existing clip time\/pitch processing before enabling ARA/i, "请先固化已有的片段时间或音高变换，再启用 ARA"],
+    [/Stop recording before changing ARA/i, "停止录音后可以更改 ARA"],
     [/Pitch source.*changed/i, "原始音频已变化，请重新检测音符"],
     [/Pitch time targets overlap/i, "音符时间与其他音符重叠，请调整目标范围"],
     [/Pitch time target is outside/i, "音符时间超出原始音频范围"],

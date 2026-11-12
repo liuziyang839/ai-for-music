@@ -26,6 +26,7 @@ import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openAudioAnalysis } from "./AudioAnalysis";
 import { openPitch } from "./PitchEditor";
+import { openAra } from "./AraEditor";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 import { harmonyBandHeight } from "./Harmony";
@@ -862,6 +863,7 @@ export function Arranger() {
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
           { label: "编辑人声音高", icon: <I.Note />, action: () => openPitch(h.clip.id, h.track.id) },
+          { label: "ARA 插件…", icon: <I.Chain />, action: () => openAra(h.clip.id, h.track.id) },
           ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),
           ...(crossfadePair(st.session, ids) ? [{ label: "交叉淡变…", icon: <I.Wave />, kbd: "X", action: () => openCrossfade(ids) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },

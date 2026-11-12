@@ -114,6 +114,8 @@ export function AnalysisNotices() {
   return <details onToggle={(e) => { if (e.currentTarget.open && !notices) void load(); }}><summary>关于 · 本地音频处理与第三方声明</summary>
     <p>ONNX Runtime 1.23.2（MIT，Microsoft） · Basic Pitch 0.4.0（Apache-2.0，Spotify AB）。CPU 本地处理。</p>
     <p>人声音高采用本项目 TD-PSOLA；复音回退采用 Rubber Band 4.0.0 R3（GPL-2.0-or-later）。Signalsmith Stretch 1.3.2（MIT）用于引擎比较。</p>
+      <p>ARA 2 使用 Celemony ARA SDK 2.3.0（Apache-2.0）及 JUCE 宿主支持。ARA 插件在主进程中运行。</p>
+      <p><a href="https://github.com/Celemony/ARA_SDK/tree/releases/2.3.0" target="_blank" rel="noreferrer">ARA SDK 来源</a></p>
     <p><a href="https://github.com/breakfastquay/rubberband/tree/v4.0.0" target="_blank" rel="noreferrer">Rubber Band 来源</a>{" · "}
       <a href="https://github.com/Signalsmith-Audio/signalsmith-stretch" target="_blank" rel="noreferrer">Signalsmith Stretch 来源</a></p>
     <p><a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noreferrer">ONNX Runtime 来源</a>{" · "}

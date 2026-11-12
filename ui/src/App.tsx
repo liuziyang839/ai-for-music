@@ -29,6 +29,7 @@ import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
 import { Warp } from "./components/Warp";
 import { PitchEditor } from "./components/PitchEditor";
+import { AraEditor } from "./components/AraEditor";
 import { Scenes } from "./components/Scenes";
 import { openHarmony } from "./components/Harmony";
 import { PresetDialog } from "./components/Presets";
@@ -61,6 +62,7 @@ function Dock() {
           <button className={"btn" + (dock === "takes" ? " on" : "")} onClick={() => set({ dock: "takes", editClipId: null })} title="录音录次与选段"><I.Wave size={13} />录次</button>
           <button className={"btn" + (dock === "warp" ? " on" : "")} onClick={() => set({ dock: "warp", editClipId: null })} title="对齐音频到拍点并保持音高"><I.Wave size={13} />Warp</button>
           <button className={"btn" + (dock === "pitch" ? " on" : "")} onClick={() => set({ dock: "pitch", editClipId: null })}><I.Note size={13} />人声音高</button>
+          <button className={"btn" + (dock === "ara" ? " on" : "")} onClick={() => set({ dock: "ara", editClipId: null })}>ARA</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
           <button className={"btn" + (dock === "scenes" ? " on" : "")} onClick={() => set({ dock: "scenes" })} title="场景网格 (F10)"><I.Grid size={13} />场景</button>
@@ -71,7 +73,7 @@ function Dock() {
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
         dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> :
-          dock === "pitch" ? <PitchEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+          dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );
 }

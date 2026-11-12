@@ -2116,13 +2116,16 @@ def update_sound_preset(preset_id: PresetId, name: PresetName | None = None, fav
 def list_available_plugins(filter: Annotated[str | None, Field(description="Case-insensitive substring of plugin name, ID, manufacturer or category.")] = None,
                             type: Annotated[Literal["instrument", "effect"] | None, Field(description="Only instruments or effects; omit for both.")] = None,
                             show_all_formats: bool | None = None) -> dict[str, Any]:
-    """List scanned VST2/VST3 plugin IDs for add_plugin. Built-in types need no scan: 4osc, eq, reverb, delay, compressor, chorus."""
+    """List scanned VST2/VST3 plugin IDs, ARA/ARA2 capability and API generation bounds. Built-in types need no scan."""
     plugins = []
+    fields = ("id", "name", "manufacturer", "category", "version", "format", "architecture", "defaultIsolationMode",
+              "isolationWarning", "isolationSuggested", "previousCrashCount", "otherFormats", "preferredPluginId",
+              "ara", "ara2", "araLowestApiGeneration", "araHighestApiGeneration")
     for plugin in (_read("plugins.list") if show_all_formats is None else _read("plugins.list", {"showAllFormats": show_all_formats})):
         kind = "instrument" if plugin["instrument"] else "effect"
         haystack = " ".join(str(plugin.get(key, "")) for key in ("id", "name", "manufacturer", "category"))
         if (type is None or kind == type) and (filter is None or filter.casefold() in haystack.casefold()):
-            plugins.append({key: plugin[key] for key in ("id", "name", "manufacturer", "category", "version", "format", "architecture", "defaultIsolationMode", "isolationWarning", "isolationSuggested", "previousCrashCount", "otherFormats", "preferredPluginId") if key in plugin} | {"type": kind})
+            plugins.append({key: plugin[key] for key in fields if key in plugin} | {"type": kind})
     return {"count": len(plugins), "plugins": plugins}
 
 
@@ -2576,6 +2579,36 @@ def apply_audio_tempo(job_id: Id, candidate: Literal[0, 1] = 0, action: Literal[
 def apply_audio_key(job_id: Id, candidate: Literal[0, 1, 2] = 0) -> dict[str, Any]:
     """Apply one of three detected keys through project.key. Piano-roll scale settings follow the project key; one undo step."""
     return _mutate("analysis.apply_key", {"jobId": job_id, "candidate": candidate})
+
+
+@_tool(name="ara.plugins", annotations=READ_ONLY)
+def list_ara_plugins() -> dict[str, Any]:
+    """List scanned ARA2-capable VST3 plugins and the host SDK version. ARA clip processors run in the main process."""
+    return _read("ara.plugins", {})
+
+
+@_tool(name="ara.get", annotations=READ_ONLY)
+def get_clip_ara(clip_id: Id) -> dict[str, Any]:
+    """Read clip ARA binding, actual source access, reported analysis, submitted playback regions and errors."""
+    return _read("ara.get", {"clipId": clip_id})
+
+
+@_tool(name="ara.enable")
+def enable_clip_ara(clip_id: Id, plugin_id: Id) -> dict[str, Any]:
+    """Enable a scanned ARA2 VST3 on one audio clip in one undo step. The processor runs in the main process."""
+    return _mutate("ara.enable", {"clipId": clip_id, "pluginId": plugin_id})
+
+
+@_tool(name="ara.disable")
+def disable_clip_ara(clip_id: Id) -> dict[str, Any]:
+    """Disable clip ARA and preserve its document and processor state for undo and re-enabling."""
+    return _mutate("ara.disable", {"clipId": clip_id})
+
+
+@_tool(name="ara.editor")
+def show_clip_ara_editor(clip_id: Id, visible: bool) -> dict[str, Any]:
+    """Open or close the enabled clip ARA editor. Close a briefly inspected editor when verification is finished."""
+    return _mutate("ara.editor", {"clipId": clip_id, "visible": visible})
 
 
 if __name__ == "__main__":

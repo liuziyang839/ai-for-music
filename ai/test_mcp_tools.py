@@ -419,9 +419,9 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_189_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_194_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 189)
+        self.assertEqual(len(tools), 194)
         self.assertTrue({'analysis.audio_to_midi','analysis.tempo','analysis.key','get_analysis_job',
                          'cancel_audio_analysis','analysis.apply_midi','analysis.apply_tempo','analysis.apply_key'} <= set(tools))
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
@@ -702,7 +702,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 189)
+                self.assertEqual(len(tools), 194)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1978,7 +1978,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 189)
+                self.assertEqual(len(tools.tools), 194)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
