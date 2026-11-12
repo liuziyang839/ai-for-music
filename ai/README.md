@@ -6,6 +6,14 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
+## Sampler and drum-machine draft
+
+Stage C passes 20 feature groups, including production UI drags, five automation modes, MIDI Learn, save/reopen and realtime pressure. Complete P1 reaches 28/29 groups. The existing MIDI realtime comparison reaches 7/10 current-build passes against 5/10 for an independently built HEAD, so C remains a draft. PDC aligns 44/46 cases with the two authorized dynamic exceptions. Evidence and binary hashes are retained in `.runtime/builtin-plugins.json`.
+
+`add_plugin(builtin_type="afm_sampler", new_track_name="Sampler")` and `afm_drum_machine` create instruments. `load_sampler(source, revision=None)` imports project Assets into an existing `instance_id`, a `track_id`, or a new track when both are omitted. Source fields include an absolute `path`, `mode` (`classic`, `one_shot`, `slice`), optional root/note/slot/zone and `replace_all`. Slice analysis uses `sensitivity` and `gap_ms`. Loading onto an ordinary instrument track replaces its instrument in one undo transaction. `get_sampler(instance_id)` exposes source files, waveform peaks, detected roots and key/velocity zones. Use `get_plugin_parameters` and `set_plugin_parameters` for physical ranges and normalized automation controls.
+
+`list_builtin_drum_kits()` lists program-synthesized 808/909 kits. `load_builtin_drum_kit(track_id, kit, revision=None)` loads either kit. `activate_drum_outputs(track_id, revision=None)` creates the existing managed output mixer channels. `set_drum_pad_send(track_id, note, return_track_id, db, revision=None)` sends one pad through its output mixer channel. `edit_drum_pad` accepts root, mode, slot and RackZones settings. Pattern drafts accept `seed`, and each step accepts `probability` from 0 to 1. Save/open and preset tools include embedded sampler assets. Structural pad/kit/sample edits require stopped transport.
+
 ## Equaliser and meters
 
 `add_plugin` accepts `afm_spectral_eq`, `afm_lufs` and `afm_spectrum`, including the master and parallel branches. Read physical ranges and persistent IDs with `get_plugin_parameters`, then use normalized `set_plugin_parameters`. The equaliser has eight `b1.*`–`b8.*` bands and reports zero latency. New factory sounds are included by `list_sound_presets(include_factory=True)`.
@@ -48,7 +56,7 @@ The catalog includes the native names `midi.quantize`, `midi.restore_timing`, `m
 
 `arp.set` queries with track_id alone and updates enabled, mode, rate, rate_type, gate, octaves, swing, latch, sync, rate_hz, velocity, fixed_velocity and seed. Rate is in quarter-note beats when sync is true and Hz otherwise. The pre-instrument processor reports zero latency. Tracks without an arpeggiator have no processor, and disabled arpeggiators are omitted from the audio graph. Stopped audition anchors its advancing sample clock at the current playhead and follows subsequent tempo changes. `arp.render` takes track_id and optional clip_ids/range/name while stopped. It copies the instrument track, disables the copy's arpeggiator, writes a new MIDI clip and mutes source clips in one undo step. Render timing uses the current audio sample rate. Native parameter details and snapshot fields are in [the bridge protocol](../docs/bridge-protocol.md).
 
-The typed catalog contains 165 tools. MIDI feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
+The typed catalog contains 171 tools in the stage-C draft. MIDI feature acceptance and complete regression results are retained in `.runtime/midi-tools.json`.
 
 The current run passes six feature groups in both default and test builds, all 13 native-named editing tools through the official SDK, 117 MCP tests and all 29 regression groups. MIDI realtime passed two consecutive ten-pair replays after the initial full-run latency failure, with final MIDI/fader medians of 10.5/13.5 ms under the unchanged fader-plus-1-ms gate. Stopped audition after tempo changes is sample-exact. The two specified dynamic PDC failures remain allowed. Full attempts and coverage limits are recorded in `.runtime/midi-tools.json`.
 

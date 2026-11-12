@@ -21,6 +21,7 @@ import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
+import { SamplerPanel, isSamplerType } from "./Sampler";
 
 export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[] }
@@ -86,6 +87,7 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   const [params, setParams] = useState<Param[]>([]);
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
+  const [samplerSlot, selectSamplerSlot] = useState(0);
   const busy = useRef(false);
   const fault = pluginFaultLabel(p);
   const load = async () => {
@@ -98,8 +100,11 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
     const t = setInterval(load, 700); // keep in sync with the plugin's own UI / automation
     return () => clearInterval(t);
   }, [p.id, fault]);
-  const filtered = q ? params.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : params;
-  const perPage = context ? 8 : PAGE;
+  const sampler = isSamplerType(p.builtinType);
+  const visible = sampler ? params.filter((entry) => !/^p\d+\./.test(entry.id)
+    || entry.id.startsWith(`p${samplerSlot + 1}.`) && !entry.id.endsWith(".mode")) : params;
+  const filtered = q ? visible.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : visible;
+  const perPage = sampler ? 32 : context ? 8 : PAGE;
   const pages = Math.max(1, Math.ceil(filtered.length / perPage));
   const shown = filtered.slice(page * perPage, page * perPage + perPage);
   const set = async (param: Param, normalized: number) => {
@@ -109,10 +114,10 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
     busy.current = false;
     if (r) setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, ...r } : x)));
   };
-  const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
+  const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (isAnalysisType(p.builtinType) ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : isAnalysisType(p.builtinType) ? 620 : 24 + cols * 66 }}>
+    <div data-midi-plugin={p.id} className={"device" + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : isAnalysisType(p.builtinType) || sampler ? 620 : 24 + cols * 66 }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
@@ -132,7 +137,9 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <PluginFault plugin={p} />
-      {p.builtinType && (isAnalysisType(p.builtinType)
+      {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set}
+        select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
+      {p.builtinType && !sampler && (isAnalysisType(p.builtinType)
         ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
@@ -161,13 +168,13 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
               onChange={(e) => void set(x, Number(e.target.value) / Math.max(1, x.choices!.length - 1))}>
               {x.choices.map((option, index) => <option value={index} key={option}>{option}</option>)}
             </select> : <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: load }} automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />}
-            <span className="pn">{x.name}</span>
+            <span className="pn">{sampler ? x.name.replace(/^第 \d+ 垫 /, "") : x.name}</span>
             <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
         ))}
         {p.ready && !p.error && !params.length && <div className="empty">点击“打开界面”进入插件窗口</div>}
       </div>
-      {params.length > perPage || q ? (
+      {visible.length > perPage || q ? (
         <div className="dfoot">
           <input className="input" style={{ height: 20, width: 110, fontSize: 11 }} placeholder="搜索参数" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} onKeyDown={(e) => e.stopPropagation()} />
           <span className="label">{filtered.length} 个参数</span>

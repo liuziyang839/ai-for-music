@@ -29,6 +29,7 @@ import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rul
 import { harmonyBandHeight } from "./Harmony";
 import { crossfadePair, openCrossfade } from "./Crossfade";
 import { dropMidiFile } from "./FileExchange";
+import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -914,8 +915,18 @@ export function Arranger() {
     const files = Array.from(e.dataTransfer.files);
     if (files.length) {
       e.preventDefault();
-      const [x] = local(e);
-      if (files.length !== 1) { useStore.getState().toast("每次请拖入一个 MIDI 文件", "error"); return; }
+      const [x, y] = local(e);
+      if (files.length !== 1) { useStore.getState().toast("每次请拖入一个音频或 MIDI 文件", "error"); return; }
+      if (isAudioSampleFile(files[0])) {
+        const target = tracks[rowIndexAt(y)];
+        try {
+          if (target?.kind === "audio") await withUploadedSample(files[0], ({ path }) => cmd("audio.import", {
+            trackId: target.id, path, startBeat: snapBeat(Math.max(0, x2b(x)), snap || 1, session),
+          }));
+          else await dropSamplerFile(files[0], target?.kind === "instrument" ? { trackId: target.id } : {});
+        } catch (error) { useStore.getState().toast(error instanceof Error ? error.message : String(error), "error"); }
+        return;
+      }
       await dropMidiFile(files[0], snapBeat(Math.max(0, x2b(x)), snap || 1, session, true));
       return;
     }

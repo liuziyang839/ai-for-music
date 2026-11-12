@@ -13,6 +13,8 @@ export interface CatalogPlugin extends PluginChoice {
 const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:4osc", builtin: "4osc", name: "4OSC 合成器", manufacturer: "内置", category: "合成器", instrument: true },
   { key: "builtin:drum_rack", builtin: "drum_rack", name: "鼓组采样器", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
+  { key: "builtin:afm_sampler", builtin: "afm_sampler", name: "采样器", manufacturer: "内置", category: "采样音源", instrument: true },
+  { key: "builtin:afm_drum_machine", builtin: "afm_drum_machine", name: "鼓机", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
   { key: "builtin:afm_limiter", builtin: "afm_limiter", name: "限制器", manufacturer: "内置", category: "限制与削波", instrument: false },
   { key: "builtin:afm_gate", builtin: "afm_gate", name: "门限", manufacturer: "内置", category: "门限与齿音", instrument: false },
   { key: "builtin:afm_saturator", builtin: "afm_saturator", name: "饱和", manufacturer: "内置", category: "失真与饱和", instrument: false },

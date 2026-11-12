@@ -32,7 +32,7 @@ if __package__:
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
                               MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit)
+                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler)
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
@@ -43,7 +43,7 @@ else:
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
                               MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit)
+                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler)
 
 mcp = FastMCP(
     "AI for Music",
@@ -731,8 +731,10 @@ DrumRevision = Annotated[int, Field(strict=True, ge=0, description="Apply agains
 
 
 def _drum_rack(rack: dict[str, Any]) -> dict[str, Any]:
-    keys = {"gainDb": "gain_db", "startSeconds": "start_seconds", "endSeconds": "end_seconds"}
+    keys = {"gainDb": "gain_db", "startSeconds": "start_seconds", "endSeconds": "end_seconds",
+            "detectedRoot": "detected_root", "detectedFrequency": "detected_frequency", "sampleRate": "sample_rate"}
     return {"instance_id": rack["instanceId"],
+            **({"type": rack["type"], "version": rack["version"], "source_file": rack.get("sourceFile", "")} if "version" in rack else {}),
             "pads": [{keys.get(key, key): value for key, value in pad.items()} for pad in rack["pads"]]}
 
 
@@ -746,6 +748,63 @@ def get_drum_rack(track_id: TrackId) -> dict[str, Any]:
     """Read the drum rack's MIDI pad map, sample paths and trim, choke, tuning, gain and pan settings."""
     response = _check(_send("drum.rack_get", {"trackId": track_id}), "drum.rack_get")
     return {"revision": response["revision"], **_drum_rack(response["result"])}
+
+
+@_tool(annotations=READ_ONLY)
+def get_sampler(instance_id: Id) -> dict[str, Any]:
+    """Read sampler or drum-machine assets, detected roots, waveform peaks, slots and key/velocity zones. Read automatable controls with get_plugin_parameters."""
+    response = _check(_send("sampler.get", {"instanceId": instance_id}), "sampler.get")
+    return {"revision": response["revision"], **_drum_rack(response["result"])}
+
+
+@_tool()
+def load_sampler(source: LoadSampler, revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Copy audio into project Assets and load classic, one-shot or transient-slice mode. Omit the destination to create an instrument track. Slice mode uses the existing transient detector and SlicePads asset writer."""
+    params = source.model_dump(by_alias=True, exclude_none=True)
+    if source.mode == "slice":
+        deadline = time.monotonic() + 30
+        while True:
+            preview = _check(_send("sampler.slice_preview", params), "sampler.slice_preview")["result"]
+            if preview["status"] == "ready":
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Sampler transient analysis timed out")
+            time.sleep(.075)
+    response = _mutate_at_revision("sampler.load", params, revision)
+    result = response["result"]
+    return _result(response, "Loaded sampler assets.", track_id=result["trackId"], **_drum_rack(result["sampler"]))
+
+
+@_tool(annotations=READ_ONLY)
+def list_builtin_drum_kits() -> dict[str, Any]:
+    """List program-synthesized 808-style and 909-style factory kits."""
+    response = _check(_send("drum.kit_list", {}), "drum.kit_list")
+    return {"kits": response["result"]}
+
+
+@_tool()
+def load_builtin_drum_kit(track_id: TrackId, kit: Literal[808, 909], revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Generate a deterministic factory kit and replace the drum machine's pads in one undo transaction."""
+    response = _mutate_at_revision("drum.kit_load", {"trackId": track_id, "kit": kit}, revision)
+    return _result(response, "Loaded synthesized drum kit.", **_drum_rack(response["result"]))
+
+
+@_tool()
+def activate_drum_outputs(track_id: TrackId, revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Assign loaded pads to their individual stereo buses and create mixer channels through the existing managed-rack routing."""
+    response = _mutate_at_revision("drum.outputs_activate", {"trackId": track_id}, revision)
+    result = response["result"]
+    buses = [{"index": row["index"], "name": row["name"], "channels": row["channels"], "enabled": row["enabled"],
+              "track_id": row["trackId"]} for row in result["outputBuses"]]
+    return _result(response, "Activated pad output channels.", instance_id=result["instanceId"], output_buses=buses)
+
+
+@_tool()
+def set_drum_pad_send(track_id: TrackId, note: DrumNote, return_track_id: TrackId,
+                      db: Annotated[float, Field(ge=-100, le=6, allow_inf_nan=False)], revision: DrumRevision | None = None) -> dict[str, Any]:
+    """Activate individual pad outputs and send one pad to an existing return. Its mixer send retains automation and MIDI Learn."""
+    response = _mutate_at_revision("drum.pad_send_set", {"trackId": track_id, "note": note, "returnId": return_track_id, "db": db}, revision)
+    return _result(response, "Updated drum-pad send.", **response["result"])
 
 
 @_tool()

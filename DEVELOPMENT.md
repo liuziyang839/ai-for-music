@@ -2,6 +2,22 @@
 
 ## 开发基线
 
+### P1 采样器与鼓机草稿
+
+阶段 C 的波形问题根因为浏览器动画帧函数被当作传输对象的方法调用，产生 `TypeError: Illegal invocation`。采用绑定正确接收者的包装函数后，起点、终点、循环起止点与交叉淡化均完成 `begin/update/end`，单步撤销、重做与取消通过。实际指针使用捕获，窗口监听持续跟踪拖动，切换采样槽或卸载面板会取消手势。Alt 拖动循环点，新增 Shift 拖动交叉淡化。DSP 每块读取控制值，活动声部的采样起点会跟随新裁剪边界。
+
+`afm_sampler` 与 `afm_drum_machine` 继承现有 DrumRack 的资源加载和 Assets 管理。新增 `SamplerDSP.*` 预分配 64 个声部及双通道 JUCE TPT 滤波器，提供经典／单次／切片、根音检测及覆盖、线性插值、交叉淡化循环、音量和滤波 ADSR、力度、复音和单音滑奏。32 个槽的稳定参数 ID 为 `p1.*` 至 `p32.*`，全局为 `polyphony`、`mono`、`glide`。采样器有 867 个参数，鼓机有 899 个参数。现代状态快照版本为 2。旧 `drum_rack` 工程副本按 B 的同一 24 位导出入口测得逐样本差 0。
+
+多采样选择使用 RackZones。切片使用 TransientAnalysis 和 SlicePads，SlicePads 的浮点 WAV 写入范围扩展到 8–192 kHz。浏览器 File 经有序 256 KiB 块上传，原生按标准 Base64 解码，验证重复块并在完成或取消时清理临时文件。源音频和切片写入工程 Assets。乐器轨拖入音频会在同一撤销事务内替换该轨音源。波形和鼓垫界面使用现有 React 设备链及浮动面板。
+
+鼓机默认 16 垫、上限 32 垫。每垫的立体声输出复用现有 managed rack 和混音台通道，单垫发送复用该输出通道的发送。`SyntheticDrums.*` 以确定性振荡器、噪声和包络生成 808／909 风格各 16 个 WAV。DrumPattern 新增步骤概率和显式种子，固定整数散列决定命中。三个采样器出厂预设和三个鼓机出厂预设通过现有 Presets 保存参数及内嵌采样资源。
+
+统一 C 原生构建 SHA-256 为 `cba642d51a409c84c8b64a2cc9331fccfa794c3e431e77e0d5efcacd4972849b`，功能验收 20/20。A、B 功能复验分别为 13/13、14/14。C 的五种自动化模式和两个新乐器的 MIDI Learn、撤销与重开通过。完整 P1 共 29 组，28 组通过。通用 MIDI 实时比较首次测得 MIDI／推子中位数 13.25／11.75 ms，超过 +1 ms 门槛。同构建十次复测为 5/10，独立 HEAD 交替对照为当前 7/10、基线 5/10，可用样本中位数差 +0.75 ms、p95 差 0 ms。当前构建未达到 10/10，阶段 C 停止提交。原始 MIDI 夹具与门槛用于最终判定，共享宿主测量探索另行归档。
+
+本轮运行 `scripts/build.ps1 -BuiltinTests -TestMidi` 重新构建 `app/ui`，生产资产与 `ui/dist` 的逐文件哈希一致，生产 App 的采样器、鼓机与播放中拖动通过。新增 PDC 两项均零样本偏差，完整 PDC 为 44/46，例外为 `dynamic`、`isolated_dynamic`。16 采样声部加 16 鼓垫、16 输出的实时压力回调超时为 0，最大处理时间约 1.144 ms。48 kHz／128 帧完整封装 CPU 中位数为采样器 2.8 μs、鼓机 2.9 μs，16 声部压力为 56.9／48.3 μs。最终表、所有尝试与停止原因见 `.runtime/builtin-plugins.json` 和 `.runtime/codex-briefs/builtin-C-final.result.md`。
+
+消息线程原先 16.789 ms 是 WebHost 表推送回调的墙钟占用。优化使用 `std::to_chars` 编码数值，在 WebView 构造最终 JSON 字符串。持续收到表事件时界面续订频谱租约，间隔 1500 ms 没有事件时读取完整遥测。生产 UI 十轮频谱开启累计 783 帧，回调占用中位数 1.892 ms、p95 2.327 ms、最大 3.002 ms，WebView 约 59.95 fps。整消息线程 CPU 记账空闲约 99.24%，观测 26.679 s，CPU 时间 203.125 ms。该环境 CPU 记账以 15.625 ms 跳变。推送回调之外的墙钟时间占 94.28%，独立分析定时器与请求处理使用其中一部分。频谱开关各十轮推子断言通过，共享时钟十对的跟随延迟中位数为关闭 12.5 ms、开启 12.0 ms，p95 差 +0.5 ms。
+
 ### P1 频谱均衡器与响度表
 
 阶段 B 增加 `afm_spectral_eq`、`afm_lufs`、`afm_spectrum`，原生注册和封装在 `BuiltinAnalysis.*`，DSP 与无锁数据通道在 `BuiltinAnalysisDSP.*`。参数、自动化、MIDI Learn、撤销、保存、出厂预设和应用内浮动面板沿用阶段 A 的入口。每种新增设备有三个中文出厂预设，响度目标为流媒体 −14、Apple −16、广播 −23 LUFS。阶段门槛、构建哈希和原始测量记录在 `.runtime/builtin-plugins.json` 的 `stageB`。
@@ -62,7 +78,7 @@ ADAA 的半个过采样帧群延迟用对称平均和整数移位补齐为一个
 
 使用 `powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -BuiltinTests -TestMidi` 构建原生 DSP 夹具与受保护的 MIDI 测试版本，再串行执行 `python tests/test_builtin_dynamics.py --regressions`。该脚本生成测试音频，记录精确延迟、独立真峰值、门限时序、传输函数、混叠、自动增益、LR4 幅相、每实例 48 kHz／128 帧处理耗时、状态往返和全部指定回归。报告包含二进制哈希、命令和日志。构建期间不运行实时延迟测试。
 
-参考算法来自 [ITU-R BS.1770-4](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf)，过采样与 LR4 实现使用仓库锁定的 JUCE，许可证沿用现有依赖记录。阶段 B 的频谱均衡器、LUFS、频谱仪以及阶段 C 的采样器／合成鼓套件等待前阶段验收。
+参考算法来自 [ITU-R BS.1770-4](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf)，过采样与 LR4 实现使用仓库锁定的 JUCE，许可证沿用现有依赖记录。阶段 B 已提交，阶段 C 在实际 WebView 波形手势失败后停止。
 
 ### MIDI 编辑与 MIDI 工具
 

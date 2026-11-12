@@ -22,7 +22,7 @@ Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
                              description="Stereo pan, -1 fully left, 0 center, +1 fully right.")]
 Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
 BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack",
-                      "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_spectral_eq", "afm_lufs", "afm_spectrum"]
+                      "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 
 
@@ -822,6 +822,10 @@ class SetDrumPad(InputModel):
     end_seconds: Annotated[float | None, Field(ge=0, le=30, allow_inf_nan=False, serialization_alias="endSeconds")] = None
     muted: Annotated[bool | None, Field(strict=True)] = None
     gated: Annotated[bool | None, Field(strict=True, description="Stop the sample at note-off when true.")] = None
+    zone: RackZoneSettings | None = None
+    root: DrumNote | None = None
+    mode: Literal["classic", "one_shot"] | None = None
+    slot: Annotated[int | None, Field(strict=True, ge=0, le=31)] = None
 
     @model_validator(mode="after")
     def ordered_trim(self) -> SetDrumPad:
@@ -837,12 +841,33 @@ class RemoveDrumPad(InputModel):
 DrumPadCommand = Annotated[SetDrumPad | RemoveDrumPad, Field(discriminator="action")]
 
 
+class LoadSampler(InputModel):
+    path: HostPath
+    track_id: Annotated[TrackId | None, Field(serialization_alias="trackId")] = None
+    instance_id: Annotated[Id | None, Field(serialization_alias="instanceId")] = None
+    mode: Literal["classic", "one_shot", "slice"] = "classic"
+    note: DrumNote | None = None
+    root: DrumNote | None = None
+    slot: Annotated[int | None, Field(strict=True, ge=0, le=31)] = None
+    zone: RackZoneSettings | None = None
+    replace_all: Annotated[bool, Field(strict=True, serialization_alias="replaceAll")] = False
+    sensitivity: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = .5
+    gap_ms: Annotated[float, Field(ge=1, le=1000, allow_inf_nan=False, serialization_alias="gapMs")] = 30
+
+    @model_validator(mode="after")
+    def one_destination(self):
+        if self.track_id is not None and self.instance_id is not None:
+            raise ValueError("Choose a track or an existing sampler instance")
+        return self
+
+
 class DrumStepInput(InputModel):
     index: Annotated[int, Field(strict=True, ge=0, le=127, description="Zero-based step within its lane.")]
     velocity: MidiVelocity = 100
     repeats: Annotated[int, Field(strict=True, ge=1, le=8)] = 1
     offset: Annotated[float, Field(ge=-0.25, le=0.25, allow_inf_nan=False, description="Advance or delay as a fraction of one step.")] = 0
     gate: Annotated[float, Field(ge=0.1, le=1, allow_inf_nan=False)] = 0.8
+    probability: Annotated[float | None, Field(ge=0, le=1, allow_inf_nan=False)] = None
 
 
 class DrumLaneInput(InputModel):
@@ -860,6 +885,7 @@ class DrumLaneInput(InputModel):
 
 
 class DrumPatternDraft(InputModel):
+    seed: Annotated[int | None, Field(strict=True, ge=0, le=2147483647)] = None
     pattern_id: Annotated[DrumPatternId | None, Field(serialization_alias="patternId")] = None
     name: DrumName | None = None
     step_count: Annotated[DrumStepCount | None, Field(serialization_alias="stepCount")] = None

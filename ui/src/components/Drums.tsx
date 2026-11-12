@@ -91,6 +91,7 @@ export function Drums() {
       <button className="btn small" disabled={locked} onClick={async () => { await newDrumTrack(); setTab("pads"); }}>
         <I.Plus size={12} />新建鼓轨
       </button>
+      <button className="btn small" disabled={locked} onClick={() => addPlugin({ builtin: "afm_drum_machine", instrument: true, name: "鼓机" }, null)}>合成鼓机</button>
       {tab === "pads" && selected?.type === "midi" && <button className="btn small"
         onClick={() => useStore.setState({ dock: "editor", editClipId: selected.id })}><I.Piano size={12} />编辑 MIDI</button>}
       {playing && <span className="label">停止播放后编辑</span>}
@@ -318,6 +319,8 @@ function StepFields({ lane, index, hit, name, count, locked, save, remove }: {
     {hit && <>
       <Numeric label="力度" value={step.velocity} change={(velocity) => setStep({ ...step, velocity })} min={1} max={127} step={1} disabled={locked} />
       <Numeric label="连打" value={step.repeats} change={(repeats) => setStep({ ...step, repeats })} min={1} max={8} step={1} disabled={locked} />
+      <Numeric label="概率 %" value={(step.probability ?? 1) * 100} change={(value) => setStep({ ...step, probability: value / 100 })}
+        min={0} max={100} step="any" disabled={locked} />
       <Numeric label="偏移 %" value={Number((step.offset * 100).toFixed(3))} change={(offset) => setStep({ ...step, offset: offset / 100 })}
         min={-25} max={25} step="any" disabled={locked} />
       <Numeric label="发音 %" value={Number((step.gate * 100).toFixed(3))} change={(gate) => setStep({ ...step, gate: gate / 100 })}
@@ -336,9 +339,11 @@ function PatternFields({ pattern, disabled, save }: {
   const [stepCount, setCount] = useState(pattern.stepCount);
   const [stepBeats, setBeats] = useState(pattern.stepBeats);
   const [swing, setSwing] = useState(pattern.swing);
-  return <form className="drum-fields" onSubmit={(e) => { e.preventDefault(); void save({ name, stepCount, stepBeats, swing }); }}>
+  const [seed, setSeed] = useState(pattern.seed ?? 0);
+  return <form className="drum-fields" onSubmit={(e) => { e.preventDefault(); void save({ name, stepCount, stepBeats, swing, seed }); }}>
     <label>名称 <input className="input drum-name" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} disabled={disabled} /></label>
     <Numeric label="总步数" value={stepCount} change={setCount} min={1} max={128} step={1} disabled={disabled} />
+    <Numeric label="概率种子" value={seed} change={setSeed} min={0} max={2147483647} step={1} disabled={disabled} />
     <label>分辨率 <select className="input" value={stepBeats} disabled={disabled} onChange={(e) => setBeats(Number(e.target.value))}>
       {!GRIDS.some(([value]) => value === stepBeats) && <option value={stepBeats}>{stepBeats.toFixed(4)} 拍</option>}
       {GRIDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

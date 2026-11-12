@@ -236,13 +236,14 @@ export interface Plugin {
   manufacturer: string;
   type: "instrument" | "effect";
   builtin: boolean;
-  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum";
+  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine";
   enabled: boolean;
   ready: boolean;
   error: string;
   hasEditor: boolean;
   isolation?: PluginIsolation;
   drumRack?: boolean;
+  sampler?: DrumRack;
   presetKey?: string;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
@@ -533,6 +534,12 @@ export interface ChordVoicing {
 }
 
 export interface DrumPad {
+  slot?: number;
+  zone?: RackZone;
+  detectedRoot?: number;
+  detectedFrequency?: number;
+  sampleRate?: number;
+  waveform?: number[];
   note: number;
   name: string;
   file: string;
@@ -548,10 +555,11 @@ export interface DrumPad {
   gated: boolean;
 }
 
-export interface DrumRack { instanceId: string; pads: DrumPad[] }
-export interface DrumStep { index: number; velocity: number; repeats: number; offset: number; gate: number }
+export interface DrumRack { instanceId: string; pads: DrumPad[]; type?: string; version?: number; sourceFile?: string }
+export interface DrumStep { index: number; velocity: number; repeats: number; offset: number; gate: number; probability?: number }
 export interface DrumLane { note: number; cycle: number; steps: DrumStep[] }
 export interface DrumPatternSummary {
+  seed?: number;
   id: string;
   name: string;
   stepCount: number;
