@@ -1,5 +1,25 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## AI for Music dynamics built-ins
+
+`plugin.builtin` accepts `afm_limiter`, `afm_gate`, `afm_saturator` and `afm_multiband` with the existing track, master, new-track or parallel-branch destination. Plugin snapshots include `builtinType` for these types. They run in the main process. Isolation commands apply to external plugins.
+
+`plugin.parameters {instanceId}` adds `minimum`, `maximum`, `defaultValue`, `step`, `unit` and `choices` for each new parameter. Parameter IDs are persistent. Values accepted by `plugin.parameter_set` and `parameter.live` remain normalized 0–1. Every setting is automatable and supports MIDI Learn. LR4 bands use stable IDs such as `b2.downThreshold`, `b2.upRatio`, `b2.solo` and `b2.bypass`. Their effective frequency order and DSP equations are described in DEVELOPMENT.md.
+
+Read-only `plugin.telemetry {instanceId}` returns `{instanceId,type,sampleRate,latencySamples,gainReductionDb,upwardGainDb}`. Gain arrays have four entries, with inactive bands at zero. `afm_meters` additionally carries `plugins`, a record keyed by plugin instance ID with these telemetry objects, sampled on the message thread at the existing 30 Hz rate. Audio callbacks publish fixed-size atomic meter values. These measurements cover gain reduction and upward gain. Loudness and spectrum telemetry belong to the pending stage B implementation.
+
+`routing.sidechain_set` accepts the new gate and multiband instances. The main stereo pair stays on inputs 0–1 and the detector uses inputs 2–3. The gate exposes detector filters, listen and ducking as ordinary parameters. Gate default lookahead is zero, limiter lookahead is 0.5–5 ms, and saturation oversampling is off/2x/4x with 2x as default. Exact active delay can be read from telemetry and participates in PDC.
+
+`preset.list {includeFactory?:false}` retains the existing user-library query. With `includeFactory:true` it also generates and includes Chinese factory presets stored in `Presets/Factory` with the existing payload format. `preset.apply`, `preset.update` and `preset.save` use the normal mechanisms. The device browser includes factory presets.
+
+The UI opens these devices in its embedded React device chain. The device's detach control opens a movable, resizable React panel inside the application. `plugin.editor` on these types returns `{instanceId,editor:"embedded"}` for the frontend. External and classic plugin editors retain their established entry points. Stage A evidence and coverage are recorded in `.runtime/builtin-plugins.json`.
+
+The resumed stage A implementation passes 13/13 feature groups, including all five saturation curves at both required sample rates and three drives, actual 4x lookahead peak detection, musical gain-reduction comparison, wet/dry phase alignment, complete wrapper timing and continuous-play latency changes. Saturation now reports 61/76 samples for 2x/4x and zero with oversampling off. Complete regression and commit status are recorded in the report; later stages require this full gate.
+
+The original full replay failed the existing fader `realtime` round-trip gate (<1600 frames). The continuation retains that report and adds measured maxima, quantiles, update identities and structured failure diagnostics. Ten consecutive repeats pass. An independently built HEAD `82adf0b` and the current build also pass ten alternating runs each. Round-trip median and p95 differences are 0.250 ms and 0.104 ms, meeting the user's environmental-flake policy. Raw evidence is retained in `.runtime/builtin-A-fader-repeat.json` and `.runtime/builtin-A-fader-comparison.json`.
+
+The continuation passes 13/13 feature groups. Its complete raw replay passes 25/27 regression groups, with fader and paired-fader realtime failures retained. Each subsequent failing timing metric meets the user's ten-repeat and ten-alternating-run policy. The final follow-delay medians are both 14.5 ms and current/baseline p95 values are 18/16 ms. Per-update follow medians are equal and the p95 difference is −0.313 ms. MIDI replay also passes at MIDI/fader medians of 13/14.75 ms. All 27 groups satisfy the stage gate under that policy. The report retains raw exit code 1 and an explicit environmental acceptance. Nine UI suites, 117 MCP tests, four deterministic observation tests and the UI build pass. PDC aligns 39/41 cases, with only the allowed dynamic exceptions and all ten built-in cases aligned.
+
 ## MIDI Learn
 
 `midi_map.list {}` is read-only and returns `{mappings,inputs,learning,learnedId,learnError,focus,droppedEvents}`.
@@ -535,7 +555,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - Background colour of the window/webview `#0e1014` to avoid a white flash.
 - Keyboard: the webview owns keyboard focus; the UI implements shortcuts and calls commands.
 - `--headless` keeps working (no window, ControlServer only) for tests.
-- Plugin editor windows stay native `DocumentWindow`s.
+- External and classic plugin editors use native `DocumentWindow`s. AI for Music dynamics use embedded or application-internal floating React panels.
 
 ## 6. v3 additions (automation, recording, track duplicate)
 

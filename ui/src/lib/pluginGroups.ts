@@ -13,11 +13,15 @@ export interface CatalogPlugin extends PluginChoice {
 const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:4osc", builtin: "4osc", name: "4OSC 合成器", manufacturer: "内置", category: "合成器", instrument: true },
   { key: "builtin:drum_rack", builtin: "drum_rack", name: "鼓组采样器", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
-  { key: "builtin:eq", builtin: "eq", name: "均衡器", manufacturer: "内置", category: "均衡与滤波", instrument: false },
-  { key: "builtin:compressor", builtin: "compressor", name: "压缩器", manufacturer: "内置", category: "压缩", instrument: false },
-  { key: "builtin:reverb", builtin: "reverb", name: "混响", manufacturer: "内置", category: "混响", instrument: false },
-  { key: "builtin:delay", builtin: "delay", name: "延迟", manufacturer: "内置", category: "延迟", instrument: false },
-  { key: "builtin:chorus", builtin: "chorus", name: "合唱", manufacturer: "内置", category: "调制", instrument: false },
+  { key: "builtin:afm_limiter", builtin: "afm_limiter", name: "限制器", manufacturer: "内置", category: "限制与削波", instrument: false },
+  { key: "builtin:afm_gate", builtin: "afm_gate", name: "门限", manufacturer: "内置", category: "门限与齿音", instrument: false },
+  { key: "builtin:afm_saturator", builtin: "afm_saturator", name: "饱和", manufacturer: "内置", category: "失真与饱和", instrument: false },
+  { key: "builtin:afm_multiband", builtin: "afm_multiband", name: "多段压缩", manufacturer: "内置", category: "动态处理", instrument: false },
+  { key: "builtin:eq", builtin: "eq", name: "均衡器", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:compressor", builtin: "compressor", name: "压缩器", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:reverb", builtin: "reverb", name: "混响", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:delay", builtin: "delay", name: "延迟", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:chorus", builtin: "chorus", name: "合唱", manufacturer: "内置", category: "经典", instrument: false },
 ];
 
 // Match specific names first. A category like Dynamics can cover several functions.

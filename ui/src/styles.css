@@ -969,3 +969,10 @@ kbd { font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; background: 
 .midi-tools-fields label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .midi-tools-fields .input { max-width: 155px; }
 .midi-tools-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.builtin-meter { padding: 5px 10px; display: grid; gap: 3px; border-bottom: 1px solid var(--border); }
+.builtin-gr { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+.builtin-gr meter { flex: 1; min-width: 35px; height: 8px; }
+.builtin-gr output { min-width: 54px; font-variant-numeric: tabular-nums; }
+.builtin-choice { width: 62px; font-size: 10px; margin: 8px 0; padding: 2px; }
+.builtin-floating { position: fixed; width: 600px; max-width: 92vw; min-width: 300px; max-height: 85vh; overflow: auto; resize: both; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 10px 40px #0008; border-radius: 6px; }
+.builtin-floating-title { display: flex; align-items: center; justify-content: space-between; padding: 5px 9px; cursor: move; user-select: none; background: var(--raised); }

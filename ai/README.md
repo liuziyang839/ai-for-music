@@ -6,6 +6,22 @@ use a real Python executable to launch it. For a separate environment, install
 
 The tools are:
 
+## Built-in dynamics
+
+`add_plugin` accepts `builtin_type="afm_limiter"`, `"afm_gate"`, `"afm_saturator"` and `"afm_multiband"` on audio/instrument tracks, parallel branches, new tracks and `track_id="master"`. These effects run in process. Read their IDs and parameter ranges with `get_plugin_parameters`, then use `set_plugin_parameters` with normalized values. All settings support the host automation modes and MIDI Learn.
+
+`get_builtin_plugin_telemetry(instance_id)` reads reported sample latency, four per-band gain-reduction values and upward gain in dB. The new gate and multiband accept the existing sidechain routing tool. Limiter lookahead, optional gate lookahead and saturation oversampling contribute to PDC. The default gate and multiband are zero latency, and saturation with oversampling off is zero latency.
+
+`list_sound_presets(include_factory=True)` includes the generated Chinese factory sounds. Apply them with `load_sound_preset` and save edited sounds using the existing library tools. The multiband presets include “OTT 风格”. Calling the existing list tool with its default arguments retains the user-library query.
+
+These devices render in the React device chain with detachable application-internal panels. Native `plugin.editor` returns an embedded-editor descriptor for the frontend. Stage A acceptance and all regression results are recorded in `.runtime/builtin-plugins.json`. LUFS and spectrum reads depend on the pending stage B implementation.
+
+The resumed stage A implementation passes all 13 feature groups. All five saturation curves at 44.1/48 kHz and +12/+24/+36 dB exceed the unchanged 20 dB alias gate (minimum 31.857 dB). The music-signal true-peak mean reduction penalty is at most 0.232 dB against the 0.5 dB gate. Wet/dry phase, complete native wrapper cost and continuous-play latency changes are now covered. The complete regression/commit gate and subsequent stages are recorded in the report.
+
+The original full replay failed the existing fader `realtime` round-trip gate (<1600 frames). The continuation retains the failed report and adds structured measurement diagnostics. Ten consecutive repeats pass, followed by ten alternating runs each of an independently built HEAD `82adf0b` and the current build, all passing. Round-trip median and p95 differences are 0.250 ms and 0.104 ms, meeting the user's environmental-flake policy.
+
+The continuation satisfies all 27 regression groups under the user's environmental retry policy. The raw full replay and later fader failures remain in the report with their actual values and exit codes. Each failing timing metric meets ten same-build repeats and ten alternating runs per build. The MIDI replay passes at MIDI/fader medians of 13/14.75 ms. All nine UI suites, 117 MCP tests, four deterministic observation tests and the UI build pass. PDC aligns 39/41 cases, with only the two allowed dynamic exceptions and all ten built-in cases aligned.
+
 ## MIDI editing tools
 
 The catalog includes the native names `midi.quantize`, `midi.restore_timing`, `midi.groove_extract`, `midi.scale_quantize`, `project.key`, `midi.humanize`, `midi.legato`, `midi.velocity`, `midi.strum`, `clip.merge`, `clip.split`, `arp.set` and `arp.render`. Each mutation uses one native undo transaction. The established `quantize` and `split_clip` names remain available.
@@ -30,7 +46,7 @@ MIDI Learn uses callback-side atomic live publication and source-time message-th
 
 The six new tool names are `midi_map.list`, `midi_map.create`, `midi_map.update`, `midi_map.delete`, `midi_map.learn`, `midi_map.set_enabled`. List exposes project/global rows, conflicts, missing targets and pickup direction. Create takes a typed `mapping` with `source`, `target`, and optional behavior. Update takes `mapping_id` and typed `changes`; delete/enabled take `mapping_id`. Learn takes a target and optional options, or `cancel:true`; poll list after moving the controller and 250 ms idle. Normal mutations fetch/retry the current revision using the existing MCP boundary.
 
-Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog contains 162 tools.
+Sources support CC, CC14, NRPN, pitch bend, channel pressure and notes, per port/channel, with three relative CC encodings. Targets use native stable IDs or focus indexes 0–7 (sends 0–1). Defaults are project scope, Pickup, consumed input, dB-linear volume, 500 ms gesture timeout. Options include min/max, inversion, log curve, jump/scaling, toggle/momentary/trigger, forward to track, enabled and scope. Ambiguous relative movements can be overridden manually. Project matches override globals; missing targets remain listed and can recover after undo. Test injection/capture is never registered as MCP tools. The typed catalog contains 163 tools.
 
 The controller settings page provides editable global `eight_knobs_transport` and `eight_faders` templates. Their rows use the same six MIDI tools; `bank.gain {index:0..7}` addresses the current bank's eight tracks. MCU input/output selection and extender configuration use the native `midi_controller.*` settings API, not additional MCP tools. MCU runtime bindings stay outside user mapping rows; touch signals use direct begin/end and motor feedback is suppressed while touched. Capture/latency evidence remains in `.runtime/midi-learn.json`; physical MCU hardware is unverified.
 

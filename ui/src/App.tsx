@@ -10,7 +10,7 @@ import { Inspector } from "./components/Inspector";
 import { MenuHost } from "./components/Menu";
 import { Mixer } from "./components/Mixer";
 import { PianoRoll } from "./components/PianoRoll";
-import { Devices } from "./components/Devices";
+import { Devices, FloatingBuiltinDevices } from "./components/Devices";
 import { Drums } from "./components/Drums";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
@@ -347,6 +347,7 @@ export function App() {
       <InstrumentOutputs />
       <TrackRenderDialog />
       <PresetDialog />
+      <FloatingBuiltinDevices />
       <SongMapDialog />
       <CrossfadeDialog />
       <GrooveDialog />

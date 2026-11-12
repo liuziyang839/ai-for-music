@@ -1,10 +1,11 @@
 // Ableton-style device chain for the selected track: each plugin is a panel
 // with its automatable parameters as knobs (works for built-ins and VST3s).
 import { useEffect, useRef, useState } from "react";
-import type { Plugin, RackBranch, Track } from "../bridge/types";
+import type { BuiltinTelemetry, Plugin, RackBranch, Track } from "../bridge/types";
 import { dbToFaderPos, faderPosToDb, formatDb, formatPan, isMixTrack } from "../lib/music";
 import { pluginCatalog } from "../lib/pluginGroups";
-import { addPlugin, createParallelRack, editorLabel, openPluginEditor } from "../plugins";
+import { addPlugin, createParallelRack, editorLabel, floatBuiltinEditor, leafPlugins, openPluginEditor } from "../plugins";
+import { dragPointer } from "../lib/canvas";
 import { backend, cmd, useStore } from "../store";
 import { toggleLane, useSelectedTrack } from "./Arranger";
 import { EditableText, Knob } from "./Controls";
@@ -20,7 +21,8 @@ import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
 import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 
-interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean }
+interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
+  minimum?: number; maximum?: number; choices?: string[] }
 const PAGE = 16;
 
 type BranchContext = { rack: Plugin; branch: RackBranch };
@@ -50,7 +52,35 @@ function deviceRackItems(p: Plugin, trackId: string, context?: BranchContext): M
   ];
 }
 
-function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?: BranchContext }) {
+function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
+  const [data, setData] = useState<BuiltinTelemetry | null>(null);
+  useEffect(() => {
+    let active = true;
+    void backend.request<BuiltinTelemetry>("plugin.telemetry", { instanceId: plugin.id }).then((r) => {
+      if (active && r.ok && r.result) setData(r.result);
+    });
+    const unsubscribe = backend.on("afm_meters", (meters) => {
+      const latest = meters.plugins?.[plugin.id];
+      if (latest) setData(latest);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [plugin.id]);
+  const bands = plugin.builtinType === "afm_multiband" ? 3 + Math.round(params.find((x) => x.id === "bands")?.normalized ?? 0) : 1;
+  return <div className="builtin-meter" aria-label="动态处理表">
+    {plugin.builtinType !== "afm_saturator" && Array.from({ length: bands }, (_, band) => {
+      const reduction = data?.gainReductionDb[band] ?? 0;
+      const upward = data?.upwardGainDb[band] ?? 0;
+      return <div className="builtin-gr" key={band}>
+        <span>{bands > 1 ? `${band + 1} 段` : "衰减"}</span>
+        <meter min={0} max={48} value={reduction} aria-label={`${band + 1} 段增益衰减`} />
+        <output>{reduction.toFixed(1)} dB{upward > .05 ? ` / 提升 ${upward.toFixed(1)} dB` : ""}</output>
+      </div>;
+    })}
+    <span className="label">延迟 {data?.latencySamples ?? 0} 样本</span>
+  </div>;
+}
+
+function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId: string; context?: BranchContext; detached?: boolean }) {
   const [params, setParams] = useState<Param[]>([]);
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
@@ -80,12 +110,13 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
   const cols = Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.enabled ? "" : " off")} style={{ width: 24 + cols * 66 }}>
+    <div data-midi-plugin={p.id} className={"device" + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : 24 + cols * 66 }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
-        {p.hasEditor && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
+        {p.hasEditor && !p.builtinType && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
           onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
+        {p.builtinType && !detached && <button className="btn flat small" title="弹出设备面板" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />弹出</button>}
         {p.presetKey && <button className="btn flat icon small" title={`保存 ${p.name} 预设`} aria-label={`保存 ${p.name} 预设`}
           disabled={!p.ready || !!p.error} onClick={() => openPresetSave({ kind: "device", instanceId: p.id, name: p.name })}><I.Save size={12} /></button>}
         <button className="btn flat icon small" title="更多" onClick={(e) => openMenu(e, [
@@ -99,6 +130,7 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
       </div>
       <PluginFault plugin={p} />
+      {p.builtinType && <BuiltinMeter plugin={p} params={params} />}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
@@ -119,7 +151,12 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
                 if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
               } },
             ])}>
-            <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: load }} automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />
+            {x.choices?.length ? <select className="input builtin-choice" aria-label={x.name} disabled={!!x.macroId}
+              data-midi-target={JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id } })}
+              value={Math.round(x.normalized * (x.choices.length - 1))}
+              onChange={(e) => void set(x, Number(e.target.value) / Math.max(1, x.choices!.length - 1))}>
+              {x.choices.map((option, index) => <option value={index} key={option}>{option}</option>)}
+            </select> : <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: load }} automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />}
             <span className="pn">{x.name}</span>
             <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
@@ -137,6 +174,35 @@ function Device({ p, trackId, context }: { p: Plugin; trackId: string; context?:
       ) : null}
     </div>
   );
+}
+
+function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: string; order: number }) {
+  const [position, setPosition] = useState({ left: 120 + order * 24, top: 90 + order * 24 });
+  return <section className="builtin-floating" aria-label={`${plugin.name} 浮动面板`}
+    style={{ ...position, zIndex: 160 + order }}>
+    <div className="builtin-floating-title" onPointerDown={(event) => {
+      const start = position;
+      dragPointer(event, (dx, dy) => setPosition({ left: Math.max(0, Math.min(window.innerWidth - 160, start.left + dx)),
+        top: Math.max(0, Math.min(window.innerHeight - 60, start.top + dy)) }));
+    }}>
+      <strong>{plugin.name}</strong>
+      <button className="btn flat icon small" aria-label={`收起 ${plugin.name} 浮动面板`} onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => { const state = useStore.getState(); state.set({ floatingBuiltinIds: state.floatingBuiltinIds.filter((id) => id !== plugin.id) }); }}><I.X size={13} /></button>
+    </div>
+    <Device p={plugin} trackId={trackId} detached />
+  </section>;
+}
+
+export function FloatingBuiltinDevices() {
+  const ids = useStore((s) => s.floatingBuiltinIds);
+  const session = useStore((s) => s.session);
+  useEffect(() => { useStore.getState().set({ floatingBuiltinIds: [] }); }, [session?.projectPath]);
+  const devices = [...(session?.tracks ?? []).flatMap((t) => leafPlugins(t.plugins).map((plugin) => ({ plugin, trackId: t.id }))),
+    ...leafPlugins(session?.master.plugins ?? []).map((plugin) => ({ plugin, trackId: "master" }))];
+  return <>{ids.map((id, order) => {
+    const device = devices.find((d) => d.plugin.id === id && d.plugin.builtinType);
+    return device ? <FloatingBuiltin key={id} {...device} order={order} /> : null;
+  })}</>;
 }
 
 function branchPlugins(trackId: string, rack: Plugin, branch: RackBranch): MenuItem[] {
@@ -238,6 +304,13 @@ function RackDevice({ rack, track }: { rack: Plugin; track: Track }) {
 export function Devices() {
   const t = useSelectedTrack();
   const playing = useStore((s) => !!s.session?.playing);
+  const master = useStore((s) => s.selectedTrackId === "master" ? s.session?.master : null);
+  if (master) return <div className="devices" aria-label="主输出设备链">
+    {master.plugins.map((plugin) => <Device key={plugin.id} p={plugin} trackId="master" />)}
+    <div className="device-add" onClick={(event) => openMenu(event, pluginMenuItems("master"))} title="添加主输出效果器">
+      <span><I.Plus size={18} />添加效果器</span>
+    </div>
+  </div>;
   if (!t) return <div className="roll-empty">选择一条轨道查看它的设备链</div>;
   return (
     <div className="devices">

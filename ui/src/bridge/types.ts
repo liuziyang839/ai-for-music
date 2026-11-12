@@ -236,6 +236,7 @@ export interface Plugin {
   manufacturer: string;
   type: "instrument" | "effect";
   builtin: boolean;
+  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -603,6 +604,16 @@ export interface Transport {
 export interface Meters {
   master: [number, number];
   tracks: Record<string, [number, number]>;
+  plugins?: Record<string, BuiltinTelemetry>;
+}
+
+export interface BuiltinTelemetry {
+  instanceId: string;
+  type: string;
+  latencySamples: number;
+  sampleRate: number;
+  gainReductionDb: number[];
+  upwardGainDb: number[];
 }
 
 export interface Activity {

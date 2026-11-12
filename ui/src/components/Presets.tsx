@@ -104,7 +104,7 @@ export function PresetPanel() {
   useEffect(() => {
     if (!backend.native) return;
     let active = true;
-    backend.request<{ presets: SoundPreset[]; unreadable: number }>("preset.list").then((result) => {
+    backend.request<{ presets: SoundPreset[]; unreadable: number }>("preset.list", { includeFactory: true }).then((result) => {
       if (active && result.ok && result.result) setLibrary(result.result);
     });
     return () => { active = false; };

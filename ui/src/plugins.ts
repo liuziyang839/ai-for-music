@@ -41,6 +41,13 @@ export function editorLabel(p: Plugin) {
 
 export function openPluginEditor(p: Plugin) {
   if (!p.hasEditor || !p.ready || p.error || pluginFaultLabel(p)) return;
+  if (p.builtinType) {
+    const state = useStore.getState();
+    const owner = state.session?.tracks.find((t) => leafPlugins(t.plugins).some((d) => d.id === p.id));
+    state.selectTrack(owner?.id ?? "master");
+    state.set({ dock: "devices", dockOpen: true });
+    return;
+  }
   if (!backend.native) {
     useStore.getState().toast("在桌面程序中可以打开插件窗口");
     return;
@@ -51,6 +58,11 @@ export function openPluginEditor(p: Plugin) {
     return;
   }
   return cmd("plugin.editor", { instanceId: p.id });
+}
+
+export function floatBuiltinEditor(instanceId: string) {
+  const state = useStore.getState();
+  state.set({ floatingBuiltinIds: [...state.floatingBuiltinIds.filter((id) => id !== instanceId), instanceId] });
 }
 
 let pendingOpen: (() => void) | undefined;

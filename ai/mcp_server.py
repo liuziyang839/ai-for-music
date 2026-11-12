@@ -1991,9 +1991,9 @@ def _preset_summary(preset: dict[str, Any]) -> dict[str, Any]:
 
 @_tool(annotations=READ_ONLY)
 def list_sound_presets(query: Annotated[str | None, Field(max_length=100, description="Match the preset name, device name or maker.")] = None,
-                       kind: PresetKind | None = None, favorite_only: bool = False) -> dict[str, Any]:
+                       kind: PresetKind | None = None, favorite_only: bool = False, include_factory: bool = False) -> dict[str, Any]:
     """Search the workspace's reusable plugin, effects chain, and track sound presets. Reports missing plugins."""
-    result = _read("preset.list")
+    result = _read("preset.list", {"includeFactory": True}) if include_factory else _read("preset.list")
     needle = (query or "").strip().casefold()
     presets = []
     for preset in result["presets"]:
@@ -2115,8 +2115,8 @@ def add_plugin(track_id: MixTrackId | None = None,
     if builtin_type is not None:
         if isolation_mode is not None:
             raise ValueError("isolation_mode applies to external VST2/VST3 plugins only")
-        if track_id == "master":
-            raise ValueError("The bridge documents master support for external VST2/VST3s only")
+        if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband"):
+            raise ValueError("The bridge documents master support for external VST2/VST3s and AI for Music effects only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
         method, params = "plugin.load", {**target, "pluginId": plugin_id}
@@ -2143,11 +2143,18 @@ def get_plugin_parameters(instance_id: Id,
     for parameter in _read("plugin.parameters", {"instanceId": instance_id}):
         haystack = " ".join(str(parameter.get(key, "")) for key in ("id", "name", "label"))
         if search is None or search.casefold() in haystack.casefold():
-            item = {"parameter_id": parameter["id"], **{key: parameter[key] for key in ("name", "label", "text", "normalized") if key in parameter}}
+            item = {"parameter_id": parameter["id"], **{key: parameter[key] for key in
+                    ("name", "label", "text", "normalized", "minimum", "maximum", "defaultValue", "step", "unit", "choices") if key in parameter}}
             if "macroId" in parameter:
                 item["macro_id"] = parameter["macroId"]
             parameters.append(item)
     return {"instance_id": instance_id, "count": len(parameters), "parameters": parameters}
+
+
+@_tool(annotations=READ_ONLY)
+def get_builtin_plugin_telemetry(instance_id: Id) -> dict[str, Any]:
+    """Read AI for Music dynamics latency, per-band gain reduction and upward gain in dB. Built-ins run in process."""
+    return _read("plugin.telemetry", {"instanceId": instance_id})
 
 
 @_tool()

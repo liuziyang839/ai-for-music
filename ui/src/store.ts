@@ -86,6 +86,7 @@ interface State {
   presetsOpen: boolean;
   presetTargetId: string | null;
   presetAction: PresetAction | null;
+  floatingBuiltinIds: string[];
   autoLanes: Record<string, string>;
   scale: { root: number; mode: string };
   harmonyGuide: boolean;
@@ -99,6 +100,7 @@ interface State {
 
 export const useStore = create<State>((set, get) => ({
   session: null,
+  floatingBuiltinIds: [],
   transport: { playing: false, recording: false, positionBeats: 0, positionSeconds: 0, bpm: 120 },
   activity: [],
   toasts: [],
