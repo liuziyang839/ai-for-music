@@ -19,6 +19,7 @@ import sys
 import time
 import traceback
 import uuid
+import zipfile
 
 from test_builtin_dynamics import ROOT, REPORT, FIXTURE, np, rms, db, set_parameter, automation, midi, regressions
 from test_v3 import native_host, wait_until
@@ -607,21 +608,33 @@ def drum_patterns_kits(exe):
 
 
 def legacy(exe):
-    golden=json.loads((ROOT/'.runtime/builtin-C-legacy-golden.json').read_text(encoding='utf8'))
+    fixture=ROOT/'tests/fixtures/builtin-legacy-golden.zip'
     with native_host(exe) as h:
         copy=h.workspace/'Legacy-copy'
-        shutil.copytree(Path(golden['projectPath']).parent,copy)
-        h.edit('project.open',dict(path=str(copy/Path(golden['projectPath']).name)))
+        with zipfile.ZipFile(fixture) as archive:
+            golden=json.loads(archive.read('manifest.json'))
+            assert golden['sha256']=='e8cd43c93f40f8448104edd84f2124b04d9f369c7653829788724989fdd0d47b'
+            for relative,digest in golden['files'].items():
+                target=(copy/relative).resolve()
+                assert target.is_relative_to(copy.resolve()), relative
+                data=archive.read(relative)
+                assert hashlib.sha256(data).hexdigest()==digest, relative
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(data)
+        h.edit('project.open',dict(path=str(copy/golden['projectPath'])))
         # The pre-change golden used Bridge.render's 24-bit PCM export. Compare
         # the same render entry point and format on both accepted builds.
         _, (rate,current)=h.render(4)
         current=np.asarray(current)
-        previous=np.load(golden['golden'])
+        previous=np.load(copy/golden['golden'])
+        assert previous.shape==tuple(golden['shape'])
+        assert hashlib.sha256(previous.astype('<f8').tobytes()).hexdigest()==golden['sha256']
         assert current.shape==previous.shape and np.array_equal(current,previous), float(np.max(np.abs(current-previous)))
         digest=hashlib.sha256(current.astype('<f8').tobytes()).hexdigest()
         assert digest==golden['sha256']
         return dict(sourceCommit=golden['sourceCommit'],sourceExecutableSha256=golden['executableSha256'],
-                    frames=current.shape[1],maximumSampleDelta=0,pcmSha256=digest,workspace=str(h.workspace))
+                    frames=current.shape[1],maximumSampleDelta=0,pcmSha256=digest,workspace=str(h.workspace),
+                    fixtureSha256=hashlib.sha256(fixture.read_bytes()).hexdigest())
 
 
 def wrapper_cpu(exe):

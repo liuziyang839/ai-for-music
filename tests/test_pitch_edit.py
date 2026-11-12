@@ -447,7 +447,7 @@ def main():
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as zipped:
             for directory in OWNED:
                 for path in directory.rglob('*'):
-                    if path.is_file() and path.suffix.lower() in ['.wav', '.json', '.log', '.tracktionedit', '.aimusic']:
+                    if path.is_file() and path.suffix.lower() in ['.wav', '.json', '.log', '.blocks', '.tracktionedit', '.aimusic']:
                         zipped.write(path, str(Path(directory.name) / path.relative_to(directory)))
         failures = []
         for directory in OWNED:

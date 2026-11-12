@@ -474,14 +474,22 @@ def latency_switches(exe):
                 set_parameter(h, instance, parameter, value)
                 time.sleep(.45)
                 observed = h.read('plugin.telemetry', dict(instanceId=instance))['latencySamples']
-                blocks = capture_blocks(h, before)
+                last = max(before + round(48000 * .45), metrics(h)['frames'])
+                wait_until(lambda: metrics(h).get('capturedFrames', 0) >= last,
+                           'Latency-switch output capture stalled')
+                blocks = [block for block in capture_blocks(h, before) if block[0] < last]
                 stable = [b for b in blocks if b[0] >= before + 48000 * .2 and b[3]]
-                assert stable and all(b[2] == observed for b in stable), (kind, value, observed)
+                observation = dict(type=kind, value=value, reportedLatency=observed, firstFrame=before,
+                                   lastFrame=last, stableBlocks=len(stable),
+                                   capturedFrames=metrics(h).get('capturedFrames'),
+                                   latencySamples=sorted({block[2] for block in stable}))
+                assert stable and all(b[2] == observed for b in stable), observation
                 # Dry paths must realign after the documented 200 ms transition
                 # observation window; transient offsets are retained below.
                 delta = max(abs(a - b) for block in stable for a, b in zip(block[4::2], block[5::2]))
                 assert delta < (.001 if wet_mix else 1e-6), (kind, value, delta)
-                transitions.append(dict(value=value, firstFrame=before, reportedLatency=observed,
+                transitions.append(dict(value=value, firstFrame=before, lastFrame=last,
+                                        stableBlocks=len(stable), reportedLatency=observed,
                                         stableMaximumChannelDelta=delta,
                                         transientMaximumChannelDelta=max(abs(a - b) for block in blocks
                                             for a, b in zip(block[4::2], block[5::2]))))
