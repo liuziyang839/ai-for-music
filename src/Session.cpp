@@ -296,6 +296,7 @@ Session::~Session() {
     stopChainPlayback(false);
     stopTakePreview();
     for (auto& j : jobs) {
+        if (j->analysis) stopAnalysis(*j);
         if (j->process.isRunning()) {
             j->process.kill();
             j->process.waitForProcessToFinish(1000);
@@ -591,6 +592,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
@@ -816,6 +818,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method.startsWith("analysis.apply_")) return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
     if (method == "project.key" || method.startsWith("arp.")) return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")

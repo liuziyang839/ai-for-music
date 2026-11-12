@@ -16,6 +16,8 @@
 #include "../tests/BuiltinHostBenchmark.h"
 #include "BuiltinAnalysis.h"
 #include "DrumRack.h"
+#include "AnalysisWorker.h"
+#include <future>
 #include <cmath>
 
 namespace afm {
@@ -27,6 +29,12 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        if (args.size() == 3 && args[0] == "--analysis-worker") {
+            resultFile = File(args[2]);
+            const File config(args[1]), folder = File::getSpecialLocation(File::currentExecutableFile).getParentDirectory();
+            analysisFuture = std::async(std::launch::async, [config, folder] { return analysis::runWorker(config, folder); });
+            startTimer(20); return;
+        }
         for (int i = 0; i < args.size(); ++i) if (args[i] == "--crash-dump-dir") {
             if (i + 1 >= args.size() || args[i + 1].startsWith("--")
                 || !enableCrashDiagnostics(File::getCurrentWorkingDirectory().getChildFile(args[i + 1]).getFullPathName().toWideCharPointer())) {
@@ -185,6 +193,7 @@ private:
     std::unique_ptr<WebHost> web;
     std::unique_ptr<Window> window;
     std::unique_ptr<Session> worker;
+    std::future<var> analysisFuture;
     File resultFile;
     double started = 0;
     bool quitDeferred = false;
@@ -267,6 +276,10 @@ private:
             "Could not trim rendered audio to the selected range");
     }
     void timerCallback() override {
+        if (analysisFuture.valid()) {
+            if (analysisFuture.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) finish(analysisFuture.get());
+            return;
+        }
         if (quitDeferred) {
             if (session && session->isRequestActive()) return;
             quitDeferred = false; stopTimer(); systemRequestedQuit(); return;

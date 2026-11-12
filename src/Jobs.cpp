@@ -49,6 +49,7 @@ void Session::collectScan(Job& job, const var& result) {
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
+    if (job.analysis) { updateAnalysis(job); return; }
     if (job.stems && job.stems->cancelled) {
         if (!job.process.isRunning()) collectStem(job, object({{"ok", false}, {"cancelled", true}, {"error", "Export cancelled"}}));
         return;
@@ -132,7 +133,14 @@ void Session::timerCallback() {
 var Session::jobStatus(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
         updateJob(*job);
-        return object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+        auto status = object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+        if (job->analysis) {
+            const auto progress = JSON::parse(job->analysis->progressFile);
+            status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
+            status.getDynamicObject()->setProperty("message", progress["message"]);
+            status.getDynamicObject()->setProperty("workerPid", progress["workerPid"]);
+        }
+        return status;
     }
     throw std::runtime_error("Job not found");
 }

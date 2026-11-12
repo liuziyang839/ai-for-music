@@ -1,0 +1,10 @@
+Basic Pitch
+Copyright 2022 Spotify AB
+
+This application includes the unchanged Spotify Basic Pitch ICASSP 2022 ONNX
+model from basic-pitch v0.4.0, licensed under Apache-2.0.
+https://github.com/spotify/basic-pitch/tree/v0.4.0
+
+Native windowing and (in stage B) note decoding are adapted from the published
+Spotify implementation. Audio inference uses ONNX Runtime, not Python.
+The upstream Python dependencies and Vocadito test recordings are not bundled.

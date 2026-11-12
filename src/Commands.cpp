@@ -49,6 +49,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("analysis.")) return executeAnalysis(method, p);
     if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
         || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")

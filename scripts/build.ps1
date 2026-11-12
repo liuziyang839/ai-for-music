@@ -4,6 +4,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
 $cmakeExe = Join-Path $projectRoot '.tools\python\cmake\data\bin\cmake.exe'
 $ninjaExe = Join-Path $projectRoot '.tools\python\bin\ninja.exe'
+& (Join-Path $PSScriptRoot 'fetch-inference.ps1')
 if (-not (Test-Path -LiteralPath $setup)) { throw 'Native compiler is missing. See README for setup.' }
 if (-not (Test-Path -LiteralPath $cmakeExe)) { throw 'CMake is missing. Install cmake and ninja into .tools/python.' }
 # The compiler setup only emits environment variables; it does not operate on files.

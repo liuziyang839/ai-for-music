@@ -223,6 +223,19 @@ private:
     void restoreInputAssignments();
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
+    var executeAnalysis(const String&, const var&);
+    bool updateAnalysis(Job&);
+    void stopAnalysis(Job&);
+    struct AnalysisJob {
+        std::unique_ptr<juce::ChildProcess> worker;
+        juce::File configFile, progressFile, cancelFile, source;
+        juce::ValueTree projectState;
+        var sourceInfo;
+        String clipId, method, mode;
+        juce::int64 size = 0, modified = 0;
+        double first = 0, end = 0, start = 0;
+        bool cancelled = false;
+    };
     var startStemExport(const var&);
     var cancelExport(const String&);
     var startTrackRender(const String&, const var&);
@@ -289,6 +302,7 @@ private:
         std::unique_ptr<StemBatch> stems;
         std::unique_ptr<TrackRender> trackRender;
         std::unique_ptr<SlicePads> slicePads;
+        std::unique_ptr<AnalysisJob> analysis;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

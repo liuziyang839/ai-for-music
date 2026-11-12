@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "runtime": {
+    "name": "ONNX Runtime",
+    "version": "1.23.2",
+    "provider": "CPUExecutionProvider",
+    "license": "MIT",
+    "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip",
+    "archiveSha256": "0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd",
+    "file": "onnxruntime.dll",
+    "sha256": "dec964ab1ee36cc9b0ae247d13b376627992fc57dec0454354017ab8fd84f1ea",
+    "bytes": 14186016
+  },
+  "models": [
+    {
+      "id": "basic-pitch",
+      "name": "Spotify Basic Pitch ICASSP 2022",
+      "version": "0.4.0",
+      "url": "https://raw.githubusercontent.com/spotify/basic-pitch/v0.4.0/basic_pitch/saved_models/icassp_2022/nmp.onnx",
+      "license": "Apache-2.0",
+      "file": "basic-pitch.onnx",
+      "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+      "bytes": 230444
+    }
+  ]
+}

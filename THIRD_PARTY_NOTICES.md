@@ -1,5 +1,15 @@
 # Third-party notices
 
+## Local audio analysis
+
+ONNX Runtime 1.23.2 (Microsoft, MIT) is loaded only by the native analysis worker.
+Spotify Basic Pitch 0.4.0 / ICASSP 2022 (Spotify AB, Apache-2.0) supplies the
+bundled ONNX graph. Fixed official source URLs, byte lengths and SHA-256 hashes
+are in [the model manifest](models/manifest.json). Full license and notice texts
+are in [third_party/inference](third_party/inference/); the build copies them to
+the development application's `licenses/` directory and Settings → About displays
+them. Algorithm, execution and validation details: [audio analysis](docs/audio-analysis.md).
+
 ## Native VST2 compatibility headers
 
 `third_party/fst/pluginterfaces/vst2.x/fst.h` is based on Free Studio Technology

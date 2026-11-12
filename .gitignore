@@ -11,3 +11,4 @@ Projects/
 __pycache__/
 *.log
 dist/
+models/*.onnx
