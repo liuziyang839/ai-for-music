@@ -5,6 +5,7 @@ import { PRESETS, useTheme, type ThemeBase } from "../lib/theme";
 import { updatePreferences, usePreferences } from "../lib/preferences";
 import { useStore } from "../store";
 import * as I from "./Icons";
+import { AnalysisNotices } from "./AudioAnalysis";
 
 const EDITABLE: [keyof ThemeBase, string][] = [
   ["accent", "强调色"], ["bg", "背景"], ["panel", "面板"], ["text", "文字"],
@@ -76,6 +77,7 @@ export function Settings() {
               ))}
             </div>
           </div>
+          <AnalysisNotices />
           <div style={{ color: "var(--text-3)", fontSize: 11 }}>设置会自动保存，下次启动沿用。已有轨道的颜色可以在检查器里逐条修改。</div>
         </div>
       </div>

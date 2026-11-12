@@ -1,5 +1,31 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## Native audio analysis
+
+Analysis is asynchronous and read-only until an application command. Harmony
+remains disabled in stage A. See [verification status and design](audio-analysis.md).
+
+| Command | Parameters and behavior |
+|---|---|
+| `analysis.audio_to_midi` | Exactly one `clipId` or absolute `path`; `mode:"melody"|"drums"`, optional `pitchBends:false`; returns `{jobId}` without editing |
+| `analysis.tempo`, `analysis.key`, `analysis.inspect` | Same source; return a read-only background job for tempo, key or mode recommendation |
+| `analysis.inference_probe` | Same source; real native CPU inference diagnostic; adds `inferenceWindows`, `inferenceSeconds`, `inferenceSecondsPerMinute`, `modelSessionSeconds` |
+| `jobs.get` | `{jobId}`; analysis adds `progress:0..1`, `message`, `workerPid`; completed `result` includes `ok`, `algorithm`, `audioSeconds`, `elapsedSeconds`, `secondsPerMinute` |
+| `analysis.cancel` | `{jobId}`; stops only the owned analysis worker, without editing musical content/revision |
+| `analysis.apply_midi` | `{jobId}`; new instrument/MIDI track in one undo step |
+| `analysis.apply_tempo` | `{jobId,candidate?:0|1,action?:"project"|"stretch"}`; defaults to candidate 0/project |
+| `analysis.apply_key` | `{jobId,candidate?:0|1|2}`; defaults to candidate 0; uses `project.key` |
+| `analysis.models` | `{licenses?:false}`; pinned model/runtime provenance and optional full notices |
+
+File requests support optional `firstSeconds`, `endSeconds`, `startBeat` (insertion
+position), with a 600-second range limit. Existing transformed/take-comp clips must
+be bounced first. Note times and pitch-bend times are seconds relative to the
+analyzed range. Notes have `startSeconds,endSeconds,pitch,velocity`; bends have
+`seconds,value:0..16383`, range ±2 semitones. Tempo returns two
+`{bpm,score,firstBeatSeconds}` candidates; key returns three
+`{root:0..11,mode:"major"|"minor",score}` candidates. Applications require normal
+expected-revision handling and reject stale source/Edit and duplicate application.
+
 ## Sampler and drum machine
 
 Stage C passes 20 feature groups and originally 28/29 complete P1 groups. Its former end-to-end MIDI fine comparison reached 7/10 current-build passes and 5/10 for HEAD in alternating runs. Stage C was accepted by explicit review (commits `28ed4c2`, `1f272c3`, `261d583`). The unreliable fine comparison remains historical evidence; host-internal timing uses median +1 ms and p95 +2 ms, while output observation retains the 40 ms limit. See [measurement roles](realtime-output-observation.md). PDC aligns 44/46 cases with the authorized dynamic exceptions. The production UI exercises start, end, loop boundaries and crossfade through one live gesture each, including undo, redo and cancellation. Alt controls loop boundaries and Shift controls crossfade.

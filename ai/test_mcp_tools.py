@@ -49,6 +49,34 @@ def session_state() -> dict:
     }
 
 
+class AnalysisToolTests(unittest.TestCase):
+    def test_native_analysis_defaults_and_read_only_requests(self):
+        with patch.object(server, '_read', return_value={'jobId': 'analysis1'}) as read:
+            self.assertEqual(server.analyze_audio_to_midi('audio1'), {'jobId': 'analysis1'})
+            read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'melody', 'pitchBends': False})
+            server.analyze_audio_to_midi('audio1', 'drums', True)
+            read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'drums', 'pitchBends': True})
+            server.analyze_audio_tempo('audio1'); read.assert_called_with('analysis.tempo', {'clipId': 'audio1'})
+            server.analyze_audio_key('audio1'); read.assert_called_with('analysis.key', {'clipId': 'audio1'})
+            server.get_analysis_job('analysis1'); read.assert_called_with('jobs.get', {'jobId': 'analysis1'})
+            server.cancel_audio_analysis('analysis1'); read.assert_called_with('analysis.cancel', {'jobId': 'analysis1'})
+
+    def test_explicit_result_application_defaults(self):
+        with patch.object(server, '_mutate', return_value={'ok': True}) as mutate:
+            server.apply_audio_midi('analysis1'); mutate.assert_called_with('analysis.apply_midi', {'jobId': 'analysis1'})
+            server.apply_audio_tempo('analysis1'); mutate.assert_called_with('analysis.apply_tempo', {'jobId': 'analysis1', 'candidate': 0, 'action': 'project'})
+            server.apply_audio_tempo('analysis1', 1, 'stretch'); mutate.assert_called_with('analysis.apply_tempo', {'jobId': 'analysis1', 'candidate': 1, 'action': 'stretch'})
+            server.apply_audio_key('analysis1', 2); mutate.assert_called_with('analysis.apply_key', {'jobId': 'analysis1', 'candidate': 2})
+
+    def test_invalid_mode_rejected_by_registered_schema(self):
+        async def exercise():
+            with patch.object(server, '_read') as read:
+                with self.assertRaises(ToolError):
+                    await server.mcp.call_tool('analysis.audio_to_midi', {'clip_id':'a1','mode':'unknown'})
+                read.assert_not_called()
+        asyncio.run(exercise())
+
+
 class NoteParsingTests(unittest.TestCase):
     def test_note_names_and_midi_numbers(self):
         for value, pitch in [(0, 0), (127, 127), ("C4", 60), ("F#3", 54), ("Bb2", 46),
@@ -378,9 +406,11 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_171_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_179_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 171)
+        self.assertEqual(len(tools), 179)
+        self.assertTrue({'analysis.audio_to_midi','analysis.tempo','analysis.key','get_analysis_job',
+                         'cancel_audio_analysis','analysis.apply_midi','analysis.apply_tempo','analysis.apply_key'} <= set(tools))
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
         self.assertFalse(tools['set_track_automation_mode'].annotations.readOnlyHint)
         self.assertTrue(tools["get_audio_devices"].annotations.readOnlyHint)
@@ -659,7 +689,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 171)
+                self.assertEqual(len(tools), 179)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1935,7 +1965,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 171)
+                self.assertEqual(len(tools.tools), 179)
                 self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)

@@ -24,6 +24,7 @@ import { openTrackVersions } from "./TrackVersions";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
+import { openAudioAnalysis } from "./AudioAnalysis";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
 import { harmonyBandHeight } from "./Harmony";
@@ -858,6 +859,7 @@ export function Arranger() {
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
+          { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
           ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),
           ...(crossfadePair(st.session, ids) ? [{ label: "交叉淡变…", icon: <I.Wave />, kbd: "X", action: () => openCrossfade(ids) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },

@@ -2447,5 +2447,53 @@ def set_midi_map_enabled(mapping_id: Id, enabled: bool) -> dict[str, Any]:
     return _mutate("midi_map.set_enabled", {"id": mapping_id, "enabled": enabled})
 
 
+@_tool(name="analysis.audio_to_midi", annotations=READ_ONLY)
+def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "drums"] = "melody", pitch_bends: bool = False) -> dict[str, Any]:
+    """Start native background transcription of an audio clip. Melody uses pYIN, drums use transient/band features. Returns jobId; read get_analysis_job, then explicitly apply. Original audio stays intact."""
+    return _read("analysis.audio_to_midi", {"clipId": clip_id, "mode": mode, "pitchBends": pitch_bends})
+
+
+@_tool(name="analysis.tempo", annotations=READ_ONLY)
+def analyze_audio_tempo(clip_id: Id) -> dict[str, Any]:
+    """Start constant-tempo analysis. Result has preferred and half/double BPM and first beat in clip-relative seconds. No project edits."""
+    return _read("analysis.tempo", {"clipId": clip_id})
+
+
+@_tool(name="analysis.key", annotations=READ_ONLY)
+def analyze_audio_key(clip_id: Id) -> dict[str, Any]:
+    """Start HPCP/Krumhansl-Schmuckler key analysis. Result ranks three major/minor keys; no project edits."""
+    return _read("analysis.key", {"clipId": clip_id})
+
+
+@_tool(annotations=READ_ONLY)
+def get_analysis_job(job_id: Id) -> dict[str, Any]:
+    """Read progress, running state, result, and seconds per minute for an analysis job."""
+    return _read("jobs.get", {"jobId": job_id})
+
+
+@_tool()
+def cancel_audio_analysis(job_id: Id) -> dict[str, Any]:
+    """Cancel only this owned analysis worker; completed/unknown jobs are rejected. Does not edit musical content."""
+    return _read("analysis.cancel", {"jobId": job_id})
+
+
+@_tool(name="analysis.apply_midi")
+def apply_audio_midi(job_id: Id) -> dict[str, Any]:
+    """Apply completed transcription to a new MIDI instrument track in one undo step. Changed source/project and duplicate application are rejected."""
+    return _mutate("analysis.apply_midi", {"jobId": job_id})
+
+
+@_tool(name="analysis.apply_tempo")
+def apply_audio_tempo(job_id: Id, candidate: Literal[0, 1] = 0, action: Literal["project", "stretch"] = "project") -> dict[str, Any]:
+    """Apply selected BPM to project tempo, or stretch the source clip and align its detected first beat to project grid. One undo step."""
+    return _mutate("analysis.apply_tempo", {"jobId": job_id, "candidate": candidate, "action": action})
+
+
+@_tool(name="analysis.apply_key")
+def apply_audio_key(job_id: Id, candidate: Literal[0, 1, 2] = 0) -> dict[str, Any]:
+    """Apply one of three detected keys through project.key. Piano-roll scale settings follow the project key; one undo step."""
+    return _mutate("analysis.apply_key", {"jobId": job_id, "candidate": candidate})
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

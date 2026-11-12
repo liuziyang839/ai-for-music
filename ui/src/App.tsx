@@ -1,4 +1,5 @@
 import { MidiMappingLayer, toggleMidiMapping } from "./components/MidiMapping";
+import { AudioAnalysisDialog } from "./components/AudioAnalysis";
 import { Recovery } from "./components/Recovery";
 import { PluginIsolationSuggestion } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
@@ -355,6 +356,7 @@ export function App() {
       <MidiRecallDialog />
       <TrackVersionsDialog />
       <TrackMacrosDialog />
+      <AudioAnalysisDialog />
     </div>
   );
 }
