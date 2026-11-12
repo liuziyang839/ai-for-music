@@ -44,6 +44,34 @@ Short-note tuning and held-out evidence are recorded in `polyphony-short-selecti
 under `tests/fixtures`. These settings affect new analyses; saved MIDI and ordinary
 audio playback are unchanged.
 
+## Vocal pitch editing
+
+All note times are source-file seconds. Mutations use the normal revision protocol.
+Each `pitch.edit` command is one undo step. UI drags preview locally and submit on
+release. Background completion publishes the cache through that history action.
+
+| Command | Parameters and result |
+|---|---|
+| `pitch.analyze` | `{clipId}` starts pYIN detection and returns `{jobId}` |
+| `pitch.get` | Read-only `{clipId}` returns `model`, `pending`, `ready`, `error`, `warning`, original/playback paths, visible source range and `extraLatencySamples:0` |
+| `pitch.edit` | `{clipId,blobIds?,transposeCents?,driftStrength?,vibratoScale?,formantSemitones?,preserveFormants?,targetFirstSeconds?,targetEndSeconds?}` sets absolute parameters and returns a cache job or `{ready:true}` |
+| `pitch.quantize` | `{clipId,blobIds?,strength:0..1}` uses current `project.key` and returns a cache job |
+| `pitch.split` | `{clipId,blobId,sourceSeconds}` retains the edited curve and time map |
+| `pitch.merge` | `{clipId,blobIds}` merges adjacent blobs and retains their edited curves/time anchors |
+| `pitch.reset` | `{clipId,blobIds?}` resets selected/all edits, complete reset restores original samples |
+| `pitch.bounce` | `{clipId}` creates a new managed float WAV and replaces the clip source after completion, undo restores editable state |
+| `pitch.render` | `{clipId}` regenerates a cache from saved parameters |
+| `pitch.cancel` | Read-only `{jobId}` stops the owned worker, preserving saved parameters for retry |
+
+Pitch/formant limits are ±2400 cents/±24 semitones, drift 0–1 and vibrato 0–2.
+Time ratios are 0.25–4 with nonoverlapping targets inside the source duration.
+Absolute time editing selects one blob. Splits retain at least 20 ms on each side.
+Existing transformed, take-comp, frozen and ARA clips use the existing eligibility
+checks. Pending/failed renders retain the prior complete playback cache. Reopen
+automatically rebuilds pending/missing caches. Changed sources invalidate caches.
+Polyphonic/noisy routing reports `复音素材，音质可能下降`, including per-region fallback.
+ARA enable/disable follows A acceptance. [Design and evidence](vocal-pitch-editing.md)
+
 ## Sampler and drum machine
 
 Stage C passes 20 feature groups and originally 28/29 complete P1 groups. Its former end-to-end MIDI fine comparison reached 7/10 current-build passes and 5/10 for HEAD in alternating runs. Stage C was accepted by explicit review (commits `28ed4c2`, `1f272c3`, `261d583`). The unreliable fine comparison remains historical evidence; host-internal timing uses median +1 ms and p95 +2 ms, while output observation retains the 40 ms limit. See [measurement roles](realtime-output-observation.md). PDC aligns 44/46 cases with the authorized dynamic exceptions. The production UI exercises start, end, loop boundaries and crossfade through one live gesture each, including undo, redo and cancellation. Alt controls loop boundaries and Shift controls crossfade.

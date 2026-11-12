@@ -1,5 +1,10 @@
 # 延迟补偿验收
 
+人声音高编辑采用原采样率/帧数的后台缓存，播放增加 0 样本延迟。专项的 330720 个
+实际播放采样与缓存渲染误差低于 −80 dBFS，五次播放中编辑的最大采样跳变 .006467、回调超时
+和捕获溢出均为 0。缓存切换复用输出连续性节点的短暂平滑，稳态逐采样直通。
+完整 P1 正在运行，ARA 等待阶段 A 提交。见 [设计和专项证据](vocal-pitch-editing.md)。
+
 ## 采样器与鼓机草稿
 
 `afm_sampler` 与 `afm_drum_machine` 的 DSP 夹具测得延迟 0，根音播放在 44.1／48／96 kHz 逐样本差 0。完整宿主用例 `builtin_sampler_zero`、`builtin_drum_machine_zero` 比较 MIDI 采样脉冲和独立音频参考，两项均为 0 样本偏差。统一 C 构建完成 46 项 PDC，44 项对齐，例外为获准的 `dynamic`、`isolated_dynamic`。C 的完整 P1 验收停在通用 MIDI 实时用例，当前构建交替复测为 7/10。证据见 `.runtime/builtin-C-pdc.json` 与 `.runtime/builtin-plugins.json`。

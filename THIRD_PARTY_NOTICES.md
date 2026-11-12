@@ -1,5 +1,19 @@
 # Third-party notices
 
+## Vocal pitch rendering
+
+The native pitch worker uses project-written TD-PSOLA with the shared pYIN tracker.
+The polyphonic/noisy fallback uses official Rubber Band 4.0.0 R3, GPL-2.0-or-later.
+The benchmark also compares the existing MIT Signalsmith Stretch 1.3.2 bundle.
+Exact source URLs, archive/header/tree SHA-256 values and complete license texts
+are in [third_party/pitch](third_party/pitch/). The Rubber Band source archive hash
+is `e664875bd4c34990bce0df20a13bba70b2174ed454804732dcc552e537eb5784`.
+It uses its official self-contained compilation unit; no external FFT/resampler
+packages were installed. The build copies complete license texts into the development
+application and Settings About displays them. PSOLA passes all fifteen synthetic
+pitch/formant gates. R3 and Signalsmith retain their failed results. ARA has not
+started. See [the comparison and acceptance evidence](docs/vocal-pitch-editing.md).
+
 ## Local audio analysis
 
 ONNX Runtime 1.23.2 (Microsoft, MIT) is loaded only by the native analysis worker.

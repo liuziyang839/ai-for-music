@@ -17,6 +17,18 @@ read-only background job IDs. Poll `get_analysis_job(job_id)`; cancel with
 undo transaction, rejecting changed source/project and duplicates. Tuning and
 held-out synthetic metrics, official comparison scope and full regression evidence
 are recorded in [analysis status](../docs/audio-analysis.md).
+
+Vocal editing adds ten typed tools. Start with `pitch.analyze(clip_id)`, poll
+`get_analysis_job(job_id)`, then inspect `pitch.get(clip_id)` for source-relative
+blobs, curves, cache readiness and material warnings. `pitch.edit` accepts blob IDs,
+absolute transpose cents, drift strength 0–1, vibrato scale 0–2, formant semitones,
+preservation and target times in source-file seconds. `pitch.quantize` uses the
+project scale with strength 0–1. `pitch.split`, `pitch.merge`, `pitch.reset`,
+`pitch.bounce`, `pitch.render` and `pitch.cancel` share native history/jobs.
+Reset without IDs applies to every blob. A gesture is one edit command and one undo
+step. Edits save immediately while the prior complete cache plays. Background
+completion updates the managed cache. Solidification creates a new asset.
+ARA tools follow stage-A acceptance. See [design and current verification](../docs/vocal-pitch-editing.md).
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install
