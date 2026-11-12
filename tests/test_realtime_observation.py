@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from test_fader_live import output_follow_times
+from test_fader_live import failure_diagnostics, output_follow_times
 
 
 def blocks_from_gain(gain, count=5):
@@ -35,13 +35,20 @@ class RealtimeObservationTests(unittest.TestCase):
 
     def test_after_40_ms_is_rejected(self):
         blocks = blocks_from_gain(lambda frame: .5 if frame >= 1921 else 1)
-        with self.assertRaisesRegex(AssertionError, 'within 40 ms'):
+        with self.assertRaisesRegex(AssertionError, 'within 40 ms') as failure:
             output_follow_times([{'db': 20*math.log10(.5), 'frameBefore': 0, 'frameAfter': 0}], blocks)
+        measured = failure_diagnostics(failure.exception)[1]
+        self.assertEqual(measured['perUpdateFollowMs'], [1921/48])
+        self.assertEqual(measured['perUpdateFollowSummaryMs']['max'], 1921/48)
+        self.assertEqual(measured['failures'][0]['updateIndex'], 0)
 
     def test_silent_reference_cannot_match(self):
         blocks = [(0, 0, 0, 1, *([0.0]*960))]
-        with self.assertRaisesRegex(AssertionError, 'within 40 ms'):
+        with self.assertRaisesRegex(AssertionError, 'within 40 ms') as failure:
             output_follow_times([{'db': -6, 'frameBefore': 0, 'frameAfter': 0}], blocks)
+        measured = failure_diagnostics(failure.exception)[1]
+        self.assertEqual(measured['perUpdateFollowMs'], [None])
+        self.assertEqual(measured['unmatchedUpdates'], 1)
 
 
 if __name__ == '__main__':

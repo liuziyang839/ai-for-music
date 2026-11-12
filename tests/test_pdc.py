@@ -153,6 +153,39 @@ def insert_case(exe, samples=256, mode="in_process", master_latency=0):
         return result
 
 
+BUILTIN_PDC_CONFIGURATIONS = {
+    'builtin_limiter_short': ('afm_limiter', {'lookahead': .5}),
+    'builtin_limiter_long': ('afm_limiter', {'lookahead': 5}),
+    'builtin_limiter_true_peak': ('afm_limiter', {'lookahead': 3, 'truePeak': 1}),
+    'builtin_gate_zero': ('afm_gate', {'range': 0, 'lookahead': 0}),
+    'builtin_gate_lookahead': ('afm_gate', {'range': 0, 'lookahead': 5}),
+    'builtin_saturator_off': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 0}),
+    'builtin_saturator_2x': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 1}),
+    'builtin_saturator_4x': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 2}),
+    'builtin_limiter_bypass': ('afm_limiter', {'lookahead': 5}),
+    'builtin_saturator_bypass': ('afm_saturator', {'mix': 0, 'autoGain': 0, 'oversampling': 2}),
+}
+
+
+def builtin_case(exe, kind, values, bypassed=False):
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        h.edit('track.gain', {'trackId': 'master', 'db': 0})
+        add_track(h, 'Reference', 0)
+        track = add_track(h, 'Builtin delayed', 1)
+        instance = h.edit('plugin.builtin', {'trackId': track, 'type': kind})['instanceId']
+        parameters = {p['id']: p for p in h.read('plugin.parameters', {'instanceId': instance})}
+        for name, value in values.items():
+            p = parameters[name]
+            normalized = (value - p['minimum']) / (p['maximum'] - p['minimum'])
+            h.edit('plugin.parameter_set', {'instanceId': instance, 'parameterId': name, 'normalized': normalized})
+        if bypassed:
+            h.edit('plugin.enable', {'instanceId': instance, 'enabled': False})
+        latency = h.read('plugin.telemetry', {'instanceId': instance})['latencySamples']
+        result = measure_pair(h, expected_latency=latency)
+        result.update(instanceId=instance, builtinType=kind, parameters=values, reportedLatencySamples=latency, bypassed=bypassed)
+        return result
+
+
 def equality(expected, actual):
     assert [len(c) for c in expected] == [len(c) for c in actual]
     count = sum(a != b for ca, cb in zip(expected, actual) for a, b in zip(ca, cb))
@@ -524,6 +557,8 @@ def main():
              "isolated_renders": lambda: render_case(args.exe, "per_instance"),
              "isolated_dynamic": lambda: dynamic_case(args.exe, "per_instance")}
     cases["isolated_automation"] = lambda: automation_case(args.exe, "per_instance")
+    cases.update({name: lambda kind=kind, values=values, bypassed=name.endswith('_bypass'): builtin_case(args.exe, kind, values, bypassed)
+                  for name, (kind, values) in BUILTIN_PDC_CONFIGURATIONS.items()})
     report = {"sampleRate": RATE, "hostedBlockSize": 480, "offlineBlockSize": 512, "toleranceSamples": 0,
               "executableSha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
               "testSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

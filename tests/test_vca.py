@@ -444,8 +444,8 @@ def main():
         print('START',name,flush=True)
         try:
             result = {'passed':True,'measurements':cases[name](args.exe)}
-        except Exception:
-            result = {'passed':False,'error':traceback.format_exc()}
+        except Exception as error:
+            result = {'passed':False,'error':traceback.format_exc(),'diagnostics':fader.failure_diagnostics(error)}
         report['cases'][name] = result
         report['passed'] = all(c['passed'] for c in report['cases'].values())
         (ROOT/'.runtime/vca.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')

@@ -12,11 +12,13 @@ REPORT = ROOT/'.runtime/midi-learn.json'
 
 
 def validate_pdc(report, digest, exit_code):
+    from test_pdc import BUILTIN_PDC_CONFIGURATIONS
     expected = {f'insert_{n}' for n in (0, 1, 37, 64, 256, 1000, 4096)} | {
         'serial', 'bypass', 'master', 'groups', 'send_pre', 'send_post', 'sidechain', 'parallel', 'multiout', 'midi',
         'automation', 'dynamic', 'recording_zero', 'recording_driver', 'recording_plugin', 'renders', 'instrument_freeze',
         'isolated_insert', 'isolated_groups', 'isolated_send_pre', 'isolated_send_post', 'isolated_renders',
         'isolated_dynamic', 'isolated_automation'}
+    expected.update(BUILTIN_PDC_CONFIGURATIONS)
     cases = report.get('cases', {})
     failures = [k for k, v in cases.items() if v.get('status') != 'aligned']
     passed = (set(cases) == expected and report.get('executableSha256') == digest

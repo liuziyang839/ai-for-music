@@ -12,7 +12,7 @@ import time
 import traceback
 
 from test_v3 import ROOT, native_host, wait_until
-from test_fader_live import setup_signal, clock_anchor, levels, summary, realtime_case
+from test_fader_live import setup_signal, clock_anchor, levels, summary, realtime_case, failure_diagnostics
 from test_isolation_phase1 import scan, parameter
 
 site.addsitedir(str(ROOT / '.tools/python'))
@@ -279,11 +279,18 @@ def midi_realtime_case(exe):
             return values
         delay = min(range(0, 2401, 24), key=lambda d: statistics.mean(errors(d)))
         residual = errors(delay)
-        assert delay <= 1920, ('Follow delay exceeds one block plus smoothing', delay)
-        assert statistics.mean(residual) < .8 and max(residual) < 2, summary(residual)
+        round_trips = [u['frameAfter']-u['frameBefore'] for u in updates]
+        slowest = max(range(len(updates)), key=round_trips.__getitem__)
+        measurements = {'followDelaySamples': delay, 'followDelayMs': delay/48,
+                        'levelErrorDb': summary(residual), 'updates': updates, 'outputLevels': trace,
+                        'requestRoundTripFrames': summary(round_trips),
+                        'requestRoundTripMs': summary([frames/48 for frames in round_trips]),
+                        'slowestUpdateIndex': slowest, 'slowestUpdate': updates[slowest]}
+        assert delay <= 1920, ('Follow delay exceeds one block plus smoothing', measurements)
+        assert statistics.mean(residual) < .8 and max(residual) < 2, measurements
         assert h.read('test.midi.capture')['droppedEvents'] == 0
         h.edit('transport.stop')
-        return {'workspace': str(h.workspace), 'followDelaySamples': delay, 'followDelayMs': delay/48,
+        return {**measurements, 'workspace': str(h.workspace),
                 'maxAdjacentSampleDelta': jump, 'meanLevelErrorDb': statistics.mean(residual), 'maxLevelErrorDb': max(residual),
                 'updates': updates, 'outputLevels': trace, 'diagnostics': h.read('test.midi.capture')}
 
@@ -321,6 +328,8 @@ def realtime(exe):
     fader = [r['fader']['followDelayMs'] for r in rounds]
     differences = [r['differenceMs'] for r in rounds]
     result = {'rounds': rounds, 'midiMedianMs': statistics.median(midi), 'faderMedianMs': statistics.median(fader),
+              'midiDelayMs': summary(midi), 'faderDelayMs': summary(fader),
+              'slowestMidiRound': rounds[max(range(len(rounds)), key=midi.__getitem__)],
               'allowedMedianExtraMs': 1, 'pairedDifferenceMs': {**summary(differences), 'min': min(differences), 'mean': statistics.mean(differences),
                   'negativeCount': sum(v < 0 for v in differences), 'zeroCount': sum(v == 0 for v in differences),
                   'positiveCount': sum(v > 0 for v in differences)}, 'sampleRate': 48000, 'clockUncertaintyMs': 10}
@@ -355,9 +364,10 @@ def main():
             value = CASES[name](args.exe)
             report['stageA']['cases'][name] = {'passed': True, 'seconds': time.monotonic()-start, 'result': value}
             print('PASS', name, flush=True)
-        except Exception:
+        except Exception as failure:
             error = traceback.format_exc()
-            report['stageA']['cases'][name] = {'passed': False, 'seconds': time.monotonic()-start, 'error': error}
+            report['stageA']['cases'][name] = {'passed': False, 'seconds': time.monotonic()-start, 'error': error,
+                                             'diagnostics': failure_diagnostics(failure)}
             print(error, flush=True)
             failed = True
         report['stageA']['passed'] = all(report['stageA']['cases'].get(n, {}).get('passed', False) for n in CASES)

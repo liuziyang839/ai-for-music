@@ -34,6 +34,11 @@ def summary(values):
             "p95": ordered[min(len(ordered) - 1, math.floor(len(ordered) * .95))], "max": max(values)}
 
 
+def failure_diagnostics(error):
+    details = error.args
+    return details[0] if len(details) == 1 and isinstance(details[0], tuple) else details
+
+
 def live(h, gesture, phase, target=None, value=None, revision=None):
     params = {"gestureId": gesture, "phase": phase}
     if target is not None:
@@ -114,13 +119,27 @@ def output_follow_times(updates, blocks):
             if abs(reference) > .001:
                 frames.append(block[0]+offset)
                 gains.append(20*math.log10(max(abs(signal/reference), 1e-10)))
-    times = []
-    for update in updates:
+    times, failures = [], []
+    for update_index, update in enumerate(updates):
         first = bisect_left(frames, update['frameBefore']-480)
         last = bisect_right(frames, update['frameAfter']+1920)
         match = next((index for index in range(first, last) if abs(gains[index]-update['db']) < .3), None)
-        assert match is not None, ('Output did not follow update within 40 ms', update)
-        times.append(max(0, frames[match]-update['frameBefore'])/48)
+        if match is None:
+            later = next((index for index in range(last, len(frames))
+                          if abs(gains[index]-update['db']) < .3), None)
+            observed = None if later is None else max(0, frames[later]-update['frameBefore'])/48
+            failures.append({
+                'updateIndex': update_index, 'update': update, 'thresholdMs': 40,
+                'observedFollowMs': observed})
+            times.append(observed)
+        else:
+            times.append(max(0, frames[match]-update['frameBefore'])/48)
+    if failures:
+        observed = [value for value in times if value is not None]
+        raise AssertionError('Output did not follow update within 40 ms', {
+            'failures': failures, 'updates': updates, 'perUpdateFollowMs': times,
+            'perUpdateFollowSummaryMs': summary(observed) if observed else None,
+            'unmatchedUpdates': sum(value is None for value in times)})
     return times
 
 
@@ -197,25 +216,40 @@ def realtime_case(exe):
             return result
         delay = min(range(0, 2401, 24), key=lambda d: statistics.mean(errors(d)))
         residual = errors(delay)
-        per_update = output_follow_times(updates, capture_blocks(h, first))
-        assert delay <= 1920, ("Follow delay exceeds one block plus smoothing", delay)
-        assert statistics.mean(residual) < .8 and max(residual) < 2, summary(residual)
+        follow_failure = None
+        try:
+            per_update = output_follow_times(updates, capture_blocks(h, first))
+        except AssertionError as error:
+            follow_failure = failure_diagnostics(error)[1]
+            per_update = follow_failure['perUpdateFollowMs']
         before_metrics = metrics(h)
         total_overruns = before_metrics.get("callbackOverruns")
         overruns = total_overruns - overruns_before if total_overruns is not None and overruns_before is not None else None
-        assert overruns == 0, ("Audio callback overruns unavailable or nonzero", before_metrics)
-        assert max(u["frameAfter"] - u["frameBefore"] for u in updates) < 1600
-        h.edit("transport.stop")
-        return {"workspace": str(h.workspace), "updates": updates, "outputLevels": trace,
+        round_trips = [u['frameAfter'] - u['frameBefore'] for u in updates]
+        slowest = max(range(len(updates)), key=round_trips.__getitem__)
+        observed_follow = [value for value in per_update if value is not None]
+        result = {"workspace": str(h.workspace), "updates": updates, "outputLevels": trace,
                 "requestedHz": 60, "durationSeconds": 2, "followDelaySamples": delay,
                 "followDelayMs": delay / 48, "clockUncertaintyMs": 10, "perUpdateFollowMs": per_update,
                 "perUpdateObservation": "sample gain ratio", "followThresholdMs": 40,
-                "perUpdateFollowSummaryMs": summary(per_update),
+                "perUpdateFollowSummaryMs": summary(observed_follow) if observed_follow else None,
+                "outputFollowFailures": follow_failure,
                 "meanLevelErrorDb": statistics.mean(residual), "maxLevelErrorDb": max(residual),
                 "maxAdjacentSampleDelta": jump, "sampleJumpThreshold": JUMP_LIMIT,
                 "droppedBlocks": 0, "captureOverflows": before_metrics["captureOverflows"],
                 "callbackOverruns": overruns, "callbackOverrunsBeforeGesture": overruns_before,
-                "callbackOverrunsLifetime": total_overruns, "updateMicros": summary([u["elapsedMicros"] for u in updates])}
+                "callbackOverrunsLifetime": total_overruns, "updateMicros": summary([u["elapsedMicros"] for u in updates]),
+                "requestRoundTripFrames": summary(round_trips),
+                "requestRoundTripMs": summary([frames / 48 for frames in round_trips]),
+                "roundTripThresholdFrames": 1600, "slowestUpdateIndex": slowest,
+                "slowestUpdate": updates[slowest]}
+        assert delay <= 1920, ("Follow delay exceeds one block plus smoothing", result)
+        assert statistics.mean(residual) < .8 and max(residual) < 2, result
+        assert overruns == 0, ("Audio callback overruns unavailable or nonzero", result, before_metrics)
+        assert max(round_trips) < 1600, ("Command round trip exceeds 1600 frames", result)
+        assert follow_failure is None, ("Output did not follow update within 40 ms", result)
+        h.edit("transport.stop")
+        return result
 
 
 def automation_case(exe):
@@ -395,8 +429,8 @@ def main():
         try:
             result = cases[name]()
             result["passed"] = True
-        except Exception:
-            result = {"passed": False, "error": traceback.format_exc()}
+        except Exception as error:
+            result = {"passed": False, "error": traceback.format_exc(), "diagnostics": failure_diagnostics(error)}
         report["cases"][name] = result
         REPORT.parent.mkdir(exist_ok=True)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
