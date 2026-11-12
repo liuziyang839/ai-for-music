@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <set>
+#include <process.h>
 using namespace juce;
 
 // The existing JUCE example supplies the ARA document/archive/source renderer.
@@ -32,6 +33,15 @@ public:
     bool hasEditor() const override { return false; }
     AudioProcessorEditor* createEditor() override { return nullptr; }
     void processBlock(AudioBuffer<float>& audio, MidiBuffer& midi) override {
+        if (isNonRealtime() && offlineDelayMs > 0) {
+            if (!offlineReported) {
+                offlineReported = true;
+                const auto marker = SystemStats::getEnvironmentVariable("AFM_ARA_TEST_RENDER_SIGNAL", {});
+                if (marker.isNotEmpty())
+                    File(marker).replaceWithText(String((int64)_getpid()));
+            }
+            Thread::sleep(offlineDelayMs);
+        }
         ARADemoPluginAudioProcessorImpl::processBlock(audio, midi);
         audio.applyGain(gain->get());
     }
@@ -48,6 +58,9 @@ public:
 private:
     AudioParameterFloat* gain = nullptr;
     ModelEditPulse* modelEdit = nullptr;
+    const int offlineDelayMs = jlimit(0, 10,
+        SystemStats::getEnvironmentVariable("AFM_ARA_TEST_RENDER_BLOCK_MS", {}).getIntValue());
+    bool offlineReported = false;
 
     void parameterValueChanged(int, float value) override {
         if (value >= .5f) triggerAsyncUpdate();

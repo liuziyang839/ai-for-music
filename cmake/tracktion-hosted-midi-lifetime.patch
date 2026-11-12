@@ -1,0 +1,49 @@
+diff --git a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -782,9 +782,10 @@ class MidiInputDeviceInstanceBase  : public InputDeviceInstance
+ {
+ public:
+-    MidiInputDeviceInstanceBase (MidiInputDevice& d, EditPlaybackContext& c)
++    MidiInputDeviceInstanceBase (MidiInputDevice& d, EditPlaybackContext& c, bool registerImmediately = true)
+         : InputDeviceInstance (d, c)
+     {
+-        getMidiInput().addInstance (this);
++        if (registerImmediately)
++            getMidiInput().addInstance (this);
+     }
+ 
+     ~MidiInputDeviceInstanceBase() override
+diff --git a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
+--- a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
++++ b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
+@@ -198,6 +198,10 @@ public:
+         // Pending messages will then be filled with the messages to process
+         const juce::ScopedLock sl (pendingMidiMessagesMutex);
+ 
++        // Playback-context rebuilds add/remove instances on the message thread.
++        // Hold the same lock through dispatch, not just while copying pointers.
++        const juce::ScopedLock instancesGuard (instanceLock);
++
+         for (auto instance : instances)
+             if (auto hostedInstance = dynamic_cast<HostedMidiInputDeviceInstance*> (instance))
+                 hostedInstance->processBlock (pendingMidiMessages);
+@@ -224,8 +228,17 @@ private:
+     {
+     public:
+         HostedMidiInputDeviceInstance (HostedMidiInputDevice& dev, EditPlaybackContext& epc)
+-            : MidiInputDeviceInstanceBase (dev, epc), mpeSourceID (dev.getMPESourceID())
++            : MidiInputDeviceInstanceBase (dev, epc, false), mpeSourceID (dev.getMPESourceID())
+         {
++            // Publish only after sampleRate/mpeSourceID and the derived vtable exist.
++            dev.addInstance (this);
++        }
++
++        ~HostedMidiInputDeviceInstance() override
++        {
++            // Stop callbacks before destroying the derived object. The base
++            // destructor's repeated removal is harmless and also remains locked.
++            getHostedMidiInputDevice().removeInstance (this);
+         }
+ 
+         void processBlock (juce::MidiBuffer& midi)

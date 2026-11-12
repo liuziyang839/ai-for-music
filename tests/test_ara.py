@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,11 +16,14 @@ import uuid
 import wave
 import xml.etree.ElementTree as ET
 import zipfile
+from unittest.mock import patch
 
 from test_v3 import ROOT, native_host, wait_until, stable
 from test_isolation_phase1 import scan, parameter
 from test_pitch_engines import np, synth_vowel, pitch_frequency
 from test_pdc import offline, capture_blocks, metrics
+from test_stems import float_wav
+from integration import wait_for_job
 from acceptance_results import summarize_results
 from probe_ara_factory import installed_candidates
 
@@ -41,11 +45,12 @@ def gate(condition, message, measurements):
 
 
 @contextmanager
-def host(inputs=False):
+def host(inputs=False, midi_script=None):
     dumps = ROOT/'.runtime'/('ara-crashes-'+uuid.uuid4().hex[:10])
     dumps.mkdir()
     OWNED.append(dumps)
-    with native_host(EXE, inputs=inputs, audio_config={} if inputs else None, crash_dump_dir=dumps) as h:
+    with native_host(EXE, inputs=inputs, midi_script=midi_script,
+                     audio_config={} if inputs else None, crash_dump_dir=dumps) as h:
         OWNED.append(h.workspace)
         try:
             yield h
@@ -216,6 +221,59 @@ def reference_regions_history():
         gate(abs(parameter(h, current['instanceId'], 'Fixture Gain')['normalized']-.5) < 1e-6,
              'Parameter undo resolves current ARA instance', current)
         measured.update(oneStepDisableUndo=True, redoDisable=True, copyUndo=True, parameterUndoAfterRecreation=True)
+        return measured
+
+
+def reference_render_edit_stress():
+    """Keep the real renderer active while rebuilding live ARA playback regions."""
+    directory = ROOT/'.runtime'/('ara-stress-'+uuid.uuid4().hex[:10])
+    directory.mkdir(); OWNED.append(directory)
+    signal = directory/'offline-processing.pid'
+    midi_script = dict(clock='playing', events=[dict(kind='on' if i % 2 == 0 else 'off',
+                        number=69, value=100 if i % 2 == 0 else 0, seconds=i*.005) for i in range(12000)])
+    # Only the reference fixture sleeps, and only its non-realtime processor.
+    with patch.dict(os.environ, {'AFM_ARA_TEST_RENDER_BLOCK_MS': '5',
+                                'AFM_ARA_TEST_RENDER_SIGNAL': str(signal)}), host(inputs=True, midi_script=midi_script) as h:
+        track, clip, source = add_audio(h)
+        source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        baseline = np.asarray(offline(h, end=12))
+        _, enabled = enable_reference(h, clip)
+        initial = matching_region(h, clip)
+        job_id = h.edit('render.start', dict(startBeat=0, endBeat=120, format='wav',
+                                            bitDepth=32, sampleRate=48000))['jobId']
+        wait_until(lambda: signal.exists(), 'Reference offline processor started', timeout=15)
+        worker_pid = int(signal.read_text().strip())
+        gate(worker_pid != h.process.pid, 'Offline plugin belongs to its render worker',
+             dict(hostPid=h.process.pid, renderPid=worker_pid))
+        h.edit('transport.play')
+        rounds = []
+        for i in range(40):
+            gate(h.read('jobs.get', {'jobId': job_id})['running'], 'Edits overlap active rendering', rounds)
+            h.edit('clip.move', {'clipId': clip, 'startBeat': 4+(i % 3)})
+            h.edit('clip.resize', {'clipId': clip, 'startBeat': 5+(i % 3), 'lengthBeats': 5})
+            copied = h.edit('clip.duplicate', {'clipId': clip, 'startBeat': 16+(i % 3)})['clipId']
+            duplicate = matching_region(h, copied)
+            h.edit('edit.undo'); h.edit('edit.undo'); h.edit('edit.undo')
+            restored = matching_region(h, clip)
+            gate(len(h.track(track)['clips']) == 1 and restored['sourceId'] == initial['sourceId']
+                 and restored['hostStartSeconds'] == initial['hostStartSeconds']
+                 and restored['hostDurationSeconds'] == initial['hostDurationSeconds'],
+                 'Stress edits undo to the original ARA region', restored)
+            rounds.append(dict(round=i+1, duplicateInstance=duplicate['instanceId'],
+                               restoredInstance=restored['instanceId'], running=True))
+        gate(h.read('jobs.get', {'jobId': job_id})['running'], 'All stress edits overlap rendering', rounds)
+        rendered = wait_for_job(h.client, job_id)
+        h.edit('transport.stop')
+        rate, values = float_wav(rendered['path'])
+        output = np.asarray(values).reshape(-1, 2).T
+        error = float(np.max(abs(output[:, :baseline.shape[1]]-baseline*.5)))
+        tail_peak = float(np.max(abs(output[:, baseline.shape[1]:])))
+        measured = dict(rounds=rounds, roundCount=len(rounds), hostPid=h.process.pid, renderPid=worker_pid,
+                        maximumSnapshotError=error, tailPeak=tail_peak, frames=output.shape[1],
+                        rate=rate, workspace=str(h.workspace), hostSurvived=h.process.poll() is None)
+        gate(measured['hostSurvived'] and error < 1e-6 and tail_peak < 1e-6
+             and source_hash == hashlib.sha256(source.read_bytes()).hexdigest(),
+             'Concurrent ARA edits preserve the offline snapshot and source', measured)
         return measured
 
 
@@ -440,16 +498,20 @@ def real_plugins():
 
 CASES = {'sdk': sdk_provenance, 'ordinary': ordinary_and_rejections, 'reference_audio': reference_audio,
          'reference_regions_history': reference_regions_history, 'reference_persistence': reference_persistence,
+         'reference_render_edit_stress': reference_render_edit_stress,
          'production_ui': production_ui, 'real_plugins': real_plugins}
 
 
 def main():
+    global EXE
     parser = argparse.ArgumentParser()
+    parser.add_argument('--exe', type=Path, default=EXE)
     parser.add_argument('--report', type=Path, default=ROOT/'.runtime/ara-acceptance.json')
     parser.add_argument('--only')
     parser.add_argument('--host-only', action='store_true')
     parser.add_argument('--plugin', type=Path, action='append')
     args = parser.parse_args()
+    EXE = args.exe.resolve()
     REAL_PATHS.extend(args.plugin or [])
     chosen = set(args.only.split(',')) if args.only else set(CASES)
     if 'real_autotune' in chosen:
