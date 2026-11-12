@@ -85,6 +85,7 @@ void Session::attachStateListeners() {
     }
 }
 void Session::changeListenerCallback(ChangeBroadcaster* source) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.change");
     syncHeaderDirty = true;
     if (midiMapping && (source == &engine.getDeviceManager() || source == &engine.getDeviceManager().deviceManager)) {
         midiMapping->refreshInputs();
@@ -123,6 +124,7 @@ void Session::collectIsolationReloads() {
     }
 }
 void Session::selectableObjectChanged(te::Selectable* item) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.selectable");
     if (auto* plugin = dynamic_cast<te::Plugin*>(item)) {
         if (!edit || &plugin->edit != edit.get()) return;
         if (auto* external = dynamic_cast<te::ExternalPlugin*>(plugin)) updatePluginCrashHistory(*external);
@@ -172,6 +174,7 @@ void Session::markStateDirty(ValueTree node, bool structure) {
     }
 }
 void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& property) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.property");
     // Engine bookkeeping and live playhead are telemetry, not project state.
     if (state == observedState && (property == te::IDs::lastSignificantChange || property == te::IDs::modifiedBy)) return;
     if (state.hasType(te::IDs::TRANSPORT) && property == te::IDs::position) return;
@@ -184,15 +187,20 @@ void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& prope
     markStateDirty(state);
 }
 void Session::valueTreeChildAdded(ValueTree& parent, ValueTree& child) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.child_added");
     if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
     markStateDirty(parent, true);
     if (te::Clip::isClipState(child)) dirtyClips.insert(child[te::IDs::id].toString());
 }
 void Session::valueTreeChildRemoved(ValueTree& parent, ValueTree& child, int) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.child_removed");
     if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
     markStateDirty(parent, true);
 }
-void Session::valueTreeChildOrderChanged(ValueTree& parent, int, int) { markStateDirty(parent, true); }
+void Session::valueTreeChildOrderChanged(ValueTree& parent, int, int) {
+    const juce::MessageManager::ScopedTaskObservation task("listener.child_order");
+    markStateDirty(parent, true);
+}
 
 void Session::pollStateSources() {
     if (!edit) return;
@@ -209,6 +217,7 @@ void Session::pollStateSources() {
 }
 
 var Session::syncState(int64 baseRevision) {
+    const juce::MessageManager::ScopedTaskObservation task("state.sync");
     const ScopedValueSetter<bool> operation(requestActive, true);
     jassert(MessageManager::getInstance()->isThisTheMessageThread());
     pollStateSources();

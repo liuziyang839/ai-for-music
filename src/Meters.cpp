@@ -51,6 +51,7 @@ var Meters::Subscription::read(bool playing) {
     return Array<var>{left, right};
 }
 var Meters::sample(Session& session, bool playing) {
+    const juce::MessageManager::ScopedTaskObservation task("meters.sample");
     auto& edit = session.monitoredEdit();
     std::map<String, te::LevelMeasurer*> current;
     for (auto* track : te::getAudioTracks(edit))

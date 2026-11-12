@@ -66,6 +66,14 @@ if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
         WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
 add_subdirectory(.deps/tracktion_engine)
+set(AFM_MESSAGE_OBSERVER_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-message-thread-observer.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_MESSAGE_OBSERVER_PATCH}")
+execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change --reverse --check "${AFM_MESSAGE_OBSERVER_PATCH}"
+    WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_MESSAGE_OBSERVER_PRESENT OUTPUT_QUIET ERROR_QUIET)
+if(NOT AFM_MESSAGE_OBSERVER_PRESENT STREQUAL "0")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change "${AFM_MESSAGE_OBSERVER_PATCH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
 juce_set_ara_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/.deps/ara_sdk")
 # Keep legacy idle callbacks alive on JUCE's message thread, including closed editors.
 set(AFM_VST2_IDLE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-vst2-idle.patch")
@@ -98,7 +106,7 @@ endforeach()
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
-target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
+target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/MessageThreadDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/TrackFolders.cpp src/VcaControls.cpp
     src/CommandsClips.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp

@@ -11,6 +11,7 @@ var Session::recoveryStatus() const {
         {"savedAt", recovery && recovery->snapshot.existsAsFile() ? recovery->snapshot.getLastModificationTime().toMilliseconds() : int64(0)}});
 }
 void Session::updateAutosave() {
+    const juce::MessageManager::ScopedTaskObservation task("autosave.poll");
     if (requestActive || !recovery || !edit) return;
     const ScopedValueSetter<bool> operation(requestActive, true);
     recovery->poll();

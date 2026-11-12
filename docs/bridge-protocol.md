@@ -1,5 +1,33 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## Private realtime diagnostics
+
+Normal release builds accept `--test-latency` only together with
+`--headless --test-inputs`. This selects the private hosted device without opening
+audio/MIDI hardware or enabling MIDI injection. It adds no public MCP tools.
+Normal startup rejects the diagnostic commands.
+
+| Command | Parameters and behavior |
+|---|---|
+| `test.realtime.start` | `{trackId}`; begin one fixed-capacity observation of a track volume or VCA controller. A second start is rejected. No edit/revision/undo change. |
+| `test.realtime.get` | Read the QPC observation: `ticksPerSecond`, `sampleRate`, `blockSizeSamples`, `targetKind`, `dropped`, and `updates`. |
+
+Updates retain the existing MIDI probe schema: ingress/first-applied ticks,
+device block/sample offset, requested native value and status. Only `applied`
+records are valid latency observations; `pending`, `applying`, `superseded`,
+missing or dropped updates cannot be omitted to improve a result. Replacing the
+project detaches and clears the observation after playback quiesces. The existing
+compile-time guarded `test.midi.*` contract is unchanged.
+
+`AFM_MESSAGE_THREAD_TRACE=1` enables >5 ms source-labelled task diagnostics in
+`.runtime/message-thread`; an explicit directory chooses another destination.
+`0` or an unset value disables it. See [task coverage and trace schema](message-thread-diagnostics.md).
+Tracing, or `AFM_CONTROL_TIMING=1` alone, additionally places `controlTiming` in
+TCP response envelopes, with raw host QPC phase timestamps and frequency.
+`AFM_CLIENT_TIMING=1` makes the Python client add its separate `clientTiming`
+durations. Neither optional envelope is project state or part of public tool
+results; client and host clocks must not be subtracted from one another.
+
 ## Native audio analysis
 
 Analysis is asynchronous and read-only until an application command. Harmony uses

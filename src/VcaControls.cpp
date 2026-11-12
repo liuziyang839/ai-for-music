@@ -2,6 +2,7 @@
 #include "Commands.h"
 #include "TrackFolders.h"
 #include "AutomationModes.h"
+#include "RealtimeLatencyProbe.h"
 #include <algorithm>
 
 namespace afm {
@@ -103,11 +104,15 @@ Sources sources(te::AudioTrack& target) {
     return result;
 }
 
-float offsetAt(const Sources& sources, te::TimePosition time) {
+struct ObservedControl { te::AutomatableParameter* parameter = nullptr; float value = 0; bool consumed = false; };
+float offsetAt(const Sources& sources, te::TimePosition time, ObservedControl* observation = nullptr) {
     double db = 0;
     for (const auto& [id, source] : sources) {
         const auto value = source.forceStatic ? source.parameter->getCurrentExplicitValue()
             : source.parameter->getControlValueAt(time, !source.baked);
+        if (observation && source.parameter.get() == observation->parameter) {
+            observation->value = value; observation->consumed = true;
+        }
         if (value <= 0) return -1000.0f;
         db += te::volumeFaderPositionToDB(value);
     }
@@ -145,7 +150,17 @@ public:
     void applyToBuffer(const te::PluginRenderContext& context) override {
         auto* buffer = context.destBuffer;
         if (!buffer || buffer->getNumChannels() == 0) return;
-        gain.setTargetValue(Decibels::decibelsToGain(dbAt(context.editTime.getStart()), -1000.0f));
+        if (auto* watched = RealtimeLatencyProbe::watchedParameter()) {
+            ObservedControl observation{watched};
+            float db;
+            {
+                const std::scoped_lock lock(sourceLock);
+                db = std::min(24.0f, offsetAt(resolved, context.editTime.getStart(), &observation));
+            }
+            gain.setTargetValue(Decibels::decibelsToGain(db, -1000.0f));
+            if (observation.consumed)
+                RealtimeLatencyProbe::observeGain(*watched, observation.value, context);
+        } else gain.setTargetValue(Decibels::decibelsToGain(dbAt(context.editTime.getStart()), -1000.0f));
         const auto start = gain;
         for (int channel = 0; channel < buffer->getNumChannels(); ++channel) {
             gain = start;

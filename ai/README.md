@@ -1,5 +1,15 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
+The release-host realtime investigation adds no MCP tools; the catalog remains
+194 entries. Private `test.realtime.start/get` are available only with
+`--headless --test-inputs --test-latency`, without enabling MIDI injection.
+`AFM_MESSAGE_THREAD_TRACE=1` attributes slow native message tasks;
+`AFM_CONTROL_TIMING=1` adds host TCP phase timestamps and
+`AFM_CLIENT_TIMING=1` adds client phase durations for diagnosis. These optional
+envelope fields do not change typed tool results or project revisions.
+See [the private protocol](../docs/bridge-protocol.md#private-realtime-diagnostics)
+and [timing evidence](../docs/realtime-output-observation.md#p2-前置发布版诊断与绝对延迟).
+
 Audio-analysis tools use owned native background workers. `analysis.audio_to_midi`
 accepts `clip_id`, `mode="melody"|"harmony"|"drums"` (default melody),
 `pitch_bends=False` and harmony-only `sensitivity=0.5` (range 0..1).

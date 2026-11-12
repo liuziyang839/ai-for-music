@@ -326,6 +326,7 @@ var MidiControllers::capture(bool clear) {
     return result;
 }
 void MidiControllers::timerCallback() {
+    const juce::MessageManager::ScopedTaskObservation task("mcu.timer");
     if (impl->session.isRequestActive()) return;
     const auto now = Time::getMillisecondCounterHiRes();
     if (now - impl->lastPortCheck > 1000) { for (auto& u : impl->units) impl->connect(*u); impl->lastPortCheck = now; }

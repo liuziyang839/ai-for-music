@@ -47,7 +47,12 @@ def live(h, gesture, phase, target=None, value=None, revision=None):
         params["target"] = target
     if value is not None:
         params["value"] = value
-    return h.client.call("parameter.live", params, expected_revision=revision)["result"]
+    response = h.client.call("parameter.live", params, expected_revision=revision)
+    result = response["result"]
+    for key in ("controlTiming", "clientTiming"):
+        if key in response:
+            result[key] = response[key]
+    return result
 
 
 def target(track, method="track.gain", **params):
@@ -228,6 +233,9 @@ def realtime_case(exe, *, host=None, configure=None, track_id=None, clock=None):
             after = time.perf_counter()
             updates.append({"db": value, "frameBefore": frame_at(before), "frameAfter": frame_at(after),
                             "elapsedMicros": reply["elapsedMicros"]})
+            for key in ("controlTiming", "clientTiming"):
+                if key in reply:
+                    updates[-1][key] = reply[key]
         live(h, gesture, "end", value=0, revision=revision)
         time.sleep(.1)
         last = frame_at(time.perf_counter())
@@ -278,6 +286,29 @@ def realtime_case(exe, *, host=None, configure=None, track_id=None, clock=None):
         assert follow_failure is None, ("Output did not follow update within 40 ms", result)
         h.edit("transport.stop")
         return result
+
+
+def realtime_gate(exe, source='fader', output=None):
+    from test_fader_internal import measure_rounds
+    output_failure = None
+    try:
+        result = output() if output is not None else realtime_case(exe)
+    except Exception as error:
+        output_failure = traceback.format_exc()
+        details = failure_diagnostics(error)
+        result = dict(next((v for v in details if isinstance(v, dict) and 'updates' in v), {}),
+                      outputGateError=output_failure, outputGateDiagnostics=details)
+    try:
+        internal = measure_rounds(exe, source)
+    except Exception as error:
+        raise AssertionError('Internal gain latency gate failed', dict(result,
+            internalGateError=traceback.format_exc(), internalGateDiagnostics=failure_diagnostics(error))) from error
+    result.update(internalTiming=internal, internalLatencyMs=internal['internalLatencyMs'],
+                  primaryMeasurement='host QPC ingress to first audio gain application',
+                  endToEndRole='unchanged 40 ms output and 1600-frame round-trip checks')
+    if output_failure:
+        raise AssertionError('End-to-end realtime gate failed', result)
+    return result
 
 
 def automation_case(exe):
@@ -430,12 +461,12 @@ def main():
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
     parser.add_argument("--baseline-exe", type=Path, default=ROOT / ".runtime/fader-baseline.exe")
     parser.add_argument("--instrumented-baseline-exe", type=Path, default=ROOT / ".runtime/fader-instrumented-baseline.exe")
-    parser.add_argument("--only", help="Comma-separated undo,realtime,automation,targets,benchmark")
+    parser.add_argument("--only", help="Comma-separated undo,realtime,realtime_output,automation,targets,benchmark")
     args = parser.parse_args()
     report = {"executableSha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
               "sampleRate": RATE, "blockSize": 480, "cases": {}, "passed": False,
-              "limitations": ["Original executable has no message-thread timer. Instrumented baseline rebuilds its original Session request/global-refresh code against the current pinned engine and other sources.",
-                              "Hosted frame timestamps have one-block (10 ms) wall-clock uncertainty."]}
+              "limitations": ["Historical benchmark executables can omit native timing; their original request/global-refresh path is reported separately.",
+                              "Internal gain latency uses one host QPC. Only coarse output frame mapping retains one-block (10 ms) observation uncertainty."]}
     def benchmark():
         after = benchmark_host(args.exe, True)
         assert after["callbackOverruns"] == 0, after
@@ -450,9 +481,10 @@ def main():
             result["beforeInstrumented"] = benchmark_host(args.instrumented_baseline_exe, False)
             result["instrumentedBaseline"] = json.loads(args.instrumented_baseline_exe.with_suffix(".json").read_text(encoding="utf-8"))
         return result
-    cases = {"undo": lambda: undo_case(args.exe), "realtime": lambda: realtime_case(args.exe),
+    cases = {"undo": lambda: undo_case(args.exe), "realtime": lambda: realtime_gate(args.exe),
+             "realtime_output": lambda: realtime_case(args.exe),
              "automation": lambda: automation_case(args.exe), "targets": lambda: targets_case(args.exe), "benchmark": benchmark}
-    for name in args.only.split(",") if args.only else cases:
+    for name in args.only.split(",") if args.only else [key for key in cases if key != 'realtime_output']:
         print("START", name, flush=True)
         try:
             result = cases[name]()

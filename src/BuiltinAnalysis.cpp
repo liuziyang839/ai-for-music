@@ -95,6 +95,7 @@ public:
     const AnalysisKind kind;
 private:
     void updateSettings() {
+        const juce::MessageManager::ScopedTaskObservation task("analysis.settings");
         const auto now = Time::getMillisecondCounterHiRes();
         std::erase_if(subscriptions, [now](const auto& row) { return row.second <= now; });
         if (kind != AnalysisKind::loudness) {
@@ -110,6 +111,7 @@ private:
         }
     }
     void timerCallback() override {
+        const juce::MessageManager::ScopedTaskObservation task("analysis.timer");
         const auto started = Time::getHighResolutionTicks();
         updateSettings(); pipeline.drain();
         const auto micros = (Time::getHighResolutionTicks()-started)*1.e6/Time::getHighResolutionTicksPerSecond();

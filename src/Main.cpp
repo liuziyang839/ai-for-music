@@ -18,6 +18,7 @@
 #include "DrumRack.h"
 #include "AnalysisWorker.h"
 #include "PitchEdits.h"
+#include "MessageThreadDiagnostics.h"
 #include <future>
 #include <cmath>
 
@@ -101,12 +102,15 @@ public:
         lock = std::make_unique<InterProcessLock>("AIForMusic-" + String::toHexString(workspace.getFullPathName().hashCode64()));
         if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
         try {
+            threadDiagnostics = MessageThreadDiagnostics::create(workspace);
             const bool testInputs = args.contains("--test-inputs");
             if (args.contains("--builtin-wrapper-benchmark") || args.contains("--builtin-analysis-benchmark") || args.contains("--builtin-sampler-benchmark"))
                 require(args.contains("--headless") && !testInputs && !args.contains("--audio-devices"),
                     "Built-in benchmark requires --headless without audio devices or test inputs");
             require(!args.contains("--test-midi") || (testInputs && args.contains("--headless")),
                 "--test-midi requires --headless --test-inputs");
+            require(!args.contains("--test-latency") || (testInputs && args.contains("--headless")),
+                "--test-latency requires --headless --test-inputs");
             if (testInputs && settingsDirectory == File()
                 && SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim().isEmpty())
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
@@ -125,6 +129,7 @@ public:
                 quit(); return;
             }
             if (args.contains("--test-midi")) { session->midiMapping->enableTest(); session->midiControllers->refresh(); }
+            if (args.contains("--test-latency")) session->midiMapping->enableLatencyTest();
             if (args.contains("--isolation-gate")) {
                 require(testInputs && args.contains("--headless"), "Gate requires --headless --test-inputs");
                 auto index = args.indexOf("--isolation-gate");
@@ -153,6 +158,7 @@ public:
                 if (auto* instance = external->getAudioPluginInstance(); remotePlugin::isRemote(instance)) remotePlugin::closeEditor(*instance);
         setPluginEditorOwner(0);
         window.reset(); web.reset(); server.reset(); testDevices.reset(); gate.reset(); session.reset(); worker.reset();
+        threadDiagnostics.reset();
         if (lock) { lock->exit(); lock.reset(); }
     }
     void systemRequestedQuit() override {
@@ -193,6 +199,7 @@ private:
     };
     StringArray args;
     std::unique_ptr<InterProcessLock> lock;
+    std::unique_ptr<MessageThreadDiagnostics> threadDiagnostics;
     std::unique_ptr<Session> session;
     std::unique_ptr<EngineGate> gate;
     std::unique_ptr<RecordingTestDevice> testDevices;

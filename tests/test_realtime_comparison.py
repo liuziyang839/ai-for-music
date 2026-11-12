@@ -47,10 +47,19 @@ def distributions(case, results):
 
 
 def paired_fader_case(exe):
-    from test_midi_learn import internal_realtime_case
+    return paired_gain_case(exe, 'fader', realtime_case)
+
+
+def paired_vca_case(exe):
+    from test_vca import realtime_output
+    return paired_gain_case(exe, 'vca', realtime_output)
+
+
+def paired_gain_case(exe, source, output_case):
+    from test_fader_internal import collect_case
     failure = None
     try:
-        output = realtime_case(exe)
+        output = output_case(exe)
     except Exception as error:
         # A baseline output failure must not erase its independent internal
         # measurement. Re-raise the gate failure after collecting that too.
@@ -58,7 +67,7 @@ def paired_fader_case(exe):
         details = failure_diagnostics(error)
         output = next((v for v in details if isinstance(v, dict) and 'followDelayMs' in v), {})
         output = {**output, 'outputGateError': failure, 'outputGateDiagnostics': details}
-    internal = internal_realtime_case(exe, 'fader')
+    internal = collect_case(exe, source)
     output['internalCase'] = internal
     output['internalLatencyMs'] = internal['internalLatencyMs']
     if failure:
@@ -72,13 +81,14 @@ def main():
     parser.add_argument('--baseline-exe', type=Path)
     parser.add_argument('--case', choices=['fader', 'vca', 'midi'], default='fader')
     parser.add_argument('--metric', action='append', choices=['requestRoundTripMs', 'perUpdateFollowMs', 'followDelayMs', 'internalLatencyMs'],
-                        help='Defaults to internal gain latency for fader/MIDI, or VCA request round trip.')
+                        help='Defaults to host internal gain latency; explicit VCA output metrics support archived releases.')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     if args.case in ('midi', 'fader') and args.metric and args.metric != ['internalLatencyMs']:
         parser.error('The 1/2 ms comparison requires internalLatencyMs; end-to-end data only gates 40 ms following')
     if args.case == 'vca':
-        from test_vca import realtime as run
+        from test_vca import realtime_output
+        run = realtime_output if args.metric and args.metric != ['internalLatencyMs'] else paired_vca_case
     elif args.case == 'midi':
         from test_midi_learn import realtime as run
     else:
@@ -120,7 +130,7 @@ def main():
     report['passCounts'] = {name: sum(pair[name]['passed'] for pair in report['rounds']) for name in executables}
     report['passed'] = report['passCounts']['current'] == 10
     if args.baseline_exe:
-        metrics = args.metric or ['requestRoundTripMs' if args.case == 'vca' else 'internalLatencyMs']
+        metrics = args.metric or ['internalLatencyMs']
         report['comparisons'] = {}
         for metric in metrics:
             current = report['distributions']['current'].get(metric)

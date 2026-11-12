@@ -21,6 +21,8 @@ public:
     void detach(bool stopInput = false);
     void drain();
     void enableTest();
+    void enableLatencyTest();
+    void clearLatencyObservation(); // Called only after audio/context quiescence.
     void processTestInput(juce::MidiBuffer&);
     bool testing() const;
 private:

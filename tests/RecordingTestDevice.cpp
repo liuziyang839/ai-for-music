@@ -3,10 +3,14 @@
 #include "../src/VcaControls.h"
 #include "../src/MidiMapping.h"
 #include <cmath>
+#include <bit>
 
 namespace afm {
 RecordingTestDevice::RecordingTestDevice(Session& owner)
-    : session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()),
+    : Thread("AFM test capture writer"), session(owner), device(session.engine.getDeviceManager().getHostedAudioDeviceInterface()),
+      metricsFile(session.root.getChildFile(".runtime/test-inputs.json")),
+      triggerFile(session.root.getChildFile(".runtime/test-midi-trigger.txt")),
+      routeFile(session.root.getChildFile(".runtime/test-midi-output")),
       captureOutput(session.root.getChildFile(".runtime/test-midi-output").existsAsFile()),
       pairedInputs(session.root.getChildFile(".runtime/test-paired-inputs").existsAsFile()) {
     const auto script = session.root.getChildFile(".runtime/test-midi.json");
@@ -43,7 +47,9 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
         parameters.outputLatencyNumSamples = outputLatency;
         loopbackAudio = (bool)audioConfig["loopback"];
         audioBlocks.resize(1024);
-        audioCapture = session.root.getChildFile(".runtime/test-output.blocks").createOutputStream();
+        audioCapture = std::make_unique<std::ofstream>(
+            session.root.getChildFile(".runtime/test-output.blocks").getFullPathName().toWideCharPointer(), std::ios::binary);
+        require((bool)*audioCapture, "Could not create private audio capture");
     }
     parameters.sampleRate = 48000; parameters.blockSize = 480;
     parameters.inputNames = {"Test sine", "Test silence"};
@@ -64,6 +70,7 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
     session.edit->getTransport().ensureContextAllocated();
     session.onEditWillChange = [this] { juce::HighResolutionTimer::stopTimer(); };
     session.onEditDidChange = [this] { juce::HighResolutionTimer::startTimer(10); };
+    startThread();
     juce::HighResolutionTimer::startTimer(10);
     juce::Timer::startTimer(100);
 }
@@ -72,6 +79,7 @@ RecordingTestDevice::~RecordingTestDevice() {
     session.onEditDidChange = {};
     juce::HighResolutionTimer::stopTimer();
     juce::Timer::stopTimer();
+    signalThreadShouldExit(); notify(); stopThread(-1);
 }
 void RecordingTestDevice::hiResTimerCallback() {
     auto start = frames.load();
@@ -150,22 +158,15 @@ void RecordingTestDevice::hiResTimerCallback() {
 }
 void RecordingTestDevice::timerCallback() {
     if (session.isRequestActive() || !session.edit) return;
-    if (audioCapture) {
-        audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
-            const auto& block = audioBlocks[(size_t)index];
-            audioCapture->writeInt64(block.frame);
-            audioCapture->writeInt64(block.timelineSample);
-            audioCapture->writeInt(block.latency);
-            audioCapture->writeInt(block.playing);
-            audioCapture->write(block.samples.data(), sizeof(block.samples));
-            capturedFrames = block.frame + 480;
-        });
-        audioCapture->flush();
+    const juce::MessageManager::ScopedTaskObservation task("test.metrics_snapshot");
+    juce::String nextTrigger, route;
+    {
+        const juce::ScopedLock guard(publicationLock);
+        nextTrigger = pendingTrigger; route = pendingRoute;
     }
     if (scriptedMidi && scriptClock == ScriptClock::manual) {
-        const auto next = session.root.getChildFile(".runtime/test-midi-trigger.txt").loadFileAsString().trim();
-        if (next.isNotEmpty() && next != trigger) {
-            trigger = next;
+        if (nextTrigger.isNotEmpty() && nextTrigger != trigger) {
+            trigger = nextTrigger;
             midiOrigin.store(frames.load() + 480);
         }
     } else if (scriptedMidi) {
@@ -208,7 +209,6 @@ void RecordingTestDevice::timerCallback() {
     data.getDynamicObject()->setProperty("audioClockFrequency", juce::Time::getHighResolutionTicksPerSecond());
     if (audioCapture) {
         auto* fields = data.getDynamicObject();
-        fields->setProperty("capturedFrames", capturedFrames);
         fields->setProperty("captureOverflows", captureOverflows.load());
         fields->setProperty("callbackOverruns", callbackOverruns.load());
         fields->setProperty("maxProcessingMicros", maxProcessingMicros.load());
@@ -219,7 +219,6 @@ void RecordingTestDevice::timerCallback() {
             fields->setProperty("graphLatencySamples", context->getLatencySamples());
     }
     if (captureOutput) {
-        const auto route = session.root.getChildFile(".runtime/test-midi-output").loadFileAsString().trim();
         const auto deviceName = te::DeviceManager::getDefaultMidiOutDeviceName(false);
         for (auto* track : te::getAudioTracks(*session.edit)) {
             if (track->itemID.toString() != route) continue;
@@ -235,7 +234,60 @@ void RecordingTestDevice::timerCallback() {
         });
         data.getDynamicObject()->setProperty("midiOutput", recentOutput);
     }
-    juce::TemporaryFile file(session.root.getChildFile(".runtime/test-inputs.json"));
-    if (file.getFile().replaceWithText(juce::JSON::toString(data))) file.overwriteTargetFileWithTemporary();
+    {
+        const juce::ScopedLock guard(publicationLock);
+        pendingMetrics = std::move(data);
+    }
+    notify();
+}
+void RecordingTestDevice::run() {
+    static_assert(std::endian::native == std::endian::little);
+    static_assert(offsetof(AudioBlock, samples) == 24 && sizeof(AudioBlock) == 24 + 960*sizeof(float));
+    double maximumPublicationMicros = 0;
+    do {
+        if (audioCapture) audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
+            const auto& block = audioBlocks[(size_t)index];
+            audioCapture->write(reinterpret_cast<const char*>(&block), sizeof(block));
+            capturedFrames = block.frame + 480;
+        });
+        juce::var data;
+        {
+            const juce::ScopedLock guard(publicationLock);
+            data.swapWith(pendingMetrics);
+        }
+        if (data.isObject()) {
+            const auto began = juce::Time::getMillisecondCounterHiRes();
+            // Publish only after capture bytes are flushed. Python's capture
+            // readers may deny delete sharing and make TemporaryFile retry for
+            // hundreds of milliseconds; that must never stall the message loop.
+            if (audioCapture) {
+                audioCapture->flush();
+                data.getDynamicObject()->setProperty("capturedFrames", capturedFrames);
+            }
+            data.getDynamicObject()->setProperty("metricsWriterMaxMicros", maximumPublicationMicros);
+            juce::TemporaryFile file(metricsFile);
+            const auto json = juce::JSON::toString(data);
+            bool written = false;
+            {
+                std::ofstream output(file.getFile().getFullPathName().toWideCharPointer(), std::ios::binary);
+                output.write(json.toRawUTF8(), (std::streamsize)json.getNumBytesAsUTF8());
+                output.close(); written = !output.fail();
+            }
+            if (written) file.overwriteTargetFileWithTemporary();
+            maximumPublicationMicros = std::max(maximumPublicationMicros,
+                (juce::Time::getMillisecondCounterHiRes()-began)*1000);
+        }
+        const auto nextTrigger = scriptedMidi && scriptClock == ScriptClock::manual
+            ? triggerFile.loadFileAsString().trim() : juce::String();
+        const auto nextRoute = captureOutput ? routeFile.loadFileAsString().trim() : juce::String();
+        {
+            const juce::ScopedLock guard(publicationLock);
+            pendingTrigger = nextTrigger; pendingRoute = nextRoute;
+        }
+        if (!threadShouldExit()) wait(20);
+    } while (!threadShouldExit() || audioQueue.getNumReady() > 0);
+    // All producers stop before shutdown joins us. Close/flush here too, rather
+    // than deferring a final filesystem barrier to the message-thread destructor.
+    audioCapture.reset();
 }
 }

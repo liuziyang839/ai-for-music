@@ -97,6 +97,7 @@ void Session::updateJob(Job& job) {
     job.collected = true;
 }
 void Session::timerCallback() {
+    const juce::MessageManager::ScopedTaskObservation task("session.timer");
     if (requestActive || !edit) return;
     if (isolationInitialHistoryPending && !edit->isLoading()) {
         isolationInitialHistoryPending = false;

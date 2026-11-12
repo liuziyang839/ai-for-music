@@ -16,14 +16,26 @@ def observations(capture, source, expected_values):
     assert capture['dropped'] == 0 and len(rows) == len(expected_values), capture
     assert [r['sequence'] for r in rows] == list(range(1, len(rows) + 1)), capture
     frequency = capture['ticksPerSecond']
+    block_size = capture.get('blockSizeSamples', 480)
     for row, expected in zip(rows, expected_values):
         assert row['source'] == source and row['status'] == 'applied', ('Non-applied host update', row, capture)
         assert abs(row['value'] - expected) < 1e-5, (row, expected)
         assert row['appliedTicks'] >= row['ingressTicks'] > 0, row
-        assert row['deviceBlockFrame'] >= 0 and 0 <= row['sampleOffset'] < 480, row
+        assert row['deviceBlockFrame'] >= 0 and 0 <= row['sampleOffset'] < block_size, row
         assert row['renderSamples'] > 0, row
         assert abs(row['latencyMs'] - (row['appliedTicks'] - row['ingressTicks']) * 1000 / frequency) < 1e-6, row
     return [row['latencyMs'] for row in rows]
+
+
+def absolute_gate(values, sample_rate, block_size):
+    assert math.isfinite(sample_rate) and sample_rate > 0 and block_size > 0
+    result = distribution(values)
+    block_ms = block_size * 1000 / sample_rate
+    result.update(sampleRate=sample_rate, blockSizeSamples=block_size,
+                  blockMilliseconds=block_ms, medianLimitMs=block_ms+1, p95LimitMs=2*block_ms)
+    assert result['median'] <= result['medianLimitMs'], ('Internal median exceeds one block + 1 ms', result)
+    assert result['p95'] <= result['p95LimitMs'], ('Internal p95 exceeds two blocks', result)
+    return result
 
 
 def compare(midi_values, fader_values):

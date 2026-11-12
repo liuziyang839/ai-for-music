@@ -1,5 +1,26 @@
 # 开发与验证
 
+## P2 前置：发布版消息线程与内部延迟
+
+消息线程诊断通过 `AFM_MESSAGE_THREAD_TRACE=1` 显式启用，后台记录超过 5 ms 的任务，
+覆盖全部 JUCE 定时器、监听器、WebHost、自动保存、MIDI/MCU、电平表和分析任务。
+默认关闭，不创建诊断线程或文件。用法和字段见 [诊断说明](docs/message-thread-diagnostics.md)。
+
+原托管测试设备的 100 ms 定时器同步写入/刷盘并原子替换指标文件，实测出现 78.9 ms 的
+指标发布和 24.1 ms 的音频刷盘。现由独立写入线程排空既有音频队列并发布指标；消息线程
+只提交不可变快照，音频回调仍为无锁、有界复制。受控文件共享冲突保留修复前失败与修复后
+结果。初始发布/测试构建及 `1577ce0`、`3960906`、`82adf0b`、`c622ce8` 发布版均通过
+十次原实时检查，未复现发布/测试差异，也未定位到首个变差提交。
+
+默认发布版支持私有、无硬件的 `--headless --test-inputs --test-latency` 观测，
+不启用 MIDI 注入。推子与 VCA 均使用宿主 QPC 记录命令入口到处理器首次使用新增益；
+`python tests/test_fader_internal.py` 连续两次、每次每条路径十轮，每轮 120 次更新。
+逐轮及集合要求中位数 ≤ 设备块长 + 1 ms、nearest-rank p95 ≤ 两个块；缺失、合并、丢弃
+记录均失败。`test_fader_live.py`、`test_vca.py` 的 `realtime` 同时保留原 60 Hz、40 ms、
+严格 `<1600` 帧及全部输出检查，并各采集十轮内部延迟。`realtime_output` 只运行原输出层，
+供历史二进制复验。各轮原始结果、失败、哈希和周期任务统计见
+[实时观测记录](docs/realtime-output-observation.md#p2-前置发布版诊断与绝对延迟)。
+
 ## 人声音高编辑与 ARA
 
 短音遗漏已独立提交 `6c8954a`。续做采用倒谱平滑包络并校准已知 +10% 控制，测得
@@ -32,7 +53,7 @@ VCA 和频谱面板追加对照满足十次及基线比较规则。推子最后�
 中位数差 −1.177083 ms、p95 差 −0.041667 ms。绝对差 ≤1 ms 的原始失败保留。
 按 2026-11-12 用户转达的 Claude 决定，约 1 ms / 11 ms 双峰作为“已知测量方法局限”
 记录并完成本轮 ARA 收尾，门槛不变。各轮数据见 [实时观测记录](docs/realtime-output-observation.md#ara-收尾的已知测量方法局限)，
-完整验收为 `.runtime/p1-ara-host-reviewed-verification.json`。推子、VCA 的内部时钟测量另行安排。
+完整验收为 `.runtime/p1-ara-host-reviewed-verification.json`。推子、VCA 的内部时钟测量见上方 P2 前置记录。
 有 ARA2 副本后，运行 factory 探测、带 --plugin 的专项，再按面板完成明确校音、播放、区域
 同步和保存重开。原始探测、版本/格式/Graph Mode 依据和补测步骤见下文链接。
 详见 [人声音高编辑](docs/vocal-pitch-editing.md)。

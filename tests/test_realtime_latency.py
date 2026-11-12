@@ -1,16 +1,27 @@
 """Exact boundaries and completeness of the internal realtime gate."""
 import unittest
 from unittest.mock import patch
-from realtime_latency import compare, observations
+from realtime_latency import compare, observations, absolute_gate
 
 
 class RealtimeLatencyTest(unittest.TestCase):
+    def test_absolute_gain_boundaries(self):
+        absolute_gate([11]*20, 48000, 480)
+        with self.assertRaises(AssertionError):
+            absolute_gate([11.000001]*20, 48000, 480)
+        absolute_gate([1]*18+[20]*2, 48000, 480)
+        with self.assertRaises(AssertionError):
+            absolute_gate([1]*18+[20.000001]*2, 48000, 480)
+        result = absolute_gate([1]*20, 96000, 128)
+        self.assertAlmostEqual(result['medianLimitMs'], 128/96+1)
+        self.assertAlmostEqual(result['p95LimitMs'], 256/96)
+
     def test_output_failure_retains_independent_internal_measurement(self):
         from test_realtime_comparison import paired_fader_case, failure_diagnostics
         internal = {'internalLatencyMs': [1, 2, 3], 'internalCapture': {'updates': []}}
         with patch('test_realtime_comparison.realtime_case', side_effect=AssertionError(
                 'Output exceeded 40 ms', {'followDelayMs': 50, 'workspace': 'output-host'})), \
-                patch('test_midi_learn.internal_realtime_case', return_value=internal) as collect:
+                patch('test_fader_internal.collect_case', return_value=internal) as collect:
             with self.assertRaises(AssertionError) as caught:
                 paired_fader_case('same-executable')
         collect.assert_called_once_with('same-executable', 'fader')
@@ -50,7 +61,7 @@ class RealtimeLatencyTest(unittest.TestCase):
         self.assertEqual(observations(self.capture(), 'midi', [-12]), [1])
 
     def test_reject_incomplete_or_superseded(self):
-        for status in ('pending', 'publishing', 'superseded'):
+        for status in ('pending', 'publishing', 'applying', 'superseded'):
             capture = self.capture()
             capture['updates'][0]['status'] = status
             with self.assertRaises(AssertionError):

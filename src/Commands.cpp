@@ -61,7 +61,7 @@ var Session::execute(const String& method, const var& p) {
         return executeMidiTools(*this, method, p);
     if (method == "clip.merge") return mergeMidiClips(*this, p);
     if (method.startsWith("midi_controller.")) return midiControllers->command(method, p);
-    if (method.startsWith("midi_map.") || method.startsWith("test.midi.")) return midiMapping->command(method, p);
+    if (method.startsWith("midi_map.") || method.startsWith("test.midi.") || method.startsWith("test.realtime.")) return midiMapping->command(method, p);
     if (method.startsWith("vca.")) return executeVca(method, p);
     if (method.startsWith("folder.")) return executeFolders(method,p);
     if (method == "track.arm" && isFolderTrack(*track(stringField(p,"trackId")))) return executeFolders("folder.arm",p);

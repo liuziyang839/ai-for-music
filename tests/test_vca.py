@@ -421,7 +421,7 @@ def render_edges(exe):
         return {'workspace':str(h.workspace),'freezeLiveVca':frozen,'unfreeze':True,'stemVcaGain':stem,'vcaHeadExcludedFromStems':True}
 
 
-def realtime(exe):
+def realtime_output(exe):
     original = fader.setup_signal
     def setup(h):
         member = original(h)
@@ -432,15 +432,20 @@ def realtime(exe):
         return fader.realtime_case(exe)
 
 
+def realtime(exe):
+    return fader.realtime_gate(exe, source='vca', output=lambda: realtime_output(exe))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe',type=Path,default=ROOT/'app/AIForMusic.exe')
     parser.add_argument('--only')
     args = parser.parse_args()
     cases = {'nested':nested_audio,'membership':membership,'modes':modes,'edges':edge_audio,
-             'positive':positive_audio,'sends':sends_audio,'positive_live':positive_live,'render_edges':render_edges,'realtime':realtime}
+             'positive':positive_audio,'sends':sends_audio,'positive_live':positive_live,'render_edges':render_edges,
+             'realtime':realtime,'realtime_output':realtime_output}
     report = {'executableSha256':hashlib.sha256(args.exe.read_bytes()).hexdigest(),'cases':{},'passed':False}
-    for name in args.only.split(',') if args.only else cases:
+    for name in args.only.split(',') if args.only else [key for key in cases if key != 'realtime_output']:
         print('START',name,flush=True)
         try:
             result = {'passed':True,'measurements':cases[name](args.exe)}

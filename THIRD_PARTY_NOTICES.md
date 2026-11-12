@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Message-thread diagnostics
+
+`cmake/juce-message-thread-observer.patch` modifies the existing pinned JUCE
+message manager, timer and Win32 dispatch sources to call an optional project
+observer. It is applied locally by CMake; existing JUCE license terms and notices
+continue to apply. The diagnostic writer, capture writer and native gain-clock
+extensions are project code. This change adds no downloaded runtime, model or
+third-party package. See [diagnostic implementation](docs/message-thread-diagnostics.md).
+
 ## Vocal pitch rendering
 
 The native pitch worker uses project-written TD-PSOLA with the shared pYIN tracker.

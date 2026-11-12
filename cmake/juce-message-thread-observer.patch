@@ -1,0 +1,66 @@
+--- a/modules/juce_events/messages/juce_MessageManager.h
++++ b/modules/juce_events/messages/juce_MessageManager.h
+@@ -62,6 +62,23 @@
+                                               std::optional<FunctionResult>>;
+ 
+ public:
++    // Host-only, dormant task timing. The observer must not throw or perform I/O.
++    using TaskObserver = void (*) (bool, const char*, const char*) noexcept;
++    static std::atomic<TaskObserver> taskObserver;
++    class ScopedTaskObservation final
++    {
++    public:
++        ScopedTaskObservation (const char* source, const char* detail = "") noexcept
++            : observer (taskObserver.load (std::memory_order_acquire))
++        {
++            if (observer != nullptr) observer (true, source, detail);
++        }
++        ~ScopedTaskObservation() { if (observer != nullptr) observer (false, "", ""); }
++        ScopedTaskObservation (const ScopedTaskObservation&) = delete;
++        ScopedTaskObservation& operator= (const ScopedTaskObservation&) = delete;
++    private:
++        TaskObserver observer;
++    };
+     //==============================================================================
+     /** Returns the global instance of the MessageManager. */
+     static MessageManager* getInstance();
+--- a/modules/juce_events/messages/juce_MessageManager.cpp
++++ b/modules/juce_events/messages/juce_MessageManager.cpp
+@@ -34,6 +34,8 @@
+ 
+ namespace juce
+ {
++
++std::atomic<MessageManager::TaskObserver> MessageManager::taskObserver { nullptr };
+ 
+ MessageManager::MessageManager() noexcept
+   : messageThreadId (Thread::getCurrentThreadId())
+--- a/modules/juce_events/native/juce_Messaging_windows.cpp
++++ b/modules/juce_events/native/juce_Messaging_windows.cpp
+@@ -120,6 +120,8 @@
+ 
+         if (GetMessage (&m, nullptr, 0, 0) >= 0)
+         {
++            const auto messageType = MessageManager::taskObserver.load() != nullptr ? String ((int) m.message) : String();
++            MessageManager::ScopedTaskObservation observation ("juce.win32_event", messageType.toRawUTF8());
+            #if JUCE_MODULE_AVAILABLE_juce_gui_extra
+             if (juce_offerEventToActiveXControl (m) != S_FALSE)
+                 return true;
+@@ -200,6 +202,7 @@
+     {
+         JUCE_TRY
+         {
++            MessageManager::ScopedTaskObservation observation ("juce.dispatch", typeid (*message).name());
+             message->messageCallback();
+         }
+         JUCE_CATCH_EXCEPTION
+--- a/modules/juce_events/timers/juce_Timer.cpp
++++ b/modules/juce_events/timers/juce_Timer.cpp
+@@ -146,6 +146,7 @@
+ 
+             JUCE_TRY
+             {
++                MessageManager::ScopedTaskObservation observation ("juce.timer", typeid (*timer).name());
+                 timer->timerCallback();
+             }
+             JUCE_CATCH_EXCEPTION

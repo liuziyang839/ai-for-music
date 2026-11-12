@@ -209,6 +209,7 @@ void WebHost::windowAction(const Array<var>& args, Completion complete) {
     }
 }
 void WebHost::pushState() {
+    const juce::MessageManager::ScopedTaskObservation task("webhost.push_state");
     if (session.isRequestActive() || !loaded || !browser->isShowing()) return;
     const auto started = Time::getMillisecondCounterHiRes();
     const ScopeGuard measure([&] { ++syncCalls; syncMilliseconds += Time::getMillisecondCounterHiRes() - started; });
@@ -222,6 +223,7 @@ void WebHost::pushState() {
     browser->emitEventIfBrowserIsVisible(patch ? "afm_state_patch" : "afm_state", state);
 }
 void WebHost::timerCallback() {
+    const juce::MessageManager::ScopedTaskObservation task("webhost.timer");
     if (session.isRequestActive()) return;
     const auto started = Time::getMillisecondCounterHiRes();
     auto transport = session.transportSnapshot();

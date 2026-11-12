@@ -1,4 +1,7 @@
 #include "BuiltinAnalysisDSP.h"
+#if JUCE_MODULE_AVAILABLE_juce_events
+#include <juce_events/juce_events.h>
+#endif
 #include <numeric>
 #include <complex>
 
@@ -183,6 +186,9 @@ void EqualiserDSP::configure(Band& band, const float* settings, bool soloing) no
         for (auto& filter : band.sections[(size_t)section]) assign(filter, design.sections[(size_t)section]);
 }
 var equaliserResponse(const AnalysisValues& values, double rate) {
+#if JUCE_MODULE_AVAILABLE_juce_events
+    const juce::MessageManager::ScopedTaskObservation task("analysis.eq_response");
+#endif
     bool soloing = false;
     for (int b = 0; b < eqBands; ++b)
         soloing = soloing || (values[(size_t)(b*eqBandParameters+eqEnabled)] >= .5f
@@ -373,6 +379,9 @@ struct AnalysisPipeline::Impl {
         history.push_back({reading.seconds, reading.momentary, reading.shortTerm, reading.integrated});
     }
     void calculateSpectrum() {
+#if JUCE_MODULE_AVAILABLE_juce_events
+        const juce::MessageManager::ScopedTaskObservation task("analysis.fft");
+#endif
         const auto smoothing = std::exp(-(fftSamples*.25)/(rate*settings.averagingMs*.001));
         for (size_t c = 0; c < 4; ++c) {
             if ((settings.source == 0 && c >= 2) || (settings.source == 1 && c < 2)) continue;
@@ -497,6 +506,9 @@ void AnalysisPipeline::process(const float* beforeLeft, const float* beforeRight
     }
 }
 void AnalysisPipeline::drain() {
+#if JUCE_MODULE_AVAILABLE_juce_events
+    const juce::MessageManager::ScopedTaskObservation task("analysis.drain");
+#endif
     auto& p = *impl;
     const auto started = Time::getHighResolutionTicks();
     p.packetQueue.read(p.packetQueue.getNumReady()).forEach([&](int index) { p.consume(p.packets[(size_t)index]); });

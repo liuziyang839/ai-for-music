@@ -2,19 +2,25 @@
 #include "../src/Session.h"
 #include <array>
 #include <atomic>
+#include <fstream>
 
 namespace afm {
 // Opt-in test driver for --headless --test-inputs. It opens no hardware and
 // feeds actual Tracktion input devices, not a mock of the command layer.
-class RecordingTestDevice final : private juce::HighResolutionTimer, private juce::Timer {
+class RecordingTestDevice final : private juce::HighResolutionTimer, private juce::Timer, private juce::Thread {
 public:
     explicit RecordingTestDevice(Session&);
     ~RecordingTestDevice() override;
 private:
     void hiResTimerCallback() override;
     void timerCallback() override;
+    void run() override;
     Session& session;
     te::HostedAudioDeviceInterface& device;
+    const juce::File metricsFile, triggerFile, routeFile;
+    juce::CriticalSection publicationLock;
+    juce::var pendingMetrics;
+    juce::String pendingTrigger, pendingRoute;
     juce::AudioBuffer<float> buffer{2, 480};
     juce::MidiBuffer midi;
     struct TimedMidi { juce::int64 frame; juce::MidiMessage message; };
@@ -42,7 +48,8 @@ private:
     const bool captureOutput;
     const bool pairedInputs;
     // Optional sample-exact PDC instrumentation. The audio callback only copies
-    // into this bounded SPSC queue. File I/O remains on the message thread.
+    // into this bounded SPSC queue. Its sole consumer and all filesystem work
+    // run on the writer thread, independently of message-thread responsiveness.
     struct AudioBlock {
         juce::int64 frame = 0, timelineSample = 0;
         int latency = 0, playing = 0;
@@ -50,7 +57,7 @@ private:
     };
     std::vector<AudioBlock> audioBlocks;
     juce::AbstractFifo audioQueue{1024};
-    std::unique_ptr<juce::FileOutputStream> audioCapture;
+    std::unique_ptr<std::ofstream> audioCapture;
     std::atomic<int> captureOverflows{0};
     std::atomic<int> callbackOverruns{0};
     std::atomic<double> maxProcessingMicros{0};

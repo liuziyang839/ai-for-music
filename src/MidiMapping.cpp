@@ -5,6 +5,7 @@
 #include "AutomationModes.h"
 #include "MidiControllers.h"
 #include "RealtimeLatencyProbe.h"
+#include "VcaControls.h"
 #include <array>
 #include <optional>
 
@@ -132,7 +133,7 @@ struct MidiMapping::Impl {
         double last = 0;
     } learning;
     String learnedId, learnError;
-    bool test = false, draining = false;
+    bool test = false, latencyTest = false, draining = false;
     std::atomic<bool> inputWork{false};
     struct TestEvent { String device; MidiMessage message; int64 due; double wall = 0; };
     std::deque<TestEvent> testEvents;
@@ -488,6 +489,8 @@ void MidiMapping::enableTest() {
     impl->testThread->startThread();
     startTimer(1);
 }
+void MidiMapping::enableLatencyTest() { impl->latencyTest = true; }
+void MidiMapping::clearLatencyObservation() { impl->latencyProbe.reset(); }
 void MidiMapping::detach(bool stopInput) {
     if (!impl) return;
     if (stopInput && impl->testThread) {
@@ -586,6 +589,7 @@ void MidiMapping::processTestInput(MidiBuffer& buffer) {
     { const SpinLock::ScopedLockType guard(impl->lock); impl->testFrame += 480; }
 }
 void MidiMapping::drain() {
+    const juce::MessageManager::ScopedTaskObservation task("midi.drain");
     auto& state = *impl;
     if (state.draining || !state.session.edit) return;
     const ScopedValueSetter<bool> draining(state.draining, true);
@@ -653,6 +657,22 @@ void MidiMapping::timerCallback() {
 }
 var MidiMapping::command(const String& method, const var& p) {
     auto& state = *impl;
+    if (method.startsWith("test.realtime.")) {
+        require(state.latencyTest, "Latency test commands require --headless --test-inputs --test-latency");
+        if (method == "test.realtime.start") {
+            require(!state.latencyProbe, "Latency observation already started; use a new private host");
+            auto* track = state.session.track(stringField(p, "trackId"));
+            auto* volume = track->getVolumePlugin();
+            require(volume != nullptr, "Track has no gain processor");
+            auto& device = state.session.engine.getDeviceManager();
+            state.latencyProbe = std::make_unique<RealtimeLatencyProbe>(*volume->volParam, isVcaTrack(*track),
+                device.getSampleRate(), device.getBlockSize());
+            return true;
+        }
+        require(method == "test.realtime.get", "Unknown realtime observation command");
+        require(state.latencyProbe != nullptr, "Start latency observation first");
+        return state.latencyProbe->snapshot();
+    }
     if (method.startsWith("test.midi.")) {
         require(state.test, "MIDI test commands require --headless --test-inputs --test-midi");
         if (method == "test.midi.latency_start") {

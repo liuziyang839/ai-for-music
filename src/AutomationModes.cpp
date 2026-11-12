@@ -302,6 +302,7 @@ bool AutomationModes::finishPass() {
     return true;
 }
 void AutomationModes::timerCallback() {
+    const juce::MessageManager::ScopedTaskObservation task("automation.timer");
     if (session.isRequestActive() || !session.edit) return;
     const bool nowPlaying = session.edit->getTransport().isPlaying();
     if (nowPlaying && !playing) playbackStarted();
