@@ -30,7 +30,8 @@ REPORT = ROOT / '.runtime/builtin-plugins.json'
 FIXTURE = ROOT / 'build/AFMBuiltinDSPTest_artefacts/Release/AFMBuiltinDSPTest.exe'
 TYPES = ['afm_limiter', 'afm_gate', 'afm_saturator', 'afm_multiband']
 CONTROL_PARAMETERS = {'afm_limiter': 'gain', 'afm_gate': 'threshold', 'afm_saturator': 'drive',
-                      'afm_multiband': 'b2.gain', 'afm_spectral_eq': 'b1.gain', 'afm_lufs': 'target', 'afm_spectrum': 'slope'}
+                      'afm_multiband': 'b2.gain', 'afm_spectral_eq': 'b1.gain', 'afm_lufs': 'target', 'afm_spectrum': 'slope',
+                      'afm_sampler': 'p1.gain', 'afm_drum_machine': 'p1.gain'}
 
 # Independently transcribed row-wise from BS.1770-4 Annex 2's coefficient table.
 # Keeping this independent of the implementation detects transposition/sign errors.
@@ -622,9 +623,9 @@ def automation(exe, types=TYPES):
 def midi(exe, types=TYPES):
     from test_midi_learn import mapping, cc, settled
     with native_host(exe, inputs=True, test_midi=True) as h:
-        track = h.edit('track.add', dict(name='Builtin MIDI Learn', kind='audio'))['trackId']
         cases = []
         for index, kind in enumerate(types):
+            track = h.edit('track.add', dict(name='Builtin MIDI Learn ' + kind, kind='audio'))['trackId']
             instance = h.edit('plugin.builtin', dict(trackId=track, type=kind))['instanceId']
             parameter = CONTROL_PARAMETERS[kind]
             initial = next(p for p in h.read('plugin.parameters', dict(instanceId=instance)) if p['id'] == parameter)

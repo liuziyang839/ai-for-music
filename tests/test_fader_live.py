@@ -6,6 +6,7 @@ The before executable is optional, but a missing baseline makes comparison unver
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from bisect import bisect_left, bisect_right
 import hashlib
 import json
@@ -177,12 +178,17 @@ def undo_case(exe):
                 "undoGainDb": 0, "redoGainDb": h.track(track)["gainDb"], "updateMicros": summary(times)}
 
 
-def realtime_case(exe):
-    with native_host(exe, inputs=True, audio_config={}) as h:
-        track = setup_signal(h)
-        anchor_time, anchor_frame = clock_anchor(h)
+def realtime_case(exe, *, host=None, configure=None, track_id=None, clock=None):
+    with nullcontext(host) if host is not None else native_host(exe, inputs=True, audio_config={}) as h:
+        track = track_id if track_id is not None else setup_signal(h)
+        if track_id is not None:
+            h.edit("transport.play")
+            time.sleep(.35)
+        if configure:
+            configure(h, track)
+        anchor_time, anchor_frame = clock if clock is not None else clock_anchor(h)
         frame_at = lambda stamp: anchor_frame + round((stamp - anchor_time) * RATE)
-        first = anchor_frame
+        first = frame_at(time.perf_counter()) if clock is not None else anchor_frame
         revision = h.read()["revision"]
         overruns_before = metrics(h).get("callbackOverruns")
         gesture = uuid.uuid4().hex

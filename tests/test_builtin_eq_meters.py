@@ -462,8 +462,9 @@ def grouped_gestures(exe):
                     groupedAutomationModes=modes,entirePassUndo=True)
 
 
-def webview(exe):
-    workspace = ROOT/'.runtime'/('builtin-analysis-webview-'+uuid.uuid4().hex[:8])
+def webview(exe, harness='builtin_analysis_ui_harness.tsx', timeout=60):
+    prefix = 'builtin-analysis-webview-' if harness == 'builtin_analysis_ui_harness.tsx' else 'builtin-sampler-webview-'
+    workspace = ROOT/'.runtime'/(prefix+uuid.uuid4().hex[:8])
     runtime = workspace/'.runtime'
     runtime.mkdir(parents=True)
     (runtime/'test-audio.json').write_text('{}',encoding='utf8')
@@ -473,13 +474,15 @@ def webview(exe):
         output.setparams((2,2,48000,0,'NONE','not compressed'))
         output.writeframes((np.column_stack([audio,audio])*32767).astype('<i2').tobytes())
     bundle = runtime/'harness.js'
-    subprocess.run(['node',str(ROOT/'ui/node_modules/esbuild/bin/esbuild'),str(ROOT/'tests/builtin_analysis_ui_harness.tsx'),
+    subprocess.run(['node',str(ROOT/'ui/node_modules/esbuild/bin/esbuild'),str(ROOT/'tests'/harness),
                     '--bundle','--format=esm','--jsx=automatic','--jsx-import-source='+str(ROOT/'ui/node_modules/react'),
                     '--define:process.env.NODE_ENV="production"','--outfile='+str(bundle)],check=True,cwd=ROOT)
-    page = b'<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root" style="width:900px;padding:12px"></div><script type="module" src="/harness.js"></script></body></html>'
+    root_style = ' style="width:900px;padding:12px"' if harness == 'builtin_analysis_ui_harness.tsx' else ''
+    page = ('<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"'+root_style+'></div><script type="module" src="/harness.js"></script></body></html>').encode()
     resources = {'/':(page,'text/html'),'/harness.js':(bundle.read_bytes(),'text/javascript'),
                  '/styles.css':((ROOT/'ui/src/styles.css').read_bytes(),'text/css'),
-                 '/source':(json.dumps(dict(path=str(source))).encode(),'application/json')}
+                 '/source':(json.dumps(dict(path=str(source))).encode(),'application/json'),
+                 '/audio':(source.read_bytes(),'audio/wav')}
     result, done = {}, threading.Event()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*_):
@@ -505,7 +508,7 @@ def webview(exe):
     child = subprocess.Popen([str(exe),'--test-inputs','--workspace',str(workspace),'--settings-dir',str(runtime/'settings'),
                               '--dev-ui',f'http://127.0.0.1:{server.server_port}'],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
     try:
-        assert done.wait(60), ('WebView timed out',child.poll(),str(workspace))
+        assert done.wait(timeout), ('WebView timed out',child.poll(),str(workspace))
         (workspace/'result.json').write_text(json.dumps(result,indent=2),encoding='utf8')
         assert result.get('ok'), result
         return dict(result,workspace=str(workspace))

@@ -189,6 +189,30 @@ def builtin_case(exe, kind, values, bypassed=False):
         return result
 
 
+def sampler_case(exe, drums=False):
+    from test_builtin_dynamics import set_parameter
+    kind = 'afm_drum_machine' if drums else 'afm_sampler'
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        h.edit('track.gain', {'trackId': 'master', 'db': 0})
+        add_track(h, 'Sampler reference', 0)
+        added = h.edit('plugin.builtin', {'newTrack': True, 'type': kind})
+        track, instance = added['trackId'], added['instanceId']
+        h.edit('track.gain', {'trackId': track, 'db': 0})
+        path = h.workspace / 'sampler-markers.wav'
+        source(path, 1)
+        note = 36 if drums else 60
+        h.edit('sampler.load', {'instanceId': instance, 'path': str(path), 'replaceAll': True,
+                                'note': note, 'root': note, 'slot': 0, 'mode': 'one_shot'})
+        set_parameter(h, instance, 'p1.decay', 0)
+        set_parameter(h, instance, 'p1.sustain', 1)
+        h.edit('midi.add', {'trackId': track, 'startBeat': 0, 'lengthBeats': 4, 'notes': [
+            {'pitch': note, 'startBeat': 0, 'lengthBeats': 3.9, 'velocity': 127}]})
+        result = measure_pair(h, expected_latency=0)
+        assert metrics(h)['graphLatencySamples'] == 0
+        result.update(builtinType=kind, reportedLatencySamples=0, defaultZeroLatency=True)
+        return result
+
+
 def equality(expected, actual):
     assert [len(c) for c in expected] == [len(c) for c in actual]
     count = sum(a != b for ca, cb in zip(expected, actual) for a, b in zip(ca, cb))
@@ -560,6 +584,8 @@ def main():
              "isolated_renders": lambda: render_case(args.exe, "per_instance"),
              "isolated_dynamic": lambda: dynamic_case(args.exe, "per_instance")}
     cases["isolated_automation"] = lambda: automation_case(args.exe, "per_instance")
+    cases['builtin_sampler_zero'] = lambda: sampler_case(args.exe)
+    cases['builtin_drum_machine_zero'] = lambda: sampler_case(args.exe, True)
     cases.update({name: lambda kind=kind, values=values, bypassed=name.endswith('_bypass'): builtin_case(args.exe, kind, values, bypassed)
                   for name, (kind, values) in BUILTIN_PDC_CONFIGURATIONS.items()})
     report = {"sampleRate": RATE, "hostedBlockSize": 480, "offlineBlockSize": 512, "toleranceSamples": 0,

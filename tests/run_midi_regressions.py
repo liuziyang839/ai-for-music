@@ -19,6 +19,7 @@ def validate_pdc(report, digest, exit_code):
         'isolated_insert', 'isolated_groups', 'isolated_send_pre', 'isolated_send_post', 'isolated_renders',
         'isolated_dynamic', 'isolated_automation'}
     expected.update(BUILTIN_PDC_CONFIGURATIONS)
+    expected.update({'builtin_sampler_zero', 'builtin_drum_machine_zero'})
     cases = report.get('cases', {})
     failures = [k for k, v in cases.items() if v.get('status') != 'aligned']
     passed = (set(cases) == expected and report.get('executableSha256') == digest

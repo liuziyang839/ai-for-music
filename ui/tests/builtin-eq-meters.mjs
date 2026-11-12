@@ -24,7 +24,8 @@ const stubs = {
   store: `const useStore = (selector) => selector(globalThis.analysisState); useStore.getState = () => globalThis.analysisState;
     export {useStore}; export const refreshSession = async () => {};
     export const backend = {request: async (method, params) => { globalThis.analysisRequests.push({method,params});
-      return {ok:true,result:{fftFrames:1}}; }, on: () => () => {}};`,
+      return {ok:true,result:{fftFrames:1}}; }, on: (event, listener) => {
+        globalThis.analysisMeterListener = listener; return () => {}; }};`,
   canvas: `export const useCanvas = () => ({current:null});
     export const dragPointer = (event, move, up, cancel) => { globalThis.analysisDrag = {move,up,cancel}; return cancel; };`,
 };
@@ -61,8 +62,24 @@ function elements(node) {
   return [node,...(Array.isArray(children)?children.flat(Infinity):[children]).flatMap(elements)];
 }
 const all = elements(panel);
+const realPerformance = globalThis.performance, realInterval = globalThis.setInterval, realClearInterval = globalThis.clearInterval;
+let clock = 0;
+const timers = [];
+globalThis.performance = {now: () => clock};
+globalThis.setInterval = (callback) => { timers.push(callback); return timers.length; };
+globalThis.clearInterval = () => {};
 const cleanups = globalThis.analysisEffects.map((effect)=>effect()).filter((cleanup)=>typeof cleanup==="function");
 const settle = async () => { for (let i=0;i<8;i++) await Promise.resolve(); };
+await settle();
+const telemetryCount = () => globalThis.analysisRequests.filter((row)=>row.method==="plugin.telemetry").length;
+assert.equal(telemetryCount(),1);
+globalThis.analysisMeterListener({plugins:{eq:{fftFrames:2}}});
+clock = 1000;
+timers.forEach((callback)=>callback()); await settle();
+assert.equal(telemetryCount(),1,"Live meter events avoid redundant full-FFT polling");
+clock = 3000;
+timers.forEach((callback)=>callback()); await settle();
+assert.equal(telemetryCount(),2,"Telemetry refresh resumes when meter events stop");
 const flushFrames = async () => {
   await settle();
   const callbacks = [...globalThis.analysisFrames.values()]; globalThis.analysisFrames.clear();
@@ -95,6 +112,9 @@ await canvas.props.onDoubleClick({clientX:300,clientY:100,currentTarget:{getBoun
 await settle();
 assert.deepEqual(globalThis.analysisChanges.slice(-3).map((row)=>row.parameter),["b2.frequency","b2.gain","b2.enabled"]);
 cleanups.forEach((cleanup)=>cleanup()); await settle();
+globalThis.performance = realPerformance;
+globalThis.setInterval = realInterval;
+globalThis.clearInterval = realClearInterval;
 const subscriptions = globalThis.analysisRequests.filter((row)=>row.method==="plugin.analysis_subscribe");
 assert.equal(subscriptions[0].params.enabled,true);
 assert.equal(subscriptions.at(-1).params.enabled,false);

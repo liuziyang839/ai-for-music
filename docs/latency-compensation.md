@@ -1,5 +1,9 @@
 # 延迟补偿验收
 
+## 采样器与鼓机草稿
+
+`afm_sampler` 与 `afm_drum_machine` 的 DSP 夹具测得延迟 0，根音播放在 44.1／48／96 kHz 逐样本差 0。完整宿主用例 `builtin_sampler_zero`、`builtin_drum_machine_zero` 比较 MIDI 采样脉冲和独立音频参考，两项均为 0 样本偏差。统一 C 构建完成 46 项 PDC，44 项对齐，例外为获准的 `dynamic`、`isolated_dynamic`。C 的完整 P1 验收停在通用 MIDI 实时用例，当前构建交替复测为 7/10。证据见 `.runtime/builtin-C-pdc.json` 与 `.runtime/builtin-plugins.json`。
+
 ## 频谱 EQ 与表
 
 `afm_spectral_eq`、`afm_lufs` 和 `afm_spectrum` 的处理延迟均为 0。EQ 采用最小相位 IIR，两个分析表逐采样直通。FFT 在消息线程处理，数据观察和主输出响度测量不增加音频延迟。`tests/test_pdc.py` 增加的 `builtin_eq_zero`、`builtin_lufs_zero`、`builtin_spectrum_zero` 三项均通过到达位置和波形的 0 样本误差门槛。阶段 B 完整 PDC 为 42/44 对齐，失败项为允许的 `dynamic`、`isolated_dynamic`，逐项证据见 `.runtime/builtin-plugins.json`。

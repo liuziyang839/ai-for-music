@@ -1,8 +1,56 @@
 #include "WebHost.h"
+#include <charconv>
+#include <cmath>
 #include <cstring>
+#if JUCE_WINDOWS
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace afm {
 using namespace juce;
+namespace {
+// Meter frames contain thousands of doubles. JUCE's general decimal formatter
+// dominates their cost. to_chars preserves round-trip precision without locale
+// setup or temporary Strings. JUCE still handles string escaping and other types.
+void writeMeterJSON(OutputStream& output, const var& value) {
+    if (value.isDouble()) {
+        const auto number = (double)value;
+        if (!std::isfinite(number)) { output << "null"; return; }
+        char digits[64];
+        const auto converted = std::to_chars(std::begin(digits), std::end(digits), number);
+        output.write(digits, (size_t)(converted.ptr - digits));
+    } else if (const auto* array = value.getArray()) {
+        output << '[';
+        for (int index = 0; index < array->size(); ++index) {
+            if (index) output << ',';
+            writeMeterJSON(output, (*array)[index]);
+        }
+        output << ']';
+    } else if (const auto* object = value.getDynamicObject()) {
+        output << '{';
+        const auto& properties = object->getProperties();
+        for (int index = 0; index < properties.size(); ++index) {
+            if (index) output << ',';
+            JSON::writeToStream(output, properties.getName(index).toString(), true);
+            output << ':';
+            writeMeterJSON(output, properties.getValueAt(index));
+        }
+        output << '}';
+    } else JSON::writeToStream(output, value, true);
+}
+double messageThreadCpuMicros() {
+#if JUCE_WINDOWS
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        const auto ticks = [](FILETIME time) { return ((uint64)time.dwHighDateTime << 32) | time.dwLowDateTime; };
+        return (ticks(kernel) + ticks(user)) * .1;
+    }
+#endif
+    return -1;
+}
+}
 WebHost::WebHost(Session& s, const String& url) : session(s), devUrl(url),
     uiFolder(File::getSpecialLocation(File::currentExecutableFile).getSiblingFile("ui")) {
     session.root.getChildFile(".runtime/webview").createDirectory();
@@ -44,7 +92,9 @@ WebBrowserComponent::Options WebHost::options() {
                 frames.add(object({{"frame", index}, {"collectionMicros", frame.collection},
                     {"serializationAndEmitMicros", frame.emission}, {"totalMicros", frame.total}}));
             }
-            complete(object({{"frames", frames}, {"count", meterFrames}}));
+            complete(object({{"frames", frames}, {"count", meterFrames},
+                {"threadCpuMicros", messageThreadCpuMicros()},
+                {"monotonicMicros", Time::getMillisecondCounterHiRes() * 1000}}));
         })
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
             const auto request = args.size() == 1 ? args[0] : var();
@@ -184,7 +234,12 @@ void WebHost::timerCallback() {
         browser->emitEventIfBrowserIsVisible("afm_transport", transport);
         if (emitMeters) {
             const auto beforeEmit = Time::getMillisecondCounterHiRes();
-            browser->emitEventIfBrowserIsVisible("afm_meters", levels);
+            MemoryOutputStream encoded(65536);
+            writeMeterJSON(encoded, levels);
+            // Build the string in the WebView, avoiding a second native pass
+            // escaping every character of the large numeric payload.
+            browser->evaluateJavascript("window.__JUCE__.backend.emitByBackend(\"afm_meters\",JSON.stringify("
+                + encoded.toUTF8() + "));");
             emissionMicros = (Time::getMillisecondCounterHiRes() - beforeEmit) * 1000;
         }
         if (++ticks % 6 == 0) pushState();

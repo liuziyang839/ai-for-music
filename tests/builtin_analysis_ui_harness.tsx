@@ -138,6 +138,11 @@ async function main() {
     const after = await nativeStats();
     const metricsAfter = await (await fetch("/metrics")).json();
     const frames = after.frames.filter((row: any) => row.frame >= before.count);
+    const orderedBusy = frames.map((row: any) => row.totalMicros).sort((a: number, b: number) => a - b);
+    const busy = { medianMicros: orderedBusy[Math.floor(orderedBusy.length / 2)],
+      p95Micros: orderedBusy[Math.floor(orderedBusy.length * .95)], maximumMicros: orderedBusy.at(-1) };
+    const wallMicros = after.monotonicMicros - before.monotonicMicros;
+    const threadCpuMicros = after.threadCpuMicros - before.threadCpuMicros;
     check(frames.length > 0 && events > 0 && intervals.length > 0,
       "Live frame counts " + JSON.stringify({ native: frames.length, events, animation: intervals.length, seconds, opened }));
     const overruns = metricsAfter.callbackOverruns - metricsBefore.callbackOverruns;
@@ -151,6 +156,8 @@ async function main() {
         channel.averageDb.length === row.spectrum.fftSize / 2 + 1)), "Direct telemetry retains full FFT bins");
     }
     return { opened, seconds, eventHz: events / seconds, webviewFps: intervals.length * 1000 / intervals.reduce((a, b) => a + b, 0),
+      callbackBusy: busy, wholeMessageThread: { wallMicros, threadCpuMicros,
+        cpuBusyPercent: threadCpuMicros / wallMicros * 100, cpuIdlePercent: (1 - threadCpuMicros / wallMicros) * 100 },
       frameIntervalsMs: [...intervals], canvasCallbacks: [...paints], nativeFrames: frames, callbackOverruns: overruns,
       maxAudioProcessingMicros: metricsAfter.maxProcessingMicros,
       logarithmicTrace, analysisTimers: telemetry.map((row) => ({ meanMicros: row.messageThreadMeanMicros, maximumMicros: row.messageThreadMaximumMicros })) };
@@ -160,6 +167,7 @@ async function main() {
   await sleep(500);
   const opened = await sample(true);
   await fetch("/diagnostic", { method: "POST", body: JSON.stringify({ closed, opened }) });
+  check(opened.callbackBusy.p95Micros < 4000, "Spectrum callback p95 exceeds 4 ms " + JSON.stringify(opened.callbackBusy));
   check(opened.eventHz > 20 && opened.eventHz < 40, "Open spectrum event frequency " + opened.eventHz);
   check(closed.eventHz > 20 && closed.eventHz < 40, "Closed spectrum event frequency " + closed.eventHz);
   root.render(<></>);

@@ -24,8 +24,12 @@ function useAnalysis(instanceId: string, spectrum: boolean) {
     let active = true;
     const subscriptionId = crypto.randomUUID();
     const subscription = { instanceId, subscriptionId };
+    let lastMeterAt = -Infinity;
     const refresh = async () => {
       if (spectrum) await backend.request("plugin.analysis_subscribe", { ...subscription, enabled: true });
+      // Live meter events already carry the display data. Fetching full FFT
+      // telemetry here would serialise thousands of bins again every second.
+      if (performance.now() - lastMeterAt < 1500) return;
       const response = await backend.request<BuiltinTelemetry>("plugin.telemetry", { instanceId });
       if (active && response.ok && response.result) setData(response.result);
     };
@@ -33,7 +37,7 @@ function useAnalysis(instanceId: string, spectrum: boolean) {
     const timer = setInterval(refresh, 1000);
     const unsubscribe = backend.on("afm_meters", (meters) => {
       const value = instanceId === "master" ? meters.masterLoudness : meters.plugins?.[instanceId];
-      if (value) setData(value);
+      if (value) { lastMeterAt = performance.now(); setData(value); }
     });
     return () => {
       active = false; clearInterval(timer); unsubscribe();
