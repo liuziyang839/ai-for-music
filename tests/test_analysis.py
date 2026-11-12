@@ -306,7 +306,16 @@ def polyphony_fixture(h, folder, variant=0, spec=None):
                       progression='tune-original',seed=SEED,decorated=False)
     chords=POLYPHONY_PROGRESSIONS[spec['progression']]
     timbre=spec['timbre'];rng=np.random.default_rng(spec['seed'])
-    pitches=sorted({p for c in chords for p in c});instance=None;track=None
+    if 'rhythm' in spec:
+        from polyphony_short_corpus import short_notes
+        notes,render_beats=short_notes(spec,chords)
+    else:
+        notes=[];render_beats=38
+        for index,chord in enumerate(chords):
+            for pitch in chord:
+                velocity=int(rng.integers(82,112)) if spec['decorated'] else 96+index%3*5
+                notes.append(dict(pitch=pitch,startBeat=.5+index*3,lengthBeats=2.35,velocity=velocity))
+    pitches=sorted({n['pitch'] for n in notes});instance=None;track=None
     rate=48000;t=np.arange(rate*3)/rate
     for slot,pitch in enumerate(pitches):
         freq=440*2**((pitch-69)/12)
@@ -328,14 +337,13 @@ def polyphony_fixture(h, folder, variant=0, spec=None):
         if instance:fields['instanceId']=instance
         else:fields['replaceAll']=True
         loaded=h.edit('sampler.load',fields);instance=loaded['instanceId'];track=loaded['trackId']
+        if 'rhythm' in spec:
+            # Do not let a long sampler release turn nominal short MIDI notes
+            # into sustained audio and accidentally bypass the missing coverage.
+            h.edit('plugin.parameter_set',dict(instanceId=instance,parameterId=f'p{slot+1}.release',normalized=.0005))
     h.edit('track.gain',dict(trackId=track,db=0));h.edit('track.gain',dict(trackId='master',db=0))
-    notes=[]
-    for index,chord in enumerate(chords):
-        for pitch in chord:
-            velocity=int(rng.integers(82,112)) if spec['decorated'] else 96+index%3*5
-            notes.append(dict(pitch=pitch,startBeat=.5+index*3,lengthBeats=2.35,velocity=velocity))
-    h.edit('midi.add',dict(trackId=track,startBeat=0,lengthBeats=38,notes=notes))
-    rendered,_=h.render(38);sr,audio=mono(rendered['path'])
+    h.edit('midi.add',dict(trackId=track,startBeat=0,lengthBeats=render_beats,notes=notes))
+    rendered,_=h.render(render_beats);sr,audio=mono(rendered['path'])
     # Both implementations consume exactly this same PCM input at model rate.
     target=np.arange(round(len(audio)*22050/sr))*sr/22050
     audio=np.interp(target,np.arange(len(audio)),audio)
@@ -348,7 +356,8 @@ def polyphony_fixture(h, folder, variant=0, spec=None):
     path=folder/f'polyphony-{timbre}.wav';write_audio(path,audio,22050)
     reference=[dict(pitch=n['pitch'],startSeconds=n['startBeat']*.5,endSeconds=(n['startBeat']+n['lengthBeats'])*.5) for n in notes]
     return path,reference,dict(**spec,chords=chords,notesPerChord=[len(c) for c in chords],
-                               source='Native afm_sampler render',variant=variant)
+                               source='Native afm_sampler render',variant=variant,
+                               **({'samplerReleaseMs':5,'bpm':120} if 'rhythm' in spec else {}))
 
 def collect_polyphony_case(exe,folder,spec):
     folder.mkdir(parents=True,exist_ok=True)

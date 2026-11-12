@@ -1,5 +1,87 @@
 # Native audio analysis
 
+## Rapid polyphonic notes: prerequisite for vocal editing
+
+The original stage-B acceptance below covered sustained chords, so its perfect
+scores did not establish short-note performance. Its 15-frame duration cutoff
+discarded rapid musical notes. A new experiment retains the original PCM fixtures
+and adds separately seeded sixteenths at 120 BPM (110 ms gates), eighth/sixteenth
+triplets (150/75 ms), 60/70/80 ms grace notes, and dense overlapping voices with
+80/100 ms upper notes. The sampler release is explicitly 5 ms, preventing a long
+release from disguising short MIDI notes as sustained audio. All sound is locally
+synthesized; there are no new model/runtime downloads or licenses.
+
+The old default achieves only .229730/.212838 short recall on the two tuning
+pianos. This raw failure is retained in `.runtime/polyphony-short-before.json`.
+The new grid evaluates 189 combinations on tuning data only. Of those, 26 pass
+per-timbre F1 >= .80 and short recall >= .90 plus the original sustained-case F1
+gate. Selection prioritizes both gates, worst short recall, worst rapid/sustained
+F1, macro F1, then distance from official thresholds. The selected onset/frame
+thresholds are .5/.3, duration cutoff 4 frames, independent raw onset .65.
+Events must be strictly longer than the cutoff: at least 5 model frames, about
+58 ms. Harmonic ratio/overlap and inference are unchanged. Explicit .5/.3/11
+decoding without harmonic suppression still provides the archived official check.
+
+Settings, source/decoder hashes and the tuning report were frozen before opening
+held-out results. The immutable experiment is retained in
+`.runtime/polyphony-short-selected.json`, with tuning and holdout reports under
+the same prefix. The versioned digest/settings record is
+`tests/fixtures/polyphony-short-selection.json`. Tuning uses only warm/bright
+pianos; holdout adds unseen electric piano and plucked guitar, different
+progressions and seeds. Each timbre has 400 rapid-corpus notes, including 296
+short references, plus the original 72 sustained notes.
+
+| Held-out timbre | Rapid F1 | Short recall | Sustained F1 |
+|---|---:|---:|---:|
+| Warm piano | .854077 | .993243 | .862275 |
+| Bright piano | .844444 | .996622 | .837209 |
+| Electric piano | .887151 | .993243 | .905660 |
+| Plucked guitar | .859611 | .993243 | .852071 |
+
+Matching is one-to-one exact MIDI pitch and onset within the existing 50 ms
+tolerance. Short means source MIDI duration <= 150 ms. The matcher uses maximum
+cardinality so repeated attacks cannot reuse a prediction. Six scoring
+counterexamples cover wrong pitches, duplicate matching, assignment order,
+short/overall recall separation, extra events and split independence.
+
+By rhythmic class, held-out short recall is 1.00 for sixteenths, grace and dense
+voices, and .981771 for triplets. Grace-note precision is only .569733 and its
+F1 is .725898: the accepted per-timbre aggregate meets the requested gate, but
+recovering short notes admits false positives. The old sustained perfect-score
+claim does not apply to these new defaults. Real recordings remain unverified.
+
+Production verification must run new native jobs on the immutable PCM inputs;
+cached note results cannot establish the current application's behavior. It
+also compares every production event with decoding the captured tensors using
+the frozen settings. Build/production/full-P1 acceptance is recorded separately
+in `.runtime/polyphony-short-production.json` and
+`.runtime/p1-polyphony-short-regressions.json`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -TestMidi -AnalysisTests
+& build/AFMBasicPitchTest_artefacts/Release/AFMBasicPitchTest.exe
+python -m unittest discover -s tests -p test_polyphony_short_metrics.py -v
+python tests/test_polyphony_short.py
+python tests/run_p1_regressions.py --stage polyphony-short
+```
+
+The development build reuses verified existing inference/UI dependencies. The
+P1 runner now includes the complete analysis suite, short-note production suite,
+scoring tests and native decoder regression. Existing projects' audio and saved
+MIDI are unaffected; only newly requested harmony analysis uses the new defaults.
+
+Final prerequisite executable SHA-256:
+`25d6f2a2ffdd9d8cbbbf5d6a1c8381680a717e4c5c0585ab6859e0d7e037eb67`.
+The production 32-case held-out run exactly matches every frozen-settings event.
+All 11 analysis groups and all 39 complete-P1 groups meet their gates on this
+executable. MCP passes 126 tests; all UI suites pass. PDC completes 46 cases,
+44 aligned, retaining only `dynamic` and `isolated_dynamic` as the authorized
+exceptions (raw PDC exit code 1). No measured realtime assertion failed, so no
+environmental waiver or alternating baseline replay was used. Native decoder and
+six scoring counterexamples pass. No new worktree or package install was used.
+
+The following sections retain the previous builds' historical evidence.
+
 The initial stage A failure is preserved in `.runtime/analysis-before-continuation.json`
 and the earlier raw reports. The authorized continuation repaired detection and
 completed all eight A acceptance groups on executable SHA-256

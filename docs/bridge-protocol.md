@@ -31,13 +31,18 @@ expected-revision handling and reject stale source/Edit and duplicate applicatio
 
 Harmony returns `sensitivity`, `decoder`, `decoderSettings` and
 `suppressedHarmonics`. At default sensitivity `.5`, onset/frame thresholds are
-`.5/.4`, minimum note length is 15 frames (about 174 ms), and independent raw
-onset support requires `.5`. Sensitivity `s` maps onset to `.5-.4*(s-.5)`, frame
-to `.4-.3*(s-.5)`, and minimum frames to `round(15-12*(s-.5))`. The upper note
+`.5/.3`, minimum-duration cutoff is 4 frames (about 46 ms), and independent raw
+onset support requires `.65`. The decoder retains events strictly longer than
+the cutoff, so the shortest retained grid duration is 5 frames (about 58 ms).
+Sensitivity `s` maps onset to `.5-.4*(s-.5)`, frame
+to `.3-.3*(s-.5)`, and the cutoff to `max(3,round(4-12*(s-.5)))`. The upper note
 must overlap a stronger lower note for at least 70% of its length, have less than
 80% of its overlapping activation, and lack independent raw onset support before
 an interval of 12/19/24/28/31/34/36 semitones can be removed. Existing melody/drum
 defaults are unchanged; explicit bridge sensitivity is valid only for harmony.
+Short-note tuning and held-out evidence are recorded in `polyphony-short-selection.json`
+under `tests/fixtures`. These settings affect new analyses; saved MIDI and ordinary
+audio playback are unchanged.
 
 ## Sampler and drum machine
 

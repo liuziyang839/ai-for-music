@@ -53,8 +53,20 @@ void regression() {
         auto model=emptyModel();tone(model,45,.9f,.95f,10,85);tone(model,57,.45f,.1f,70,100);
         check(pitchesIn(polyphony(model,quiet)).size()==2,"A briefly overlapping harmonic must survive");
     }
-    auto model=emptyModel();tone(model,60,.9f,.95f,10,16);
-    check(polyphony(model,quiet)["notes"].size()==0,"Short transient notes must be rejected");
+    {
+        auto model=emptyModel();tone(model,60,.9f,.95f,10,16);
+        check(polyphony(model,quiet)["notes"].size()==1,"An independently attacked short musical note must survive");
+        auto legacy=PolyphonyOptions{};legacy.minimumNoteFrames=15;
+        check(polyphony(model,quiet,legacy)["notes"].size()==0,"Legacy duration must reproduce the short-note loss");
+    }
+    {
+        auto model=emptyModel();tone(model,60,.9f,.95f,10,12);
+        check(polyphony(model,quiet)["notes"].size()==0,"A two-frame transient must still be rejected");
+    }
+    {
+        auto model=emptyModel();tone(model,60,.9f,.95f,10,17);tone(model,60,.9f,.95f,26,33);
+        check(polyphony(model,quiet)["notes"].size()==2,"Repeated short attacks must remain separate notes");
+    }
     check(polyphony(emptyModel(),quiet)["notes"].size()==0,"Silence must remain empty");
     const auto low=polyphonyOptions(0),mid=polyphonyOptions(.5),high=polyphonyOptions(1);
     check(low.onsetThreshold>mid.onsetThreshold&&mid.onsetThreshold>high.onsetThreshold&&

@@ -4,7 +4,11 @@ Audio-analysis tools use owned native background workers. `analysis.audio_to_mid
 accepts `clip_id`, `mode="melody"|"harmony"|"drums"` (default melody),
 `pitch_bends=False` and harmony-only `sensitivity=0.5` (range 0..1).
 Higher sensitivity retains more weak/short notes. The default uses tuned
-onset/frame thresholds .5/.4, 15 minimum frames and onset-aware harmonic filtering.
+onset/frame thresholds .5/.3, a 4-frame duration cutoff (events must be longer,
+at least about 58 ms), and onset-aware harmonic filtering with independent raw
+onset support .65. Frozen synthetic short-note acceptance includes sixteenths,
+triplets, grace notes and dense overlapping voices. Per-timbre F1 remains >= .80
+and short-note recall >= .90; grace-note false positives remain a limitation.
 `analysis.tempo(clip_id)` and `analysis.key(clip_id)` return
 read-only background job IDs. Poll `get_analysis_job(job_id)`; cancel with
 `cancel_audio_analysis(job_id)`. Apply explicitly with `analysis.apply_midi(job_id)`,

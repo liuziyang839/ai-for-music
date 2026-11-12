@@ -10,6 +10,10 @@ are in [third_party/inference](third_party/inference/); the build copies them to
 the development application's `licenses/` directory and Settings → About displays
 them. Algorithm, execution and validation details: [audio analysis](docs/audio-analysis.md).
 
+Native note-decoder thresholds and onset-aware harmonic filtering are local
+adaptations, including the rapid-note default selected in November 2026. The
+unchanged model and its license retain the same hashes and attribution.
+
 ## Native VST2 compatibility headers
 
 `third_party/fst/pluginterfaces/vst2.x/fst.h` is based on Free Studio Technology

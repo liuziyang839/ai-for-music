@@ -32,9 +32,9 @@ struct ModelOutput {
 };
 struct PolyphonyOptions {
     // Selected on the tuning split before opening held-out results.
-    float onsetThreshold = .5f, frameThreshold = .4f;
-    int minimumNoteFrames = 15;
-    float independentOnsetThreshold = .5f, harmonicRatio = .8f;
+    float onsetThreshold = .5f, frameThreshold = .3f;
+    int minimumNoteFrames = 4;
+    float independentOnsetThreshold = .65f, harmonicRatio = .8f;
     bool suppressHarmonics = true, captureRawNotes = false;
 };
 PolyphonyOptions polyphonyOptions(double sensitivity = .5);

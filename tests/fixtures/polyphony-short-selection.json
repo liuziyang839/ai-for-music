@@ -1,0 +1,19 @@
+{
+  "settings": {
+    "onsetThreshold": 0.5,
+    "frameThreshold": 0.3,
+    "minimumNoteFrames": 4,
+    "independentOnsetThreshold": 0.65
+  },
+  "selectedBeforeHoldout": true,
+  "tuningCorpusSha256": "0aeb3a0ec5006d60cfd120c8f5c650ad019334175e3c42dbc9fb29d574339923",
+  "holdoutCorpusSha256": "c317ff06f53f08cc76f02da4f09d5ac0e52a3a36987608412ad8a204cee1d1dd",
+  "tuningReportSha256": "f926e8a8b1038841bd8de7771267ddb602a7f6553a1d6b59124ac9f73d60ae08",
+  "selectionSha256": "79e9640385b53cd7b93837431710d32adec858700c6830822a525b31b4f23d90",
+  "holdoutReportSha256": "4c559be0502f6ea2ff90e5599f93fda60c58eb0ebb1c6349275f0d99a9f05b0a",
+  "gridCandidateCount": 189,
+  "minimumF1": 0.8,
+  "minimumShortRecall": 0.9,
+  "minimumHoldoutF1": 0.8444444444444444,
+  "minimumHoldoutShortRecall": 0.9932432432432432
+}

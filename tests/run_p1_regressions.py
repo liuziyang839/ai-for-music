@@ -10,6 +10,13 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = [
+    ('analysis', [sys.executable, 'tests/test_analysis.py', '--stage', 'all', '--require-reference',
+                  '--report', '.runtime/p1-analysis-acceptance.json'], 'p1-analysis-acceptance.json'),
+    ('polyphony_short', [sys.executable, 'tests/test_polyphony_short.py', '--report',
+                        '.runtime/p1-polyphony-short-acceptance.json'], 'p1-polyphony-short-acceptance.json'),
+    ('polyphony_short_metrics', [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests',
+                                '-p', 'test_polyphony_short_metrics.py'], None),
+    ('basic_pitch_decoder', [str(ROOT/'build/AFMBasicPitchTest_artefacts/Release/AFMBasicPitchTest.exe')], None),
     ('isolation', [sys.executable, 'tests/run_isolation_regressions.py'], 'isolation-phase1-product-regressions.json'),
     ('sync', [sys.executable, 'tests/test_sync_native.py'], None),
     ('commands', [sys.executable, 'tests/test_commands_v2.py'], 'commands-v2.json'),

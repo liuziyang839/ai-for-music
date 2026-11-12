@@ -1,14 +1,14 @@
 {
   "settings": {
     "onsetThreshold": 0.5,
-    "frameThreshold": 0.4,
-    "minimumNoteFrames": 15,
-    "independentOnsetThreshold": 0.5
+    "frameThreshold": 0.3,
+    "minimumNoteFrames": 4,
+    "independentOnsetThreshold": 0.65
   },
   "sensitivity": 0.5,
   "minimumF1": 0.8,
-  "gridCandidateCount": 81,
-  "selectionCriterion": "Max worst-timbre F1, then macro F1, then smallest distance from official settings",
+  "gridCandidateCount": 189,
+  "selectionCriterion": "Both gates first; worst short recall; worst rapid/sustained F1; macro F1; distance from official",
   "tuningProgressions": [
     "tune-original",
     "tune-alternate"
@@ -29,7 +29,8 @@
     "electric-piano",
     "plucked-guitar"
   ],
-  "tuningReportSha256": "b330464982ec68e26e69fe05b7007917b7a35efe7e704997c9ffa22958e290fb",
-  "tuningCorpusSha256": "355de963c842658bc401162f8a0e1ee8adf020394b4e97120c4d6834f4af92c6",
-  "selectedBeforeHoldout": true
+  "tuningReportSha256": "f926e8a8b1038841bd8de7771267ddb602a7f6553a1d6b59124ac9f73d60ae08",
+  "tuningCorpusSha256": "0aeb3a0ec5006d60cfd120c8f5c650ad019334175e3c42dbc9fb29d574339923",
+  "selectedBeforeHoldout": true,
+  "shortNoteSelection": "polyphony-short-selection.json"
 }
