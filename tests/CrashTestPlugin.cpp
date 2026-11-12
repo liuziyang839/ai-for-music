@@ -217,7 +217,8 @@ private:
         else {
             traceGesture("end");
             gain->endChangeGesture();
-            gestureTest->setValueNotifyingHost(0);
+            // Keep a held trigger asserted. An explicit low level rearms the
+            // fixture so a sustained automation curve emits one gesture.
             gestureStep = 0;
             return;
         }

@@ -13,7 +13,7 @@ import math
 import os
 from unittest.mock import patch
 
-from test_v3 import ROOT, native_host
+from test_v3 import ROOT, native_host, wait_until
 from test_fader_live import live, target, clock_anchor
 
 
@@ -73,6 +73,34 @@ def gesture_contract(exe, mode):
             assert h.track(track)['automation'] == after
         return {'workspace': str(h.workspace), 'mode': mode, 'before': before, 'after': after,
                 'releaseBeat': release, 'releaseSnapshotBeat': release_snapshot}
+
+
+def fixture_trigger_contract(exe):
+    from test_isolation_phase1 import scan, parameter
+    trace = ROOT/'.runtime'/('gesture-'+uuid.uuid4().hex+'.jsonl')
+    with patch.dict(os.environ, {'AFM_GESTURE_TRACE': str(trace)}), native_host(exe, inputs=True, audio_config={}) as h:
+        fixture = ROOT/'build/AFMCrashTest_artefacts/Release/VST3/AFM Crash Test.vst3'
+        desc = scan(h, fixture, 'AFM Crash Test')
+        track = h.edit('track.add', {'kind': 'audio', 'name': 'Held gesture trigger'})['trackId']
+        instance = h.edit('plugin.load', {'trackId': track, 'pluginId': desc['id'],
+                                         'isolationMode': 'per_instance'})['instanceId']
+        trigger = parameter(h, instance, 'Gesture Test')
+
+        def events():
+            return [json.loads(line) for line in trace.read_text(encoding='utf-8-sig').splitlines()] if trace.exists() else []
+
+        for cycle in range(2):
+            h.edit('plugin.parameter_set', {'instanceId': instance, 'parameterId': trigger['id'], 'normalized': 1})
+            wait_until(lambda: sum(row['phase'] == 'end' for row in events()) == cycle+1,
+                       'Native fixture gesture did not finish')
+            current = parameter(h, instance, 'Gesture Test')
+            assert current['normalized'] == 1, ('Fixture reset a held trigger', current)
+            time.sleep(.15)
+            assert [row['phase'] for row in events()] == (['begin']+['value']*10+['end'])*(cycle+1), events()
+            h.edit('plugin.parameter_set', {'instanceId': instance, 'parameterId': trigger['id'], 'normalized': 0})
+            time.sleep(.09)
+        return {'workspace': str(h.workspace), 'explicitTriggers': 2, 'nativeEvents': events(),
+                'heldTriggerPreserved': True, 'explicitResetRearms': True}
 
 
 def isolated_gesture(exe, format, isolation='per_instance', dispatch_delay_ms=0, stop_on_native_end=False):
@@ -415,7 +443,7 @@ def audio_contract(exe):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')
-    parser.add_argument('--only', default='contract,off,read,touch,latch,write,loop,audio,vst3,vst2,in_process_vst3,in_process_vst2,quality,targets,restrictions,short,delayed_vst3,delayed_vst2,stop_vst3,stop_vst2')
+    parser.add_argument('--only', default='contract,off,read,touch,latch,write,loop,audio,vst3,vst2,in_process_vst3,in_process_vst2,quality,targets,restrictions,short,delayed_vst3,delayed_vst2,stop_vst3,stop_vst2,fixture_trigger')
     args = parser.parse_args()
     cases = {name: partial(gesture_contract, args.exe, name)
              for name in ('off', 'read', 'touch', 'latch', 'write')}
@@ -435,6 +463,7 @@ def main():
         'delayed_vst2': partial(isolated_gesture, args.exe, 'vst2', dispatch_delay_ms=75),
         'stop_vst3': partial(isolated_gesture, args.exe, 'vst3', dispatch_delay_ms=250, stop_on_native_end=True),
         'stop_vst2': partial(isolated_gesture, args.exe, 'vst2', dispatch_delay_ms=250, stop_on_native_end=True),
+        'fixture_trigger': partial(fixture_trigger_contract, args.exe),
     })
     report = {'executableSha256': hashlib.sha256(args.exe.read_bytes()).hexdigest(),
               'cases': {}, 'passed': False}
