@@ -1,14 +1,18 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
 Audio-analysis tools use owned native background workers. `analysis.audio_to_midi`
-accepts `clip_id`, `mode="melody"|"drums"` (default melody) and
-`pitch_bends=False`. `analysis.tempo(clip_id)` and `analysis.key(clip_id)` return
+accepts `clip_id`, `mode="melody"|"harmony"|"drums"` (default melody),
+`pitch_bends=False` and harmony-only `sensitivity=0.5` (range 0..1).
+Higher sensitivity retains more weak/short notes. The default uses tuned
+onset/frame thresholds .5/.4, 15 minimum frames and onset-aware harmonic filtering.
+`analysis.tempo(clip_id)` and `analysis.key(clip_id)` return
 read-only background job IDs. Poll `get_analysis_job(job_id)`; cancel with
 `cancel_audio_analysis(job_id)`. Apply explicitly with `analysis.apply_midi(job_id)`,
 `analysis.apply_tempo(job_id,candidate=0,action="project"|"stretch")`, or
 `analysis.apply_key(job_id,candidate=0)`. Applications use shared revisions and one
-undo transaction, rejecting changed source/project and duplicates. Harmony remains
-disabled. See [analysis status](../docs/audio-analysis.md).
+undo transaction, rejecting changed source/project and duplicates. Tuning and
+held-out synthetic metrics, official comparison scope and full regression evidence
+are recorded in [analysis status](../docs/audio-analysis.md).
 Start the native DAW first so it writes `.runtime/session.json`. The server adds
 the repository's `.tools/python` dependency directory to Python's search path;
 use a real Python executable to launch it. For a separate environment, install

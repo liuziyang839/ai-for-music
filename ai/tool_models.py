@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Id = Annotated[str, Field(min_length=1, description="Native ID returned by a discovery tool.")]
+AnalysisSensitivity = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False,
+    description="Harmony transcription sensitivity, 0..1; .5 uses the tuned default. Higher retains weaker/shorter notes.")]
 TrackId = Annotated[str, Field(min_length=1, description="Track ID from get_project.")]
 MixTrackId = Annotated[str, Field(min_length=1, description="Track ID from get_project, or 'master'.")]
 Name = Annotated[str, Field(min_length=1, max_length=128, description="Display name, 1..128 characters.")]
@@ -24,7 +26,7 @@ Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signatu
 BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack",
                       "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
-AnalysisMode = Literal["melody", "drums"]
+AnalysisMode = Literal["melody", "harmony", "drums"]
 
 
 def _absolute_path(value: str) -> str:

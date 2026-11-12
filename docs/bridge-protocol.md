@@ -2,12 +2,15 @@
 
 ## Native audio analysis
 
-Analysis is asynchronous and read-only until an application command. Harmony
-remains disabled in stage A. See [verification status and design](audio-analysis.md).
+Analysis is asynchronous and read-only until an application command. Harmony uses
+native Basic Pitch CPU inference and onset-aware harmonic suppression.
+See [verification status and design](audio-analysis.md). Diagnostic
+`captureTensors:true` for harmony/probe jobs returns an owned `tensorFile` and
+`tensorFrames`; harmony also includes pre-filter `rawNotes` for comparison.
 
 | Command | Parameters and behavior |
 |---|---|
-| `analysis.audio_to_midi` | Exactly one `clipId` or absolute `path`; `mode:"melody"|"drums"`, optional `pitchBends:false`; returns `{jobId}` without editing |
+| `analysis.audio_to_midi` | Exactly one `clipId` or absolute `path`; `mode:"melody"|"harmony"|"drums"`, optional `pitchBends:false`; harmony accepts `sensitivity:0..1` (default `.5`); returns `{jobId}` without editing |
 | `analysis.tempo`, `analysis.key`, `analysis.inspect` | Same source; return a read-only background job for tempo, key or mode recommendation |
 | `analysis.inference_probe` | Same source; real native CPU inference diagnostic; adds `inferenceWindows`, `inferenceSeconds`, `inferenceSecondsPerMinute`, `modelSessionSeconds` |
 | `jobs.get` | `{jobId}`; analysis adds `progress:0..1`, `message`, `workerPid`; completed `result` includes `ok`, `algorithm`, `audioSeconds`, `elapsedSeconds`, `secondsPerMinute` |
@@ -25,6 +28,16 @@ analyzed range. Notes have `startSeconds,endSeconds,pitch,velocity`; bends have
 `{bpm,score,firstBeatSeconds}` candidates; key returns three
 `{root:0..11,mode:"major"|"minor",score}` candidates. Applications require normal
 expected-revision handling and reject stale source/Edit and duplicate application.
+
+Harmony returns `sensitivity`, `decoder`, `decoderSettings` and
+`suppressedHarmonics`. At default sensitivity `.5`, onset/frame thresholds are
+`.5/.4`, minimum note length is 15 frames (about 174 ms), and independent raw
+onset support requires `.5`. Sensitivity `s` maps onset to `.5-.4*(s-.5)`, frame
+to `.4-.3*(s-.5)`, and minimum frames to `round(15-12*(s-.5))`. The upper note
+must overlap a stronger lower note for at least 70% of its length, have less than
+80% of its overlapping activation, and lack independent raw onset support before
+an interval of 12/19/24/28/31/34/36 semitones can be removed. Existing melody/drum
+defaults are unchanged; explicit bridge sensitivity is valid only for harmony.
 
 ## Sampler and drum machine
 

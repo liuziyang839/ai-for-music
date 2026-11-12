@@ -25,13 +25,15 @@ function AnalysisPanel({ clipId, name }: { clipId: string; name: string }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [bends, setBends] = useState(false);
+  const [sensitivity, setSensitivity] = useState(.5);
   const [applied, setApplied] = useState(false);
   const busy = submitting || !!(job && (!status || status.running));
   async function start(kind: string) {
     if (busy) return;
     setSubmitting(true); setError(""); setStatus(undefined); setApplied(false);
     const response = await backend.request<{ jobId: string }>(`analysis.${kind}`, { clipId,
-      ...(kind === "audio_to_midi" ? { mode, pitchBends: bends } : {}) });
+      ...(kind === "audio_to_midi" ? { mode, pitchBends: bends,
+        ...(mode === "harmony" ? { sensitivity } : {}) } : {}) });
     setSubmitting(false);
     if (response.ok && response.result) setJob({ id: response.result.jobId, kind });
     else { setJob(undefined); setError(response.error || "无法启动分析"); }
@@ -70,8 +72,13 @@ function AnalysisPanel({ clipId, name }: { clipId: string; name: string }) {
     <div className="settings">
       <p>选择转换模式，结果将放入新的 MIDI 轨道。每次应用可以一步撤销。</p>
       <label>转换模式 <select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as Mode)}>
-        <option value="melody">旋律（单音）</option><option value="harmony" disabled>和声（复音，稍后提供）</option><option value="drums">鼓</option>
+        <option value="melody">旋律（单音）</option><option value="harmony">和声（复音）</option><option value="drums">鼓</option>
       </select></label>
+      {mode === "harmony" && <label>灵敏度 {Math.round(sensitivity * 100)}%
+        <input type="range" aria-label="灵敏度" min={0} max={1} step={.01} value={sensitivity}
+          disabled={busy} onChange={(e) => setSensitivity(Number(e.target.value))} />
+        <small>较低减少误报，较高保留更多弱音和短音。</small>
+      </label>}
       {recommendation && <p>推荐：{recommendation === "drums" ? "鼓" : "旋律"}。可按素材选择其他模式。</p>}
       <label><input type="checkbox" disabled={busy || mode !== "melody"} checked={bends} onChange={(e) => setBends(e.target.checked)} />保留滑音和颤音（弯音范围 ±2 半音）</label>
       <div style={{ display: "flex", gap: 8 }}>

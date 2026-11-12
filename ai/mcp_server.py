@@ -26,7 +26,7 @@ if __package__:
     from .client import HostClient
     from .midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                              Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                              Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -37,7 +37,7 @@ else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                            Id, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                            Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -2448,9 +2448,12 @@ def set_midi_map_enabled(mapping_id: Id, enabled: bool) -> dict[str, Any]:
 
 
 @_tool(name="analysis.audio_to_midi", annotations=READ_ONLY)
-def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "drums"] = "melody", pitch_bends: bool = False) -> dict[str, Any]:
-    """Start native background transcription of an audio clip. Melody uses pYIN, drums use transient/band features. Returns jobId; read get_analysis_job, then explicitly apply. Original audio stays intact."""
-    return _read("analysis.audio_to_midi", {"clipId": clip_id, "mode": mode, "pitchBends": pitch_bends})
+def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "harmony", "drums"] = "melody", pitch_bends: bool = False,
+                         sensitivity: AnalysisSensitivity = .5) -> dict[str, Any]:
+    """Start native background transcription. Melody uses pYIN; harmony uses local Basic Pitch with onset-aware harmonic filtering and sensitivity (default .5); drums use multiband attacks. Poll jobId then explicitly apply. Original audio stays intact."""
+    params = {"clipId": clip_id, "mode": mode, "pitchBends": pitch_bends}
+    if mode == "harmony": params["sensitivity"] = sensitivity
+    return _read("analysis.audio_to_midi", params)
 
 
 @_tool(name="analysis.tempo", annotations=READ_ONLY)

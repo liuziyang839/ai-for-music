@@ -56,6 +56,10 @@ class AnalysisToolTests(unittest.TestCase):
             read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'melody', 'pitchBends': False})
             server.analyze_audio_to_midi('audio1', 'drums', True)
             read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'drums', 'pitchBends': True})
+            server.analyze_audio_to_midi('audio1', 'harmony', sensitivity=.72)
+            read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'harmony', 'pitchBends': False, 'sensitivity': .72})
+            server.analyze_audio_to_midi('audio1', 'harmony')
+            read.assert_called_with('analysis.audio_to_midi', {'clipId': 'audio1', 'mode': 'harmony', 'pitchBends': False, 'sensitivity': .5})
             server.analyze_audio_tempo('audio1'); read.assert_called_with('analysis.tempo', {'clipId': 'audio1'})
             server.analyze_audio_key('audio1'); read.assert_called_with('analysis.key', {'clipId': 'audio1'})
             server.get_analysis_job('analysis1'); read.assert_called_with('jobs.get', {'jobId': 'analysis1'})
@@ -73,6 +77,15 @@ class AnalysisToolTests(unittest.TestCase):
             with patch.object(server, '_read') as read:
                 with self.assertRaises(ToolError):
                     await server.mcp.call_tool('analysis.audio_to_midi', {'clip_id':'a1','mode':'unknown'})
+                read.assert_not_called()
+        asyncio.run(exercise())
+
+    def test_invalid_harmony_sensitivity_never_reaches_native_bridge(self):
+        async def exercise():
+            with patch.object(server, '_read') as read:
+                for value in [-.01,1.01,True,'0.5',float('nan'),float('inf')]:
+                    with self.subTest(value=value),self.assertRaises(ToolError):
+                        await server.mcp.call_tool('analysis.audio_to_midi', {'clip_id':'a1','mode':'harmony','sensitivity':value})
                 read.assert_not_called()
         asyncio.run(exercise())
 
