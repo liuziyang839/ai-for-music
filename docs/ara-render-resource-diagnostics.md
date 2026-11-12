@@ -72,3 +72,14 @@ caches can also change an initial count; sustained growth or an unsettled final
 tail fails the gate. `test_analysis_handles.py` verifies both the real handle-type
 enumerator and rejection of continuous growth, insufficient coverage and a late
 increase. Audio overruns, worker termination and model-integrity gates remain.
+
+Both repaired-release foundation modes passed fifty cancellations with zero
+audio callback overruns. Harmony plateau counts were 341 for cycles 1–20 and
+343 for cycles 21–50; the inference probe held 341 for cycles 1–25 and 343 for
+cycles 26–50. Each final twenty was exactly constant. Snapshots show a native
+thread and an event at the later transition. The new thread starts at the same
+`ntdll.dll` address as existing Windows worker threads, rather than the host's
+JUCE worker entry; this supports a bounded Windows worker-cache explanation.
+No analysis `Process` handles remain in the retained snapshots. Immediate file
+publication fluctuations and this later native-worker warmup are recorded as
+separate effects. A later gate run repeats the fifty-cycle check in full P1.

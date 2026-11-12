@@ -17,6 +17,7 @@ import uuid
 import wave
 
 from test_v3 import ROOT, native_host, pcm, stable, wait_until
+from windows_handles import ProcessHandles, sustained_handles_stable
 site.addsitedir(str(ROOT/'.tools/python'))
 import numpy as np
 
@@ -228,28 +229,31 @@ def foundation(exe, harmony=False):
         h.edit('audio.import',dict(trackId=track,path=str(source),startBeat=0))
         h.edit('transport.play')
         before=wait_until(lambda: s if 'callbackOverruns' in (s:=h.metrics()) else None,'Callback metrics')
-        kernel.GetProcessHandleCount.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32)]
-        host_handle=kernel.OpenProcess(0x400,False,h.process.pid)
-        assert host_handle
-        def handle_count():
-            count=ctypes.c_uint32()
-            assert kernel.GetProcessHandleCount(host_handle,ctypes.byref(count))
-            return count.value
-        handle_counts=[]
+        handle_counts=[];raw_handle_counts=[];handle_observations=[];handle_snapshots=[]
         method='analysis.audio_to_midi' if harmony else 'analysis.inference_probe'
         params=dict(mode='harmony') if harmony else {}
-        for i in range(5):
-            started=h.read(method,dict(path=str(source),**params))
-            status=wait_until(lambda: (s if (s:=h.read('jobs.get',started)).get('progress',0)>=(.30 if harmony else .16) and s.get('message')=='CPU inference' and s['running'] else None),'Active inference',timeout=30)
-            pid=status['workerPid'];handle=kernel.OpenProcess(0x100000,False,pid)
-            assert handle,pid
-            h.read('analysis.cancel',started)
-            ended=h.read('jobs.get',started)
-            assert not ended['running'] and ended['result'].get('cancelled'),ended
-            assert kernel.WaitForSingleObject(handle,2000)==0,('Worker still alive',pid)
-            kernel.CloseHandle(handle)
-            cancelled.append(dict(pid=pid,progress=status['progress'],message=status['message'],exited=True,result=ended['result']))
-            handle_counts.append(handle_count())
+        with ProcessHandles(h.process.pid) as handles:
+            initial_handles,initial_observations=handles.quiescent_count()
+            handle_snapshots.append(dict(cycle=0,**handles.snapshot()))
+            for i in range(50):
+                started=h.read(method,dict(path=str(source),**params))
+                status=wait_until(lambda: (s if (s:=h.read('jobs.get',started)).get('progress',0)>=(.30 if harmony else .16) and s.get('message')=='CPU inference' and s['running'] else None),'Active inference',timeout=30)
+                pid=status['workerPid'];handle=kernel.OpenProcess(0x100000,False,pid)
+                assert handle,pid
+                try:
+                    h.read('analysis.cancel',started)
+                    ended=h.read('jobs.get',started)
+                    assert not ended['running'] and ended['result'].get('cancelled'),ended
+                    assert kernel.WaitForSingleObject(handle,2000)==0,('Worker still alive',pid)
+                finally:kernel.CloseHandle(handle)
+                cancelled.append(dict(pid=pid,progress=status['progress'],message=status['message'],exited=True,result=ended['result']))
+                raw_handle_counts.append(handles.count())
+                # A reply can arrive before the control socket closes, and the
+                # capture writer briefly opens files for atomic metrics replacement.
+                # Sample an unchanged 150 ms plateau, without selecting a minimum.
+                count,observations=handles.quiescent_count()
+                handle_counts.append(count);handle_observations.append(observations)
+                if i in (0,29,49):handle_snapshots.append(dict(cycle=i+1,**handles.snapshot()))
         result,_,progress=job(h,method,dict(path=str(short),**params))
         assert result['ok'],result
         assert result['audioSeconds']==60 and result['inferenceWindows']>=36 and result['inferenceSeconds']>0,result
@@ -266,9 +270,13 @@ def foundation(exe, harmony=False):
         finally:model.write_bytes(original)
         restored,_,_=job(h,method,dict(path=str(short),**params))
         assert restored['ok'],restored
-        kernel.CloseHandle(host_handle)
         metrics=dict(cancelledWorkers=cancelled,cancelledCount=len(cancelled),workerProcessIsolation=True,
-                     hostHandleCountsAfterCancel=handle_counts,hostHandlesStable=max(handle_counts[1:])<=handle_counts[0],
+                     hostHandleCountsAfterCancel=handle_counts,hostHandleCountsImmediatelyAfterCancel=raw_handle_counts,
+                     hostHandleInitialCount=initial_handles,hostHandleInitialObservations=initial_observations,
+                     hostHandleQuiescenceObservations=handle_observations,hostHandleSnapshots=handle_snapshots,
+                     hostHandlesStable=sustained_handles_stable(handle_counts),
+                     hostHandleSampling=dict(cycles=50,constantTail=20,plateauMilliseconds=150,pollMilliseconds=20,
+                                             timeoutSeconds=3,requireConstantTail=True),
                      callbackOverrunsDuringInference=overruns,completedInference=result,modelTamperRejected=bad,inferenceMethod=method,
                      capturedFramesDuringInference=after['capturedFrames']-before['capturedFrames'],
                      restoredModelWorks=True,modelSha256=hashlib.sha256(original).hexdigest(),manifest=manifest,
