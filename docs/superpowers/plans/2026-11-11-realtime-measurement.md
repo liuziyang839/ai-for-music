@@ -45,7 +45,7 @@ assert midi_p95 <= fader_p95 + 2
 
 Files: `tests/run_p1_regressions.py` (expand to the complete requested suite if needed); artifacts under `.runtime/`.
 
-- [ ] Run all isolation, sync, commands, WebHost, fader, automation, folders, VCA, MIDI Learn/MCU/tools, built-in plugins, presets, requested VST2/basic/PDC subsets, UI and MCP suites against one frozen executable hash.
-- [ ] Accept only the existing `dynamic` and `isolated_dynamic` PDC exceptions. Retain failures and measured timing values.
-- [ ] For intermittent realtime failures, run the same build ten times and alternate ten baseline/current runs according to `.runtime/codex-briefs/builtin-continue.md`; do not change gates.
-- [ ] Record results and proceed to the separate analysis implementation plan only after this gate passes.
+- [x] Run all isolation, sync, commands, WebHost, fader, automation, folders, VCA, MIDI Learn/MCU/tools, built-in plugins, presets, requested VST2/basic/PDC subsets, UI and MCP suites against one frozen executable hash.
+- [x] Accept only the existing `dynamic` and `isolated_dynamic` PDC exceptions. Retain failures and measured timing values.
+- [x] For intermittent realtime failures, run the same build ten times and alternate ten baseline/current runs according to `.runtime/codex-briefs/builtin-continue.md`; do not change gates.
+- [x] Record results and proceed to the separate analysis implementation plan only after this gate passes.

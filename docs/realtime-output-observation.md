@@ -79,3 +79,9 @@
 完整逐更新记录在 `.runtime/internal-latency.json` 及其 `current-1/current-2/baseline-pairs.json` 文件；来源、构建哈希和诊断补丁哈希记录在 `.runtime/realtime-baseline-build.json`。原始失败文件保持失败状态。跨版本交替验证使用 `.runtime/realtime-output-internal-alternating-final.json`，只以内部延迟比较 1 ms／2 ms 分布，仍独立记录端到端 40 ms 及往返失败。基线的某次输出失败不会被跳过或改记成功，其后仍独立采集内部观测。
 
 最终交替复验为当前 10/10、基线 10/10。当前／基线推子内部中位数为 5.389／5.054 ms（差 +0.334 ms），p95 为 9.586／9.568 ms（差 +0.017 ms），满足原 +1／+2 ms 分布边界；两版端到端拟合中位数均为 14.5 ms，全部逐请求输出跟随满足原 40 ms 上限。此前基线有一次往返超过 1600 帧的交替尝试保留在 `.runtime/realtime-output-internal-alternating.json`。
+
+完整 P1 首轮完成 35 组，34 组通过。唯一未通过组是采样器／鼓机内的生产界面闭频谱推子：第一条请求往返 3110 帧（64.792 ms），宿主设置耗时 46 μs，音频回调超时 0。原报告分别归档为 `.runtime/p1-realtime-internal-first-regressions.json`、`.runtime/p1-realtime-internal-sampler-drums-first.json` 和 `.runtime/realtime-production-initial-failure.json`。
+
+按既定规则，同一构建的闭频谱子用例重跑 10/10，1200 次请求往返中位数 1.302 ms、p95 11.458 ms、最大 22.646 ms；独立基线交替各 10/10，中位数差 0 ms、p95 差 −1.125 ms。随后完整生产界面关闭／开启 20 轮及同一宿主共享时钟十对全部通过，保留原 1600 帧、40 ms、4 ms UI 推送占用和原分布门槛。证据为 `.runtime/realtime-production-closed-repeat.json`、`.runtime/realtime-production-closed-alternating.json`、`.runtime/realtime-production-fader-final.json` 和 `.runtime/builtin-C-fader-shared-clock.json`。
+
+据此记为环境偶发，最终接受报告 `.runtime/p1-realtime-internal-final-regressions.json` 达到 35/35 门槛，明确链接首次失败和复验；C 的 20/20 功能合并证据为 `.runtime/builtin-C-accepted-with-internal-timing.json`。PDC 完成 46 项，44 项对齐，仅保留获准的 `dynamic`、`isolated_dynamic`。所有结果使用同一 `10af588b…` 可执行文件，未修改门槛或把原始失败报告改为通过。
