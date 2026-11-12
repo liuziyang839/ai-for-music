@@ -4,6 +4,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import re
 from pathlib import Path
 import subprocess
 import threading
@@ -23,12 +24,18 @@ def deployed_assets():
         return {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in folder.rglob('*') if path.is_file()}
     built, deployed = hashes(ROOT/'ui/dist'), hashes(ROOT/'app/ui')
-    assert built and built == deployed, 'app/ui must match the production Vite build'
+    assert built and all(deployed.get(name)==digest for name,digest in built.items()), 'app/ui must match every production Vite artifact'
+    # An obsolete hashed chunk may remain when Windows refuses its deletion.
+    # Require exact current assets and prove every extra is an unreferenced JS
+    # chunk; the loaded entry/CSS/imports still have to match the build exactly.
+    extras=set(deployed)-set(built)
+    entry_text='\n'.join((ROOT/'app/ui'/name).read_text(encoding='utf8') for name in built if Path(name).suffix in ['.html','.js','.css'])
+    assert all(re.fullmatch(r'index-[\w-]+\.js',Path(name).name) and Path(name).name not in entry_text for name in extras), ('Unexpected or referenced deployed asset',extras)
     return deployed
 
 
 @contextmanager
-def production_host(exe, mode, opened=False):
+def production_host(exe, mode, opened=False, *, harness='builtin_production_ui_harness.ts'):
     assets = deployed_assets()
     workspace = ROOT/'.runtime'/('builtin-production-'+uuid.uuid4().hex[:8])
     runtime = workspace/'.runtime'
@@ -36,7 +43,7 @@ def production_host(exe, mode, opened=False):
     (runtime/'test-audio.json').write_text('{}', encoding='utf8')
     bundle = runtime/'harness.js'
     subprocess.run(['node', str(ROOT/'ui/node_modules/esbuild/bin/esbuild'),
-                    str(ROOT/'tests/builtin_production_ui_harness.ts'), '--bundle', '--format=esm',
+                    str(ROOT/'tests'/harness), '--bundle', '--format=esm',
                     '--outfile='+str(bundle)], check=True, cwd=ROOT, capture_output=True)
     signal = (.15*np.sin(2*np.pi*997*np.arange(48000*30)/48000)).astype(np.float32)
     with wave.open(str(workspace/'signal.wav'), 'wb') as output:

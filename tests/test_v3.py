@@ -99,7 +99,9 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
             if time.monotonic() > deadline:
                 raise TimeoutError("Native endpoint timed out")
             time.sleep(0.05)
-        yield Bridge(HostClient(endpoint), workspace)
+        bridge = Bridge(HostClient(endpoint), workspace)
+        bridge.process = child
+        yield bridge
     finally:
         if child.poll() is None:
             child.terminate()
