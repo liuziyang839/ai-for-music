@@ -1,0 +1,139 @@
+// Browser-preview support for the built-in devices. The parameter tables mirror
+// src/BuiltinDynamicsDSP.cpp, src/BuiltinAnalysisDSP.cpp and src/SamplerDSP.cpp
+// so panels can be designed and tested without the native host.
+import type { BuiltinTelemetry } from "./types";
+
+type Spec = [id: string, name: string, min: number, max: number, initial: number, step?: number, unit?: string, choices?: string];
+
+const limiter: Spec[] = [
+  ["ceiling", "天花板", -24, 0, -1, 0, "dB"], ["gain", "增益", -24, 36, 0, 0, "dB"],
+  ["release", "释放", 5, 2000, 100, 0, "ms"], ["autoRelease", "自动释放", 0, 1, 1, 1, "", "关闭|开启"],
+  ["lookahead", "前瞻", .5, 5, .5, 0, "ms"], ["truePeak", "真峰值", 0, 1, 0, 1, "", "关闭|4 倍检测"],
+  ["link", "立体声联动", 0, 1, 1],
+];
+const gate: Spec[] = [
+  ["threshold", "阈值", -90, 0, -36, 0, "dB"], ["hysteresis", "回差", 0, 36, 6, 0, "dB"],
+  ["attack", "启动", 0, 200, 1, 0, "ms"], ["hold", "保持", 0, 2000, 50, 0, "ms"],
+  ["release", "释放", 0, 3000, 100, 0, "ms"], ["range", "衰减深度", 0, 120, 80, 0, "dB"],
+  ["lookahead", "前瞻", 0, 5, 0, 0, "ms"], ["highpass", "侧链高通", 20, 20000, 20, 0, "Hz"],
+  ["lowpass", "侧链低通", 20, 20000, 20000, 0, "Hz"], ["listen", "监听侧链", 0, 1, 0, 1, "", "关闭|开启"],
+  ["duck", "翻转", 0, 1, 0, 1, "", "门限|闪避"],
+];
+const saturator: Spec[] = [
+  ["curve", "曲线", 0, 4, 0, 1, "", "软削波|硬削波|磁带|电子管|波形折叠"], ["drive", "驱动", 0, 36, 6, 0, "dB"],
+  ["bias", "偏置", -1, 1, 0], ["mix", "干湿比", 0, 1, 1], ["output", "输出", -36, 12, 0, 0, "dB"],
+  ["autoGain", "自动增益", 0, 1, 1, 1, "", "关闭|开启"], ["oversampling", "过采样", 0, 2, 1, 1, "", "关闭|2 倍|4 倍"],
+];
+const bandLabels = ["一段", "二段", "三段", "四段"];
+const multiband: Spec[] = [
+  ["bands", "频段数", 3, 4, 3, 1], ["crossover1", "低分频", 20, 20000, 120, 0, "Hz"],
+  ["crossover2", "中分频", 20, 20000, 2500, 0, "Hz"], ["crossover3", "高分频", 20, 20000, 8000, 0, "Hz"],
+  ...bandLabels.flatMap((label, i): Spec[] => [
+    [`b${i + 1}.downThreshold`, label + "下压阈值", -80, 0, -18, 0, "dB"], [`b${i + 1}.downRatio`, label + "下压比率", 1, 20, 1],
+    [`b${i + 1}.upThreshold`, label + "上压阈值", -80, 0, -42, 0, "dB"], [`b${i + 1}.upRatio`, label + "上压比率", 1, 20, 1],
+    [`b${i + 1}.attack`, label + "启动", .1, 200, 10, 0, "ms"], [`b${i + 1}.release`, label + "释放", 1, 2000, 100, 0, "ms"],
+    [`b${i + 1}.gain`, label + "增益", -24, 24, 0, 0, "dB"], [`b${i + 1}.solo`, label + "独奏", 0, 1, 0, 1, "", "关闭|开启"],
+    [`b${i + 1}.bypass`, label + "旁路", 0, 1, 0, 1, "", "关闭|开启"],
+  ]),
+];
+const analysis = (source: number): Spec[] => [
+  ["fftSize", "FFT 大小", 0, 4, 2, 1, "", "1024|2048|4096|8192|16384"], ["averageMs", "平均时间", 50, 5000, 500, 0, "ms"],
+  ["slope", "显示斜率", 0, 6, 4.5, 0, "dB/oct"], ["channelMode", "分析声道", 0, 1, 0, 1, "", "立体声|M/S"],
+  ["freeze", "冻结频谱", 0, 1, 0, 1, "", "实时|冻结"], ["source", "频谱来源", 0, 2, source, 1, "", "输入前|输出后|两者"],
+  ["peakHold", "峰值保持", 0, 1, 1, 1, "", "关闭|保持"],
+];
+const eqDefaults = [60, 120, 250, 500, 1000, 2500, 6000, 12000];
+const spectralEq: Spec[] = [
+  ...eqDefaults.flatMap((f, i): Spec[] => {
+    const n = i + 1;
+    return [
+      [`b${n}.enabled`, `第 ${n} 段启用`, 0, 1, 0, 1, "", "关闭|启用"],
+      [`b${n}.type`, `第 ${n} 段类型`, 0, 7, 0, 1, "", "钟形|低架|高架|低切|高切|带阻|带通|倾斜"],
+      [`b${n}.frequency`, `第 ${n} 段频率`, 20, 24000, f, 0, "Hz"], [`b${n}.gain`, `第 ${n} 段增益`, -24, 24, 0, 0, "dB"],
+      [`b${n}.q`, `第 ${n} 段 Q`, .1, 18, .70710678], [`b${n}.slope`, `第 ${n} 段斜率`, 6, 96, 12, 6, "dB/oct"],
+      [`b${n}.channel`, `第 ${n} 段声道`, 0, 4, 0, 1, "", "立体声|Mid|Side|只左|只右"],
+      [`b${n}.solo`, `第 ${n} 段独奏`, 0, 1, 0, 1, "", "关闭|独奏"],
+    ];
+  }),
+  ...analysis(2),
+];
+const loudness: Spec[] = [["target", "目标响度", -30, 0, -14, 0, "LUFS"], ["running", "积分测量", 0, 1, 1, 1, "", "暂停|测量"]];
+const samplerSlot: Spec[] = [
+  ["mode", "模式", 0, 2, 0, 1, "", "经典|单次触发|切片"], ["root", "根音", 0, 127, 60, 1],
+  ["keyTrack", "键盘跟踪", 0, 1, 1, 1, "", "关闭|开启"], ["tune", "音高", -48, 48, 0, 0, "st"],
+  ["start", "起点", 0, 30, 0, 0, "s"], ["end", "终点", 0, 30, 2.4, 0, "s"], ["loop", "循环", 0, 1, 0, 1, "", "关闭|开启"],
+  ["loopStart", "循环起点", 0, 30, .6, 0, "s"], ["loopEnd", "循环终点", 0, 30, 1.8, 0, "s"],
+  ["crossfade", "循环交叉淡化", 0, 1000, 5, 0, "ms"], ["attack", "音量启动", 0, 5000, 4, 0, "ms"],
+  ["decay", "音量衰减", 0, 5000, 400, 0, "ms"], ["sustain", "音量持续", 0, 1, .7], ["release", "音量释放", 0, 10000, 250, 0, "ms"],
+  ["filter", "滤波器", 0, 3, 1, 1, "", "关闭|低通|高通|带通"], ["cutoff", "截止频率", 20, 20000, 6000, 0, "Hz"],
+  ["resonance", "谐振", .1, 10, .70710678], ["filterAttack", "滤波启动", 0, 5000, 0, 0, "ms"],
+  ["filterDecay", "滤波衰减", 0, 5000, 300, 0, "ms"], ["filterSustain", "滤波持续", 0, 1, 0],
+  ["filterRelease", "滤波释放", 0, 10000, 50, 0, "ms"], ["filterAmount", "滤波包络深度", -8, 8, 0, 0, "oct"],
+  ["velocity", "力度灵敏度", 0, 1, 1], ["gain", "音量", -60, 12, 0, 0, "dB"], ["pan", "声像", -1, 1, 0],
+  ["choke", "静音组", 0, 16, 0, 1], ["muted", "静音", 0, 1, 0, 1, "", "关闭|开启"], ["output", "输出总线", 0, 31, 0, 1],
+];
+const samplerGlobals: Spec[] = [["polyphony", "复音数", 1, 64, 16, 1], ["mono", "单音", 0, 1, 0, 1, "", "复音|单音"], ["glide", "滑音", 0, 2000, 0, 0, "ms"]];
+const slots = (count: number, label: (i: number) => string) => Array.from({ length: count }, (_, i) =>
+  samplerSlot.map(([id, name, ...rest]): Spec => [`p${i + 1}.${id}`, `${label(i)}${name}`, ...rest]));
+const prefix = (i: number) => `第 ${i + 1} 垫 `;
+
+export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; specs: Spec[] }> = {
+  afm_limiter: { name: "限制器", instrument: false, specs: limiter },
+  afm_gate: { name: "门限", instrument: false, specs: gate },
+  afm_saturator: { name: "饱和", instrument: false, specs: saturator },
+  afm_multiband: { name: "多段压缩", instrument: false, specs: multiband },
+  afm_spectral_eq: { name: "均衡器（频谱）", instrument: false, specs: spectralEq },
+  afm_lufs: { name: "响度表", instrument: false, specs: loudness },
+  afm_spectrum: { name: "频谱仪", instrument: false, specs: analysis(1) },
+  afm_sampler: { name: "采样器", instrument: true, specs: [...samplerGlobals, ...slots(1, prefix).flat()] },
+  afm_drum_machine: { name: "鼓机", instrument: true, specs: [...samplerGlobals, ...slots(16, prefix).flat()] },
+};
+
+export function mockBuiltinParameters(type: string, values: Record<string, number>) {
+  const info = MOCK_BUILTINS[type];
+  if (!info) return null;
+  return info.specs.map(([id, name, minimum, maximum, initial, step = 0, unit = "", choices = ""]) => {
+    const normalized = values[id] ?? (initial - minimum) / (maximum - minimum);
+    const value = minimum + normalized * (maximum - minimum);
+    const options = choices ? choices.split("|") : undefined;
+    const text = options ? options[Math.round(value)] ?? "" : `${value.toFixed(step >= 1 ? 0 : 2)}${unit ? " " + unit : ""}`;
+    return { id, name, label: unit, normalized, text, minimum, maximum, defaultValue: initial, step, unit, choices: options };
+  });
+}
+
+export function mockBuiltinText(type: string, id: string, normalized: number) {
+  return mockBuiltinParameters(type, { [id]: normalized })?.find((p) => p.id === id)?.text ?? "";
+}
+
+// Synthetic, slowly moving telemetry so meters and curves animate in preview.
+const pink = (f: number, t: number, tilt = 0) => -18 - 4.5 * Math.log2(f / 1000) + tilt
+  + 6 * Math.exp(-((Math.log2(f / 110)) ** 2) * 2) + 4 * Math.exp(-((Math.log2(f / 2600)) ** 2) * 3)
+  + 2 * Math.sin(t * 1.7 + Math.log2(f) * 2.3);
+export function mockBuiltinTelemetry(type: string, instanceId: string, values: Record<string, number>): BuiltinTelemetry {
+  const t = performance.now() / 1000;
+  const base: BuiltinTelemetry = { instanceId, type, latencySamples: type === "afm_limiter" ? 24 : 0, sampleRate: 48000 };
+  const wobble = (k: number) => 0.5 + 0.5 * Math.sin(t * (1.3 + k * 0.37) + k);
+  if (type === "afm_limiter") return { ...base, gainReductionDb: [Math.max(0, 7 * wobble(0) ** 3 - .4 + .8 * Math.sin(t * 9) ** 8)] };
+  if (type === "afm_gate") return { ...base, gainReductionDb: [Math.sin(t * 2.1) > .3 ? 0 : 80 * Math.min(1, (.3 - Math.sin(t * 2.1)) * 4)] };
+  if (type === "afm_multiband") return { ...base, gainReductionDb: [0, 1, 2, 3].map((k) => 8 * wobble(k) ** 2), upwardGainDb: [0, 1, 2, 3].map((k) => 3 * wobble(k + 4)) };
+  if (type === "afm_saturator") return base;
+  const frequenciesHz = Array.from({ length: 256 }, (_, i) => 20 * Math.pow(1000, i / 255));
+  const spectrum = {
+    fftSize: 4096, binWidthHz: 11.7, frequenciesHz, slopeDbPerOctave: 4.5, channelMode: "stereo",
+    channels: [{ name: "输出", averageDb: frequenciesHz.map((f) => pink(f, t)), peakHoldDb: frequenciesHz.map((f) => pink(f, 0) + 6),
+      peakFrequencyHz: 110, peakLevelDbFS: -9.4 }],
+  };
+  if (type === "afm_spectrum") return { ...base, fftFrames: Math.floor(t * 30), spectrum };
+  if (type === "afm_spectral_eq") {
+    return { ...base, fftFrames: Math.floor(t * 30), spectrum: { ...spectrum, channels: [
+      { ...spectrum.channels[0], name: "输入前", averageDb: frequenciesHz.map((f) => pink(f, t, -2)) },
+      { ...spectrum.channels[0], name: "输出后" }] } };
+  }
+  if (type === "afm_lufs") {
+    const target = -30 + (values.target ?? 16 / 30) * 30;
+    const history = Array.from({ length: 120 }, (_, i) => [i, -16 + 3 * Math.sin(i / 9 + t * .2), -15 + 1.5 * Math.sin(i / 17)]);
+    return { ...base, targetLUFS: target, loudness: { seconds: 63.2, momentary: -13.1 + 2 * Math.sin(t), shortTerm: -14.4 + Math.sin(t / 3),
+      integrated: -14.9, lra: 5.2, truePeakDbTP: -1.3, maximumMomentary: -9.8, maximumShortTerm: -11.6, history } };
+  }
+  return base;
+}

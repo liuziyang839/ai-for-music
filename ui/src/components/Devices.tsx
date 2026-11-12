@@ -22,9 +22,11 @@ import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
 import { SamplerPanel, isSamplerType } from "./Sampler";
+import { DynamicsPanel, DYNAMICS_WIDTH, isDynamicsType } from "./device/DynamicsPanels";
+import type { DeviceContext } from "./device/kit";
 
 export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
-  minimum?: number; maximum?: number; choices?: string[] }
+  minimum?: number; maximum?: number; choices?: string[]; defaultValue?: number; step?: number; unit?: string }
 const PAGE = 16;
 
 type BranchContext = { rack: Plugin; branch: RackBranch };
@@ -54,19 +56,32 @@ function deviceRackItems(p: Plugin, trackId: string, context?: BranchContext): M
   ];
 }
 
-function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
+/** Dynamics telemetry: one fetch, then the host's afm_meters stream. The browser mock has no stream, so it polls. */
+function useBuiltinTelemetry(plugin: Plugin) {
   const [data, setData] = useState<BuiltinTelemetry | null>(null);
   useEffect(() => {
     let active = true;
-    void backend.request<BuiltinTelemetry>("plugin.telemetry", { instanceId: plugin.id }).then((r) => {
+    const fetch = () => void backend.request<BuiltinTelemetry>("plugin.telemetry", { instanceId: plugin.id }).then((r) => {
       if (active && r.ok && r.result) setData(r.result);
     });
+    fetch();
+    const poll = backend.native ? undefined : setInterval(fetch, 66);
     const unsubscribe = backend.on("afm_meters", (meters) => {
       const latest = meters.plugins?.[plugin.id];
       if (latest) setData(latest);
     });
-    return () => { active = false; unsubscribe(); };
+    return () => { active = false; unsubscribe(); if (poll) clearInterval(poll); };
   }, [plugin.id]);
+  return data;
+}
+
+function BuiltinPanel({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
+  const telemetry = useBuiltinTelemetry(ctx.plugin);
+  return <DynamicsPanel ctx={ctx} params={params} telemetry={telemetry} />;
+}
+
+function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
+  const data = useBuiltinTelemetry(plugin);
   const bands = plugin.builtinType === "afm_multiband" ? 3 + Math.round(params.find((x) => x.id === "bands")?.normalized ?? 0) : 1;
   const gainReductionDb = data?.gainReductionDb ?? [], upwardGainDb = data?.upwardGainDb ?? [];
   return <div className="builtin-meter" aria-label="动态处理表">
@@ -116,11 +131,29 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   };
   const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
+  const dynamics = isDynamicsType(p.builtinType);
+  const [allParams, showAllParams] = useState(false);
+  const designed = dynamics && !allParams && p.ready && !p.error && !fault;
+  const paramMenu = (e: React.MouseEvent, x: Param) => openMenu(e, [
+    x.macroId
+      ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
+      : { label: "映射到新宏…", action: () => openTrackMacros(trackId, undefined,
+        { instanceId: p.id, parameterId: x.id, device: p.name, name: x.name, value: x.normalized }) },
+    { label: "在编曲区显示自动化", action: () => {
+      const t = useStore.getState().session?.tracks.find((t2) => t2.id === trackId);
+      if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
+    } },
+  ]);
+  const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
+  const width = detached ? "100%" : dynamics && !allParams ? DYNAMICS_WIDTH[p.builtinType!]
+    : isAnalysisType(p.builtinType) || sampler ? 620 : 24 + cols * 66;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width: detached ? "100%" : isAnalysisType(p.builtinType) || sampler ? 620 : 24 + cols * 66 }}>
+    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
       <div className="dhead">
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
+        {dynamics && <button className={"btn flat small" + (allParams ? " on" : "")} aria-pressed={allParams}
+          title={allParams ? "返回设备面板" : "显示全部参数列表"} onClick={() => showAllParams(!allParams)}>{allParams ? "面板" : "参数"}</button>}
         {p.hasEditor && !p.builtinType && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
           onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
         {p.builtinType && !detached && <button className="btn flat small" title="弹出设备面板" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />弹出</button>}
@@ -139,7 +172,8 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
       <PluginFault plugin={p} />
       {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set}
         select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
-      {p.builtinType && !sampler && (isAnalysisType(p.builtinType)
+      {designed && <BuiltinPanel ctx={ctx} params={params} />}
+      {p.builtinType && !sampler && !designed && (isAnalysisType(p.builtinType)
         ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
@@ -147,21 +181,12 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
         <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
       </div>}
-      <div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
+      {!designed && <><div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
         {!p.ready && !p.error && !fault && <div className="empty">加载中…</div>}
         {p.error && !fault && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
         {!fault && shown.map((x) => (
           <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
-            onContextMenu={(e) => openMenu(e, [
-              x.macroId
-                ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
-                : { label: "映射到新宏…", action: () => openTrackMacros(trackId, undefined,
-                  { instanceId: p.id, parameterId: x.id, device: p.name, name: x.name, value: x.normalized }) },
-              { label: "在编曲区显示自动化", action: () => {
-                const t = useStore.getState().session?.tracks.find((t2) => t2.id === trackId);
-                if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
-              } },
-            ])}>
+            onContextMenu={(e) => paramMenu(e, x)}>
             {x.choices?.length ? <select className="input builtin-choice" aria-label={x.name} disabled={!!x.macroId}
               data-midi-target={JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id } })}
               value={Math.round(x.normalized * (x.choices.length - 1))}
@@ -182,7 +207,7 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
           <span className="label">{page + 1}/{pages}</span>
           <button className="btn flat icon small" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>›</button>
         </div>
-      ) : null}
+      ) : null}</>}
     </div>
   );
 }

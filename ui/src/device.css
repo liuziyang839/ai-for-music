@@ -1,0 +1,123 @@
+/* Built-in device design system. See docs/builtin-device-design.md.
+   Built-ins are part of the host: they extend the host tokens in styles.css
+   rather than defining a theme of their own. */
+:root {
+  --dev-display: var(--inset);
+  --dev-display-edge: color-mix(in srgb, var(--text) 7%, transparent);
+  --dev-grid: color-mix(in srgb, var(--text) 6%, transparent);
+  --dev-grid-strong: color-mix(in srgb, var(--text) 13%, transparent);
+  --dev-axis: var(--text-3);
+  --dev-curve: var(--accent);
+  --dev-curve-fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  --dev-signal: color-mix(in srgb, var(--text) 20%, transparent);
+  --dev-signal-peak: color-mix(in srgb, var(--text) 42%, transparent);
+  --dev-gr: #ffb347;
+  --dev-ok: var(--play);
+  --dev-warn: var(--cycle);
+  --dev-over: var(--rec);
+  --band-1: #ff7a2f; --band-2: #f2c94c; --band-3: #7bd88f; --band-4: #3fc7c0;
+  --band-5: #4fb3ff; --band-6: #8f8cff; --band-7: #d77bff; --band-8: #ff6fa8;
+  --dev-r: 6px;
+}
+
+/* ---------- device shell ---------- */
+.device.builtin { max-width: none; background: var(--panel); box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
+.device.builtin .dhead { background: var(--panel-2); border-bottom: 1px solid var(--seam); }
+.device.builtin .dhead .t { font-size: 12px; letter-spacing: .01em; }
+.device.builtin .dhead .badge { font: 500 9.5px var(--mono); color: var(--text-3); padding: 1px 5px; border-radius: 3px; background: var(--inset); }
+.device.builtin.off .dev-body { opacity: .45; filter: saturate(.3); }
+
+.dev-body { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 10px 12px 10px; }
+.dev-body.stack { flex-direction: column; gap: 10px; }
+.dev-display {
+  position: relative; flex: 1; min-width: 180px; min-height: 96px; border-radius: var(--dev-r); overflow: hidden;
+  background: var(--dev-display); box-shadow: inset 0 0 0 1px var(--dev-display-edge);
+}
+.dev-display > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dev-display .dev-hint { position: absolute; left: 8px; bottom: 5px; font: 9px var(--mono); color: var(--dev-axis); pointer-events: none; }
+.dev-display .dev-tag { position: absolute; top: 6px; left: 8px; font: 600 10px var(--font); color: var(--text-3); pointer-events: none; }
+.dev-display.drag-x { cursor: ew-resize; } .dev-display.drag-y { cursor: ns-resize; }
+.dev-display .dev-overlay { position: absolute; top: 6px; right: 8px; display: flex; gap: 12px; text-align: right; pointer-events: none; }
+.dev-display .dev-overlay .dev-readout { align-items: flex-end; }
+.dev-display .dev-overlay .dev-readout .v { text-shadow: 0 1px 6px var(--dev-display); }
+
+.dev-controls { display: flex; gap: 12px; align-items: stretch; flex: none; }
+.dev-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dev-group + .dev-group { padding-left: 12px; border-left: 1px solid var(--seam); }
+.dev-group-title { font-size: 10px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; white-space: nowrap; }
+.dev-row { display: flex; gap: 8px; align-items: flex-start; }
+.dev-col { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- knob ---------- */
+.dev-knob { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 52px; padding: 2px 0; border-radius: 4px; }
+.dev-knob.small { width: 50px; } .dev-knob.small .value { font-size: 10px; } .dev-knob.large { width: 64px; }
+.dev-knob:hover { background: var(--hover); }
+.dev-knob .knob { margin: 0; }
+.dev-knob .label { font-size: 10.5px; color: var(--text-2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-knob .value { font: 500 10.5px var(--mono); color: var(--text); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-knob.macro .value { color: var(--cycle); }
+.dev-knob[aria-disabled="true"] { opacity: .55; }
+
+/* ---------- segmented switch & toggle ---------- */
+.dev-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 5px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
+.dev-seg.vertical { flex-direction: column; }
+.dev-seg button {
+  height: 20px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: var(--text-3);
+  font-size: 10.5px; white-space: nowrap; cursor: pointer; transition: background .1s, color .1s;
+}
+.dev-seg button:hover { color: var(--text); background: var(--hover); }
+.dev-seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.dev-seg button:disabled { cursor: default; opacity: .5; }
+.dev-toggle {
+  height: 20px; padding: 0 8px; border-radius: 10px; border: 0; cursor: pointer; font-size: 10.5px; white-space: nowrap;
+  background: var(--inset); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--dev-display-edge);
+}
+.dev-toggle:hover { color: var(--text); }
+.dev-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.dev-toggle.warn[aria-pressed="true"] { background: color-mix(in srgb, var(--solo) 18%, transparent); color: var(--solo); box-shadow: none; }
+.dev-toggle:disabled { opacity: .5; cursor: default; }
+
+/* ---------- meters & readouts ---------- */
+.dev-meter { position: relative; width: 8px; border-radius: 2px; background: var(--dev-display); box-shadow: inset 0 0 0 1px var(--dev-display-edge); overflow: hidden; }
+.dev-meter > i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, var(--dev-ok) 0 70%, var(--dev-warn) 70% 90%, var(--dev-over) 90%); }
+.dev-meter.gr > i { top: 0; bottom: auto; background: var(--dev-gr); }
+.dev-meter-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.dev-meter-col .dev-meter { flex: 1; min-height: 40px; }
+.dev-meter-col small { font: 9.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+.dev-readout { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dev-readout .k { font-size: 10px; color: var(--text-3); white-space: nowrap; }
+.dev-readout .v { font: 600 18px/1.1 var(--mono); color: var(--text); white-space: nowrap; letter-spacing: -.02em; }
+.dev-readout .v small { font: 500 10px var(--mono); color: var(--text-3); margin-left: 3px; letter-spacing: 0; }
+.dev-readout.large .v { font-size: 28px; }
+.dev-readout.ok .v { color: var(--dev-ok); } .dev-readout.warn .v { color: var(--dev-warn); } .dev-readout.over .v { color: var(--dev-over); }
+.dev-readout.gr .v { color: var(--dev-gr); }
+
+/* ---------- multiband band strips ---------- */
+.dev-bands { display: flex; gap: 6px; flex: none; }
+.dev-band { display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 4px; border-radius: var(--dev-r); background: var(--panel-2); border-top: 2px solid var(--band, var(--accent)); min-width: 0; }
+.dev-band.selected { background: var(--panel-3); }
+.dev-band.muted { opacity: .55; }
+.dev-band-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10.5px; font-weight: 600; color: var(--text-2); }
+.dev-band-head .chips { display: flex; gap: 3px; }
+.dev-chip { width: 18px; height: 16px; border-radius: 3px; border: 0; padding: 0; font: 600 9.5px var(--font); cursor: pointer; background: var(--inset); color: var(--text-3); }
+.dev-chip[aria-pressed="true"].solo { background: var(--solo); color: #111; }
+.dev-chip[aria-pressed="true"].bypass { background: var(--mute); color: #111; }
+
+/* ---------- display handles ---------- */
+.dev-handle {
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; padding: 0;
+  border: 2px solid var(--handle, var(--accent)); background: color-mix(in srgb, var(--handle, var(--accent)) 30%, var(--dev-display));
+  color: var(--text); font: 600 9px var(--font); display: grid; place-items: center; cursor: grab; touch-action: none;
+  box-shadow: 0 1px 4px rgba(0,0,0,.5); transition: transform .08s;
+}
+.dev-handle:hover { transform: scale(1.12); }
+.dev-handle.selected { background: var(--handle, var(--accent)); color: #111; box-shadow: 0 0 0 3px color-mix(in srgb, var(--handle, var(--accent)) 30%, transparent), 0 1px 4px rgba(0,0,0,.5); }
+.dev-line-handle { position: absolute; left: 0; right: 0; height: 10px; margin-top: -5px; cursor: ns-resize; touch-action: none; }
+.dev-line-handle.vertical { top: 0; bottom: 0; left: auto; right: auto; width: 10px; height: auto; margin: 0 0 0 -5px; cursor: ew-resize; }
+.dev-line-handle:hover::after, .dev-line-handle.active::after { content: ""; position: absolute; inset: 4px 0; background: color-mix(in srgb, var(--text) 25%, transparent); }
+.dev-line-handle.vertical:hover::after, .dev-line-handle.vertical.active::after { inset: 0 4px; }
+
+/* ---------- floating window ---------- */
+.builtin-floating .device.builtin { border-radius: 0; box-shadow: none; }
+.builtin-floating .dev-body { padding: 14px 16px; gap: 14px; }
+.builtin-floating .dev-display { min-height: 180px; }

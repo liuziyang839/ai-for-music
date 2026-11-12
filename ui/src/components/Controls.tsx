@@ -161,8 +161,12 @@ export function Fader({ db, onCommit, live, automated, scale = true, maximumDb =
   );
 }
 
-export function Knob({ value, min, max, onCommit, onChange, live, automated, size = 30, bipolar, title, color, disabled }: {
+export function Knob({ value, min, max, onCommit, onChange, live, automated, size = 30, bipolar, title, color, disabled, defaultValue, center }: {
   value: number; min: number; max: number; onCommit: CommitValue; onChange?: (v: number) => void; live?: LiveTarget; automated?: boolean; size?: number; bipolar?: boolean; title?: string; color?: string; disabled?: boolean;
+  /** Value restored on double-click; defaults to 0 for bipolar knobs and the minimum otherwise. */
+  defaultValue?: number;
+  /** Where a bipolar arc starts, in the knob's own value range; defaults to 0. */
+  center?: number;
 }) {
   const { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset } = useWheelValue(value, {
     onCommit, onChange, live, disabled,
@@ -181,7 +185,7 @@ export function Knob({ value, min, max, onCommit, onChange, live, automated, siz
     const [x0, y0] = pt(from), [x1, y1] = pt(to);
     return `M ${x0} ${y0} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} 1 ${x1} ${y1}`;
   };
-  const start = bipolar ? 0 : a0;
+  const start = bipolar ? (center === undefined ? 0 : a0 + (center - min) / (max - min) * (a1 - a0)) : a0;
   const down = (e: React.PointerEvent) => {
     if (disabled || e.button !== 0) return;
     const n0 = norm;
@@ -198,7 +202,7 @@ export function Knob({ value, min, max, onCommit, onChange, live, automated, siz
   return (
     <div {...midiProps(disabled ? undefined : live)} className={"knob" + (automated ? " automated" : "")} data-automated={automated || undefined} ref={ref} style={{ width: size, height: size }} aria-disabled={disabled} onPointerDown={down}
       title={(automated ? "该参数有自动化 · 松手后跟随曲线 · " : "") + (disabled ? title ?? "" : (title ? title + " · " : "") + "滚轮调节 · Shift 微调")}
-      onDoubleClick={() => { if (!disabled) reset(bipolar ? 0 : min); }}>
+      onDoubleClick={() => { if (!disabled) reset(defaultValue ?? (bipolar ? 0 : min)); }}>
       {automated && <span className="automation-indicator" aria-label="该参数有自动化">A</span>}
       <svg width={size} height={size}>
         <path d={arc(a0, a1)} stroke="var(--inset)" strokeWidth={3} fill="none" strokeLinecap="round" />
