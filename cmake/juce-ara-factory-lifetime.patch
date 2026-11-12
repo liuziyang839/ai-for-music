@@ -1,0 +1,34 @@
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatHeadless.cpp
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatHeadless.cpp
+@@ -87,6 +87,7 @@
+     {
+         jassertfalse;
+         callback ({ {}, "The provided plugin does not support ARA features" });
++        return;
+     }
+ 
+     const File file (description.fileOrIdentifier);
+@@ -94,7 +95,22 @@
+     auto pluginFactory = handle->getPluginFactory();
+     const auto* pluginName = description.name.toRawUTF8();
+ 
+-    callback ({ ARAFactoryWrapper { ::juce::getARAFactory (pluginFactory.get(), pluginName) }, {} });
++    auto factory = ::juce::getARAFactory (pluginFactory.get(), pluginName);
++    if (factory == nullptr)
++    {
++        callback ({ {}, "The plugin did not provide an ARA factory" });
++        return;
++    }
++
++    // A factory's native pointers require the DLL until final uninitialisation.
++    auto* pointer = factory.get();
++    std::shared_ptr<const ARA::ARAFactory> retainedFactory (pointer,
++        [factory = std::move (factory), handle = std::move (handle)] (const ARA::ARAFactory*) mutable
++        {
++            factory.reset();
++            handle = nullptr;
++        });
++    callback ({ ARAFactoryWrapper { std::move (retainedFactory) }, {} });
+ }
+ 
+ void VST3PluginFormatHeadless::createPluginInstance (const PluginDescription& description,

@@ -37,7 +37,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-arpeggiator-bypass.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-builtin-pdc.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-realtime-observation.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-pitch-cache.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-pitch-cache.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-ara-host.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -65,6 +66,7 @@ if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
         WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
 add_subdirectory(.deps/tracktion_engine)
+juce_set_ara_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/.deps/ara_sdk")
 # Keep legacy idle callbacks alive on JUCE's message thread, including closed editors.
 set(AFM_VST2_IDLE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-vst2-idle.patch")
 execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_VST2_IDLE_PATCH}"
@@ -83,6 +85,16 @@ if(NOT AFM_VST2_STATE_PRESENT STREQUAL "0")
 endif()
 # Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
 juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
+foreach(AFM_ARA_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch)
+    set(AFM_ARA_PATCH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${AFM_ARA_PATCH}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_ARA_PATCH_PATH}")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_ARA_PATCH_PATH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_ARA_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
+    if(NOT AFM_ARA_PATCH_PRESENT STREQUAL "0")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_ARA_PATCH_PATH}"
+            WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endforeach()
 juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Music"
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
@@ -97,11 +109,11 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Sess
     tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
 set_source_files_properties(src/MidiMapping.cpp PROPERTIES COMPILE_DEFINITIONS "AFM_ENABLE_MIDI_TESTS=$<BOOL:${AFM_ENABLE_MIDI_TESTS}>")
 target_compile_definitions(AIForMusic PRIVATE
-    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_PLUGINHOST_ARA=1 TRACKTION_ENABLE_ARA=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
-target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp
+target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp src/AraEdits.cpp
     .deps/rubberband-4.0.0/single/RubberBandSingle.cpp)
 target_include_directories(AIForMusic PRIVATE .deps/rubberband-4.0.0
     .deps/tracktion_engine/modules/tracktion_engine/3rd_party/signalsmith-stretch)
@@ -110,7 +122,7 @@ set_source_files_properties(.deps/rubberband-4.0.0/single/RubberBandSingle.cpp P
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra juce::juce_dsp avrt psapi dbghelp)
+    juce::juce_gui_extra juce::juce_dsp juce_ara_sdk avrt psapi dbghelp)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
     target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)
@@ -118,6 +130,25 @@ endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
 option(AFM_BUILD_PITCH_BENCH "Build the isolated synthetic vocal engine comparison" OFF)
+option(AFM_BUILD_ARA_TEST "Build the JUCE-reference ARA host regression fixture" OFF)
+if(AFM_BUILD_ARA_TEST)
+    add_executable(AFMAraFactoryProbe tests/AraFactoryProbe.cpp)
+    target_include_directories(AFMAraFactoryProbe PRIVATE .deps/ara_sdk/ARA_API
+        .deps/tracktion_engine/modules/juce/modules/juce_audio_processors_headless/format_types/VST3_SDK)
+    target_link_libraries(AFMAraFactoryProbe PRIVATE ole32)
+    if(MSVC)
+        target_compile_options(AFMAraFactoryProbe PRIVATE /utf-8 /W3)
+    endif()
+    juce_add_plugin(AFMAraTest COMPANY_NAME "AI for Music" BUNDLE_ID "music.aiformusic.ara-test"
+        PLUGIN_MANUFACTURER_CODE Afmu PLUGIN_CODE Arat FORMATS VST3 PRODUCT_NAME "AFM ARA Test"
+        IS_ARA_EFFECT TRUE COPY_PLUGIN_AFTER_BUILD FALSE VST3_AUTO_MANIFEST FALSE)
+    target_sources(AFMAraTest PRIVATE tests/AraTestPlugin.cpp)
+    target_compile_definitions(AFMAraTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(AFMAraTest PRIVATE juce::juce_audio_utils juce::juce_gui_extra juce_ara_sdk)
+    if(MSVC)
+        target_compile_options(AFMAraTest PRIVATE /utf-8 /bigobj /W3)
+    endif()
+endif()
 if(AFM_BUILD_PITCH_BENCH)
     juce_add_console_app(AFMPitchEngineBench PRODUCT_NAME "AFM Pitch Engine Bench")
     target_sources(AFMPitchEngineBench PRIVATE tests/PitchEngineBench.cpp src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchTrack.cpp src/PitchEditModel.cpp

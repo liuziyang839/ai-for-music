@@ -11,8 +11,38 @@ is `e664875bd4c34990bce0df20a13bba70b2174ed454804732dcc552e537eb5784`.
 It uses its official self-contained compilation unit; no external FFT/resampler
 packages were installed. The build copies complete license texts into the development
 application and Settings About displays them. PSOLA passes all fifteen synthetic
-pitch/formant gates. R3 and Signalsmith retain their failed results. ARA has not
-started. See [the comparison and acceptance evidence](docs/vocal-pitch-editing.md).
+pitch/formant gates. R3 and Signalsmith retain their failed results.
+See [the comparison and acceptance evidence](docs/vocal-pitch-editing.md).
+
+## ARA 2 host and reference fixture
+
+Celemony's official ARA SDK release `releases/2.3.0` is pinned to the revisions below.
+The SDK/API/library use Apache-2.0. Complete licenses, the SDK NOTICE, exact source
+URLs, archive byte counts and SHA-256 values are in [third_party/ara](third_party/ara/).
+
+| Part | Full commit | Source archive SHA-256 |
+|---|---|---|
+| ARA_SDK | 0005c532bb03eb210e7bb490329fc6d7ba1792c7 | 24b693f89a353ed008e70c18bd934c2520df22ac578ee2236a3f68abf98df2e4 |
+| ARA_API | 65ec5c43b943a48cb5446f448a0492db6af8534b | 3729436772bd333ee5859320d7593259ce9572e1b920b60e019061ff8da70615 |
+| ARA_Library | d18a6a5e489816316be84a9de0eaf7307bc1abe4 | 1ce49de46dad4f95b62102600183ee03a3dc3187b3be54b5596a88c52aabdc65 |
+
+Integration uses the existing JUCE ARA host utilities and pinned Tracktion
+document/source/region code. Local patches retain headless factory module
+lifetime, add source/analysis/region diagnostics, and capture processor/native
+state with the document archive. Existing JUCE and Tracktion licenses apply.
+
+The test-only VST3 wrapper uses the existing JUCE `ARAPluginDemo.h` at commit
+`7ff644f65d7daa1428c34b9738ebb5c449dc9172`, header SHA-256
+`6cf72496e11304b4865cd9fa1267dc9da6a5b7f6e1e761c2db0239aeeebb0a13`.
+Its full ISC notice is copied to `third_party/ara/JUCE-ARA-Example-NOTICE.txt`.
+The wrapper adds a gain control and momentary document-edit control for automated
+state-recovery checks. SDK and fixture notices are copied into the development
+application. Settings About displays the SDK notices. Independent factory probing
+uses these SDK interfaces and Win32 without JUCE detection. The local JUCE patch
+matches factory plugInName for differing class names and records API generations.
+Pro 9.1.0.5 provides legacy ARA 1.0. Auto-Tune and Melodyne ARA2 acceptance remains
+pending because the installed commercial targets expose no ARA2 extension.
+[Official Celemony SDK](https://github.com/Celemony/ARA_SDK)
 
 ## Local audio analysis
 

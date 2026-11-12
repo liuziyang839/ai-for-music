@@ -10,6 +10,7 @@
 #include "MidiControllers.h"
 #include "MidiTools.h"
 #include "Arpeggiator.h"
+#include "AraEdits.h"
 
 namespace afm {
 using namespace juce;
@@ -53,6 +54,7 @@ void Session::saveAs(File folder) {
 var Session::execute(const String& method, const var& p) {
     if (method.startsWith("analysis.")) return executeAnalysis(method, p);
     if (method.startsWith("pitch.")) return executePitch(method, p);
+    if (method.startsWith("ara.")) return araCommand(*this, method, p);
     if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
         || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")
@@ -349,6 +351,7 @@ var Session::execute(const String& method, const var& p) {
         finishRecording();
         const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
         if (method == "edit.undo") edit->undo(); else edit->redo();
+        refreshAraClips(*edit);
         syncTrackOutputs(*edit);
         edit->tempoSequence.updateTempoData();
         return possible;

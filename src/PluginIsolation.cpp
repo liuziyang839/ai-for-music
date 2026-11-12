@@ -185,6 +185,7 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
 }
 
 String effectivePluginIsolationMode(const tracktion::ExternalPlugin& plugin) {
+    if ((bool)plugin.state["AFM_ARA_INSTANCE"]) return "in_process";
     const auto saved = plugin.state[pluginIsolationModeProperty].toString();
     return saved.isNotEmpty() ? saved : plugin.desc.pluginFormatName == "VST" ? "per_instance" : "in_process";
 }

@@ -1,0 +1,41 @@
+{
+  "version": "2.3.0",
+  "release": "releases/2.3.0",
+  "license": "Apache-2.0",
+  "parts": {
+    "ARA_SDK": {
+      "commit": "0005c532bb03eb210e7bb490329fc6d7ba1792c7",
+      "sourceUrl": "https://github.com/Celemony/ARA_SDK/archive/0005c532bb03eb210e7bb490329fc6d7ba1792c7.zip",
+      "archiveSha256": "24b693f89a353ed008e70c18bd934c2520df22ac578ee2236a3f68abf98df2e4",
+      "archiveBytes": 10596,
+      "license": "Apache-2.0",
+      "verifyFile": "README.md",
+      "verifySha256": "631a9df00ef6b8d0a6430d286649dff6ef9f69bc969cad658a40e7ef120ff30f"
+    },
+    "ARA_API": {
+      "commit": "65ec5c43b943a48cb5446f448a0492db6af8534b",
+      "sourceUrl": "https://github.com/Celemony/ARA_API/archive/65ec5c43b943a48cb5446f448a0492db6af8534b.zip",
+      "archiveSha256": "3729436772bd333ee5859320d7593259ce9572e1b920b60e019061ff8da70615",
+      "archiveBytes": 1910319,
+      "license": "Apache-2.0",
+      "verifyFile": "ARAInterface.h",
+      "verifySha256": "d6b92a31aca0e3e6974fd73e291e021de05b190f782646bf283139a0adccce48"
+    },
+    "ARA_Library": {
+      "commit": "d18a6a5e489816316be84a9de0eaf7307bc1abe4",
+      "sourceUrl": "https://github.com/Celemony/ARA_Library/archive/d18a6a5e489816316be84a9de0eaf7307bc1abe4.zip",
+      "archiveSha256": "1ce49de46dad4f95b62102600183ee03a3dc3187b3be54b5596a88c52aabdc65",
+      "archiveBytes": 2398924,
+      "license": "Apache-2.0",
+      "verifyFile": "Dispatch/ARAHostDispatch.h",
+      "verifySha256": "5326e104280a83e2738d0d4022dd04c6564a7163990052f51668899ab3f2acbd"
+    }
+  },
+  "integration": "Existing JUCE ARA host utilities and pinned Tracktion document/source/region wrappers",
+  "testFixture": {
+    "sourceUrl": "https://github.com/juce-framework/JUCE/blob/7ff644f65d7daa1428c34b9738ebb5c449dc9172/examples/Plugins/ARAPluginDemo.h",
+    "sourceSha256": "6cf72496e11304b4865cd9fa1267dc9da6a5b7f6e1e761c2db0239aeeebb0a13",
+    "license": "ISC",
+    "scope": "Existing JUCE example, test-only wrapper with gain and a momentary document-edit control"
+  }
+}

@@ -45,10 +45,12 @@ var modelCatalog(const File& folder, bool licenses) {
     if (licenses) {
         juce::Array<var> notices;
         for (auto name : {"Basic-Pitch-LICENSE.txt", "Basic-Pitch-NOTICE.txt", "ONNX-Runtime-LICENSE.txt", "ONNX-Runtime-ThirdPartyNotices.txt",
-                          "Rubber-Band-COPYING.txt", "Signalsmith-Stretch-LICENSE.txt", "Signalsmith-Linear-LICENSE.txt"})
+                          "Rubber-Band-COPYING.txt", "Signalsmith-Stretch-LICENSE.txt", "Signalsmith-Linear-LICENSE.txt",
+                          "ARA-API-LICENSE.txt", "ARA-Library-LICENSE.txt", "ARA-SDK-NOTICE.txt"})
             notices.add(record({{"name", name}, {"text", folder.getChildFile("licenses").getChildFile(name).loadFileAsString()}}));
         fields->setProperty("notices", notices);
         fields->setProperty("pitchEngines", juce::JSON::parse(folder.getChildFile("licenses/pitch-manifest.json")));
+        fields->setProperty("araSdk", juce::JSON::parse(folder.getChildFile("licenses/ara-manifest.json")));
     }
     return result;
 }

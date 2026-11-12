@@ -11,6 +11,7 @@
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
 #include "Vst2Migration.h"
+#include "AraEdits.h"
 
 namespace afm {
 using namespace juce;
@@ -67,7 +68,9 @@ var Session::executePlugins(const String& method, const var& p) {
                 {"instrument", d.isInstrument}, {"category", d.category}, {"version", d.version}, {"path", d.fileOrIdentifier},
                 {"format", d.pluginFormatName == "VST" ? "VST2" : d.pluginFormatName},
                 {"architecture", d.pluginFormatName == "VST" ? pluginBinaryBits(File(d.fileOrIdentifier)) : 64},
-                {"defaultIsolationMode", d.pluginFormatName == "VST" ? "per_instance" : "in_process"}});
+                {"defaultIsolationMode", d.pluginFormatName == "VST" ? "per_instance" : "in_process"}, {"ara", d.hasARAExtension},
+                {"ara2", d.hasARAExtension && d.araHighestApiGeneration >= ARA::kARAAPIGeneration_2_0_Final},
+                {"araLowestApiGeneration", d.araLowestApiGeneration}, {"araHighestApiGeneration", d.araHighestApiGeneration}});
             if (d.pluginFormatName == "VST" && d.numOutputChannels > 2)
                 row.getDynamicObject()->setProperty("isolationWarning", String::fromUTF8(
                     "独立进程只提供主立体声输出；需要其他输出时，请在插件菜单切回主进程。"));
@@ -182,6 +185,15 @@ var Session::executePlugins(const String& method, const var& p) {
         return object({{"instanceId", instance->itemID.toString()}, {"name", instance->getName()}, {"trackId", id}});
     }
     te::Plugin::Ptr plug = plugin(stringField(p, "instanceId"));
+    if ((bool)plug->state["AFM_ARA_INSTANCE"]) {
+        require(method != "plugin.isolation.reload", "Use ara.disable and ara.enable to reload a clip ARA processor");
+        if (method == "plugin.enable") {
+            if (boolField(p, "enabled")) return true;
+            auto* owner = araClipForPlugin(*edit, plug->itemID.toString());
+            require(owner != nullptr, "ARA clip is unavailable");
+            return araCommand(*this, "ara.disable", object({{"clipId", owner->itemID.toString()}}));
+        }
+    }
     if (method == "plugin.convert_to_vst2") {
         auto* external = dynamic_cast<te::ExternalPlugin*>(plug.get());
         require(external && external->desc.name.containsIgnoreCase("Ildaeil"), "Select an Ildaeil wrapper to convert");
@@ -305,6 +317,10 @@ var Session::executePlugins(const String& method, const var& p) {
         }
         if (method == "plugin.isolation.set") {
             auto mode = stringField(p, "mode");
+            if ((bool)external->state["AFM_ARA_INSTANCE"]) {
+                require(mode == "in_process", "ARA plugins run in the main process");
+                return pluginIsolationStatus(*external);
+            }
             require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
             require(external->desc.pluginFormatName == "VST3" || external->desc.pluginFormatName == "VST", "Per-instance isolation supports VST2/VST3 plugins");
             if (mode == "per_instance") {
@@ -395,8 +411,17 @@ var Session::executePlugins(const String& method, const var& p) {
             // External parameters aren't attached to a CachedValue, unlike the
             // built-ins. Give their explicit values an undo action as well.
             const auto before = ap->getCurrentNormalisedValue();
-            auto set = [plug, id = ap->paramID](float normalized) {
-                if (auto parameter = plug->getAutomatableParameterByID(id)) {
+            const auto* araOwner = araClipForPlugin(*edit, plug->itemID.toString());
+            const auto araId = araOwner ? araOwner->itemID.toString() : String();
+            auto set = [this, plug, araId, id = ap->paramID](float normalized) {
+                auto* target = plug.get();
+                if (araId.isNotEmpty()) {
+                    auto* owner = dynamic_cast<te::AudioClipBase*>(clip(araId));
+                    auto proxy = owner ? owner->getARAProxy() : te::ARAFileReader::Ptr();
+                    require(proxy && proxy->isValid(), "ARA parameter target is unavailable");
+                    target = proxy->getPlugin();
+                }
+                if (auto parameter = target->getAutomatableParameterByID(id)) {
                     parameter->parameterChangeGestureBegin(); parameter->setNormalisedParameter(normalized, sendNotification); parameter->parameterChangeGestureEnd();
                 }
             };
@@ -408,6 +433,8 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     require(isUserPlugin(plug.get()) && !managedInstrumentRack(*plug), "Cannot modify a channel's fixed routing or mixer plugin");
     if (method == "plugin.remove") {
+        if (auto* owner = araClipForPlugin(*edit, plug->itemID.toString()))
+            return araCommand(*this, "ara.disable", object({{"clipId", owner->itemID.toString()}}));
         if (rack) {
             require(!edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
             removeParallelRack(*rack);
@@ -420,6 +447,7 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     if (method == "plugin.enable") { plug->setEnabled(boolField(p, "enabled")); return true; }
     if (method == "plugin.move") {
+        require(!(bool)plug->state["AFM_ARA_INSTANCE"], "ARA processors belong to their audio clip");
         require(!rack || !edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
         if (parentRack) {
             for (const auto& branch : parallelBranches(*parentRack)) if (branch.devices.contains(plug.get())) {

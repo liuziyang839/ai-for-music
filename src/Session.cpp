@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AraEdits.h"
 #include "RealtimeLatencyProbe.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
@@ -533,6 +534,9 @@ void Session::captureNativeParameterState(bool requireFreshCheckpoint) {
     // export thread until the next capture or edit teardown, covering later TE
     // flushState/writeToFile calls without holding any processing/control locks.
     recoveryExportPins.clear();
+    for (auto* track : te::getAudioTracks(*edit)) for (auto* item : track->getClips())
+        if (auto* audio = dynamic_cast<te::AudioClipBase*>(item); audio && audio->isUsingARA())
+            audio->captureARAStateToValueTree();
     const auto plugins = te::getAllPlugins(*edit, true);
     for (auto plug : plugins) if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug)) {
         if (pendingNativeRestores.contains(ext->itemID.toString())) {
@@ -602,9 +606,11 @@ te::Plugin* Session::plugin(const String& id) const {
             require(!isParallelRackMember(*p) || parallelRackForPlugin(*p), "Unfreeze the track before accessing its parallel devices");
             return p;
         }
+    if (auto* owner = araClipForPlugin(*edit, id)) return owner->getARAProxy()->getPlugin();
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
@@ -832,6 +838,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method == "ara.enable" || method == "ara.disable") return true;
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
     if (method.startsWith("analysis.apply_")) return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
@@ -909,7 +916,7 @@ var Session::request(const var& envelope, Source source) {
             if (sceneCapture && sceneCapture->active)
                 require(method == "scene.launch" || method == "scene.stop" || method == "scene.return"
                     || method == "scene.capture_end" || method == "scene.capture_discard" || method == "transport.stop"
-                    || method == "transport.toggle" || method == "project.save" || method == "plugin.editor",
+                    || method == "transport.toggle" || method == "project.save" || method == "plugin.editor" || method == "ara.editor",
                     "Finish scene capture before changing the project");
             if (method == "project.new" || method == "project.open" || method == "project.save_as")
                 require(!sceneCapture, "Write or discard the scene capture before changing projects");
@@ -938,6 +945,7 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
+        if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate") refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
             || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
             || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set")) midiControllers->refresh();

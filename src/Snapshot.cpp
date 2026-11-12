@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AraEdits.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
@@ -125,6 +126,8 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("file", c.getCurrentSourceFile().getFullPathName());
         if (auto* ac = dynamic_cast<te::AudioClipBase*>(&c)) {
             item.getDynamicObject()->setProperty("gainDb", ac->getGainDB());
+            if (ac->isUsingARA() || ac->araPluginDescription.get().name.isNotEmpty())
+                item.getDynamicObject()->setProperty("ara", araClipSummary(*ac));
             describeAudioFades(*ac, *item.getDynamicObject());
         }
         if (auto takes = takeStackSnapshot(c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);

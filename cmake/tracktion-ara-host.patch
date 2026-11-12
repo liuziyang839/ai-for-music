@@ -1,0 +1,431 @@
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -293,6 +293,7 @@
+    #if TRACKTION_ENABLE_ARA
+     if (auto proxy = getARAProxy(); proxy != nullptr && proxy->isValid())
+     {
++        proxy->capturePluginState();
+         auto araData = proxy->storeARAArchiveForCopy();
+ 
+         if (araData.getSize() > 0)
+@@ -407,6 +408,7 @@
+     // changes the path-hash-derived audio source ID)
+     if (auto proxy = getARAProxy(); proxy != nullptr && proxy->isValid())
+     {
++        proxy->capturePluginState();
+         state.setProperty (IDs::araSourceID, proxy->getAudioSourcePersistentID(), nullptr);
+         state.setProperty (IDs::araModID, proxy->getAudioModificationPersistentID(), nullptr);
+     }
+--- a/modules/tracktion_engine/model/clips/tracktion_ClipOwner.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_ClipOwner.cpp
+@@ -406,31 +406,7 @@
+             }
+         }
+ 
+-        // Auto-detect ARA plugin from iXML chunks for newly added audio clips
+-        if (auto acb = dynamic_cast<AudioClipBase*> (&newClip))
+-        {
+-            if (acb->araPluginDescription.get().name.isEmpty())
+-            {
+-                auto araResult = detectARAFromIXMLChunks (edit.engine, acb->getAudioFile().getFile());
+-
+-                if (araResult.isValid())
+-                {
+-                    acb->setTimeStretchMode (TimeStretcher::ara);
+-                    acb->araPluginDescription.setValue (araResult.pluginDescription, nullptr);
+-
+-                    if (araResult.archiveData.getSize() > 0)
+-                    {
+-                        acb->setupARA (true);
+-
+-                        if (auto proxy = acb->getARAProxy(); proxy != nullptr && proxy->isValid())
+-                            proxy->restoreARAArchiveForPaste (araResult.archiveData,
+-                                                              araResult.persistentID,
+-                                                              {}, // archivedModID
+-                                                              araResult.documentArchiveID);
+-                    }
+-                }
+-            }
+-        }
++        // Clip-level host commands explicitly activate ARA.
+     }
+ 
+     static bool isClipSlot (ClipOwner& clipOwner)
+@@ -481,6 +457,8 @@
+ 
+ ClipCopy ClipCopy::fromClip (const Clip& clip)
+ {
++    if (auto* audio = dynamic_cast<const AudioClipBase*> (&clip); audio != nullptr && audio->isUsingARA())
++        const_cast<AudioClipBase*> (audio)->captureARAStateToValueTree();
+     return { clip.state.createCopy(), clip.getClipSlot() != nullptr };
+ }
+ 
+--- a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+@@ -1136,7 +1136,7 @@
+ ARADocumentHolder& Edit::getARADocument()
+ {
+     if (araDocumentHolder == nullptr)
+-        araDocumentHolder = std::make_unique<ARADocumentHolder> (*this, state.getOrCreateChildWithName (IDs::ARADOCUMENT, &getUndoManager()));
++        araDocumentHolder = std::make_unique<ARADocumentHolder> (*this, state.getOrCreateChildWithName (IDs::ARADOCUMENT, nullptr));
+ 
+     return *araDocumentHolder;
+ }
+--- a/modules/tracktion_engine/playback/graph/tracktion_ARANode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_ARANode.cpp
+@@ -150,13 +150,9 @@
+     {
+         if (auto p = plugin->getAudioPluginInstance())
+         {
+-            //NB: Reducing the number of calls to juce::AudioProcessor::prepareToPlay() keeps some ARA plugins happy;
+-            //    the VST3 version of Melodyne relies heavily on calls to the inconspicuous IComponent::setActive()!
+-            if (p->getSampleRate() != info.sampleRate
+-                 || p->getBlockSize() != info.blockSize)
+-            {
+-                plugin->initialise ({ TimePosition(), info.sampleRate, info.blockSize });
+-            }
++            // ExternalPlugin tracks whether the configured processor was prepared.
++            p->setNonRealtime (isOfflineRender);
++            plugin->initialise ({ TimePosition(), info.sampleRate, info.blockSize });
+ 
+             p->setPlayHead (nullptr);
+             playhead = std::make_unique<ARAPlayhead> (*plugin);
+@@ -206,7 +202,7 @@
+                 const auto loopPositions = playHead.getLoopRange();
+                 const auto sampleRate = pluginInstance->getSampleRate();
+                 playhead->setCurrentInfo (TimePosition::fromSamples (timelinePosition, sampleRate),
+-                                          playHead.isPlaying(), playHead.isLooping(),
++                                          isOfflineRender || playHead.isPlaying(), playHead.isLooping(),
+                                           tracktion::timeRangeFromSamples (loopPositions, sampleRate));
+             }
+ 
+--- a/modules/tracktion_engine/plugins/ARA/tracktion_ARAFileReader.cpp
++++ b/modules/tracktion_engine/plugins/ARA/tracktion_ARAFileReader.cpp
+@@ -60,12 +60,18 @@
+  #pragma clang diagnostic pop
+ #endif
+ 
++namespace afm {
++juce::ValueTree captureNativeParameters (tracktion::ExternalPlugin&);
++void applyNativeParameters (tracktion::ExternalPlugin&, const juce::ValueTree&);
++}
++
+ namespace tracktion::inline engine {
+ 
+ using namespace ARA;
+ 
+ struct ARAClipPlayer
+ {
++    static void recordAnalysisProgress (ARAAudioSourceHostRef, ARAAnalysisProgressState, float);
+     #include "tracktion_ARAPluginFactory.h"
+     #include "tracktion_ARAWrapperFunctions.h"
+     #include "tracktion_ARAWrapperInterfaces.h"
+@@ -170,6 +176,17 @@
+ 
+             if (araInstance == nullptr)
+                 return false;
++
++            if (clipToClone != nullptr)
++                clipToClone->capturePluginState();
++            auto processorState = (clipToClone != nullptr ? clipToClone->clip.state : clip.state)
++                                      .getChildWithName ("AFM_ARA_PROCESSOR");
++            if (processorState["pluginId"].toString() == p->desc.createIdentifierString())
++            {
++                auto saved = processorState.getChild (0);
++                p->restorePluginStateFromValueTree (saved);
++                afm::applyNativeParameters (*p, saved.getChildWithName ("AFM_NATIVE_PARAMETERS"));
++            }
+ 
+             // Register this instance's editor view with the document so selection
+             // fan-out can reach it directly; the registration removes itself when
+@@ -509,7 +526,7 @@
+                 if (firstCall)
+                 {
+                     auto araFactory = pimpl.getARAFactory();
+-                    for (ARAContentType contentType : { kARAContentTypeBarSignatures, kARAContentTypeTempoEntries })
++                    for (ARAContentType contentType : { kARAContentTypeNotes, kARAContentTypeBarSignatures, kARAContentTypeTempoEntries })
+                     {
+                         for (int i = 0; i < (int) araFactory->analyzeableContentTypesCount; i++)
+                         {
+@@ -561,6 +578,81 @@
+     bool isAnalysingContent() const
+     {
+         return contentAnalyserChecker->isAnalysing();
++    }
++
++    void capturePluginState()
++    {
++        if (auto* plugin = getPlugin())
++        {
++            const juce::ScopedLock lock (owner.getProcessLock());
++            auto saved = plugin->state.createCopy();
++            if (auto* processor = plugin->getAudioPluginInstance())
++            {
++                juce::MemoryBlock chunk;
++                processor->getStateInformation (chunk);
++                if (chunk.getSize() > 0)
++                    saved.setProperty (IDs::state, chunk.toBase64Encoding(), nullptr);
++            }
++            if (auto previous = saved.getChildWithName ("AFM_NATIVE_PARAMETERS"); previous.isValid())
++                saved.removeChild (previous, nullptr);
++            saved.addChild (afm::captureNativeParameters (*plugin), -1, nullptr);
++            juce::ValueTree processorState ("AFM_ARA_PROCESSOR");
++            processorState.setProperty ("pluginId", plugin->desc.createIdentifierString(), nullptr);
++            processorState.addChild (saved, -1, nullptr);
++            if (auto previous = clip.state.getChildWithName ("AFM_ARA_PROCESSOR"); previous.isValid())
++                clip.state.removeChild (previous, nullptr);
++            clip.state.addChild (processorState, -1, nullptr);
++        }
++    }
++
++    juce::var getHostDiagnostics()
++    {
++        juce::var result (new juce::DynamicObject());
++        auto* fields = result.getDynamicObject();
++        fields->setProperty ("bound", araInstance != nullptr && araInstance->extensionInstance != nullptr);
++        fields->setProperty ("analysing", isAnalysingContent());
++        if (playbackRegionAndSource == nullptr || playbackRegionAndSource->audioSource == nullptr)
++            return result;
++
++        auto& source = *playbackRegionAndSource->audioSource;
++        auto& access = *source.accessStatistics;
++        fields->setProperty ("sourceReadCalls", (juce::int64) access.readCalls.load());
++        fields->setProperty ("sourceReadFrames", (juce::int64) access.readFrames.load());
++        fields->setProperty ("sourceReadFailures", (juce::int64) access.readFailures.load());
++        fields->setProperty ("analysisStarts", access.analysisStarts.load());
++        fields->setProperty ("analysisCompletions", access.analysisCompletions.load());
++        fields->setProperty ("analysisProgress", access.analysisProgress.load());
++        fields->setProperty ("sourceSampleRate", source.audioFile.getSampleRate());
++        fields->setProperty ("sourceFrames", (juce::int64) source.audioFile.getLengthInSamples());
++        fields->setProperty ("sourceChannels", source.audioFile.getNumChannels());
++        fields->setProperty ("sourcePath", source.audioFile.getFile().getFullPathName());
++
++        juce::Array<juce::var> content;
++        bool available = false, incomplete = false;
++        auto* factory = getARAFactory();
++        auto* document = getDocument();
++        for (ARASize i = 0; factory != nullptr && document != nullptr && i < factory->analyzeableContentTypesCount; ++i)
++        {
++            auto type = factory->analyzeableContentTypes[i];
++            const bool ready = document->dci->isAudioSourceContentAvailable (document->dcRef, source.audioSourceRef, type) != kARAFalse;
++            const bool pending = document->dci->isAudioSourceContentAnalysisIncomplete (document->dcRef, source.audioSourceRef, type) != kARAFalse;
++            juce::var row (new juce::DynamicObject());
++            row.getDynamicObject()->setProperty ("type", (int) type);
++            row.getDynamicObject()->setProperty ("available", ready);
++            row.getDynamicObject()->setProperty ("incomplete", pending);
++            content.add (row);
++            available = available || ready;
++            incomplete = incomplete || pending;
++        }
++        const bool reported = available || (access.analysisState.load() == kARAAnalysisProgressCompleted
++                                              && access.analysisProgress.load() >= .999f);
++        fields->setProperty ("content", content);
++        fields->setProperty ("analysisReportedComplete", access.readFrames.load() > 0 && reported && ! incomplete);
++        juce::Array<juce::var> regions;
++        for (auto& region : playbackRegionAndSource->playbackRegions)
++            regions.add (region->submittedProperties);
++        fields->setProperty ("regions", regions);
++        return result;
+     }
+ 
+     TimeDuration getHead() const { return TimeDuration::fromSeconds (araHeadTime); }
+@@ -815,6 +907,29 @@
+ };
+ 
+ //==============================================================================
++void ARAClipPlayer::recordAnalysisProgress (ARAAudioSourceHostRef ref, ARAAnalysisProgressState state, float value)
++{
++    if (auto* source = fromHostRef (ref))
++    {
++        auto& access = *source->accessStatistics;
++        access.analysisState.store ((int) state);
++        access.analysisProgress.store (value);
++        if (state == kARAAnalysisProgressStarted) ++access.analysisStarts;
++        if (state == kARAAnalysisProgressCompleted) ++access.analysisCompletions;
++    }
++}
++
++juce::var ARAFileReader::getHostDiagnostics()
++{
++    TRACKTION_ASSERT_MESSAGE_THREAD
++    return player != nullptr ? player->getHostDiagnostics() : juce::var();
++}
++
++void ARAFileReader::capturePluginState()
++{
++    if (player != nullptr) player->capturePluginState();
++}
++
+ ARAFileReader::ARAFileReader (Edit& ed, AudioClipBase& clip)
+ {
+     TRACKTION_ASSERT_MESSAGE_THREAD
+@@ -1538,6 +1653,8 @@
+ void ARAFileReader::notifyViewSelection()                      {}
+ int ARAFileReader::getNumPlaybackRegions() const               { return 0; }
+ bool ARAFileReader::isAnalysingContent()                       { return false; }
++juce::var ARAFileReader::getHostDiagnostics()                  { return {}; }
++void ARAFileReader::capturePluginState()                      {}
+ juce::MidiMessageSequence ARAFileReader::getAnalysedMIDISequence()   { return {}; }
+ void ARAFileReader::sourceClipChanged()                        {}
+ void ARAFileReader::contentHasChanged()                        {}
+--- a/modules/tracktion_engine/plugins/ARA/tracktion_ARAFileReader.h
++++ b/modules/tracktion_engine/plugins/ARA/tracktion_ARAFileReader.h
+@@ -80,6 +80,8 @@
+     int getNumPlaybackRegions() const;
+ 
+     bool isAnalysingContent();
++    juce::var getHostDiagnostics();
++    void capturePluginState();
+     juce::MidiMessageSequence getAnalysedMIDISequence();
+ 
+     void sourceClipChanged();
+--- a/modules/tracktion_engine/plugins/ARA/tracktion_ARAPluginFactory.h
++++ b/modules/tracktion_engine/plugins/ARA/tracktion_ARAPluginFactory.h
+@@ -158,6 +158,9 @@
+     ExternalPlugin::Ptr createPlugin (Edit& ed, const juce::PluginDescription& desc)
+     {
+         auto newState = ExternalPlugin::create (ed.engine, desc);
++        newState.setProperty ("AFM_ARA_INSTANCE", true, nullptr);
++        newState.setProperty ("AFM_ISOLATION_MODE", "in_process", nullptr);
++        newState.getOrCreateChildWithName (IDs::MODIFIERASSIGNMENTS, nullptr);
+         ExternalPlugin::Ptr p = new ExternalPlugin (PluginCreationInfo (ed, newState, true));
+ 
+         if (p->getAudioPluginInstance() != nullptr)
+--- a/modules/tracktion_engine/plugins/ARA/tracktion_ARAWrapperFunctions.h
++++ b/modules/tracktion_engine/plugins/ARA/tracktion_ARAWrapperFunctions.h
+@@ -188,10 +188,11 @@
+     }
+ 
+     static void ARA_CALL notifyAudioSourceAnalysisProgress (ARAModelUpdateControllerHostRef,
+-                                                            ARAAudioSourceHostRef,
+-                                                            ARAAnalysisProgressState,
+-                                                            float)
+-    {
++                                                            ARAAudioSourceHostRef source,
++                                                            ARAAnalysisProgressState state,
++                                                            float value)
++    {
++        ARAClipPlayer::recordAnalysisProgress (source, state, value);
+     }
+ 
+     static void ARA_CALL notifyAudioSourceContentChanged (ARAModelUpdateControllerHostRef hostRef,
+--- a/modules/tracktion_engine/plugins/ARA/tracktion_ARAWrapperInterfaces.h
++++ b/modules/tracktion_engine/plugins/ARA/tracktion_ARAWrapperInterfaces.h
+@@ -1174,11 +1174,19 @@
+ };
+ 
+ //==============================================================================
++struct SourceAccessStatistics
++{
++    std::atomic<juce::int64> readCalls { 0 }, readFrames { 0 }, readFailures { 0 };
++    std::atomic<int> analysisStarts { 0 }, analysisCompletions { 0 }, analysisState { -1 };
++    std::atomic<float> analysisProgress { 0 };
++};
++
+ class NodeReader
+ {
+ public:
+-    NodeReader (const AudioFile& af, bool use64BitSamplesIn)
++    NodeReader (const AudioFile& af, bool use64BitSamplesIn, std::shared_ptr<SourceAccessStatistics> statisticsIn)
+         : reader (af.engine->getAudioFileManager().cache.createReader (af)),
++          statistics (std::move (statisticsIn)),
+           use64BitSamples (use64BitSamplesIn)
+     {
+         if (reader != nullptr)
+@@ -1206,6 +1214,9 @@
+         // If the read fails, the cleared buffer is still copied out below, which
+         // satisfies ARA's requirement that failed reads fill the buffers with silence
+         const bool ok = reader->readSamples (numSamples, buffer, channels, 0, channels, 5000);
++        ++statistics->readCalls;
++        if (ok) statistics->readFrames.fetch_add (numSamples);
++        else ++statistics->readFailures;
+ 
+         for (int i = 0; i < numChans; ++i)
+         {
+@@ -1231,6 +1242,7 @@
+ 
+ private:
+     AudioFileCache::Reader::Ptr reader;
++    std::shared_ptr<SourceAccessStatistics> statistics;
+     juce::AudioBuffer<float> buffer;
+     const bool use64BitSamples;
+ 
+@@ -1284,7 +1296,7 @@
+     {
+         CRASH_TRACER
+         TRACKTION_ASSERT_MESSAGE_THREAD
+-        return new NodeReader (audioFile, use64BitSamples);
++        return new NodeReader (audioFile, use64BitSamples, accessStatistics);
+     }
+ 
+     void enableAccess (bool b)
+@@ -1366,6 +1378,7 @@
+     // refer back to the (possibly deleted) clip that created it - take a copy of the file
+     const AudioFile audioFile;
+     ARAAudioSourceRef audioSourceRef = {};
++    std::shared_ptr<SourceAccessStatistics> accessStatistics = std::make_shared<SourceAccessStatistics>();
+ 
+ private:
+     void updateAudioSourceProperties()
+@@ -1561,6 +1574,7 @@
+                                                            audioModificationRef,
+                                                            toHostRef (&doc.edit),
+                                                            &playbackRegionProperties);
++        recordSubmittedProperties (playbackRegionProperties);
+     }
+ 
+     /** Creates a playback region for one loop iteration of a looping clip.
+@@ -1591,6 +1605,7 @@
+                                                            audioModificationRef,
+                                                            toHostRef (&doc.edit),
+                                                            &playbackRegionProperties);
++        recordSubmittedProperties (playbackRegionProperties);
+     }
+ 
+     ~PlaybackRegionWrapper()
+@@ -1619,10 +1634,26 @@
+             updatePlaybackRegionProperties();
+             auto playbackRegionProperties = getPlaybackRegionProperties();
+             doc.dci->updatePlaybackRegionProperties (doc.dcRef, playbackRegionRef, &playbackRegionProperties);
++            recordSubmittedProperties (playbackRegionProperties);
+         }
+     }
+ 
+     ARAPlaybackRegionRef playbackRegionRef = nullptr;
++    juce::var submittedProperties;
++
++    void recordSubmittedProperties (const ARAPlaybackRegionProperties& properties)
++    {
++        juce::var value (new juce::DynamicObject());
++        auto* fields = value.getDynamicObject();
++        fields->setProperty ("modificationStart", properties.startInModificationTime);
++        fields->setProperty ("modificationDuration", properties.durationInModificationTime);
++        fields->setProperty ("playbackStart", properties.startInPlaybackTime);
++        fields->setProperty ("playbackDuration", properties.durationInPlaybackTime);
++        fields->setProperty ("transformationFlags", (int) properties.transformationFlags);
++        fields->setProperty ("revision", ++submittedRevision);
++        fields->setProperty ("valid", playbackRegionRef != nullptr);
++        submittedProperties = value;
++    }
+ 
+     /** NB: This is where time-stretching is setup */
+     SizedStruct<ARA_STRUCT_MEMBER (ARAPlaybackRegionProperties, color)> getPlaybackRegionProperties()
+@@ -1699,6 +1730,7 @@
+     ARAAudioModificationRef audioModificationRef = nullptr;
+     const bool isLoopIteration = false;
+     const int loopIteration = 0;
++    int submittedRevision = 0;
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaybackRegionWrapper)
+ };
+--- a/modules/tracktion_engine/plugins/tracktion_Plugin.cpp
++++ b/modules/tracktion_engine/plugins/tracktion_Plugin.cpp
+@@ -354,5 +354,8 @@
+ 
+ juce::UndoManager* Plugin::getUndoManager() const noexcept
+ {
++    // The host owns ARA parameter gestures and clip activation history.
++    if ((bool) state["AFM_ARA_INSTANCE"])
++        return nullptr;
+     return &edit.getUndoManager();
+ }

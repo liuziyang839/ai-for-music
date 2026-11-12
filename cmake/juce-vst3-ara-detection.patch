@@ -1,0 +1,190 @@
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
+@@ -227,7 +227,8 @@
+         description.pluginFormatName    = "VST3";
+         description.numInputChannels    = 0;
+         description.numOutputChannels   = 0;
+-        description.hasARAExtension     = araMainFactoryClassNames.find (description.name) != araMainFactoryClassNames.end();
++        // Native inspection resolves these metadata candidates before publication.
++        description.hasARAExtension     = ! araMainFactoryClassNames.empty();
+         description.version             = CharPointer_UTF8 (c.version.c_str());
+ 
+         const auto uid = VST3::UID::fromString (c.cid);
+@@ -1441,32 +1442,56 @@
+    #endif
+ }
+ 
++ #if JUCE_INTERNAL_HAS_ARA
++static VSTComSmartPtr<ARA::IMainFactory> findMatchingARAFactory (IPluginFactory* pluginFactory,
++                                                               const String& pluginName)
++{
++    VSTComSmartPtr<ARA::IMainFactory> result;
++    forEachARAFactory (pluginFactory,
++                       [&] (const auto& pcClassInfo)
++                       {
++                           VSTComSmartPtr<ARA::IMainFactory> source;
++                           if (source.loadFrom (pluginFactory, pcClassInfo.cid))
++                           {
++                               const auto* metadata = source->getFactory();
++                               if (metadata != nullptr
++                                   && (compareWithString (pcClassInfo.name, pluginName) == 0
++                                       || (metadata->plugInName != nullptr
++                                           && String::fromUTF8 (metadata->plugInName) == pluginName)))
++                               {
++                                   result = source;
++                                   return false;
++                               }
++                           }
++                           return true;
++                       });
++    return result;
++}
++ #endif
++
++static void updateARAInfo ([[maybe_unused]] IPluginFactory* pluginFactory, PluginDescription& description)
++{
++    description.hasARAExtension = false;
++    description.araLowestApiGeneration = description.araHighestApiGeneration = 0;
++   #if JUCE_INTERNAL_HAS_ARA
++    if (auto source = findMatchingARAFactory (pluginFactory, description.name))
++    {
++        const auto* metadata = source->getFactory();
++        description.hasARAExtension = true;
++        description.araLowestApiGeneration = metadata->lowestSupportedApiGeneration;
++        description.araHighestApiGeneration = metadata->highestSupportedApiGeneration;
++    }
++   #endif
++}
++
+ static std::shared_ptr<const ARA::ARAFactory> getARAFactory ([[maybe_unused]] IPluginFactory* pluginFactory,
+                                                              [[maybe_unused]] const String& pluginName)
+ {
+     std::shared_ptr<const ARA::ARAFactory> factory;
+-
+    #if JUCE_INTERNAL_HAS_ARA
+-    forEachARAFactory (pluginFactory,
+-                       [&pluginFactory, &pluginName, &factory] (const auto& pcClassInfo)
+-                       {
+-                           if (compareWithString (pcClassInfo.name, pluginName) == 0)
+-                           {
+-                               ARA::IMainFactory* source;
+-                               if (pluginFactory->createInstance (pcClassInfo.cid, ARA::IMainFactory::iid, (void**) &source)
+-                                   == kResultOk)
+-                               {
+-                                   factory = getOrCreateARAFactory (source->getFactory(),
+-                                                                    [source]() { source->release(); });
+-                                   return false;
+-                               }
+-                               jassert (source == nullptr);
+-                           }
+-
+-                           return true;
+-                       });
++    if (auto source = findMatchingARAFactory (pluginFactory, pluginName))
++        factory = getOrCreateARAFactory (source->getFactory(), [source]() {});
+    #endif
+-
+     return factory;
+ }
+ 
+@@ -1480,26 +1505,6 @@
+ JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+ 
+ //==============================================================================
+-static bool hasARAExtension (IPluginFactory* pluginFactory, const String& pluginClassName)
+-{
+-    bool result = false;
+-
+-    forEachARAFactory (pluginFactory,
+-                       [&pluginClassName, &result] (const auto& pcClassInfo)
+-                       {
+-                           if (compareWithString (pcClassInfo.name, pluginClassName) == 0)
+-                           {
+-                               result = true;
+-
+-                               return false;
+-                           }
+-
+-                           return true;
+-                       });
+-
+-    return result;
+-}
+-
+ //==============================================================================
+ struct VST3ComponentHolder
+ {
+@@ -1635,7 +1640,7 @@
+                                  totalNumInputChannels,
+                                  totalNumOutputChannels);
+ 
+-        description.hasARAExtension = hasARAExtension (factory.get(), description.name);
++        updateARAInfo (factory.get(), description);
+     }
+ 
+     //==============================================================================
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatHeadless.cpp
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatHeadless.cpp
+@@ -48,7 +48,16 @@
+     if (! fileMightContainThisPluginType (fileOrIdentifier))
+         return;
+ 
+-    if (const auto fast = DescriptionLister::findDescriptionsFast (File (fileOrIdentifier)); ! fast.empty())
++    auto fast = DescriptionLister::findDescriptionsFast (File (fileOrIdentifier));
++    if (std::any_of (fast.begin(), fast.end(), [] (const auto& item) { return item.hasARAExtension; }))
++    {
++        auto handle = RefCountedDllHandle::getHandle (fileOrIdentifier);
++        auto factory = handle != nullptr ? handle->getPluginFactory() : VSTComSmartPtr<IPluginFactory>();
++        if (factory != nullptr)
++            for (auto& description : fast) updateARAInfo (factory.get(), description);
++        else fast.clear();
++    }
++    if (! fast.empty())
+     {
+         for (const auto& d : fast)
+             results.add (new PluginDescription (d));
+@@ -76,8 +85,11 @@
+ 
+         VSTComSmartPtr host { new VST3HostContextHeadless(), IncrementRef::no };
+ 
+-        for (const auto& d : DescriptionLister::findDescriptionsSlow (*host, *pluginFactory, File (file)))
++        for (auto d : DescriptionLister::findDescriptionsSlow (*host, *pluginFactory, File (file)))
++        {
++            updateARAInfo (pluginFactory.get(), d);
+             results.add (new PluginDescription (d));
++        }
+     }
+ }
+ 
+--- a/modules/juce_audio_processors_headless/processors/juce_PluginDescription.h
++++ b/modules/juce_audio_processors_headless/processors/juce_PluginDescription.h
+@@ -141,6 +141,9 @@
+     /** True if the plug-in is ARA enabled and can supply a valid ARAFactoryWrapper. */
+     bool hasARAExtension = false;
+ 
++    /** Reported ARA API generation bounds, or zero when unavailable. */
++    int araLowestApiGeneration = 0, araHighestApiGeneration = 0;
++
+     /** Returns true if the two descriptions refer to the same plug-in.
+ 
+         This isn't quite as simple as them just having the same file (because of
+--- a/modules/juce_audio_processors_headless/processors/juce_PluginDescription.cpp
++++ b/modules/juce_audio_processors_headless/processors/juce_PluginDescription.cpp
+@@ -89,6 +89,8 @@
+     e->setAttribute ("numOutputs", numOutputChannels);
+     e->setAttribute ("isShell", hasSharedContainer);
+     e->setAttribute ("hasARAExtension", hasARAExtension);
++    e->setAttribute ("araLowestApiGeneration", araLowestApiGeneration);
++    e->setAttribute ("araHighestApiGeneration", araHighestApiGeneration);
+ 
+     e->setAttribute ("uid", String::toHexString (deprecatedUid));
+ 
+@@ -113,6 +115,8 @@
+         numOutputChannels   = xml.getIntAttribute ("numOutputs");
+         hasSharedContainer  = xml.getBoolAttribute ("isShell", false);
+         hasARAExtension     = xml.getBoolAttribute ("hasARAExtension", false);
++        araLowestApiGeneration = xml.getIntAttribute ("araLowestApiGeneration", 0);
++        araHighestApiGeneration = xml.getIntAttribute ("araHighestApiGeneration", 0);
+ 
+         deprecatedUid       = xml.getStringAttribute ("uid").getHexValue32();
+         uniqueId            = xml.getStringAttribute ("uniqueId", "0").getHexValue32();
