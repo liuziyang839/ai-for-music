@@ -37,7 +37,9 @@ void Session::saveAs(File folder) {
         te::SourceFileReference reference(*edit, state, te::IDs::source);
         const auto file = reference.getFile();
         if (file.isAChildOf(previous)) {
+            const bool pitchSource = state["AFM_PITCH_SOURCE"] == state[te::IDs::source];
             reference.setToFile(folder.getChildFile(file.getRelativePathFrom(previous)), te::SourceFileReference::PathStyle::chooseBest, true);
+            if (pitchSource && state.hasProperty("AFM_PITCH_STATE")) state.setProperty("AFM_PITCH_SOURCE", state[te::IDs::source], nullptr);
         }
     };
     const auto rebindClips = [&](const auto& visit, ValueTree state) -> void {
@@ -50,6 +52,7 @@ void Session::saveAs(File folder) {
 
 var Session::execute(const String& method, const var& p) {
     if (method.startsWith("analysis.")) return executeAnalysis(method, p);
+    if (method.startsWith("pitch.")) return executePitch(method, p);
     if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
         || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")

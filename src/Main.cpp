@@ -17,6 +17,7 @@
 #include "BuiltinAnalysis.h"
 #include "DrumRack.h"
 #include "AnalysisWorker.h"
+#include "PitchEdits.h"
 #include <future>
 #include <cmath>
 
@@ -29,6 +30,12 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        if (args.size() == 3 && args[0] == "--pitch-worker") {
+            resultFile = File(args[2]);
+            const File config(args[1]);
+            analysisFuture = std::async(std::launch::async, [config] { return runPitchWorker(config); });
+            startTimer(20); return;
+        }
         if (args.size() == 3 && args[0] == "--analysis-worker") {
             resultFile = File(args[2]);
             const File config(args[1]), folder = File::getSpecialLocation(File::currentExecutableFile).getParentDirectory();

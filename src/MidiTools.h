@@ -7,6 +7,7 @@ inline constexpr auto originalLengthProperty = "AFM_ORIGINAL_LENGTH";
 inline constexpr auto noteIdProperty = "AFM_NOTE_ID";
 inline const juce::Identifier midiEditorType("AFM_MIDI_EDITOR"), clipScaleType("AFM_SCALE");
 var midiEditorSettings(const te::Edit&);
+std::vector<int> midiScalePitches(int root, const String& mode);
 var clipScaleSettings(const te::MidiClip&);
 var executeMidiTools(Session&, const String&, const var&);
 var mergeMidiClips(Session&, const var&);

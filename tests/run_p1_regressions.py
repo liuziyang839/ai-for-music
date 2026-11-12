@@ -10,6 +10,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = [
+    ('pitch_engines', [sys.executable, 'tests/test_pitch_engines.py', '--report',
+                       '.runtime/p1-pitch-engine-acceptance.json'], 'p1-pitch-engine-acceptance.json'),
+    ('pitch_edit', [sys.executable, 'tests/test_pitch_edit.py', '--report',
+                    '.runtime/p1-pitch-edit-acceptance.json'], 'p1-pitch-edit-acceptance.json'),
     ('analysis', [sys.executable, 'tests/test_analysis.py', '--stage', 'all', '--require-reference',
                   '--report', '.runtime/p1-analysis-acceptance.json'], 'p1-analysis-acceptance.json'),
     ('polyphony_short', [sys.executable, 'tests/test_polyphony_short.py', '--report',

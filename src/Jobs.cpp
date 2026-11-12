@@ -49,6 +49,7 @@ void Session::collectScan(Job& job, const var& result) {
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
+    if (job.pitch) { updatePitch(job); return; }
     if (job.analysis) { updateAnalysis(job); return; }
     if (job.stems && job.stems->cancelled) {
         if (!job.process.isRunning()) collectStem(job, object({{"ok", false}, {"cancelled", true}, {"error", "Export cancelled"}}));
@@ -107,6 +108,18 @@ void Session::timerCallback() {
     collectIsolationReloads();
     updateAutosave();
     const ScopedValueSetter<bool> operation(requestActive, true);
+    for (auto* track : te::getAudioTracks(*edit)) for (auto* item : track->getClips()) {
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item); wave && wave->state["AFM_PITCH_CACHE"].toString().isNotEmpty()) {
+            const auto source = wave->getSourceFileReference().getFile();
+            if (wave->state["AFM_PITCH_SOURCE"] != wave->state[te::IDs::source]
+                || source.getSize() != (int64)wave->state["AFM_PITCH_SOURCE_SIZE"]
+                || source.getLastModificationTime().toMilliseconds() != (int64)wave->state["AFM_PITCH_SOURCE_MODIFIED"]) {
+                wave->state.removeProperty("AFM_PITCH_CACHE", nullptr);
+                ++revision;
+                syncHeaderDirty = true;
+            }
+        }
+    }
     collectMidiRecall();
     updatePunch();
     if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
@@ -139,6 +152,10 @@ var Session::jobStatus(const String& id) {
             status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
             status.getDynamicObject()->setProperty("message", progress["message"]);
             status.getDynamicObject()->setProperty("workerPid", progress["workerPid"]);
+        }
+        if (job->pitch) {
+            const auto progress = JSON::parse(job->pitch->directory.getChildFile("progress.json"));
+            status.getDynamicObject()->setProperty("progress", job->collected ? 1. : (double)progress["progress"]);
         }
         return status;
     }

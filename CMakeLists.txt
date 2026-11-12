@@ -36,7 +36,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-consolidation.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-arpeggiator-bypass.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-builtin-pdc.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-realtime-observation.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-realtime-observation.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-pitch-cache.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -99,7 +100,13 @@ target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
-target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
+target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
+target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp
+    .deps/rubberband-4.0.0/single/RubberBandSingle.cpp)
+target_include_directories(AIForMusic PRIVATE .deps/rubberband-4.0.0
+    .deps/tracktion_engine/modules/tracktion_engine/3rd_party/signalsmith-stretch)
+target_compile_definitions(AIForMusic PRIVATE AFM_PITCH_RUBBERBAND=1)
+set_source_files_properties(.deps/rubberband-4.0.0/single/RubberBandSingle.cpp PROPERTIES COMPILE_DEFINITIONS "NOMINMAX=1")
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
@@ -110,6 +117,19 @@ if(MSVC)
 endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
+option(AFM_BUILD_PITCH_BENCH "Build the isolated synthetic vocal engine comparison" OFF)
+if(AFM_BUILD_PITCH_BENCH)
+    juce_add_console_app(AFMPitchEngineBench PRODUCT_NAME "AFM Pitch Engine Bench")
+    target_sources(AFMPitchEngineBench PRIVATE tests/PitchEngineBench.cpp src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchTrack.cpp src/PitchEditModel.cpp
+        .deps/rubberband-4.0.0/single/RubberBandSingle.cpp)
+    target_include_directories(AFMPitchEngineBench PRIVATE .deps/rubberband-4.0.0
+        .deps/tracktion_engine/modules/tracktion_engine/3rd_party/signalsmith-stretch)
+    target_link_libraries(AFMPitchEngineBench PRIVATE juce::juce_audio_formats juce::juce_dsp)
+    target_compile_definitions(AFMPitchEngineBench PRIVATE AFM_PITCH_RUBBERBAND=1 NOMINMAX=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    if(MSVC)
+        target_compile_options(AFMPitchEngineBench PRIVATE /utf-8 /bigobj /W3)
+    endif()
+endif()
 juce_add_console_app(AFMBasicPitchTest PRODUCT_NAME "AFM Basic Pitch Test")
 target_sources(AFMBasicPitchTest PRIVATE tests/BasicPitchTest.cpp src/BasicPitch.cpp)
 target_link_libraries(AFMBasicPitchTest PRIVATE juce::juce_dsp juce::juce_audio_formats)

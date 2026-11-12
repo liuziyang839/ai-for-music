@@ -304,6 +304,7 @@ Session::~Session() {
         if (j->stems && !j->process.isRunning()) cleanStemFiles(*j);
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
         if (j->slicePads && !j->process.isRunning()) cleanSlicePadFiles(*j);
+        if (j->pitch && !j->process.isRunning()) cleanPitch(*j);
         if (j->kind == "render" && !j->process.isRunning()) j->snapshotFile.deleteFile();
     }
     if (edit) {
@@ -355,6 +356,18 @@ void Session::openProject(File manifest) {
     restoreNativeParameterState();
     projectFolder = manifest.getParentDirectory();
     projectId = data["id"].toString();
+    bool resumedPitchCache = false;
+    for (auto* track : te::getAudioTracks(*edit)) for (auto* item : track->getClips()) {
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item); wave && wave->state.hasProperty("AFM_PITCH_STATE")) {
+            const auto cache = wave->state["AFM_PITCH_CACHE"].toString();
+            if (wave->state["AFM_PITCH_VERSION"] != wave->state["AFM_PITCH_CACHE_VERSION"]
+                || (cache.isNotEmpty() && !te::SourceFileReference::findFileFromString(*edit, cache).existsAsFile())) {
+                try { executePitch("pitch.render", object({{"clipId", wave->itemID.toString()}})); resumedPitchCache = true; }
+                catch (const std::exception&) { /* pitch.get exposes source/cache readiness for recovery. */ }
+            }
+        }
+    }
+    if (resumedPitchCache) edit->getUndoManager().clearUndoHistory();
     if (nextRecovery) recovery = std::move(nextRecovery);
     edit->resetChangedStatus();
     autosavedRevision = -1; autosavedChange = -1;
@@ -592,6 +605,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "pitch.get" || method == "pitch.cancel") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
@@ -818,6 +832,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
     if (method.startsWith("analysis.apply_")) return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
     if (method == "project.key" || method.startsWith("arp.")) return true;

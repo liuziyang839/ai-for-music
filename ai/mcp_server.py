@@ -2447,6 +2447,86 @@ def set_midi_map_enabled(mapping_id: Id, enabled: bool) -> dict[str, Any]:
     return _mutate("midi_map.set_enabled", {"id": mapping_id, "enabled": enabled})
 
 
+PitchBlobIds = Annotated[list[Id], Field(min_length=1, max_length=10000)]
+PitchMergeIds = Annotated[list[Id], Field(min_length=2, max_length=10000)]
+PitchCents = Annotated[float, Field(strict=True, ge=-2400, le=2400, allow_inf_nan=False)]
+PitchStrength = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+PitchVibrato = Annotated[float, Field(strict=True, ge=0, le=2, allow_inf_nan=False)]
+PitchFormant = Annotated[float, Field(strict=True, ge=-24, le=24, allow_inf_nan=False)]
+
+
+@_tool(name="pitch.analyze")
+def analyze_vocal_pitch(clip_id: Id) -> dict[str, Any]:
+    """Detect source-relative pYIN note blobs in a background job. Poll get_analysis_job for completion."""
+    return _mutate("pitch.analyze", {"clipId": clip_id})
+
+
+@_tool(name="pitch.get", annotations=READ_ONLY)
+def get_vocal_pitch(clip_id: Id) -> dict[str, Any]:
+    """Read note curves, edits, cache readiness and monophonic/polyphonic warning."""
+    return _read("pitch.get", {"clipId": clip_id})
+
+
+@_tool(name="pitch.edit")
+def edit_vocal_pitch(clip_id: Id, blob_ids: PitchBlobIds, transpose_cents: PitchCents | None = None,
+                     drift_strength: PitchStrength | None = None, vibrato_scale: PitchVibrato | None = None,
+                     formant_semitones: PitchFormant | None = None, preserve_formants: bool | None = None,
+                     target_first_seconds: SourceSeconds | None = None, target_end_seconds: SourceSeconds | None = None) -> dict[str, Any]:
+    """Set absolute note edits in one undo step. Time targets use source-file seconds. Returns a cache job."""
+    params = {"clipId": clip_id, "blobIds": blob_ids}
+    for key, value in [("transposeCents", transpose_cents), ("driftStrength", drift_strength),
+                       ("vibratoScale", vibrato_scale), ("formantSemitones", formant_semitones),
+                       ("preserveFormants", preserve_formants), ("targetFirstSeconds", target_first_seconds),
+                       ("targetEndSeconds", target_end_seconds)]:
+        if value is not None:
+            params[key] = value
+    if len(params) == 2:
+        raise ValueError("Choose a pitch edit parameter")
+    return _mutate("pitch.edit", params)
+
+
+@_tool(name="pitch.quantize")
+def quantize_vocal_pitch(clip_id: Id, strength: PitchStrength = 1., blob_ids: PitchBlobIds | None = None) -> dict[str, Any]:
+    """Quantize selected or all note centres to the current project scale. Half strength applies half the correction."""
+    return _mutate("pitch.quantize", {"clipId": clip_id, "strength": strength, **({"blobIds": blob_ids} if blob_ids is not None else {})})
+
+
+@_tool(name="pitch.split")
+def split_vocal_note(clip_id: Id, blob_id: Id, source_seconds: SourceSeconds) -> dict[str, Any]:
+    """Split one note blob at a source-relative time, preserving its current pitch and time edits."""
+    return _mutate("pitch.split", {"clipId": clip_id, "blobId": blob_id, "sourceSeconds": source_seconds})
+
+
+@_tool(name="pitch.merge")
+def merge_vocal_notes(clip_id: Id, blob_ids: PitchMergeIds) -> dict[str, Any]:
+    """Merge adjacent blobs while retaining their curves and time anchors."""
+    return _mutate("pitch.merge", {"clipId": clip_id, "blobIds": blob_ids})
+
+
+@_tool(name="pitch.reset")
+def reset_vocal_pitch(clip_id: Id, blob_ids: PitchBlobIds | None = None) -> dict[str, Any]:
+    """Reset selected notes or every note. A complete reset restores original audio samples."""
+    return _mutate("pitch.reset", {"clipId": clip_id, **({"blobIds": blob_ids} if blob_ids is not None else {})})
+
+
+@_tool(name="pitch.bounce")
+def bounce_vocal_pitch(clip_id: Id) -> dict[str, Any]:
+    """Solidify the current pitch render to a new managed WAV and retain the original asset for undo."""
+    return _mutate("pitch.bounce", {"clipId": clip_id})
+
+
+@_tool(name="pitch.render")
+def render_vocal_pitch(clip_id: Id) -> dict[str, Any]:
+    """Rebuild the managed background pitch cache from saved parameters."""
+    return _mutate("pitch.render", {"clipId": clip_id})
+
+
+@_tool(name="pitch.cancel", annotations=READ_ONLY)
+def cancel_vocal_pitch(job_id: Id) -> dict[str, Any]:
+    """Cancel an owned pitch worker. Saved parameters remain available for another render."""
+    return _read("pitch.cancel", {"jobId": job_id})
+
+
 @_tool(name="analysis.audio_to_midi", annotations=READ_ONLY)
 def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "harmony", "drums"] = "melody", pitch_bends: bool = False,
                          sensitivity: AnalysisSensitivity = .5) -> dict[str, Any]:

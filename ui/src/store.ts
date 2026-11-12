@@ -18,7 +18,7 @@ function clipIdsFor(track: Session["tracks"][number]) {
 let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "scenes" | "drums";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "scenes" | "drums";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -258,6 +258,14 @@ export async function togglePlayback() {
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Pitch source.*changed/i, "原始音频已变化，请重新检测音符"],
+    [/Pitch time targets overlap/i, "音符时间与其他音符重叠，请调整目标范围"],
+    [/Pitch time target is outside/i, "音符时间超出原始音频范围"],
+    [/Pitch time ratio must be/i, "音符伸缩比例须为 0.25–4 倍"],
+    [/Pitch blob not found/i, "所选音符已变化，请重新选择"],
+    [/Merge requires adjacent pitch blobs/i, "请选择相邻音符进行粘合"],
+    [/Split needs 20 ms/i, "切分位置两侧各需保留至少 20 毫秒"],
+    [/Render existing clip transformations before pitch editing/i, "请先固化已有的片段变换，再编辑人声音高"],
     [/Stop playback before changing the articulation map/i, "停止播放后可以编辑奏法映射"],
     [/Stop recording before editing articulation markers/i, "停止录音后可以编辑奏法标记"],
     [/Articulation is not in this track's map/i, "找不到这条轨道上的奏法"],

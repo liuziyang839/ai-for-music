@@ -1,10 +1,11 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests, [switch]$AnalysisTests)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
 $cmakeExe = Join-Path $projectRoot '.tools\python\cmake\data\bin\cmake.exe'
 $ninjaExe = Join-Path $projectRoot '.tools\python\bin\ninja.exe'
 & (Join-Path $PSScriptRoot 'fetch-inference.ps1')
+& (Join-Path $PSScriptRoot 'fetch-pitch.ps1')
 if (-not (Test-Path -LiteralPath $setup)) { throw 'Native compiler is missing. See README for setup.' }
 if (-not (Test-Path -LiteralPath $cmakeExe)) { throw 'CMake is missing. Install cmake and ninja into .tools/python.' }
 # The compiler setup only emits environment variables; it does not operate on files.
@@ -14,7 +15,8 @@ foreach ($entry in $compilerEnvironment) {
     if ($index -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0,$index), $entry.Substring($index+1), 'Process') }
 }
 $midiTestOption = if ($TestMidi) { 'ON' } else { 'OFF' }
-& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption"
+$pitchTestOption = if ($PitchTests) { 'ON' } else { 'OFF' }
+& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption" "-DAFM_BUILD_PITCH_BENCH=$pitchTestOption"
 if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
 & $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
@@ -25,6 +27,10 @@ if ($BuiltinTests) {
 if ($AnalysisTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBasicPitchTest --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'Basic Pitch decoder test build failed.' }
+}
+if ($PitchTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMPitchEngineBench --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'Pitch engine comparison build failed.' }
 }
 $applicationDirectory = Join-Path $projectRoot 'app'
 New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null

@@ -23,6 +23,7 @@ class AutomationModes;
 class MidiMapping;
 class MidiControllers;
 class BuiltinContinuity;
+struct PitchPublication;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -224,6 +225,17 @@ private:
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
     var executeAnalysis(const String&, const var&);
+    var executePitch(const String&, const var&);
+    void updatePitch(Job&);
+    void cleanPitch(Job&);
+    struct PitchJob {
+        juce::ValueTree projectState, clipState;
+        juce::File directory, source, output, project;
+        String method, clipId, sourceReference, version, expectedVersion;
+        juce::int64 size = 0, modified = 0;
+        std::shared_ptr<PitchPublication> publication;
+        bool cancelled = false, deferred = false;
+    };
     bool updateAnalysis(Job&);
     void stopAnalysis(Job&);
     struct AnalysisJob {
@@ -303,6 +315,7 @@ private:
         std::unique_ptr<TrackRender> trackRender;
         std::unique_ptr<SlicePads> slicePads;
         std::unique_ptr<AnalysisJob> analysis;
+        std::unique_ptr<PitchJob> pitch;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

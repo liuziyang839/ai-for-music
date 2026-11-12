@@ -25,6 +25,11 @@ struct Audio {
 };
 struct Onset { double seconds = 0, strength = 0; };
 struct Note { double start = 0, end = 0; int pitch = 60, velocity = 100; };
+struct PitchFrame {
+    double seconds = 0, midi = 0, probability = 0, rms = 0;
+    int note = -1;
+};
+std::vector<PitchFrame> trackPitch(const Audio&, const Progress&);
 struct ModelOutput {
     int frames = 0, windows = 0;
     double inferenceSeconds = 0, sessionSeconds = 0;

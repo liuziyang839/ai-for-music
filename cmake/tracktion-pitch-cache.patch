@@ -1,0 +1,49 @@
+--- a/modules/tracktion_engine/model/clips/tracktion_WaveAudioClip.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_WaveAudioClip.cpp
+@@ -86,7 +86,17 @@
+     if (hasAnyTakes() && compManager != nullptr && compManager->isCurrentTakeComp())
+         return compManager->getCurrentCompFile();
+ 
+-    return sourceFileReference.getFile();
++    const auto original = sourceFileReference.getFile();
++    const auto cachePath = state["AFM_PITCH_CACHE"].toString();
++    if (cachePath.isNotEmpty() && state["AFM_PITCH_SOURCE"] == state[IDs::source]
++        && original.getSize() == static_cast<juce::int64> (state["AFM_PITCH_SOURCE_SIZE"])
++        && original.getLastModificationTime().toMilliseconds() == static_cast<juce::int64> (state["AFM_PITCH_SOURCE_MODIFIED"]))
++    {
++        const auto cache = SourceFileReference::findFileFromString (edit, cachePath);
++        if (cache.existsAsFile())
++            return cache;
++    }
++    return original;
+ }
+ 
+ bool WaveAudioClip::needsRender() const
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -328,7 +328,7 @@
+ {
+     Clip::initialise();
+ 
+-    setCurrentSourceFile (sourceFileReference.getFile());
++    setCurrentSourceFile (state["AFM_PITCH_CACHE"].toString().isNotEmpty() ? getOriginalFile() : sourceFileReference.getFile());
+ 
+     stopTimer(); // prevent proxy generation unless we're actually going to be played.
+ 
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -2563,7 +2563,13 @@
+ {
+     if (tree == state)
+     {
+-        if (id == IDs::fadeInType || id == IDs::fadeOutType
++        if (id == juce::Identifier ("AFM_PITCH_CACHE"))
++        {
++            sourceMediaChanged();
++            setCurrentSourceFile (getOriginalFile());
++            changed();
++        }
++        else if (id == IDs::fadeInType || id == IDs::fadeOutType
+             || id == IDs::fadeInBehaviour || id == IDs::fadeOutBehaviour
+             || id == IDs::fadeIn || id == IDs::fadeOut
+             || id == IDs::loopStart || id == IDs::loopLength

@@ -220,6 +220,7 @@ var midiEditorSettings(const te::Edit& edit) {
     result.getDynamicObject()->setProperty("referenceTrackIds", ids.isArray() ? ids : var(Array<var>{}));
     return result;
 }
+std::vector<int> midiScalePitches(int root, const String& mode) { return scalePitches(root, mode); }
 var clipScaleSettings(const te::MidiClip& clip) {
     auto state = clip.state.getChildWithName(clipScaleType);
     auto result = state.isValid() ? settings(state) : settings(clip.edit.state.getChildWithName(midiEditorType));
