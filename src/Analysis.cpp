@@ -52,7 +52,7 @@ var Session::executeAnalysis(const String& method,const var&p) {
         require(!edit->getTransport().isRecording(),"Stop recording before applying analysis");var result;
         if(method=="analysis.apply_midi") {
             require(a.method=="analysis.audio_to_midi"&&job->result["notes"].isArray()&&job->result["notes"].size()>0,"No transcribed notes to apply");
-            auto created=execute("track.add",object({{"kind","instrument"},{"name",a.mode=="drums"?String::fromUTF8("鼓音频转换"):String::fromUTF8("旋律音频转换")},{"instrument",a.mode!="drums"}}));
+            auto created=execute("track.add",object({{"kind","instrument"},{"name",a.mode=="drums"?String::fromUTF8("鼓音频转换"):a.mode=="harmony"?String::fromUTF8("和声音频转换"):String::fromUTF8("旋律音频转换")},{"instrument",a.mode!="drums"}}));
             const auto trackId=created["trackId"].toString();
             if(a.mode=="drums") {execute("plugin.builtin",object({{"trackId",trackId},{"type","afm_drum_machine"}}));execute("drum.kit_load",object({{"trackId",trackId},{"kit",808}}));}
             const double startBeat=timeBeat(*edit,te::TimePosition::fromSeconds(a.start));
@@ -93,8 +93,11 @@ var Session::executeAnalysis(const String& method,const var&p) {
     }
     require(method=="analysis.audio_to_midi"||method=="analysis.tempo"||method=="analysis.key"||method=="analysis.inspect"||method=="analysis.inference_probe","Unknown analysis command");
     const auto mode=method=="analysis.audio_to_midi"?stringField(p,"mode"):String();
-    require(mode.isEmpty()||mode=="melody"||mode=="drums","Choose melody or drums; harmony is not available yet");
+    require(mode.isEmpty()||mode=="melody"||mode=="drums"||mode=="harmony","Choose melody, harmony or drums");
     if(p.hasProperty("pitchBends"))boolField(p,"pitchBends");
+    const double sensitivity=p.hasProperty("sensitivity")?numberField(p,"sensitivity",0,1):.5;
+    if(p.hasProperty("sensitivity"))require(mode=="harmony","Sensitivity requires harmony mode");
+    if(p.hasProperty("captureTensors")){boolField(p,"captureTensors");require(method=="analysis.inference_probe"||mode=="harmony","Tensor diagnostics require model inference");}
     for(auto&j:jobs){updateJob(*j);require(j->collected,"Another scan, render or analysis is still running");}
     auto job=std::make_unique<Job>();job->id=Uuid().toString();job->kind="analysis";job->analysis=std::make_unique<AnalysisJob>();auto&a=*job->analysis;
     a.method=method;a.mode=mode;a.projectState=edit->state;
@@ -110,7 +113,7 @@ var Session::executeAnalysis(const String& method,const var&p) {
     a.size=a.source.getSize();a.modified=a.source.getLastModificationTime().toMilliseconds();
     const auto directory=root.getChildFile(".runtime/analysis").getChildFile(job->id);require(directory.createDirectory().wasOk(),"Cannot create analysis workspace");
     a.configFile=directory.getChildFile("config.json");a.progressFile=directory.getChildFile("progress.json");a.cancelFile=directory.getChildFile("cancel");job->resultFile=directory.getChildFile("result.json");
-    auto config=object({{"path",a.source.getFullPathName()},{"firstSeconds",a.first},{"endSeconds",a.end},{"method",method},{"mode",mode},{"pitchBends",p["pitchBends"]},{"progressFile",a.progressFile.getFullPathName()},{"cancelFile",a.cancelFile.getFullPathName()}});
+    auto config=object({{"path",a.source.getFullPathName()},{"firstSeconds",a.first},{"endSeconds",a.end},{"method",method},{"mode",mode},{"pitchBends",p["pitchBends"]},{"sensitivity",sensitivity},{"captureTensors",p["captureTensors"]},{"progressFile",a.progressFile.getFullPathName()},{"cancelFile",a.cancelFile.getFullPathName()}});
     require(a.configFile.replaceWithText(JSON::toString(config)),"Cannot write analysis request");
     a.worker=std::make_unique<ChildProcess>();
     require(a.worker->start(StringArray{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),"--analysis-worker",a.configFile.getFullPathName(),job->resultFile.getFullPathName()},0),"Cannot start analysis worker");

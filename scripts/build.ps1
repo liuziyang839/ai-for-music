@@ -1,4 +1,4 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests, [switch]$AnalysisTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -21,6 +21,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 if ($BuiltinTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBuiltinDSPTest --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'Built-in DSP test build failed.' }
+}
+if ($AnalysisTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBasicPitchTest --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'Basic Pitch decoder test build failed.' }
 }
 $applicationDirectory = Join-Path $projectRoot 'app'
 New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null

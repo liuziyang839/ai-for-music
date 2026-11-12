@@ -46,6 +46,8 @@ Audio readAudio(const File& file, double first, double end, const Progress& prog
             need(std::isfinite(x),"Audio contains non-finite samples"); mono[(size_t)(pos+i)]=(float)(x/block.getNumChannels()); }
     }
     Audio result; const auto ratio=reader->sampleRate/result.rate;
+    need(!mono.empty(),"Analysis audio is empty");
+    if(std::abs(ratio-1.)<1e-12){result.samples=std::move(mono);return result;}
     result.samples.resize((size_t)std::llround(count/ratio));
     // Windowed sinc, with an anti-alias cutoff when downsampling.
     constexpr int radius=24; const double cutoff=std::min(1.,1./ratio)*.94;
@@ -75,10 +77,6 @@ std::vector<Onset> transients(const File& file,double first,double end,double ra
         }
     }
     return result;
-}
-var notesResult(const std::vector<Note>& notes) {
-    juce::Array<var> rows; for(const auto& n:notes) rows.add(record({{"startSeconds",n.start},{"endSeconds",n.end},{"pitch",n.pitch},{"velocity",n.velocity}}));
-    return record({{"notes",rows}});
 }
 var melody(const Audio& audio,const std::vector<Onset>& attacks,bool bends,const Progress& progress) {
     // pYIN: CMNDF troughs, beta(2,18) threshold integration and a bounded

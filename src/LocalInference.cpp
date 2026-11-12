@@ -13,13 +13,14 @@ String sha256(const File& file) {
     struct Hash {
         BCRYPT_ALG_HANDLE algorithm = nullptr;
         BCRYPT_HASH_HANDLE hash = nullptr;
+        std::vector<unsigned char> object; // backing storage outlives BCryptDestroyHash
         ~Hash() { if (hash) BCryptDestroyHash(hash); if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0); }
     } state;
     need(BCryptOpenAlgorithmProvider(&state.algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0, "Cannot initialize SHA-256");
     DWORD bytes = 0, size = 0;
     need(BCryptGetProperty(state.algorithm, BCRYPT_OBJECT_LENGTH, (PUCHAR)&size, sizeof(size), &bytes, 0) >= 0, "Cannot query SHA-256");
-    std::vector<unsigned char> object(size);
-    need(BCryptCreateHash(state.algorithm, &state.hash, object.data(), size, nullptr, 0, 0) >= 0, "Cannot create SHA-256");
+    state.object.resize(size);
+    need(BCryptCreateHash(state.algorithm, &state.hash, state.object.data(), size, nullptr, 0, 0) >= 0, "Cannot create SHA-256");
     auto input = file.createInputStream();
     need(input != nullptr, "Cannot read model file: " + file.getFileName());
     std::array<unsigned char, 65536> buffer;
@@ -40,7 +41,7 @@ var modelCatalog(const File& folder, bool licenses) {
     auto result = manifest(folder);
     auto* fields = result.getDynamicObject();
     fields->setProperty("provider", "CPUExecutionProvider");
-    fields->setProperty("availableModes", juce::Array<var>{"melody", "drums"});
+    fields->setProperty("availableModes", juce::Array<var>{"melody", "harmony", "drums"});
     if (licenses) {
         juce::Array<var> notices;
         for (auto name : {"Basic-Pitch-LICENSE.txt", "Basic-Pitch-NOTICE.txt", "ONNX-Runtime-LICENSE.txt", "ONNX-Runtime-ThirdPartyNotices.txt"})

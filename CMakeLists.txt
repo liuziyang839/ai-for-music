@@ -99,7 +99,7 @@ target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
-target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/AnalysisWorker.cpp src/LocalInference.cpp)
+target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
@@ -110,6 +110,13 @@ if(MSVC)
 endif()
 
 option(AFM_BUILD_MULTI_OUT_TEST "Build the multi-output VST3 test instrument" OFF)
+juce_add_console_app(AFMBasicPitchTest PRODUCT_NAME "AFM Basic Pitch Test")
+target_sources(AFMBasicPitchTest PRIVATE tests/BasicPitchTest.cpp src/BasicPitch.cpp)
+target_link_libraries(AFMBasicPitchTest PRIVATE juce::juce_dsp juce::juce_audio_formats)
+target_compile_definitions(AFMBasicPitchTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+if(MSVC)
+    target_compile_options(AFMBasicPitchTest PRIVATE /utf-8 /W3)
+endif()
 juce_add_console_app(AFMBuiltinDSPTest PRODUCT_NAME "AFM Builtin DSP Test")
 target_sources(AFMBuiltinDSPTest PRIVATE tests/BuiltinDSPTest.cpp tests/SamplerDSPTest.cpp src/SamplerDSP.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinAnalysisDSP.cpp)
 target_link_libraries(AFMBuiltinDSPTest PRIVATE juce::juce_dsp juce::juce_audio_formats)

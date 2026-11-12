@@ -20,11 +20,27 @@ var runWorker(const File& configFile,const File& applicationFolder) {
         const double first=config.hasProperty("firstSeconds")?(double)config["firstSeconds"]:0;
         auto audio=readAudio(source,first,config.hasProperty("endSeconds")?(double)config["endSeconds"]:-1,progress);
         const auto method=config["method"].toString();var result;String algorithm;
-        if(method=="analysis.inference_probe") {
-            const auto model=runBasicPitch(audio,applicationFolder,progress,false);
-            result=record({{"provider","CPUExecutionProvider"},{"inferenceWindows",model.windows},
-                {"inferenceSeconds",model.inferenceSeconds},{"inferenceSecondsPerMinute",model.inferenceSeconds*60/audio.seconds()},
-                {"modelSessionSeconds",model.sessionSeconds}});algorithm="basic-pitch-0.4.0/ORT-1.23.2";
+        const bool harmony=method=="analysis.audio_to_midi"&&config["mode"].toString()=="harmony";
+        if(method=="analysis.inference_probe"||harmony) {
+            const Progress inferenceProgress=[&](double value,const String&message){progress(harmony?.15+.68*value:value,message);};
+            const auto model=runBasicPitch(audio,applicationFolder,inferenceProgress,harmony||(bool)config["captureTensors"]);
+            auto options=polyphonyOptions(config.hasProperty("sensitivity")?(double)config["sensitivity"]:.5);
+            options.captureRawNotes=(bool)config["captureTensors"];
+            result=harmony?polyphony(model,progress,options):record({});
+            if(harmony)result.getDynamicObject()->setProperty("sensitivity",config.hasProperty("sensitivity")?(double)config["sensitivity"]:.5);
+            auto* fields=result.getDynamicObject();
+            fields->setProperty("provider","CPUExecutionProvider");fields->setProperty("inferenceWindows",model.windows);
+            fields->setProperty("inferenceSeconds",model.inferenceSeconds);fields->setProperty("inferenceSecondsPerMinute",model.inferenceSeconds*60/audio.seconds());
+            fields->setProperty("modelSessionSeconds",model.sessionSeconds);
+            if((bool)config["captureTensors"]) {
+                const auto file=configFile.getSiblingFile("model-tensors.bin");juce::FileOutputStream stream(file);
+                need(!stream.failedToOpen()&&stream.setPosition(0)&&stream.truncate().wasOk(),"Cannot write tensor diagnostic");
+                need(stream.write("AFMBP001",8),"Cannot write tensor header");stream.writeInt(model.frames);
+                for(const auto* data:{&model.notes,&model.onsets,&model.contours})
+                    need(stream.write(data->data(),data->size()*sizeof(float)),"Cannot write tensor data");
+                stream.flush();fields->setProperty("tensorFile",file.getFullPathName());fields->setProperty("tensorFrames",model.frames);
+            }
+            algorithm="basic-pitch-0.4.0/ORT-1.23.2";
         }
         else {
             juce::AudioFormatManager formats;formats.registerBasicFormats();std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));

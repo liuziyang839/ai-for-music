@@ -30,6 +30,14 @@ struct ModelOutput {
     double inferenceSeconds = 0, sessionSeconds = 0;
     std::vector<float> notes, onsets, contours;
 };
+struct PolyphonyOptions {
+    // Selected on the tuning split before opening held-out results.
+    float onsetThreshold = .5f, frameThreshold = .4f;
+    int minimumNoteFrames = 15;
+    float independentOnsetThreshold = .5f, harmonicRatio = .8f;
+    bool suppressHarmonics = true, captureRawNotes = false;
+};
+PolyphonyOptions polyphonyOptions(double sensitivity = .5);
 String sha256(const File&);
 var modelCatalog(const File& applicationFolder, bool licenses = false);
 Audio readAudio(const File&, double first, double end, const Progress&);
@@ -40,5 +48,11 @@ var tempo(const Audio&, const std::vector<Onset>&, const Progress&);
 var key(const Audio&, const Progress&);
 var inspect(const Audio&, const std::vector<Onset>&, const Progress&);
 ModelOutput runBasicPitch(const Audio&, const File& applicationFolder, const Progress&, bool capture = true);
-var notesResult(const std::vector<Note>&);
+inline var notesResult(const std::vector<Note>& notes) {
+    juce::Array<var> rows;
+    for (const auto& n : notes)
+        rows.add(record({{"startSeconds",n.start},{"endSeconds",n.end},{"pitch",n.pitch},{"velocity",n.velocity}}));
+    return record({{"notes",rows}});
+}
+var polyphony(const ModelOutput&, const Progress&, const PolyphonyOptions& = {});
 }
