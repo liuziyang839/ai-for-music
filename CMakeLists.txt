@@ -41,7 +41,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-pitch-cache.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-ara-host.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hosted-midi-lifetime.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hardware-midi-policy.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hardware-midi-policy.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hosted-midi-classification.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)

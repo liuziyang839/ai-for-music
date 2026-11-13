@@ -1,0 +1,28 @@
+diff --git a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.h b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.h
+--- a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.h
++++ b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.h
+@@ -68,6 +68,9 @@ public:
+     /** Returns true if the MidiInput device is a HostedMidiInputDevice. */
+     static bool isHostedMidiInputDevice (const MidiInputDevice&);
+ 
++    /** Returns true if the MidiOutput device is a HostedMidiOutputDevice. */
++    static bool isHostedMidiOutputDevice (const MidiOutputDevice&);
++
+ private:
+     friend DeviceManager;
+     friend class HostedAudioDevice;
+diff --git a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
+--- a/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
++++ b/modules/tracktion_engine/playback/tracktion_HostedAudioDevice.cpp
+@@ -650,6 +650,11 @@ bool HostedAudioDeviceInterface::isHostedMidiInputDevice (const MidiInputDevice& d)
+     return dynamic_cast<const HostedMidiInputDevice*> (&d) != nullptr;
+ }
+ 
++bool HostedAudioDeviceInterface::isHostedMidiOutputDevice (const MidiOutputDevice& d)
++{
++    return dynamic_cast<const HostedMidiOutputDevice*> (&d) != nullptr;
++}
++
+ juce::StringArray HostedAudioDeviceInterface::getInputChannelNames()
+ {
+     juce::StringArray res;

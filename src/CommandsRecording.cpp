@@ -43,14 +43,32 @@ var Session::executeAudioDevice(const String& method, const var& p) {
             for (const auto& name : type->getDeviceNames(true)) inputs.add(name);
             types.add(object({{"name", type->getTypeName()}, {"outputs", outputs}, {"inputs", inputs}}));
         }
-        int hardwareInputs = 0, hardwareOutputs = 0;
-        for (auto input : tracktion.getMidiInDevices())
-            if (input->getDeviceType() == te::InputDevice::physicalMidiDevice) ++hardwareInputs;
-        for (int i = 0; i < tracktion.getNumMidiOutDevices(); ++i)
-            if (!dynamic_cast<te::SoftwareMidiOutputDevice*>(tracktion.getMidiOutDevice(i))) ++hardwareOutputs;
+        int hardwareInputs = 0, hardwareOutputs = 0, virtualInputs = 0, virtualOutputs = 0;
+        Array<var> midiInputs, midiOutputs;
+        // Count every physical object, even disabled ones. Only known internal
+        // types are virtual; names and the hardware policy do not classify ports.
+        for (auto input : tracktion.getMidiInDevices()) {
+            const bool physical = input->getDeviceType() == te::InputDevice::physicalMidiDevice;
+            if (physical) ++hardwareInputs; else ++virtualInputs;
+            const auto* kind = physical ? "physical"
+                : te::HostedAudioDeviceInterface::isHostedMidiInputDevice(*input) ? "hosted" : "virtual";
+            midiInputs.add(object({{"id", input->getDeviceID()}, {"name", input->getName()},
+                {"kind", kind}, {"enabled", input->isEnabled()}}));
+        }
+        for (int i = 0; i < tracktion.getNumMidiOutDevices(); ++i) {
+            auto* output = tracktion.getMidiOutDevice(i);
+            const bool hosted = te::HostedAudioDeviceInterface::isHostedMidiOutputDevice(*output);
+            const bool software = dynamic_cast<te::SoftwareMidiOutputDevice*>(output) != nullptr;
+            if (hosted || software) ++virtualOutputs; else ++hardwareOutputs;
+            midiOutputs.add(object({{"id", output->getDeviceID()}, {"name", output->getName()},
+                {"kind", hosted ? "hosted" : software ? "software" : "physical"},
+                {"enabled", output->isEnabled()}}));
+        }
         auto result = object({{"types", types}, {"current", currentAudioDevice(manager)},
             {"hardwareMidiAllowed", SystemStats::getEnvironmentVariable("AFM_DISABLE_HARDWARE_MIDI", {}).trim() != "1"},
-            {"hardwareMidiInputs", hardwareInputs}, {"hardwareMidiOutputs", hardwareOutputs}});
+            {"hardwareMidiInputs", hardwareInputs}, {"hardwareMidiOutputs", hardwareOutputs},
+            {"virtualMidiInputs", virtualInputs}, {"virtualMidiOutputs", virtualOutputs},
+            {"midiInputs", midiInputs}, {"midiOutputs", midiOutputs}});
         const auto savedError = engine.getPropertyStorage().getPropertiesFile().getValue("AFM_AUDIO_ERROR");
         if (savedError.isNotEmpty()) result.getDynamicObject()->setProperty("error", savedError);
         auto* device = manager.getCurrentAudioDevice();

@@ -10,7 +10,7 @@ from test_midi_learn import guard
 from test_v3 import ROOT
 
 
-def contract(exe):
+def contract(exe, report_path=None):
     result = {'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'normalStartup': guard(exe), 'flags': []}
     for flags in (['--headless', '--test-inputs', '--test-midi'], ['--headless', '--test-midi'], ['--test-inputs', '--test-midi']):
         workspace = ROOT/'.runtime'/('midi-default-guard-'+uuid.uuid4().hex[:8])
@@ -22,11 +22,13 @@ def contract(exe):
         assert child.returncode == 1 and ('does not enable' in error or 'requires --headless --test-inputs' in error), (flags, child.returncode, error)
         result['flags'].append({'flags': flags, 'exitCode': child.returncode, 'error': error, 'workspace': str(workspace)})
     result['passed'] = True
-    (ROOT/'.runtime/midi-build-guard.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf8')
+    (report_path or ROOT/'.runtime/midi-build-guard.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf8')
     return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')
-    print(json.dumps(contract(parser.parse_args().exe), indent=2))
+    parser.add_argument('--report', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(contract(args.exe, args.report), indent=2))

@@ -62,6 +62,11 @@ def harmonic_ratio(values, rate, frequency=440):
     return math.sqrt(sum(a * a for a in amplitudes[1:])) / max(amplitudes[0], 1e-15)
 
 
+def assert_hardware_midi_isolated(devices):
+    assert devices.get('hardwareMidiAllowed') is False, devices
+    assert devices['hardwareMidiInputs'] == devices['hardwareMidiOutputs'] == 0, devices
+
+
 @contextmanager
 def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=False, audio_devices=False, settings_dir=None,
                 paired_inputs=False, audio_config=None, crash_dump_dir=None, test_midi=False, test_latency=False):
@@ -109,9 +114,7 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
         bridge = Bridge(HostClient(endpoint), workspace)
         bridge.process = child
         if not inputs:
-            devices = bridge.read('audio.devices')
-            assert devices.get('hardwareMidiAllowed') is False, devices
-            assert devices['hardwareMidiInputs'] == devices['hardwareMidiOutputs'] == 0, devices
+            assert_hardware_midi_isolated(bridge.read('audio.devices'))
         yield bridge
     except Exception as error:
         startup_error = workspace / "startup-error.log"
