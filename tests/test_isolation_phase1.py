@@ -233,9 +233,18 @@ def process_memory(pid):
     finally:kernel.CloseHandle(handle)
 
 
-def faults(exe,fixture,progress=None):
+def recording_metrics(host,timeout=1):
+    # Win32 ReplaceFile can briefly deny reads or hide the target. Bridge.metrics
+    # returns {} for those I/O failures; that is not an observed zero frame count.
+    # Wait only for a readable snapshot, never for its counter to reach a target.
+    return wait_until(host.metrics,'Recording metrics unavailable',timeout=timeout)
+
+
+def faults(exe,fixture,progress=None,only=None):
     results=[]
     for index,label in [(1,'access_violation'),(2,'infinite_loop'),(3,'slow'),(4,'memory_growth'),(5,'corrupt_state')]:
+        if only is not None and label not in only:
+            continue
         with native_host(exe,inputs=True) as host:
             desc=scan(host,fixture,'AFM Crash Test')
             track,instance=add_effect(host,desc,'per_instance')
@@ -248,10 +257,10 @@ def faults(exe,fixture,progress=None):
             other=host.edit('track.add',{'name':'Continuous recording','kind':'audio'})['trackId']
             host.edit('track.arm',{'trackId':other,'enabled':True})
             parameter(host,instance,'Fault',index/5)
-            record_start=host.metrics().get('frames',0)
+            record_start=recording_metrics(host)['frames']
             host.edit('transport.record')
             wait_until(lambda:host.metrics().get('frames',0)>=record_start+48000,'Recording did not run before fault injection')
-            start=host.metrics().get('frames',0)
+            start=recording_metrics(host)['frames']
             memory_before=process_memory(isolation(host,instance)['pid']) if index==4 else None
             parameter(host,instance,'Trigger',1)
             time.sleep(.35)
@@ -259,7 +268,8 @@ def faults(exe,fixture,progress=None):
                 wait_until(lambda:isolation(host,instance).get('crashCount',0)>0,'Fault was not detected',timeout=15)
             time.sleep(1.2)
             assert host.read()['recording'],label
-            assert host.metrics().get('frames',0)>start+48000,label
+            end=recording_metrics(host)['frames']
+            assert end>start+48000,(label,start,end)
             memory_after=process_memory(isolation(host,instance)['pid']) if index==4 else None
             if index==4:
                 assert memory_after['privateBytes']-memory_before['privateBytes']>48*1024*1024,(memory_before,memory_after)
@@ -287,6 +297,7 @@ def faults(exe,fixture,progress=None):
             assert abs(restored-cached)<1e-6,(label,cached,restored)
             assert host.read()['projectPath']
             results.append(dict(fault=label,hostSurvived=True,recordedFrames=len(channels[0]),maxAdjacentDelta=jump,
+                                frameStart=start,frameEnd=end,observedFrameIncrease=end-start,
                                 recoveredGain=restored,memoryBefore=memory_before,memoryAfter=memory_after,unaffectedStem=protected,stateCaptureDeferredUntilStop=index==5,status=fault_status,workspace=str(host.workspace)))
             if progress:progress(results)
             print('FAULT PASSED',label,flush=True)

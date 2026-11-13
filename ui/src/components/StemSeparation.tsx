@@ -7,6 +7,7 @@ import "./stem-separation.css";
 type Mode = "four" | "vocals" | "instrumental";
 type Quality = "fast" | "high";
 type Status = { running: boolean; progress: number; message?: string; remainingSeconds?: number;
+  provider?: string; device?: string; threads?: number; fallbackReason?: string;
   result?: { ok: boolean; cancelled?: boolean; error?: string; folderId?: string; elapsedSeconds?: number } };
 const panel = create<{ clipId: string | null; open: boolean }>(() => ({ clipId: null, open: false }));
 export const openStemSeparation = (clipId: string) => panel.setState({ clipId, open: true });
@@ -15,7 +16,7 @@ export function estimatedSeparationSeconds(seconds: number, quality: Quality) {
   const segment = 485100, step = Math.floor(segment / 4), border = segment - step;
   const frames = Math.max(1, Math.round(seconds * 44100));
   const padded = frames + (frames > 2 * border ? 2 * border : 0);
-  return 2 + Math.max(1, Math.ceil((padded - segment) / step) + 1) * (quality === "fast" ? 4.2 : 16.3);
+  return 6 + Math.max(1, Math.ceil((padded - segment) / step) + 1) * (quality === "fast" ? 1.2 : 3.0);
 }
 const duration = (seconds: number) => seconds >= 60 ? `${Math.ceil(seconds / 60)} 分钟` : `${Math.ceil(seconds)} 秒`;
 
@@ -59,13 +60,22 @@ function SeparationPanel({ clipId }: { clipId: string }) {
   const open = panel((s) => s.open);
   const clip = useStore((s) => s.session?.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId));
   const bpm = useStore((s) => s.session?.bpm || 120);
+  const playing = useStore((s) => s.session?.playing || s.session?.recording || false);
   const [mode, setMode] = useState<Mode>("four");
   const [quality, setQuality] = useState<Quality>("fast");
   const [lossless, setLossless] = useState(true);
   const [jobId, setJob] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [estimate, setEstimate] = useState<{ estimatedSeconds: number; measured?: boolean; provider?: string }>();
   const { status, error: pollError } = useStatus(jobId);
+  useEffect(() => {
+    let alive = true;
+    setEstimate(undefined);
+    if (open && backend.native) void backend.request<{ estimatedSeconds: number; measured?: boolean; provider?: string }>("stems.estimate", { clipId, quality })
+      .then((response) => { if (alive && response.ok && response.result) setEstimate(response.result); }).catch(() => {});
+    return () => { alive = false; };
+  }, [open, clipId, quality, playing, jobId, status?.running]);
   const busy = submitting || !!jobId && (!status || status.running);
   async function start() {
     if (busy) return;
@@ -80,7 +90,7 @@ function SeparationPanel({ clipId }: { clipId: string }) {
     if (!response.ok) setError(response.error || "取消分离失败");
   }
   if (!open || !clip) return null;
-  const estimate = estimatedSeparationSeconds(clip.lengthBeats * 60 / bpm, quality);
+  const expectedSeconds = estimate?.estimatedSeconds ?? estimatedSeparationSeconds(clip.lengthBeats * 60 / bpm, quality);
   const result = status?.result;
   return <div className="modal-back"><section className="modal stem-separation" role="dialog" aria-modal="true" aria-label="分离音轨">
     <div className="phead"><span className="title">分离音轨 · {clip.name}</span>
@@ -99,8 +109,11 @@ function SeparationPanel({ clipId }: { clipId: string }) {
         <Group title="重建"><button type="button" className="dev-toggle" aria-pressed={lossless} onClick={() => setLossless(!lossless)}>无损重建</button>
           <small>将残差并入其他或伴奏，避免分离时丢失声音。</small></Group>
       </fieldset>
-      <div className="dev-row"><Readout label={busy ? "预计剩余" : "预计耗时"} value={duration(status?.remainingSeconds || estimate)} />
+      <div className="dev-row"><Readout label={busy ? "预计剩余" : "预计耗时"} value={duration(busy ? status?.remainingSeconds || expectedSeconds : expectedSeconds)} />
         <Readout label="处理进度" value={`${Math.round((status?.progress || 0) * 100)}%`} /></div>
+      <small role="status">{status?.provider === "DmlExecutionProvider" ? `GPU · ${status.device || "DirectML"}`
+        : status?.provider === "CPUExecutionProvider" ? status.fallbackReason ? "已改用 CPU" : "CPU"
+        : "自动选择 CPU / GPU"}{!busy && estimate?.measured ? " · 按本机实测估算" : ""}</small>
       {busy && <div role="status"><progress aria-label="音轨分离进度" max={1} value={status?.progress || 0} />
         <span>{status?.message || "正在准备音轨"}</span></div>}
       {(error || pollError || result && !result.ok) && <p role="alert">{error || pollError || result?.error}</p>}

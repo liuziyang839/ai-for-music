@@ -37,7 +37,8 @@ async function main() {
   const instrument = await read("plugin.builtin", { type: "4osc", newTrack: true });
   await read("midi.add", { trackId: instrument.trackId, startBeat: 0, lengthBeats: 8,
     notes: [48,55,60,67].map((pitch,i) => ({ pitch, startBeat: .2+i*1.5, lengthBeats: 1, velocity: 90 })) });
-  const render = await read("render.start", { seconds: 4 });
+  // Two segments let the same production flow observe a later GPU failure.
+  const render = await read("render.start", { seconds: 12 });
   let rendered: any;
   await wait(async () => { const s = await read("jobs.get", render); if (!s.running) rendered = s.result; return !s.running; }, "Rendered fixture");
   check(rendered.ok, "Render result");
@@ -64,7 +65,17 @@ async function main() {
   const count = (await read("session.get")).tracks.length;
   button("开始分离")!.click();
   await wait(() => document.querySelector("progress[aria-label='音轨分离进度']"), "Visible native progress");
+  await wait(() => [...dialog.querySelectorAll("small[role='status']")].some((e) => /^GPU ·|^CPU$|^已改用 CPU$/.test(e.textContent || "")), "Actual CPU/GPU provider shown");
+  check(dialog.textContent?.includes("预计剩余"), "Remaining time displayed while running");
   await wait(() => dialog.textContent?.includes("音轨已放入文件夹"), "Separation published");
+  await wait(() => dialog.textContent?.includes("按本机实测估算"), "Completed task updates the local speed estimate");
+  const estimate = await read("stems.estimate", { clipId: clip.clipId, quality: "fast" });
+  check(estimate.measured && estimate.estimatedSeconds > 0, "Native measured estimate available");
+  const completedJob = (await read("session.get")).jobs.find((j:any) => j.kind === "separation");
+  const completedStatus = await read("stems.status", { jobId: completedJob.jobId });
+  const cpuFallback = !!completedStatus.fallbackReason;
+  if (cpuFallback) check(dialog.textContent?.includes("已改用 CPU"), "Persistent CPU fallback notice");
+  checks.push("Actual CPU/GPU provider, remaining time and local measured estimate");
   let state = await read("session.get");
   check(state.tracks.length === count+5, "Four result tracks in one folder");
   check(state.tracks.flatMap((t:any) => t.clips).find((c:any) => c.id === clip.clipId).muted, "Original muted");
@@ -86,7 +97,7 @@ async function main() {
   check(calls.some((c) => c.method === "stems.separate" && c.params.mode === "vocals" && c.params.quality === "high" && c.params.lossless === false), "Options map to bridge");
   check(!errors.length, "JavaScript errors: " + errors.join(";"));
   checks.push("Both quality options, lossless-off mapping and cancellation");
-  return { ok:true, checks, calls, errors, viewport:{ width:innerWidth, height:innerHeight }, dialogBounds:bounds.toJSON() };
+  return { ok:true, checks, calls, errors, cpuFallback, viewport:{ width:innerWidth, height:innerHeight }, dialogBounds:bounds.toJSON() };
 }
 main().catch((error) => ({ ok:false, error:String(error.stack || error),checks,calls,errors }))
   .then((result) => fetch("/result", { method:"POST",body:JSON.stringify(result) }));

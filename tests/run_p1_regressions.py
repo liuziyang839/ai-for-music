@@ -57,16 +57,49 @@ SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
               for p in sorted((ROOT/'ui/tests').glob('*.mjs')) if p.stem != 'fader-live')
 
 
+def resume_prefix(prior_path, start_name, executable_sha256):
+    """Reuse only the accepted prefix of the same executable's earlier run."""
+    names = [name for name, _, _ in SUITES]
+    if start_name not in names:
+        raise ValueError(f'Unknown suite: {start_name}')
+    prior = json.loads(prior_path.read_text(encoding='utf8'))
+    if prior.get('executableSha256') != executable_sha256:
+        raise ValueError('Prior report belongs to a different executable')
+    prefix = {}
+    for name in names[:names.index(start_name)]:
+        case = dict(prior.get('cases', {}).get(name, {}))
+        status = case.get('status')
+        if case.get('exitCode') != 0 or status not in ('passed', 'pending'):
+            raise ValueError(f'Prior suite {name} was not accepted')
+        # Validates passed=true and pending=null with an explicit reason.
+        if not summarize_results({name: case})['accepted']:
+            raise ValueError(f'Prior suite {name} was not accepted')
+        case['carriedFrom'] = str(prior_path.resolve())
+        prefix[name] = case
+    return prefix
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--stage', required=True)
+    parser.add_argument('--fail-fast', action='store_true')
+    parser.add_argument('--resume-from', choices=[name for name, _, _ in SUITES])
+    parser.add_argument('--prior-report', type=Path)
     args = parser.parse_args()
+    if bool(args.resume_from) != bool(args.prior_report):
+        parser.error('--resume-from and --prior-report must be supplied together')
     exe = ROOT/'app/AIForMusic.exe'
     digest = lambda: hashlib.sha256(exe.read_bytes()).hexdigest()
     report = {'stage': args.stage, 'executableSha256': digest(), 'cases': {}}
+    if args.resume_from:
+        report['cases'] = resume_prefix(args.prior_report, args.resume_from, report['executableSha256'])
+        report['resumedFrom'] = args.resume_from
+        report['priorReportSha256'] = hashlib.sha256(args.prior_report.read_bytes()).hexdigest()
     report.update(summarize_results(report['cases'], len(SUITES)))
     out = ROOT/'.runtime'/f'p1-{args.stage}-regressions.json'
     for name, command, artifact in SUITES:
+        if name in report['cases']:
+            continue
         print('START', name, flush=True)
         start = time.monotonic()
         environment = dict(os.environ, AFM_DISABLE_HARDWARE_MIDI='1')
@@ -106,6 +139,8 @@ def main():
         report.update(summarize_results(report['cases'], len(SUITES)))
         out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
         print('DONE', name, case['status'], flush=True)
+        if args.fail_fast and case['status'] == 'failed':
+            break
     print('SUMMARY', report['summary'], flush=True)
     return 0 if report['accepted'] else 1
 

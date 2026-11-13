@@ -181,7 +181,7 @@ def cancel_and_stale():
             if phase!='prepare':
                 def inferring():
                     status=h.read('stems.status',dict(jobId=job))
-                    return status if status['running'] and status.get('message')=='SCNet CPU 推理' else None
+                    return status if status['running'] and status.get('message') in ('SCNet CPU 推理','SCNet GPU 推理') else None
                 active=wait_until(inferring, 'actual ONNX inference did not start',timeout=45)
                 assert active.get('workerPid'),active
             if phase=='stale':
@@ -232,6 +232,32 @@ def playback_performance():
     return dict(cases=rows)
 
 
+def progress_replacement():
+    with host() as h:
+        _,clip,_=fixture(h,seconds=8)
+        job=start(h,clip,quality='high')
+        def inferring():
+            status=h.read('stems.status',dict(jobId=job))
+            return status if status['running'] and status.get('message') in ('SCNet CPU 推理','SCNet GPU 推理') else None
+        before=wait_until(inferring,'actual ONNX inference did not start',timeout=45)
+        path=h.workspace/'.runtime'/('stems-'+job)/'progress.json'
+        held=path.with_suffix('.held')
+        # Reproduce the gap while the worker replaces its progress file.
+        path.rename(held)
+        try:
+            during=h.read('stems.status',dict(jobId=job))
+            assert during['progress']>=before['progress'],(before,during)
+            assert during['message']==before['message'] and during['workerPid']==before['workerPid'],(before,during)
+        finally:
+            if path.exists(): held.unlink()
+            else: held.rename(path)
+        h.read('stems.cancel',dict(jobId=job))
+        result,observed=wait(h,job)
+        assert result['cancelled'] and not result['ok'],result
+        no_scratch(h)
+        return dict(before=before,during=during,result=result,observed=observed)
+
+
 def fractional_alignment():
     with host() as h:
         _,clip,_=fixture(h,rate=48000)
@@ -244,6 +270,7 @@ def fractional_alignment():
 
 
 def pipeline_reference():
+    from stem_performance_gate import sdr, NAMES
     corpus=json.loads((OUT/'corpus.json').read_text(encoding='utf8'));row=corpus['rows'][0]
     mix=np.fromfile(row['mix'],dtype='<f4').reshape(2,485100).T
     outputs=[]
@@ -258,23 +285,16 @@ def pipeline_reference():
             native=np.stack([audio[k].T for k in ['drums','bass','other','vocals']])
             output=OUT/f'{model}-production-pipeline.f32';native.astype('<f4').tofile(output)
             outputs.append(dict(model=model,output=str(output),result=result))
-    config=OUT/'pipeline-reference-input.json';config.write_text(json.dumps(dict(row=row,outputs=outputs)),encoding='utf8')
-    script='''import json,sys,pathlib,numpy as np
-sys.path.insert(0,'tests')
-from stem_separation_gate import scores,NAMES
-p=pathlib.Path('.runtime/scnet-evidence');c=json.loads((p/'pipeline-reference-input.json').read_text());row=c['row']
-truth=np.fromfile(row['truth'],dtype='<f4').reshape(4,2,485100);rows=[]
-for output in c['outputs']:
- native=np.fromfile(output['output'],dtype='<f4').reshape(4,2,485100)
- ref=np.fromfile(pathlib.Path(row['truth']).parent/(row['id']+'-'+output['model']+'-reference.f32'),dtype='<f4').reshape(4,2,485100)*row['std']
- a,b=scores(truth,native),scores(truth,ref);delta={k:abs(a[k]-b[k]) for k in NAMES}
- assert all(v<.5 for v in delta.values()),delta
- rows.append(dict(model=output['model'],nativeSdrDb=a,referenceSdrDb=b,absoluteDifferenceDb=delta))
-(p/'pipeline-reference.json').write_text(json.dumps(dict(passed=True,cases=rows),indent=2),encoding='utf8')
-'''
-    ran=subprocess.run([str(ROOT/'.runtime/scnet-reference-venv/Scripts/python.exe'),'-c',script],cwd=ROOT,capture_output=True,timeout=120)
-    assert ran.returncode==0,ran.stdout.decode(errors='replace')+ran.stderr.decode(errors='replace')
-    return json.loads((OUT/'pipeline-reference.json').read_text(encoding='utf8'))
+    truth=np.fromfile(row['truth'],dtype='<f4').reshape(4,2,485100);rows=[]
+    for output in outputs:
+        native=np.fromfile(output['output'],dtype='<f4').reshape(4,2,485100)
+        ref=np.fromfile(Path(row['truth']).parent/(row['id']+'-'+output['model']+'-reference.f32'),dtype='<f4').reshape(4,2,485100)*row['std']
+        a,b=sdr(truth,native),sdr(truth,ref);delta={k:abs(a[k]-b[k]) for k in NAMES}
+        assert all(v<.5 for v in delta.values()),delta
+        rows.append(dict(model=output['model'],nativeSdrDb=a,referenceSdrDb=b,absoluteDifferenceDb=delta))
+    result=dict(passed=True,cases=rows)
+    (OUT/'pipeline-reference.json').write_text(json.dumps(result,indent=2),encoding='utf8')
+    return result
 
 
 def tamper_and_mcp():
@@ -336,12 +356,16 @@ def ui_workflow():
 
 CASES=dict(folders_undo_reopen=folders_undo_reopen,fades_alignment=fades_and_alignment,
            modes_mono_high=modes_mono_high,cancel_stale=cancel_and_stale,pipeline_reference=pipeline_reference,
-           tamper_mcp=tamper_and_mcp,fractional_alignment=fractional_alignment,performance=playback_performance,ui=ui_workflow)
+           tamper_mcp=tamper_and_mcp,fractional_alignment=fractional_alignment,progress_replacement=progress_replacement,
+           performance=playback_performance,ui=ui_workflow)
 
 
 def main():
+    global OUT
     parser=argparse.ArgumentParser();parser.add_argument('--only');parser.add_argument('--report',type=Path,default=ROOT/'.runtime/stems-integration.json')
+    parser.add_argument('--evidence-directory',type=Path,default=OUT)
     args=parser.parse_args();selected=args.only.split(',') if args.only else list(CASES)
+    OUT=args.evidence_directory;OUT.mkdir(exist_ok=True)
     report=dict(passed=False,executableSha256=hashlib.sha256(EXE.read_bytes()).hexdigest(),cases={})
     for name in selected:
         print('START',name,flush=True)
