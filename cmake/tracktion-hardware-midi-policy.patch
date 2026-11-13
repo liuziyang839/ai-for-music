@@ -1,0 +1,13 @@
+diff --git a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -1625,4 +1625,9 @@ bool DeviceManager::usesHardwareMidiDevices()
+ {
++    // Explicit native-output diagnostics must not discover/open physical MIDI.
++    // Check before constructing the physical device list, including saved inputs.
++    if (juce::SystemStats::getEnvironmentVariable ("AFM_DISABLE_HARDWARE_MIDI", {}).trim() == "1")
++        return false;
++
+     return hostedAudioDeviceInterface == nullptr
+             || hostedAudioDeviceInterface->parameters.useMidiDevices;
+ }

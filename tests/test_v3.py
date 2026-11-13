@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import copy
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -93,7 +94,10 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
         args.append("--test-latency")
     if crash_dump_dir is not None:
         args.extend(["--crash-dump-dir", str(crash_dump_dir.resolve())])
-    child = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
+    environment = dict(os.environ)
+    if not inputs:
+        environment['AFM_DISABLE_HARDWARE_MIDI'] = '1'
+    child = subprocess.Popen(args, cwd=ROOT, env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45
         while not endpoint.exists():
@@ -104,6 +108,10 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
             time.sleep(0.05)
         bridge = Bridge(HostClient(endpoint), workspace)
         bridge.process = child
+        if not inputs:
+            devices = bridge.read('audio.devices')
+            assert devices.get('hardwareMidiAllowed') is False, devices
+            assert devices['hardwareMidiInputs'] == devices['hardwareMidiOutputs'] == 0, devices
         yield bridge
     except Exception as error:
         startup_error = workspace / "startup-error.log"

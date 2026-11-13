@@ -43,7 +43,14 @@ var Session::executeAudioDevice(const String& method, const var& p) {
             for (const auto& name : type->getDeviceNames(true)) inputs.add(name);
             types.add(object({{"name", type->getTypeName()}, {"outputs", outputs}, {"inputs", inputs}}));
         }
-        auto result = object({{"types", types}, {"current", currentAudioDevice(manager)}});
+        int hardwareInputs = 0, hardwareOutputs = 0;
+        for (auto input : tracktion.getMidiInDevices())
+            if (input->getDeviceType() == te::InputDevice::physicalMidiDevice) ++hardwareInputs;
+        for (int i = 0; i < tracktion.getNumMidiOutDevices(); ++i)
+            if (!dynamic_cast<te::SoftwareMidiOutputDevice*>(tracktion.getMidiOutDevice(i))) ++hardwareOutputs;
+        auto result = object({{"types", types}, {"current", currentAudioDevice(manager)},
+            {"hardwareMidiAllowed", SystemStats::getEnvironmentVariable("AFM_DISABLE_HARDWARE_MIDI", {}).trim() != "1"},
+            {"hardwareMidiInputs", hardwareInputs}, {"hardwareMidiOutputs", hardwareOutputs}});
         const auto savedError = engine.getPropertyStorage().getPropertiesFile().getValue("AFM_AUDIO_ERROR");
         if (savedError.isNotEmpty()) result.getDynamicObject()->setProperty("error", savedError);
         auto* device = manager.getCurrentAudioDevice();

@@ -842,6 +842,9 @@ still wraps it in `result`):
     systemDefaultOutput: string;
     isVirtual: boolean;
   };
+  hardwareMidiAllowed: boolean;
+  hardwareMidiInputs: number;
+  hardwareMidiOutputs: number;
   error?: string;
 }
 ```
@@ -856,6 +859,15 @@ CABLE, Voicemeeter, remote and Hosted Device. It is a heuristic.
 
 If no device is open, rates/buffer/latencies are zero, supported-value lists are
 empty, output/input may be empty, and `error` explains how to select an output.
+
+For native virtual-output diagnostics, launch with `AFM_DISABLE_HARDWARE_MIDI=1`.
+This process policy stops physical MIDI discovery before constructing or opening
+devices, including saved enabled inputs/outputs. `hardwareMidiAllowed` reports
+false when that policy is active. The WASAPI diagnostic checks it before
+`audio.set`. The two hardware MIDI counts enumerate constructed physical devices
+(including disabled ones); both must remain zero throughout isolated tests.
+The diagnostic also rejects any MIDI input except the engine's in-process
+`all_midi_in` collection, which opens no physical port on its own.
 
 `audio.set {type?, output?, input?, sampleRate?, bufferSize?}` returns the new
 `current` object directly. Supply at least one field, using names from

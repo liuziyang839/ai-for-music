@@ -48,6 +48,42 @@ or write diagnostic files. A dedicated writer publishes through the OS cache,
 without durability flushes that could interfere with the storage being measured.
 The disabled observer creates no thread, timer, trace directory or files.
 
+For an installed Virtual Audio Cable endpoint, the production WASAPI path can be
+measured without opening the Windows default output:
+
+```powershell
+python tests/test_wasapi_message_thread.py --output "Line 1 (Virtual Audio Cable)"
+```
+
+This harness starts a headless release host with no open device, then explicitly
+selects the allowlisted virtual shared-mode WASAPI output with capture disabled.
+It sets `AFM_DISABLE_HARDWARE_MIDI=1` before launch to prevent physical MIDI
+device discovery/construction, including devices enabled in saved preferences.
+Before selecting audio, it requires `audio.devices.hardwareMidiAllowed` to be
+false; an older executable fails this preflight with all devices still closed.
+The playback snapshots must expose no physical MIDI inputs. Tracktion's built-in
+`all_midi_in` collection is permitted and recorded separately: the engine creates
+it even without hardware discovery, and it opens no physical port on its own.
+It verifies that exact endpoint is present before selection and records the
+initial closed setup, selected device, executable hash and transport advance.
+It does not use the hosted test device or UI automation. It waits five seconds
+for initial device discovery before playing a sustained note and sending 1200
+native fader updates over twenty seconds. The tick interval includes both gesture
+begin and end, so release/undo-transaction work is measured too. The report checks continuous playback
+and zero diagnostic loss, retains the full summary, and separately selects trace
+intervals overlapping that playback window. The full summary still contains
+startup/device-discovery work, which must not be mistaken for steady playback.
+Startup slow intervals are also retained separately. The owned host and its
+workspace are released when the measurement exits, including on an assertion.
+An empty playback trace means no task exceeded the 5 ms recording threshold;
+it does not mean tasks took zero time. Dispatch queue waits remain distinguishable
+from executed message-thread tasks. Use this command only when that specific
+virtual endpoint is installed; otherwise record the reason for skipping it.
+
+Earlier virtual-output probes did not set the MIDI policy. Their audio-output
+results remain recorded, but ordinary device initialization also auto-enabled
+physical MIDI inputs. Those probes do not establish MIDI hardware isolation.
+
 Historical before-fix traces also contain `test.capture_write`,
 `test.capture_flush` and `test.metrics_publish`. Those scopes identified real
 message-thread filesystem stalls. The repaired test device retains the audio
