@@ -1,5 +1,24 @@
 # Third-party notices
 
+## SCNet GPU inference
+
+The optional SCNet GPU worker uses Microsoft's pinned ONNX Runtime DirectML
+1.23.0 package (MIT, source commit `0b2c4ac474a32ed700fd75435fb180ddfbbb4af6`)
+and its Microsoft.AI.DirectML 1.15.4 dependency. **DirectML.dll uses the Microsoft
+DirectML software license, separately from the MIT execution provider.** Those
+terms permit redistribution in qualifying Windows/Xbox applications. Complete
+license texts and third-party notices are in [third_party/inference](third_party/inference/)
+and copied into the development application's `licenses` folder.
+
+The x64 DLLs are `onnxruntime.dll` (17,201,208 bytes),
+`onnxruntime_providers_shared.dll` (22,048 bytes), and `DirectML.dll`
+(18,527,776 bytes), 35,751,032 bytes total. Official NuGet URLs, package hashes,
+and individual DLL hashes are pinned in [models/manifest.json](models/manifest.json).
+These DLLs live in `inference/directml/`; the existing CPU ORT 1.23.2 runtime
+and Basic Pitch remain separate. No graphics driver or system software is installed.
+GPU creation, execution, or invalid-output failures release the GPU session and
+restart the complete task on the CPU, discarding partial GPU accumulation.
+
 ## Message-thread diagnostics
 
 `cmake/juce-message-thread-observer.patch` modifies the existing pinned JUCE

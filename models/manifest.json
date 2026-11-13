@@ -70,5 +70,36 @@
       ],
       "trainingData": "MUSDB18-HQ (research/educational use restrictions; pretrained weights explicitly MIT)"
     }
-  ]
+  ],
+  "directml": {
+    "version": "1.23.0",
+    "provider": "DmlExecutionProvider",
+    "runtimePackage": {
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.23.0/microsoft.ml.onnxruntime.directml.1.23.0.nupkg",
+      "sha256": "a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7",
+      "file": "ort-directml-1.23.0.nupkg"
+    },
+    "directmlPackage": {
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
+      "sha256": "4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9",
+      "file": "directml-1.15.4.nupkg"
+    },
+    "libraries": [
+      {
+        "file": "onnxruntime.dll",
+        "bytes": 17201208,
+        "sha256": "f5131591edac6b0a8090d0e329040a49319d7a689cb5b465235fbf7030fa8027"
+      },
+      {
+        "file": "onnxruntime_providers_shared.dll",
+        "bytes": 22048,
+        "sha256": "3b27e1417d12b73a6a34d80414c083e359e092d2f0ce572d7e67be8cdbe9e825"
+      },
+      {
+        "file": "DirectML.dll",
+        "bytes": 18527776,
+        "sha256": "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"
+      }
+    ]
+  }
 }

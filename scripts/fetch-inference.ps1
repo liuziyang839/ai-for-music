@@ -15,6 +15,20 @@ foreach ($model in $manifest.models) {
     Get-VerifiedAsset $model.url (Join-Path $analysisRoot ('models/' + $model.file)) $model.sha256
 }
 if ((Get-FileHash -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.runtime.sha256) { throw 'Runtime DLL integrity check failed' }
+if ($manifest.directml) {
+    $dmlRoot = Join-Path $analysisRoot '.deps/onnxruntime-directml-1.23.0'
+    $dmlNative = Join-Path $dmlRoot 'runtime/runtimes/win-x64/native'
+    $dmlLibrary = Join-Path $dmlRoot 'directml/bin/x64-win/DirectML.dll'
+    foreach ($package in @($manifest.directml.runtimePackage, $manifest.directml.directmlPackage)) {
+        $packageFile = Join-Path $cache $package.file
+        Get-VerifiedAsset $package.url $packageFile $package.sha256
+        $unpacked = if ($package.file -eq $manifest.directml.runtimePackage.file) { Join-Path $dmlRoot 'runtime' } else { Join-Path $dmlRoot 'directml' }
+        if (-not (Test-Path -LiteralPath $unpacked)) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($packageFile, $unpacked)
+        }
+    }
+}
 foreach ($destination in @((Join-Path $analysisRoot 'app'), (Join-Path $analysisRoot 'build/AIForMusic_artefacts/Release'))) {
     New-Item -ItemType Directory -Force -Path $destination, (Join-Path $destination 'models'), (Join-Path $destination 'licenses') | Out-Null
     Copy-Item -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Destination $destination -Force
@@ -23,6 +37,16 @@ foreach ($destination in @((Join-Path $analysisRoot 'app'), (Join-Path $analysis
         Copy-Item -LiteralPath (Join-Path $analysisRoot ('models/' + $model.file)) -Destination (Join-Path $destination 'models') -Force
     }
     Copy-Item -Path (Join-Path $analysisRoot 'third_party/inference/*.txt') -Destination (Join-Path $destination 'licenses') -Force
+    if ($manifest.directml) {
+        $dmlDestination = Join-Path $destination 'inference/directml'
+        New-Item -ItemType Directory -Force -Path $dmlDestination | Out-Null
+        foreach ($asset in $manifest.directml.libraries) {
+            $source = if ($asset.file -eq 'DirectML.dll') { $dmlLibrary } else { Join-Path $dmlNative $asset.file }
+            if ((Get-Item -LiteralPath $source).Length -ne $asset.bytes -or
+                (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.sha256) { throw "DirectML DLL integrity check failed: $source" }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $dmlDestination $asset.file) -Force
+        }
+    }
     if (Test-Path -LiteralPath (Join-Path $analysisRoot 'third_party/scnet')) {
         Copy-Item -Path (Join-Path $analysisRoot 'third_party/scnet/*.txt') -Destination (Join-Path $destination 'licenses') -Force
     }
