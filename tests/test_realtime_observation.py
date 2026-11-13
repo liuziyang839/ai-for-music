@@ -3,6 +3,7 @@ import math
 import unittest
 
 from test_fader_live import failure_diagnostics, output_follow_times
+from test_production_fader_clock import ProductionClockTests
 
 
 def blocks_from_gain(gain, count=5):

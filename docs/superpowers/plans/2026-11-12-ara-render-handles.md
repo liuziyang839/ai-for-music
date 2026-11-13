@@ -37,8 +37,46 @@ Files: `tests/test_analysis.py`, a focused Windows diagnostic helper under `test
 
 ### 4. Final acceptance and cleanup
 
-- [ ] Run `python tests/run_p1_regressions.py --stage ara-handles-fix`. Require all 45 groups, with only the existing two permitted PDC failures and existing real-plugin pending policy.
-- [ ] If a realtime case fails, retain measured values and follow `.runtime/codex-briefs/builtin-continue.md` exactly, using an independent `8da9a2d` worktree if needed.
+2026-11-12 user decision: accept 44 passed, one real-commercial-ARA2 pending,
+zero failed. This supersedes any literal 45/45 wording in the earlier brief.
+
+- [ ] Run `python tests/run_p1_regressions.py --stage ara-handles-fix`. Require all 45 groups, with only the existing two permitted PDC failures. The runner's existing real-plugin pending policy is not a literal 45/45 pass: retain that distinction and stop dependent work unless the user accepts the pending item.
+- [ ] If a realtime case fails, retain measured values and follow `.runtime/codex-briefs/builtin-continue.md` exactly, using an independent current-HEAD worktree. Preserve the earlier `aef4d90` / `8da9a2d` historical controls separately.
 - [ ] Enumerate Windows audio endpoint metadata without opening devices. Use a positively identified virtual/null WASAPI output for non-test playback/fader tracing; otherwise record why it is skipped.
 - [ ] Record results and limitations, verify protected UI has no changes, remove only owned processes/worktrees/temporary directories, and retain compact diagnostic evidence.
 - [ ] Run final `git diff --check`, record commit hashes, and provide the requested Chinese report.
+
+### 5. Isolate MIDI hardware during the native WASAPI observation
+
+The first virtual-output report exposed physical MIDI inputs: ordinary device initialization
+also enables them. That report is audio-output evidence, not proof of a hardware-free process.
+
+- [ ] Add `cmake/tracktion-hardware-midi-policy.patch` to the existing ordered CMake patch list.
+  In `DeviceManager::usesHardwareMidiDevices`, return false before discovery when
+  `juce::SystemStats::getEnvironmentVariable("AFM_DISABLE_HARDWARE_MIDI", {}).trim() == "1"`.
+- [ ] Add `hardwareMidiAllowed` to `audio.devices`, derived from that same explicit policy.
+  The WASAPI harness sets the variable and requires this field to be false before `audio.set`;
+  an older executable must fail at this preflight, while every device is still closed.
+- [ ] Preserve the original probe and run the older baseline as a negative preflight control.
+  Rebuild with the same guarded release options, then repeat twenty seconds of virtual WASAPI
+  playback/fader updates; require no physical MIDI inputs, no audio capture and zero lost trace records.
+  Permit and record only Tracktion's built-in `all_midi_in` virtual collection.
+- [ ] Repeat the complete P1 against the new executable, retaining all original thresholds,
+  realtime outlier controls and the explicit real-commercial-plugin pending result.
+- [ ] Document the opt-in policy, its before/after evidence, hashes and remaining limitations;
+  remove the owned diagnostic hosts and temporary worktree after all comparisons finish.
+
+### 6. Gate fine output-follow comparisons on the existing shared clock
+
+- [ ] Preserve the independent-host 1.1354167 ms failure and complete its original ten-run
+  and independent-HEAD controls. The original Python observer remains loaded in that audit.
+- [ ] Add a controlled clock-bias regression: identical audio/output timing with a 2 ms
+  independent anchor offset must not fail an authoritative zero-difference shared-clock
+  observation. The old finisher must reject this control; the repaired one must accept it.
+- [ ] Keep every 40 ms output gate, 1600-frame round trip, UI budget and numerical 1 ms /
+  2 ms comparison limit. Keep independent-host observations, but apply fine output-follow
+  limits to `paired_follow_delay`'s existing same-host, same-anchor observations.
+- [ ] Require ten complete pairs and matching host/anchor metadata, and add controls which
+  reject a real 1.1 ms shared-clock increase, a >2 ms p95 increase and missing observations.
+- [ ] Rebuild the MIDI-isolated host, run the controlled red/green clock and capture-window
+  tests, the virtual-only WASAPI probe and original ARA/resource checks, then the full P1.

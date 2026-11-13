@@ -189,18 +189,49 @@ def finish_fader_report(exe, report, artifact):
         opened = summary([value for row in report['runs'] if row['opened'] for value in values(row)])
         comparison = dict(closed=closed, opened=opened, medianDifferenceMs=opened['median']-closed['median'],
                           p95DifferenceMs=opened['p95']-closed['p95'])
+        comparison['role'] = ('duration comparison' if metric == 'requestRoundTripMs'
+                              else 'independent-anchor observation; fine gate uses common-clock pairs')
         comparisons[metric] = comparison
-        if metric != 'fittedFollowDelayMs':
+        # Request duration subtracts two observations on the same anchor. An
+        # output-follow time also contains that anchor's absolute offset, so its
+        # fine open/closed comparison belongs to the common-clock pairs below.
+        if metric == 'requestRoundTripMs':
             assert comparison['medianDifferenceMs'] <= 1 and comparison['p95DifferenceMs'] <= 2, comparison
     # Independent clock anchors have a documented 10 ms observation uncertainty.
-    # Compare fitted audio delay in the same host using one shared clock anchor.
+    # Compare fitted and per-update audio delay in the same host using one anchor.
     paired = paired_follow_delay(exe, rounds)
+    assert paired['passed'], paired
     report.update(passed=True, comparisons=comparisons, pairedFollowDelay=paired,
+                  fineOutputFollowGate='pairedFollowDelay.comparisons.perUpdateFollowMs',
                   independentAnchorUncertaintyMs=10)
     artifact.write_text(json.dumps(report, indent=2), encoding='utf8')
     return dict(report=str(artifact), comparisons=comparisons, pairedFollowDelay=paired,
                 rounds=rounds, allRealtimeCasesPassed=True,
                 deployedAssetSha256=report['deployedAssetSha256'])
+
+
+def paired_output_comparisons(rows, expected_rounds=10):
+    assert len(rows) == expected_rounds, ('Incomplete common-clock pairs', len(rows), expected_rounds)
+    for row in rows:
+        assert row['passed'] and row['closedClockAnchor'] == row['openedClockAnchor'], row
+        assert row['closed']['workspace'] == row['opened']['workspace'] == row['workspace'], row
+        for state in ('closed', 'opened'):
+            observed = row[state]
+            assert len(observed['updates']) == 120 and len(observed['perUpdateFollowMs']) == 120, (state, observed)
+    comparisons = {}
+    for metric, extract in {
+        'requestRoundTripMs': lambda observed: [1000*(u['frameAfter']-u['frameBefore'])/48000 for u in observed['updates']],
+        'perUpdateFollowMs': lambda observed: observed['perUpdateFollowMs'],
+    }.items():
+        values = {state: summary([value for row in rows for value in extract(row[state])])
+                  for state in ('closed', 'opened')}
+        closed, opened = values['closed'], values['opened']
+        comparisons[metric] = dict(closed=closed, opened=opened,
+            medianDifferenceMs=opened['median']-closed['median'],
+            p95DifferenceMs=opened['p95']-closed['p95'])
+        comparisons[metric]['passed'] = (comparisons[metric]['medianDifferenceMs'] <= 1
+                                        and comparisons[metric]['p95DifferenceMs'] <= 2)
+    return comparisons
 
 
 def paired_follow_delay(exe, rounds=10):
@@ -218,11 +249,13 @@ def paired_follow_delay(exe, rounds=10):
                 wait_until(lambda: ready.is_set() or done.is_set(), 'Shared-clock closed UI ready', timeout=35)
                 assert ready.is_set(), ui
                 clock = clock_anchor(host)
+                row['closedClockAnchor'] = list(clock)
                 row['closed'] = realtime_case(exe, host=host, track_id=track, clock=clock)
                 ready.clear()
                 config['opened'] = True
                 wait_until(lambda: ready.is_set() or done.is_set(), 'Shared-clock open UI ready', timeout=35)
                 assert ready.is_set(), ui
+                row['openedClockAnchor'] = list(clock)
                 row['opened'] = realtime_case(exe, host=host, track_id=track, clock=clock)
                 config['finished'] = True
                 assert done.wait(15) and ui.get('ok'), ui
@@ -236,11 +269,14 @@ def paired_follow_delay(exe, rounds=10):
     closed = summary([row['closed']['followDelayMs'] for row in report['rounds']])
     opened = summary([row['opened']['followDelayMs'] for row in report['rounds']])
     difference = dict(medianDifferenceMs=opened['median']-closed['median'], p95DifferenceMs=opened['p95']-closed['p95'])
-    report.update(closed=closed, opened=opened, comparison=difference)
-    report['passed'] = difference['medianDifferenceMs'] <= 1 and difference['p95DifferenceMs'] <= 2
+    comparisons = paired_output_comparisons(report['rounds'], rounds)
+    report.update(closed=closed, opened=opened, comparison=difference, comparisons=comparisons)
+    report['passed'] = (difference['medianDifferenceMs'] <= 1 and difference['p95DifferenceMs'] <= 2
+                        and all(row['passed'] for row in comparisons.values()))
     artifact.write_text(json.dumps(report, indent=2), encoding='utf8')
-    assert report['passed'], difference
-    return dict(report=str(artifact), closed=closed, opened=opened, comparison=difference, pairs=rounds, passed=True)
+    assert report['passed'], dict(fitted=difference, perUpdate=comparisons)
+    return dict(report=str(artifact), closed=closed, opened=opened, comparison=difference,
+                comparisons=comparisons, pairs=rounds, passed=True)
 
 
 def compare_fader_builds(current, baseline, artifact, *, opened=True):
