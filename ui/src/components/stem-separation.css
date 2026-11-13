@@ -1,0 +1,9 @@
+.stem-separation { width: min(560px, calc(100vw - 32px)); }
+.stem-separation-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.stem-separation-body p { margin: 0; color: var(--text-2); }
+.stem-separation-body [role="alert"] { color: var(--dev-over); }
+.stem-separation-body small { color: var(--text-3); }
+.stem-separation-options { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.stem-separation-options .dev-group + .dev-group { border: 0; padding-left: 0; }
+.stem-separation-body progress { accent-color: var(--accent); width: 100%; }
+.stem-separation-actions { display: flex; justify-content: flex-end; }

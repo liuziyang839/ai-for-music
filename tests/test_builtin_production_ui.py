@@ -4,6 +4,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -99,6 +100,7 @@ def production_host(exe, mode, opened=False, *, harness='builtin_production_ui_h
     child = subprocess.Popen([str(exe), '--test-inputs', '--workspace', str(workspace),
                               '--settings-dir', str(runtime/'settings'), '--dev-ui',
                               f'http://127.0.0.1:{server.server_port}'], cwd=ROOT,
+                             env=dict(os.environ, AFM_DISABLE_HARDWARE_MIDI='1'),
                              creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         endpoint = runtime/'session.json'

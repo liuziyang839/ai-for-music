@@ -194,4 +194,14 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
+    if '--separation' in sys.argv:
+        sys.argv.remove('--separation')
+        if '--stage' in sys.argv and sys.argv[sys.argv.index('--stage') + 1] == 'integration':
+            index = sys.argv.index('--stage')
+            del sys.argv[index:index + 2]
+            from test_stem_integration import main as integration_gate
+            raise SystemExit(integration_gate())
+        from stem_separation_gate import main as separation_gate
+        raise SystemExit(separation_gate())
     main()

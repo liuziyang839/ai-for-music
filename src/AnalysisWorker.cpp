@@ -1,4 +1,5 @@
 #include "AnalysisWorker.h"
+#include "StemWorker.h"
 #include <chrono>
 #define NOMINMAX
 #include <windows.h>
@@ -15,6 +16,7 @@ var runWorker(const File& configFile,const File& applicationFolder) {
     };
     try {
         need(config.isObject(),"Invalid analysis configuration");
+        if(config["method"].toString()=="stems.separate")return stems::separateFile(config,applicationFolder,progress);
         const File source(config["path"].toString());
         const auto size=source.getSize(),modified=source.getLastModificationTime().toMilliseconds();
         const double first=config.hasProperty("firstSeconds")?(double)config["firstSeconds"]:0;

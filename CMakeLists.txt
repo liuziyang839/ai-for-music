@@ -123,6 +123,8 @@ target_compile_definitions(AIForMusic PRIVATE
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
+target_sources(AIForMusic PRIVATE src/SCNetInference.cpp src/StemWorker.cpp src/StemSeparation.cpp)
+set_source_files_properties(src/SCNetInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp src/AraEdits.cpp
     .deps/rubberband-4.0.0/single/RubberBandSingle.cpp)
 target_include_directories(AIForMusic PRIVATE .deps/rubberband-4.0.0

@@ -25,6 +25,7 @@ import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openAudioAnalysis } from "./AudioAnalysis";
+import { openStemSeparation } from "./StemSeparation";
 import { openPitch } from "./PitchEditor";
 import { openAra } from "./AraEditor";
 import { openMenu, type MenuItem } from "./Menu";
@@ -862,6 +863,7 @@ export function Arranger() {
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
+          { label: "分离音轨…", icon: <I.Wave />, action: () => openStemSeparation(h.clip.id) },
           { label: "编辑人声音高", icon: <I.Note />, action: () => openPitch(h.clip.id, h.track.id) },
           { label: "ARA 插件…", icon: <I.Chain />, action: () => openAra(h.clip.id, h.track.id) },
           ...(!h.clip.warp ? [{ label: "添加音频录次…", icon: <I.Plus />, action: () => importTake(h.clip.id) }] : []),

@@ -95,8 +95,8 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
     if crash_dump_dir is not None:
         args.extend(["--crash-dump-dir", str(crash_dump_dir.resolve())])
     environment = dict(os.environ)
-    if not inputs:
-        environment['AFM_DISABLE_HARDWARE_MIDI'] = '1'
+    # Test-input parents also spawn render/analysis children without --test-inputs.
+    environment['AFM_DISABLE_HARDWARE_MIDI'] = '1'
     child = subprocess.Popen(args, cwd=ROOT, env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         deadline = time.monotonic() + 45

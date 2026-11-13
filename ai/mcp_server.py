@@ -2530,6 +2530,28 @@ def cancel_vocal_pitch(job_id: Id) -> dict[str, Any]:
     return _read("pitch.cancel", {"jobId": job_id})
 
 
+@_tool(name="stems.separate")
+def separate_audio_stems(clip_id: Id, mode: Literal["four", "vocals", "instrumental"] = "four",
+                         quality: Literal["fast", "high"] = "fast", lossless: bool = True) -> dict[str, Any]:
+    """Separate the visible audio clip locally. Fast uses SCNet INT8; high uses SCNet-large INT8.
+    Poll stems.status. Completion creates aligned Assets and an organizational folder, mutes the original,
+    and is one undo step. Lossless puts the residual into other/accompaniment. Cancel leaves no partial tracks.
+    """
+    return _mutate("stems.separate", {"clipId": clip_id, "mode": mode, "quality": quality, "lossless": lossless})
+
+
+@_tool(name="stems.status", annotations=READ_ONLY)
+def get_stem_separation(job_id: Id) -> dict[str, Any]:
+    """Read native separation progress, remaining time, model, output files, and numerical diagnostics."""
+    return _read("stems.status", {"jobId": job_id})
+
+
+@_tool(name="stems.cancel", annotations=READ_ONLY)
+def cancel_stem_separation(job_id: Id) -> dict[str, Any]:
+    """Cancel only this running separation worker and remove its temporary files; project remains unchanged."""
+    return {"job_id": job_id, "cancelled": bool(_read("stems.cancel", {"jobId": job_id}))}
+
+
 @_tool(name="analysis.audio_to_midi", annotations=READ_ONLY)
 def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "harmony", "drums"] = "melody", pitch_bends: bool = False,
                          sensitivity: AnalysisSensitivity = .5) -> dict[str, Any]:

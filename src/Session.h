@@ -225,6 +225,19 @@ private:
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
     var executeAnalysis(const String&, const var&);
+    var executeSeparation(const String&, const var&);
+    void updateSeparation(Job&);
+    void stopSeparation(Job&);
+    void cleanSeparation(Job&);
+    struct SeparationJob {
+        std::unique_ptr<juce::ChildProcess> worker;
+        juce::File directory, project, source, snapshot, destination;
+        juce::ValueTree projectState, clipState;
+        String clipId, stateXml;
+        var config;
+        juce::int64 size=0, modified=0;
+        bool preparing=true, cancelled=false;
+    };
     var executePitch(const String&, const var&);
     void updatePitch(Job&);
     void cleanPitch(Job&);
@@ -315,6 +328,7 @@ private:
         std::unique_ptr<TrackRender> trackRender;
         std::unique_ptr<SlicePads> slicePads;
         std::unique_ptr<AnalysisJob> analysis;
+        std::unique_ptr<SeparationJob> separation;
         std::unique_ptr<PitchJob> pitch;
         double started = juce::Time::getMillisecondCounterHiRes();
     };

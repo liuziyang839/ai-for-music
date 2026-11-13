@@ -382,7 +382,7 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems" | "track_render";
+  kind: "scan" | "render" | "stems" | "track_render" | "separation";
   running: boolean;
   result: any;
 }

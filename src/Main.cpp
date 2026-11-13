@@ -332,8 +332,9 @@ private:
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
             params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
                 te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
-            params.usePlugins = !rendersSlicePads();
-            params.useMasterPlugins = args.size() != 11 || args[8] == "master";
+            const bool stemInput = args.size() == 11 && args[7] == "clip_separation";
+            params.usePlugins = !rendersSlicePads() && !stemInput;
+            params.useMasterPlugins = !stemInput && (args.size() != 11 || args[8] == "master");
             params.canRenderInMono = rendersSlicePads();
             if (args.size() == 11) params.channelConfig = te::ChannelConfiguration::stereo();
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);

@@ -49,6 +49,7 @@ void Session::collectScan(Job& job, const var& result) {
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
+    if (job.separation) { updateSeparation(job); return; }
     if (job.pitch) { updatePitch(job); return; }
     if (job.analysis) { updateAnalysis(job); return; }
     if (job.stems && job.stems->cancelled) {
@@ -148,6 +149,18 @@ var Session::jobStatus(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
         updateJob(*job);
         auto status = object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+        if (job->separation) {
+            const auto& data=*job->separation;
+            const auto progress=JSON::parse(data.directory.getChildFile("progress.json"));
+            const double value=job->collected?1.:data.preparing?.01:.05+.94*(double)progress["progress"];
+            const double elapsed=(Time::getMillisecondCounterHiRes()-job->started)/1000.;
+            auto* fields=status.getDynamicObject();
+            fields->setProperty("progress",value);
+            fields->setProperty("message",data.preparing?String::fromUTF8("正在准备可见音频"):progress["message"].toString());
+            fields->setProperty("workerPid",progress["workerPid"]);
+            fields->setProperty("elapsedSeconds",elapsed);
+            fields->setProperty("remainingSeconds",job->collected?0.:value>.08?elapsed*(1-value)/value:0.);
+        }
         if (job->analysis) {
             const auto progress = JSON::parse(job->analysis->progressFile);
             status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);

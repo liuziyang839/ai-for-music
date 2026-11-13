@@ -113,6 +113,7 @@ export function AnalysisNotices() {
   }
   return <details onToggle={(e) => { if (e.currentTarget.open && !notices) void load(); }}><summary>关于 · 本地音频处理与第三方声明</summary>
     <p>ONNX Runtime 1.23.2（MIT，Microsoft） · Basic Pitch 0.4.0（Apache-2.0，Spotify AB）。CPU 本地处理。</p>
+    <p>SCNet / SCNet-large INT8 音轨分离模型：作者明确授予权重 MIT 许可，ONNX 转换由 audiojs 提供（MIT）。训练数据 MUSDB18-HQ 有研究／教育用途限制；权重本身为 MIT。</p>
     <p>人声音高采用本项目 TD-PSOLA；复音回退采用 Rubber Band 4.0.0 R3（GPL-2.0-or-later）。Signalsmith Stretch 1.3.2（MIT）用于引擎比较。</p>
       <p>ARA 2 使用 Celemony ARA SDK 2.3.0（Apache-2.0）及 JUCE 宿主支持。ARA 插件在主进程中运行。</p>
       <p><a href="https://github.com/Celemony/ARA_SDK/tree/releases/2.3.0" target="_blank" rel="noreferrer">ARA SDK 来源</a></p>

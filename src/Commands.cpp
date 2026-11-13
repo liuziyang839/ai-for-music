@@ -52,6 +52,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("stems.")) return executeSeparation(method, p);
     if (method.startsWith("analysis.")) return executeAnalysis(method, p);
     if (method.startsWith("pitch.")) return executePitch(method, p);
     if (method.startsWith("ara.")) return araCommand(*this, method, p);

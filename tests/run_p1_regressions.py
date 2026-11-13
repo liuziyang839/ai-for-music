@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -68,7 +69,8 @@ def main():
     for name, command, artifact in SUITES:
         print('START', name, flush=True)
         start = time.monotonic()
-        result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        environment = dict(os.environ, AFM_DISABLE_HARDWARE_MIDI='1')
+        result = subprocess.run(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = ROOT/'.runtime'/f'p1-{args.stage}-regression-{name}.log'
         log.write_bytes(result.stdout)
         case = {'command': command, 'exitCode': result.returncode, 'seconds': round(time.monotonic()-start, 3),

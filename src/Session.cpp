@@ -297,6 +297,7 @@ Session::~Session() {
     stopChainPlayback(false);
     stopTakePreview();
     for (auto& j : jobs) {
+        if (j->separation) stopSeparation(*j);
         if (j->analysis) stopAnalysis(*j);
         if (j->process.isRunning()) {
             j->process.kill();
@@ -614,6 +615,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
+    if (method == "stems.status" || method == "stems.cancel") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
@@ -898,7 +900,7 @@ var Session::request(const var& envelope, Source source) {
         if (!live) for (auto& job : jobs) updateJob(*job);
         const bool readOnly = readCommand || (method == "track.automation_mode"
             && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
-        const bool startsTrackRender = method == "track.freeze" || method == "track.bounce"
+        const bool startsTrackRender = method == "stems.separate" || method == "track.freeze" || method == "track.bounce"
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
         const bool chainStop = method == "chain.stop" || (chainPlayback
             && (method == "transport.stop" || method == "transport.toggle"));
