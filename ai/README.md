@@ -1,7 +1,7 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
-The release-host realtime investigation adds no MCP tools; the catalog remains
-194 entries. Private `test.realtime.start/get` are available only with
+The release-host realtime investigation adds no MCP tools. SCNet separation adds
+three tools, bringing the catalog to 197 entries. Private `test.realtime.start/get` are available only with
 `--headless --test-inputs --test-latency`, without enabling MIDI injection.
 `AFM_MESSAGE_THREAD_TRACE=1` attributes slow native message tasks;
 `AFM_CONTROL_TIMING=1` adds host TCP phase timestamps and
@@ -38,7 +38,7 @@ project scale with strength 0–1. `pitch.split`, `pitch.merge`, `pitch.reset`,
 Reset without IDs applies to every blob. A gesture is one edit command and one undo
 step. Edits save immediately while the prior complete cache plays. Background
 completion updates the managed cache. Solidification creates a new asset.
-ARA adds five typed tools, bringing the catalog to 194 entries. `ara.plugins()`
+ARA provides five typed tools. `ara.plugins()`
 returns scanned ARA-capable VST3 IDs, versions and SDK metadata. `ara.get(clip_id)`
 reads binding, source access, reported analysis and actual submitted regions.
 `ara.enable(clip_id,plugin_id)` and `ara.disable(clip_id)` each use one history
@@ -579,7 +579,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 194
+test launches the actual server, completes the MCP handshake, discovers the 197
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
@@ -609,3 +609,16 @@ Folder move/duplicate uses the track commands and includes descendants. Folder f
 VCA offsets span silence (`-100`) through +12 dB per controller. The aggregate of controllers, ancestors and combined envelopes is capped at +24 dB in a hidden, zero-latency member gain processor with 15 ms smoothing. Member faders retain their +6 dB maximum. Pre-fader sends retain their original signal, and post-fader sends follow VCA gain. `get_project` reports `vca_gain_limited` alongside effective gain when the aggregate reaches its limit.
 
 Use normal track automation-mode tools and the `volume` automation target for VCA automation. `get_project` includes VCA direct members, resolved controllers and effective gain. Combine envelopes appear as `vca:<envelopeId>` member targets. Multiple distinct VCA ancestors add once in dB, while member faders retain their own values. The six folder tools and six VCA tools bring the typed tool catalog to 143 entries before the six MIDI Learn tools (149 total).
+
+
+### SCNet separation
+
+`stems.separate(clip_id, mode="four", quality="fast", lossless=True)` returns a job ID.
+Modes are four, vocals (vocals + accompaniment), and instrumental (accompaniment only).
+Fast uses bundled MIT SCNet INT8; high uses bundled MIT SCNet-large INT8. Poll
+`stems.status(job_id)` for progress/remaining time/results, or `stems.cancel(job_id)`.
+Completion creates managed Assets and aligned child tracks in an organizational folder, preserves
+clip fades/gain, and mutes the original clip in one undo transaction. Cancellation/failure leaves
+no partial result; changed source/project is rejected. Lossless assigns the residual to other or
+accompaniment. Training-data restrictions are distinct from the explicitly MIT pretrained weights.
+See [SCNet design, sources and gates](../docs/stem-separation.md).

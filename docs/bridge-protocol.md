@@ -1247,3 +1247,29 @@ Snapshots expose boolean `vcaGainLimited`. `afm_transport.vcaGainLimited` contai
 Distinct VCA ancestors add once in dB. Organizational folders expand to descendants, stopping gain inheritance at summing buses. Summing folders receive their own control offset at the bus. Muting and soloing propagate through the complete membership graph. VCA heads have no clips, inserts, sends or audio routes and are excluded from stems.
 
 Combine preserves each lost source's original fader-domain interpolation in a hidden member envelope. Members expose these editable curves as `vca:<envelopeId>` automation targets. The source's original read policy is retained at combine time. Explicit member-mode selection releases that policy, and explicit envelope-curve editing releases it for that curve. Existing member faders, automation and surviving controller paths continue to contribute. Current inherited mute/solo flags are copied into members. Normal deletion releases those flags through the common control synchronizer.
+
+## Native audio stem separation
+
+`stems.separate {clipId, mode?: "four"|"vocals"|"instrumental", quality?: "fast"|"high", lossless?: boolean}`
+returns `{jobId}`. This revisioned start command snapshots only the visible audio clip. Defaults are
+four, fast (SCNet INT8), lossless=true. High uses SCNet-large INT8, not shift averaging.
+It starts an owned render/analysis process and publishes all result clips automatically as one undo
+transaction when complete. Ordinary editing and playback continue; recording prevents start/publication.
+
+`stems.status {jobId}` (read only) returns `{jobId,kind:"separation",running,progress,message,
+elapsedSeconds,remainingSeconds,workerPid,result}`. `remainingSeconds=0` during initial preparation
+means no calibrated estimate is available. Result includes `ok`, model ID, file/stem/track/clip IDs,
+folderId, source sample rate, exact frames/channels, residualRmsDbfs, maximumReconstructionError,
+inferenceSeconds, processingSeconds and peakWorkingSetBytes. File paths are managed project Assets.
+
+`stems.cancel {jobId}` cancels only that running separation, waits for its owned worker to stop and
+cleans its snapshot/staging directory. No partial tracks or finished assets remain. Changed source
+clip/file/project rejects automatic application. Failed results contain a Chinese error. A successful
+four/vocals job adds an organizational folder, aligned float WAV clips with copied gain/pan/fades and
+mutes the original clip in one undo step; redo and save/reopen retain the Assets. Instrumental mode
+keeps only the accompaniment. Undo retains files needed for redo.
+
+The worker verifies both model and ORT DLL byte counts/SHA-256 before loading and uses CPU ORT 1.23.2.
+INT8 describes stored weights; inference uses float32. Models and licenses are in models/manifest.json
+and third_party/scnet. No model download occurs during a separation request. See stem-separation.md
+for frozen reference revisions, synthetic gates and performance scope.
