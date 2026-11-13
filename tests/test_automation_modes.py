@@ -390,6 +390,14 @@ def audio_contract(exe):
     from test_pdc import metrics, RATE
     from test_v3 import rms
     import math
+    def window_start(h):
+        anchor = clock_anchor(h)
+        sampled_at = time.perf_counter()
+        # The metrics file can contain an old callback/QPC pair. Project that
+        # pair to now, then start at a whole block, rather than replaying its
+        # old frame number as the beginning of a new measurement window.
+        frame_now = anchor[1] + (sampled_at-anchor[0])*RATE
+        return math.ceil(frame_now/480)*480, anchor, sampled_at
     result = {}
     for mode in ('off', 'read', 'touch', 'latch', 'write'):
         with native_host(exe, inputs=True, audio_config={}) as h:
@@ -407,18 +415,30 @@ def audio_contract(exe):
             revision = h.read()['revision']
             gesture = uuid.uuid4().hex
             live(h, gesture, 'begin', target(track), revision=revision)
+            update_started = time.perf_counter()
             live(h, gesture, 'update', value=-24, revision=revision)
+            update_finished = time.perf_counter()
             time.sleep(.15)
-            first = clock_anchor(h)[1]
+            first, hold_anchor, anchor_read_at = window_start(h)
             start_seconds = h.read()['positionSeconds']
             # Measure an actual 150 ms capture window. Repeated reads of the
             # 100 ms metrics cache can return the same frame under UI stalls.
             last = first + round(.15 * RATE)
             during, jump = levels(h, first, last)
-            assert all(abs(x['db'] + 24) < .1 for x in during), (mode, during)
+            diagnostics = dict(mode=mode, during=during, firstFrame=first, lastFrame=last,
+                updateStarted=update_started, updateFinished=update_finished,
+                updateRoundTripMs=(update_finished-update_started)*1000,
+                anchorFrame=hold_anchor[1],anchorAfterUpdateMs=(hold_anchor[0]-update_finished)*1000,
+                windowStartAfterUpdateMs=(hold_anchor[0]+(first-hold_anchor[1])/RATE-update_finished)*1000,
+                sampledAnchorAgeMs=(anchor_read_at-hold_anchor[0])*1000,
+                maximumDuringErrorDb=max(abs(x['db']+24) for x in during))
+            if not all(abs(x['db'] + 24) < .1 for x in during):
+                error = AssertionError('Automation hold audio gate')
+                error.measurements = diagnostics
+                raise error
             live(h, gesture, 'end', value=-24, revision=revision)
             time.sleep(.2)
-            first = clock_anchor(h)[1]
+            first, _, _ = window_start(h)
             last = first + round(.15 * RATE)
             after, release_jump = levels(h, first, last)
             _, transition_jump = levels(h, transition_first, last)
@@ -436,7 +456,8 @@ def audio_contract(exe):
                 db = None
             result[mode] = {'workspace': str(h.workspace), 'duringDb': sum(x['db'] for x in during)/len(during),
                             'afterReleaseDb': sum(x['db'] for x in after)/len(after), 'renderDb': db,
-                            'maxAdjacentSampleDelta': max(jump, release_jump, transition_jump), 'sampleJumpThreshold': .004}
+                            'maxAdjacentSampleDelta': max(jump, release_jump, transition_jump), 'sampleJumpThreshold': .004,
+                            'holdDiagnostics': diagnostics}
     return result
 
 
@@ -472,8 +493,10 @@ def main():
         try:
             result = cases[name]()
             result['passed'] = True
-        except Exception:
+        except Exception as error:
             result = {'passed': False, 'error': traceback.format_exc()}
+            if hasattr(error, 'measurements'):
+                result['measurements'] = error.measurements
         report['cases'][name] = result
         print('DONE', name, result['passed'], flush=True)
     report['passed'] = all(case['passed'] for case in report['cases'].values())
