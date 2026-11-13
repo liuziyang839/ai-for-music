@@ -11,12 +11,19 @@ $archive = Join-Path $cache 'onnxruntime-win-x64-1.23.2.zip'
 Get-VerifiedAsset 'https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip' $archive '0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd'
 $sdk = Join-Path $analysisRoot '.deps/onnxruntime-win-x64-1.23.2'
 if (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/onnxruntime_cxx_api.h'))) { Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $analysisRoot '.deps') -Force }
-$model = $manifest.models[0]
-Get-VerifiedAsset $model.url (Join-Path $analysisRoot 'models/basic-pitch.onnx') $model.sha256
+foreach ($model in $manifest.models) {
+    Get-VerifiedAsset $model.url (Join-Path $analysisRoot ('models/' + $model.file)) $model.sha256
+}
 if ((Get-FileHash -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.runtime.sha256) { throw 'Runtime DLL integrity check failed' }
 foreach ($destination in @((Join-Path $analysisRoot 'app'), (Join-Path $analysisRoot 'build/AIForMusic_artefacts/Release'))) {
     New-Item -ItemType Directory -Force -Path $destination, (Join-Path $destination 'models'), (Join-Path $destination 'licenses') | Out-Null
     Copy-Item -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Destination $destination -Force
-    Copy-Item -LiteralPath (Join-Path $analysisRoot 'models/basic-pitch.onnx'), (Join-Path $analysisRoot 'models/manifest.json') -Destination (Join-Path $destination 'models') -Force
+    Copy-Item -LiteralPath (Join-Path $analysisRoot 'models/manifest.json') -Destination (Join-Path $destination 'models') -Force
+    foreach ($model in $manifest.models) {
+        Copy-Item -LiteralPath (Join-Path $analysisRoot ('models/' + $model.file)) -Destination (Join-Path $destination 'models') -Force
+    }
     Copy-Item -Path (Join-Path $analysisRoot 'third_party/inference/*.txt') -Destination (Join-Path $destination 'licenses') -Force
+    if (Test-Path -LiteralPath (Join-Path $analysisRoot 'third_party/scnet')) {
+        Copy-Item -Path (Join-Path $analysisRoot 'third_party/scnet/*.txt') -Destination (Join-Path $destination 'licenses') -Force
+    }
 }

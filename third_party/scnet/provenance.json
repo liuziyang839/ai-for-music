@@ -1,0 +1,47 @@
+[
+  {
+    "file": "converter-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/audiojs/neural/3ef9c0469766ddf98592a80338435ac8f4a693a9/LICENSE",
+    "sha256": "8fa9a071713f6dd69c723230836ebd9fb883d8f0f5e9cc17784198046d445d8d"
+  },
+  {
+    "file": "export-scnet.py",
+    "url": "https://raw.githubusercontent.com/audiojs/neural/3ef9c0469766ddf98592a80338435ac8f4a693a9/packages/neural-separate/scripts/export-scnet.py",
+    "sha256": "b6c7af1d7ca05f0b7821c885241c90c6020bd2c0553ab7c8503d4199bfa18a7b"
+  },
+  {
+    "file": "separate.js",
+    "url": "https://raw.githubusercontent.com/audiojs/neural/3ef9c0469766ddf98592a80338435ac8f4a693a9/packages/neural-separate/separate.js",
+    "sha256": "3afda1d2bba4335211bae91dce871f2ee2072800f916704f7b51968461c115ef"
+  },
+  {
+    "file": "NOTICE",
+    "url": "https://raw.githubusercontent.com/audiojs/neural/3ef9c0469766ddf98592a80338435ac8f4a693a9/packages/neural-separate/NOTICE",
+    "sha256": "6cc6423ea52f32141f50ee9e7a3835522b021ed4f792172c975571d8ab1e987b"
+  },
+  {
+    "file": "small-card.md",
+    "url": "https://huggingface.co/audiojs/scnet/raw/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/README.md",
+    "sha256": "c12b8c9a4fa083cab96704b635fea707ad387ce3ce247fb1ae74a874880dde61"
+  },
+  {
+    "file": "large-card.md",
+    "url": "https://huggingface.co/audiojs/scnet-large/raw/95f22d9e68f6cab78aef358f1a0de248d4edf805/README.md",
+    "sha256": "8421cadca7f233a6a4efd2105104c20e45262abbef1025b0d41b9dce72b111cc"
+  },
+  {
+    "file": "SCNet-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/starrytong/SCNet/5d95bf96b19c3eede63248d171efeca8e3abb948/LICENSE",
+    "sha256": "0bdf1b69335198118ab16cfc50d337b496b8c6d90e83beeaba4643781ab62513"
+  },
+  {
+    "file": "SCNet-INT8-LICENSE.txt",
+    "url": "https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/LICENSE",
+    "sha256": "0bdf1b69335198118ab16cfc50d337b496b8c6d90e83beeaba4643781ab62513"
+  },
+  {
+    "file": "SCNet-large-INT8-LICENSE.txt",
+    "url": "https://huggingface.co/audiojs/scnet-large/resolve/95f22d9e68f6cab78aef358f1a0de248d4edf805/LICENSE",
+    "sha256": "0bdf1b69335198118ab16cfc50d337b496b8c6d90e83beeaba4643781ab62513"
+  }
+]

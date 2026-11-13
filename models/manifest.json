@@ -21,6 +21,54 @@
       "file": "basic-pitch.onnx",
       "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
       "bytes": 230444
+    },
+    {
+      "id": "scnet",
+      "name": "SCNET INT8",
+      "version": "e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46",
+      "url": "https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx",
+      "license": "MIT",
+      "licenseUrl": "https://huggingface.co/audiojs/scnet/blob/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/LICENSE",
+      "weightGrantUrl": "https://github.com/starrytong/SCNet/issues/35#issuecomment-4999873539",
+      "converterLicenseUrl": "https://github.com/audiojs/neural/blob/3ef9c0469766ddf98592a80338435ac8f4a693a9/LICENSE",
+      "converterRevision": "3ef9c0469766ddf98592a80338435ac8f4a693a9",
+      "sourceCheckpointSha256": "1bc0d1abb20bfdf966dcd07637bafd03e4bc13653d09ef18bc9b3e342eafe2aa",
+      "file": "scnet.int8.onnx",
+      "sha256": "98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845",
+      "bytes": 12900277,
+      "sampleRate": 44100,
+      "segmentSamples": 485100,
+      "sources": [
+        "drums",
+        "bass",
+        "other",
+        "vocals"
+      ],
+      "trainingData": "MUSDB18-HQ (research/educational use restrictions; pretrained weights explicitly MIT)"
+    },
+    {
+      "id": "scnet-large",
+      "name": "SCNET-LARGE INT8",
+      "version": "95f22d9e68f6cab78aef358f1a0de248d4edf805",
+      "url": "https://huggingface.co/audiojs/scnet-large/resolve/95f22d9e68f6cab78aef358f1a0de248d4edf805/scnet-large.int8.onnx",
+      "license": "MIT",
+      "licenseUrl": "https://huggingface.co/audiojs/scnet-large/blob/95f22d9e68f6cab78aef358f1a0de248d4edf805/LICENSE",
+      "weightGrantUrl": "https://github.com/starrytong/SCNet/issues/35#issuecomment-4999873539",
+      "converterLicenseUrl": "https://github.com/audiojs/neural/blob/3ef9c0469766ddf98592a80338435ac8f4a693a9/LICENSE",
+      "converterRevision": "3ef9c0469766ddf98592a80338435ac8f4a693a9",
+      "sourceCheckpointSha256": "65900dfa07d6b6e5d784c0f143920200a4bd281d6e78a806c549d0b912d5885e",
+      "file": "scnet-large.int8.onnx",
+      "sha256": "b2dc586a1e0e6c0afe4915e9057ea29111397b7bbf589edc3d85de91de79cd72",
+      "bytes": 45082486,
+      "sampleRate": 44100,
+      "segmentSamples": 485100,
+      "sources": [
+        "drums",
+        "bass",
+        "other",
+        "vocals"
+      ],
+      "trainingData": "MUSDB18-HQ (research/educational use restrictions; pretrained weights explicitly MIT)"
     }
   ]
 }

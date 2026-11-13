@@ -83,3 +83,26 @@ The modified layer is GPL-3.0-or-later. Detailed provenance and local changes:
 This is a reverse-engineered compatibility layer, **not the Steinberg VST2 SDK**.
 No original Steinberg VST2 SDK is included. Existing Tracktion, JUCE, WebView2 and
 other dependencies retain their own upstream notices and license terms.
+
+## SCNet stem-separation evaluation
+
+SCNet and SCNet-large pretrained weights are MIT, expressly granted by the
+author on 2026-07-17, including redistribution of ONNX conversions:
+https://github.com/starrytong/SCNet/issues/35#issuecomment-4999873539
+Copyright (c) 2024 starrytong. Full MIT text is in
+`third_party/scnet/SCNet-LICENSE.txt` and the two model LICENSE files.
+
+The selected INT8 exports are by audiojs, with fixed revisions, URLs, byte counts
+and SHA-256 in `models/manifest.json`. Converter source revision
+`3ef9c0469766ddf98592a80338435ac8f4a693a9` uses MIT (Copyright Dmitry Iv);
+its prefatory dedication expressly does not alter the material license.
+Full converter license and attribution NOTICE are retained in `third_party/scnet/`.
+The checkpoint release implementation is ZFTurbo/Music-Source-Separation-Training,
+revision `84b1eac0887756b4f1a9d7a1ff49105939749ed2` (MIT), credited there.
+
+Training data MUSDB18-HQ has research/educational-use restrictions, including
+commercial-use restrictions without rights-holder permission:
+https://zenodo.org/records/3338373 . Those dataset terms are distinct from the
+author's explicit MIT grant for the released pretrained weights. No dataset is
+included or downloaded by this implementation. See the model cards and retained
+provenance for the unresolved downstream reach of dataset terms.

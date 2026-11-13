@@ -46,7 +46,9 @@ var modelCatalog(const File& folder, bool licenses) {
         juce::Array<var> notices;
         for (auto name : {"Basic-Pitch-LICENSE.txt", "Basic-Pitch-NOTICE.txt", "ONNX-Runtime-LICENSE.txt", "ONNX-Runtime-ThirdPartyNotices.txt",
                           "Rubber-Band-COPYING.txt", "Signalsmith-Stretch-LICENSE.txt", "Signalsmith-Linear-LICENSE.txt",
-                          "ARA-API-LICENSE.txt", "ARA-Library-LICENSE.txt", "ARA-SDK-NOTICE.txt"})
+                          "ARA-API-LICENSE.txt", "ARA-Library-LICENSE.txt", "ARA-SDK-NOTICE.txt",
+                          "SCNet-LICENSE.txt", "SCNet-Converter-LICENSE.txt", "SCNet-Converter-NOTICE.txt",
+                          "SCNet-Training-Repository-LICENSE.txt", "SCNet-INT8-LICENSE.txt", "SCNet-large-INT8-LICENSE.txt"})
             notices.add(record({{"name", name}, {"text", folder.getChildFile("licenses").getChildFile(name).loadFileAsString()}}));
         fields->setProperty("notices", notices);
         fields->setProperty("pitchEngines", juce::JSON::parse(folder.getChildFile("licenses/pitch-manifest.json")));
@@ -63,10 +65,13 @@ ModelOutput runBasicPitch(const Audio& audio, const File& folder, const Progress
     progress(.02, "Verifying local model");
     const auto description = manifest(folder);
     const auto models = description["models"];
-    need(models.size() == 1 && models[0]["id"].toString() == "basic-pitch", "Unknown model manifest entry");
+    var basicPitch;
+    for (int i = 0; i < models.size(); ++i)
+        if (models[i]["id"].toString() == "basic-pitch") basicPitch = models[i];
+    need(basicPitch.isObject(), "Basic Pitch model manifest entry missing");
     const auto model = folder.getChildFile("models/basic-pitch.onnx");
     const auto dll = folder.getChildFile("onnxruntime.dll");
-    verify(model, models[0]); verify(dll, description["runtime"]);
+    verify(model, basicPitch); verify(dll, description["runtime"]);
     // All ORT objects die before the app-local DLL. The main audio/UI process
     // never loads this library; even a native runtime fault stays in this worker.
     juce::DynamicLibrary library;
