@@ -8,11 +8,16 @@ var runWorker(const File& configFile,const File& applicationFolder) {
     juce::Process::setPriority(juce::Process::LowPriority);
     const auto config=juce::JSON::parse(configFile);
     const File cancelled(config["cancelFile"].toString()),progressFile(config["progressFile"].toString());
-    const auto started=std::chrono::steady_clock::now();double lastProgress=-1;
+    const auto started=std::chrono::steady_clock::now();double lastProgress=-1;String lastMessage;
     const Progress progress=[&](double value,const String& message){
         need(!cancelled.existsAsFile(),"Analysis cancelled");
         value=std::max(lastProgress,value);
-        if(value>=lastProgress+.005||value>=1){progressFile.replaceWithText(juce::JSON::toString(record({{"progress",value},{"message",message},{"workerPid",(juce::int64)GetCurrentProcessId()}})));lastProgress=value;}
+        if(value>=lastProgress+.005||value>=1||message!=lastMessage){
+            juce::TemporaryFile temporary(progressFile);
+            need(temporary.getFile().replaceWithText(juce::JSON::toString(record({{"progress",value},{"message",message},{"workerPid",(juce::int64)GetCurrentProcessId()}})))
+                &&temporary.overwriteTargetFileWithTemporary(),"Cannot publish analysis progress");
+            lastProgress=value;lastMessage=message;
+        }
     };
     try {
         need(config.isObject(),"Invalid analysis configuration");

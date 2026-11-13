@@ -1,4 +1,4 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -16,9 +16,10 @@ foreach ($entry in $compilerEnvironment) {
     if ($index -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0,$index), $entry.Substring($index+1), 'Process') }
 }
 $midiTestOption = if ($TestMidi) { 'ON' } else { 'OFF' }
+$stemTestOption = if ($StemTests) { 'ON' } else { 'OFF' }
 $pitchTestOption = if ($PitchTests) { 'ON' } else { 'OFF' }
 $araTestOption = if ($AraTests) { 'ON' } else { 'OFF' }
-& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption" "-DAFM_BUILD_PITCH_BENCH=$pitchTestOption" "-DAFM_BUILD_ARA_TEST=$araTestOption"
+& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption" "-DAFM_ENABLE_STEM_TESTS=$stemTestOption" "-DAFM_BUILD_PITCH_BENCH=$pitchTestOption" "-DAFM_BUILD_ARA_TEST=$araTestOption"
 if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
 & $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
@@ -54,7 +55,6 @@ elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {
         if ($LASTEXITCODE -ne 0) { throw 'UI build failed.' }
         if (-not (Test-Path -LiteralPath 'dist\index.html')) { throw 'UI build did not produce dist/index.html.' }
         $destination = Join-Path $applicationDirectory 'ui'
-        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
         Copy-Item -Path (Join-Path $uiDirectory 'dist\*') -Destination $destination -Recurse -Force
     } catch { Write-Warning "Native build succeeded; skipping UI: $_" }

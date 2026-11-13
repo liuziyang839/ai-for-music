@@ -388,6 +388,7 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
         transport.stop(false, false);
         transport.freePlaybackContext();
         transport.removeListener(this);
+        transport.removeChangeListener(this);
     }
     if (midiMapping) midiMapping->clearLatencyObservation();
     detachStateListeners();
@@ -433,6 +434,7 @@ void Session::prepareEdit() {
     transport.loopPoint2.referTo(transport.state, te::IDs::loopPoint2, undo);
     transport.looping.referTo(transport.state, te::IDs::looping, undo);
     transport.addListener(this);
+    transport.addChangeListener(this);
     builtinContinuity = std::make_unique<BuiltinContinuity>(*edit);
     recordingNotice.clear();
     restoreLegacyTakes();
@@ -615,7 +617,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
-    if (method == "stems.status" || method == "stems.cancel") return true;
+    if (method == "stems.status" || method == "stems.cancel" || method == "stems.estimate") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;

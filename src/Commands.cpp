@@ -104,7 +104,11 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
         || method == "transport.midi_cycle")
-        return executeRecording(method, p);
+    {
+        auto result=executeRecording(method,p);
+        if(method=="transport.record")updateSeparationPolicy();
+        return result;
+    }
     if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
     if (method == "project.save") { save(); return object({{"path", projectFolder.getFullPathName()}}); }
     if (method == "project.new") { newProject(); return snapshot(); }
@@ -120,16 +124,20 @@ var Session::execute(const String& method, const var& p) {
         // A completed automation pass is the next undo action after stop.
         if (!play && automationModes && automationModes->finishPass()) {
             transport.stop(false, false);
+            updateSeparationPolicy();
             captureNativeParameterState();
             return true;
         }
-        if (!play && transport.isRecording()) { stopRecordingPass(); return true; }
+        if (!play && transport.isRecording()) { stopRecordingPass(); updateSeparationPolicy(); return true; }
         if (!play) {
             collectSceneCapture(true);
             returnSceneTracks();
         }
         clearPunchPostRoll();
-        auto setPlaying = [&transport](bool enabled) { if (enabled) transport.play(false); else transport.stop(false, false); };
+        auto setPlaying = [this, &transport](bool enabled) {
+            if (enabled) transport.play(false); else transport.stop(false, false);
+            updateSeparationPolicy();
+        };
         edit->getUndoManager().perform(new CallbackAction([this, setPlaying, play] {
             setPlaying(play);
             if (play && automationModes) automationModes->playbackStarted();

@@ -87,6 +87,7 @@ void Session::attachStateListeners() {
 void Session::changeListenerCallback(ChangeBroadcaster* source) {
     const juce::MessageManager::ScopedTaskObservation task("listener.change");
     syncHeaderDirty = true;
+    if(edit && source==&edit->getTransport())updateSeparationPolicy();
     if (midiMapping && (source == &engine.getDeviceManager() || source == &engine.getDeviceManager().deviceManager)) {
         midiMapping->refreshInputs();
         if (midiControllers) midiControllers->refresh();

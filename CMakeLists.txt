@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(AIForMusic VERSION 0.1.0 LANGUAGES C CXX)
 option(AFM_ENABLE_MIDI_TESTS "Enable guarded headless MIDI injection/capture" OFF)
+option(AFM_ENABLE_STEM_TESTS "Enable guarded SCNet allocation failure injection" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -124,6 +125,9 @@ target_compile_definitions(AIForMusic PRIVATE
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp)
 target_sources(AIForMusic PRIVATE src/SCNetInference.cpp src/StemWorker.cpp src/StemSeparation.cpp)
+# Scope the application's switch to SCNet; the standalone probe defines its own.
+set_property(SOURCE src/SCNetInference.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,AIForMusic>:AFM_STEMS_TESTS=$<BOOL:${AFM_ENABLE_STEM_TESTS}>>")
 set_source_files_properties(src/SCNetInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp src/AraEdits.cpp
     .deps/rubberband-4.0.0/single/RubberBandSingle.cpp)
@@ -134,7 +138,7 @@ set_source_files_properties(.deps/rubberband-4.0.0/single/RubberBandSingle.cpp P
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra juce::juce_dsp juce_ara_sdk avrt psapi dbghelp)
+    juce::juce_gui_extra juce::juce_dsp juce_ara_sdk avrt psapi dbghelp dxgi d3d12)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
     target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)
@@ -177,8 +181,8 @@ juce_add_console_app(AFMBasicPitchTest PRODUCT_NAME "AFM Basic Pitch Test")
 juce_add_console_app(AFMSCNetTest PRODUCT_NAME "AFM SCNet Test")
 target_sources(AFMSCNetTest PRIVATE tests/SCNetInferenceTest.cpp src/SCNetInference.cpp src/LocalInference.cpp)
 target_include_directories(AFMSCNetTest PRIVATE .deps/onnxruntime-win-x64-1.23.2/include)
-target_link_libraries(AFMSCNetTest PRIVATE juce::juce_dsp juce::juce_audio_formats bcrypt psapi)
-target_compile_definitions(AFMSCNetTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_link_libraries(AFMSCNetTest PRIVATE juce::juce_dsp juce::juce_audio_formats bcrypt psapi dxgi d3d12)
+target_compile_definitions(AFMSCNetTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 AFM_STEMS_TESTS=1)
 if(MSVC)
     target_compile_options(AFMSCNetTest PRIVATE /utf-8 /W3)
 endif()

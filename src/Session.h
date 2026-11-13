@@ -229,14 +229,17 @@ private:
     void updateSeparation(Job&);
     void stopSeparation(Job&);
     void cleanSeparation(Job&);
+    void updateSeparationPolicy();
     struct SeparationJob {
         std::unique_ptr<juce::ChildProcess> worker;
         juce::File directory, project, source, snapshot, destination;
         juce::ValueTree projectState, clipState;
         String clipId, stateXml;
-        var config;
+        var config, progress;
         juce::int64 size=0, modified=0;
+        juce::int64 policyRevision=0, policyPublishedTicks=0;
         bool preparing=true, cancelled=false;
+        int realtime=-1;
     };
     var executePitch(const String&, const var&);
     void updatePitch(Job&);

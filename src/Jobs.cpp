@@ -150,8 +150,10 @@ var Session::jobStatus(const String& id) {
         updateJob(*job);
         auto status = object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
         if (job->separation) {
-            const auto& data=*job->separation;
-            const auto progress=JSON::parse(data.directory.getChildFile("progress.json"));
+            auto& data=*job->separation;
+            const auto latest=JSON::parse(data.directory.getChildFile("progress.json"));
+            if (latest.isObject()) data.progress=latest;
+            const auto& progress=data.progress;
             const double value=job->collected?1.:data.preparing?.01:.05+.94*(double)progress["progress"];
             const double elapsed=(Time::getMillisecondCounterHiRes()-job->started)/1000.;
             auto* fields=status.getDynamicObject();
@@ -159,7 +161,21 @@ var Session::jobStatus(const String& id) {
             fields->setProperty("message",data.preparing?String::fromUTF8("正在准备可见音频"):progress["message"].toString());
             fields->setProperty("workerPid",progress["workerPid"]);
             fields->setProperty("elapsedSeconds",elapsed);
+            fields->setProperty("requestedPolicyRevision",data.policyRevision);
+            fields->setProperty("policyPublishedTicks",data.policyPublishedTicks);
             fields->setProperty("remainingSeconds",job->collected?0.:value>.08?elapsed*(1-value)/value:0.);
+            const auto execution=JSON::parse(data.directory.getChildFile("execution.json"));
+            if(execution.isObject()) {
+                for(const auto& key:{"provider","device","threads","cpuThreads","priorityClass","realtime","completedSegments","totalSegments","fallbackReason",
+                                    "activeSegment","phase","policyRevision","policyHistory","restartedOnCpu"})
+                    fields->setProperty(key,execution[key]);
+                fields->setProperty("remainingSeconds",job->collected?0.:std::max(1.,(double)execution["remainingSeconds"]
+                    -(Time::currentTimeMillis()-(int64)execution["updatedAtMs"])/1000.));
+            } else if(job->collected && job->result["execution"].isObject()) {
+                fields->setProperty("provider",job->result["execution"]["provider"]);
+                fields->setProperty("device",job->result["execution"]["device"]);
+                fields->setProperty("fallbackReason",job->result["execution"]["fallbackReason"]);
+            }
         }
         if (job->analysis) {
             const auto progress = JSON::parse(job->analysis->progressFile);

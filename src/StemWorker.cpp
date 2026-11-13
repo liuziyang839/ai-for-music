@@ -8,147 +8,382 @@
 
 namespace afm::stems {
 using namespace juce;
-static void need(bool condition, const char* message) { analysis::need(condition, String::fromUTF8(message)); }
 using analysis::record;
 using Channels = std::vector<std::vector<float>>;
+using Clock = std::chrono::steady_clock;
+static void need(bool condition, const char* message) {
+    if (!condition) analysis::need(false, String::fromUTF8(message));
+}
 static int reflect(int64 i, int n) {
     if (n <= 1) return 0;
-    const int64 period = 2LL*(n-1);
-    i = (i%period+period)%period;
-    return (int)(i < n ? i : period-i);
+    const int64 period = 2LL * (n - 1);
+    i = (i % period + period) % period;
+    return (int)(i < n ? i : period - i);
 }
 
-// Symmetric, bandlimited rational resampling: output sample i is centered
-// exactly at i*inputRate/outputRate, with no causal delay to trim or guess.
-static Channels resample(const Channels& x, int inRate, int outRate, int count, const analysis::Progress& progress) {
-    if (inRate == outRate && count == (int)x[0].size()) return x;
-    constexpr int half = 64, taps = 2*half;
-    const int phases = outRate/std::gcd(inRate,outRate), n = (int)x[0].size();
-    const double cutoff = .96*std::min(1., (double)outRate/inRate);
-    std::vector<std::array<double,taps>> filters((size_t)phases);
-    for (int p=0; p<phases; ++p) {
-        double sum=0;
-        for (int k=0; k<taps; ++k) {
-            const double d=k-half+1-(double)p/phases;
-            const double a=MathConstants<double>::pi*d*cutoff;
-            const double window=.42+.5*std::cos(MathConstants<double>::pi*d/half)+.08*std::cos(2*MathConstants<double>::pi*d/half);
-            const double w=std::abs(d)<half ? (std::abs(a)<1e-12?cutoff:cutoff*std::sin(a)/a)*window : 0;
-            filters[(size_t)p][(size_t)k]=w;sum+=w;
-        }
-        for (auto& w:filters[(size_t)p]) w/=sum;
+// Random access is bounded to one requested block, including reflected edges.
+// The original and intermediate audio remain on disk for the entire job.
+class WaveReader {
+public:
+    WaveReader(const File& file, int wantedChannels, int64 first = 0, int length = 0)
+        : channels(wantedChannels), offset(first) {
+        AudioFormatManager formats; formats.registerBasicFormats();
+        reader.reset(formats.createReaderFor(file));
+        need(reader != nullptr, "无法读取音轨文件");
+        rate = (int)std::llround(reader->sampleRate);
+        count = length > 0 ? length : (int)reader->lengthInSamples;
+        need((channels == 1 || channels == 2) && rate >= 8000 && rate <= 192000
+            && count > 0 && first >= 0 && first + count <= reader->lengthInSamples, "无法读取完整的可见音频区域");
     }
-    Channels y(x.size(),std::vector<float>((size_t)count));
-    const int divisor=std::gcd(inRate,outRate);
-    for (int i=0; i<count; ++i) {
-        if (i%8192==0) progress((double)i/std::max(1,count), String::fromUTF8("高质量重采样"));
-        const int64 numerator=(int64)i*inRate;
-        const int64 centre=numerator/outRate;
-        const auto& weights=filters[(size_t)((numerator%outRate)/divisor)];
-        for (size_t c=0;c<x.size();++c) {
-            double sum=0;
-            for(int k=0;k<taps;++k) sum+=x[c][(size_t)reflect(centre+k-half+1,n)]*weights[(size_t)k];
-            y[c][(size_t)i]=(float)sum;
+    Channels read(int64 start, int length) {
+        need(length > 0, "音轨读取长度无效");
+        int lo, hi;
+        const bool interior = start >= 0 && start + length <= count;
+        if (interior) { lo = (int)start; hi = lo + length - 1; }
+        else {
+            lo = count - 1; hi = 0;
+            for (int i = 0; i < length; ++i) { const int at = reflect(start + i, count); lo = std::min(lo, at); hi = std::max(hi, at); }
+        }
+        AudioBuffer<float> buffer(std::min(2, (int)reader->numChannels), hi - lo + 1);
+        need(reader->read(&buffer, 0, buffer.getNumSamples(), offset + lo, true, true), "音频读取失败");
+        Channels result((size_t)channels, std::vector<float>((size_t)length));
+        for (int c = 0; c < channels; ++c) {
+            const auto* source = buffer.getReadPointer(std::min(c, buffer.getNumChannels() - 1));
+            for (int i = 0; i < length; ++i) {
+                const float value = source[interior ? i : reflect(start + i, count) - lo];
+                need(std::isfinite(value), "音频包含无效样本");
+                result[(size_t)c][(size_t)i] = value;
+            }
+        }
+        return result;
+    }
+    int rate = 0, count = 0, channels = 0;
+private:
+    int64 offset;
+    std::unique_ptr<AudioFormatReader> reader;
+};
+
+class WaveWriter {
+public:
+    WaveWriter(const File& file, int rate, int channels) : channelCount(channels) {
+        auto fileStream = file.createOutputStream();
+        need(fileStream != nullptr && fileStream->setPosition(0) && fileStream->truncate().wasOk(), "无法创建分离音轨文件");
+        std::unique_ptr<OutputStream> stream = std::move(fileStream);
+        WavAudioFormat wav;
+        writer = wav.createWriterFor(stream, AudioFormatWriterOptions{}.withSampleRate(rate)
+            .withNumChannels(channels).withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        need(writer != nullptr, "无法写入分离音轨");
+    }
+    void write(const Channels& samples) {
+        const float* pointers[2]{};
+        for (int c = 0; c < channelCount; ++c) pointers[c] = samples[(size_t)c].data();
+        need(writer->writeFromFloatArrays(pointers, channelCount, (int)samples[0].size()), "音轨保存失败");
+    }
+private:
+    int channelCount;
+    std::unique_ptr<AudioFormatWriter> writer;
+};
+
+// Same symmetric 128-tap Blackman sinc and exact rational phases as before.
+// Edge reflection is resolved when reading a block, outside the hot tap loop.
+class Resampler {
+public:
+    Resampler(WaveReader& input, int outputRate) : source(input), rate(outputRate) {
+        if (source.rate == rate) return;
+        divisor = std::gcd(source.rate, rate);
+        const int phases = rate / divisor;
+        const double cutoff = .96 * std::min(1., (double)rate / source.rate);
+        filters.resize((size_t)phases);
+        for (int p = 0; p < phases; ++p) {
+            double sum = 0;
+            for (int k = 0; k < taps; ++k) {
+                const double d = k - half + 1 - (double)p / phases;
+                const double a = MathConstants<double>::pi * d * cutoff;
+                const double window = .42 + .5 * std::cos(MathConstants<double>::pi * d / half)
+                    + .08 * std::cos(2 * MathConstants<double>::pi * d / half);
+                const double w = std::abs(d) < half ? (std::abs(a) < 1e-12 ? cutoff : cutoff * std::sin(a) / a) * window : 0;
+                filters[(size_t)p][(size_t)k] = w; sum += w;
+            }
+            for (auto& w : filters[(size_t)p]) w /= sum;
         }
     }
-    return y;
+    Channels read(int start, int length) {
+        if (source.rate == rate) return source.read(start, length);
+        const int64 first = (int64)start * source.rate / rate - half + 1;
+        const int64 end = (int64)(start + length - 1) * source.rate / rate + half;
+        const auto x = source.read(first, (int)(end - first + 1));
+        Channels y((size_t)source.channels, std::vector<float>((size_t)length));
+        for (int i = 0; i < length; ++i) {
+            const int64 numerator = (int64)(start + i) * source.rate;
+            const int at = (int)(numerator / rate - half + 1 - first);
+            const auto* weights = filters[(size_t)((numerator % rate) / divisor)].data();
+            for (int c = 0; c < source.channels; ++c) {
+                const auto* samples = x[(size_t)c].data() + at;
+                double sum = 0;
+                for (int k = 0; k < taps; ++k) sum += samples[k] * weights[k];
+                y[(size_t)c][(size_t)i] = (float)sum;
+            }
+        }
+        return y;
+    }
+private:
+    static constexpr int half = 64, taps = 128;
+    WaveReader& source;
+    int rate, divisor = 1;
+    std::vector<std::array<double, taps>> filters;
+};
+
+static void atomicJson(const File& target, const var& value) {
+    TemporaryFile temporary(target);
+    need(temporary.getFile().replaceWithText(JSON::toString(value, true))
+        && temporary.overwriteTargetFileWithTemporary(), "无法更新分离任务状态");
 }
 
 var separateFile(const var& config, const File& application, const analysis::Progress& progress) {
-    const auto began=std::chrono::steady_clock::now();
+    const auto began = Clock::now();
     const File input(config["path"].toString()), directory(config["outputDirectory"].toString());
-    AudioFormatManager formats;formats.registerBasicFormats();
-    std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(input));
-    const int rate=(int)config["sampleRate"], channels=(int)config["channels"], count=(int)config["frames"];
-    const int64 first=(int64)config["firstFrame"];
-    need(reader && (channels==1||channels==2) && rate>=8000 && rate<=192000 && count>0
-         && first>=0 && first+count<=reader->lengthInSamples, "无法读取完整的可见音频区域");
-    AudioBuffer<float> buffer((int)reader->numChannels,count);
-    need(reader->read(&buffer,0,count,first,true,true), "音频读取失败");
-    Channels original((size_t)channels,std::vector<float>((size_t)count));
-    for(int c=0;c<channels;++c) for(int i=0;i<count;++i) {
-        const float sample=buffer.getSample(std::min(c,buffer.getNumChannels()-1),i);
-        need(std::isfinite(sample), "音频包含无效样本");original[(size_t)c][(size_t)i]=sample;
+    const auto scratch = directory.getSiblingFile("streaming");
+    need(scratch.createDirectory().wasOk(), "无法创建流式音轨目录");
+    const int rate = (int)config["sampleRate"], channels = (int)config["channels"], count = (int)config["frames"];
+    WaveReader original(input, channels, (int64)config["firstFrame"], count);
+    need(original.rate == rate, "音频采样率不匹配");
+    constexpr int block = 16384, step = segmentSamples / 4, border = segmentSamples - step, fade = segmentSamples / 10;
+    const int64 internalFrames = std::llround((double)count * sampleRate / rate);
+    need(internalFrames > 0 && internalFrames <= std::numeric_limits<int>::max() - 2 * border, "音频长度超出分离范围");
+    const int n = (int)internalFrames;
+    const String modelId = config["quality"].toString() == "high" ? "scnet-large" : "scnet";
+    const int idleThreads = std::max(1, SystemStats::getNumPhysicalCpus() - 1);
+    const int liveThreads = std::min(2, idleThreads);
+    bool realtime = (bool)config["realtime"];
+    int64 policyRevision = 0, policyPublishedTicks = 0;
+    const File control(config["controlFile"].toString());
+    const auto readPolicy = [&] {
+        if (control.existsAsFile()) {
+            const auto state = JSON::parse(control);
+            if (state.isObject() && state.hasProperty("realtime")) {
+                realtime = (bool)state["realtime"];
+                policyRevision = (int64)state["revision"];
+                policyPublishedTicks = (int64)state["publishedTicks"];
+            }
+        }
+        need(SetPriorityClass(GetCurrentProcess(), realtime ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS)
+            && SetThreadPriority(GetCurrentThread(), realtime ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL), "无法应用分离线程优先级");
+        return realtime ? liveThreads : idleThreads;
+    };
+    progress(.02, String::fromUTF8("校验并加载音轨分离模型"));
+    const auto provider = SystemStats::getEnvironmentVariable("AFM_STEMS_PROVIDER", "auto");
+    SCNet model(application, modelId, readPolicy(), provider);
+
+    // Spool the resampled input once. The second pass preserves the old global
+    // mean / sample standard deviation, rather than normalizing per window.
+    const File resampled = scratch.getChildFile("input-44100.wav");
+    double mean = 0, squares = 0;
+    {
+        WaveWriter writer(resampled, sampleRate, channels); Resampler resampler(original, sampleRate);
+        for (int first = 0; first < n; first += block) {
+            progress(.03 + .04 * first / n, String::fromUTF8("流式准备音轨"));
+            const auto samples = resampler.read(first, std::min(block, n - first));
+            for (size_t i = 0; i < samples[0].size(); ++i) mean += (samples[0][i] + samples[(size_t)(channels - 1)][i]) * .5;
+            writer.write(samples);
+        }
     }
-    reader.reset();buffer.setSize(0,0);
-    const String modelId=config["quality"].toString()=="high"?"scnet-large":"scnet";
-    progress(.02,String::fromUTF8("校验并加载音轨分离模型"));
-    SCNet model(application,modelId);
-    auto audio=resample(original,rate,sampleRate,(int)std::llround((double)count*sampleRate/rate),
-        [&](double p,const String&m){progress(.03+.04*p,m);});
-    const int n=(int)audio[0].size();need(n>0,"音频过短");
-    Stereo normalized;
-    double mean=0,squares=0;
-    for(int i=0;i<n;++i) mean+=(audio[0][(size_t)i]+audio[(size_t)(channels-1)][(size_t)i])*.5;
-    mean/=n;
-    for(int i=0;i<n;++i) {const double d=(audio[0][(size_t)i]+audio[(size_t)(channels-1)][(size_t)i])*.5-mean;squares+=d*d;}
-    const double deviation=std::sqrt(squares/std::max(1,n-1))+1e-8;
-    for(int c=0;c<2;++c) {normalized[(size_t)c].resize((size_t)n);for(int i=0;i<n;++i)
-        normalized[(size_t)c][(size_t)i]=(float)((audio[(size_t)std::min(c,channels-1)][(size_t)i]-mean)/deviation);}
-    audio.clear();
-    constexpr int step=segmentSamples/4, border=segmentSamples-step, fade=segmentSamples/10;
-    const bool wide=n>2*border;
-    const int length=n+(wide?2*border:0);
-    std::vector<int> starts;for(int i=0;;i+=step){starts.push_back(i);if(i+segmentSamples>=length)break;}
-    std::array<Channels,4> separated;
-    for(auto& s:separated)s=Channels((size_t)channels,std::vector<float>((size_t)n));
-    std::array<std::vector<std::vector<double>>,4> sums;
-    for(auto& s:sums)s=std::vector<std::vector<double>>((size_t)channels,std::vector<double>((size_t)n));
-    std::vector<double> weights((size_t)n);
-    for(size_t k=0;k<starts.size();++k) {
-        const double fraction=(double)k/starts.size();
-        progress(.08+.79*fraction,String::fromUTF8("正在分离音轨（")+String((int)k+1)+"/"+String((int)starts.size())+String::fromUTF8("）"));
-        Stereo segment;const int start=starts[k], valid=std::min(segmentSamples,length-start);
-        for(int c=0;c<2;++c){auto& target=segment[(size_t)c];target.resize(segmentSamples);
-            for(int j=0;j<segmentSamples;++j){int at=j;
-                if(j>=valid){if(valid<=segmentSamples/2){target[(size_t)j]=0;continue;}at=reflect(j,valid);}
-                const int index=wide?reflect(start+at-border,n):start+at;
-                target[(size_t)j]=normalized[(size_t)c][(size_t)index];}}
-        const auto output=model.segment(segment,[&](double p,const String&m){progress(.08+.79*(k+p)/starts.size(),m);});
-        for(int j=0;j<valid;++j){const int dest=start+j-(wide?border:0);if(dest<0||dest>=n)continue;
-            double w=1;if(k>0&&j<fade)w=(double)j/(fade-1);
-            if(k+1<starts.size()&&j>=segmentSamples-fade)w=std::min(w,(double)(segmentSamples-1-j)/(fade-1));
-            weights[(size_t)dest]+=w;
-            for(int s=0;s<4;++s)for(int c=0;c<channels;++c){double value=output[(size_t)s][(size_t)c][(size_t)j];
-                if(channels==1)value=.5*(value+output[(size_t)s][1][(size_t)j]);
-                sums[(size_t)s][(size_t)c][(size_t)dest]+=value*w;}}
+    mean /= n;
+    WaveReader audio(resampled, channels);
+    for (int first = 0; first < n; first += block) {
+        progress(.07 + .01 * first / n, String::fromUTF8("计算全片段归一化"));
+        const auto samples = audio.read(first, std::min(block, n - first));
+        for (size_t i = 0; i < samples[0].size(); ++i) {
+            const double d = (samples[0][i] + samples[(size_t)(channels - 1)][i]) * .5 - mean;
+            squares += d * d;
+        }
     }
-    normalized={};
-    for(int s=0;s<4;++s){for(int c=0;c<channels;++c)for(int i=0;i<n;++i){need(weights[(size_t)i]>0,"音轨分段出现空隙");
-        separated[(size_t)s][(size_t)c][(size_t)i]=(float)(sums[(size_t)s][(size_t)c][(size_t)i]*deviation/weights[(size_t)i]);}
-        sums[(size_t)s].clear();
-        separated[(size_t)s]=resample(separated[(size_t)s],sampleRate,rate,count,
-            [&](double p,const String&m){progress(.88+.06*(s+p)/4,m);});}
-    double error=0,residualPower=0;
-    for(int c=0;c<channels;++c)for(int i=0;i<count;++i){double sum=0;
-        for(int s=0;s<4;++s)sum+=separated[(size_t)s][(size_t)c][(size_t)i];
-        const double residual=original[(size_t)c][(size_t)i]-sum;residualPower+=residual*residual;
-        if((bool)config["lossless"]){
-            separated[2][(size_t)c][(size_t)i]=(float)((double)original[(size_t)c][(size_t)i]-separated[0][(size_t)c][(size_t)i]-separated[1][(size_t)c][(size_t)i]-separated[3][(size_t)c][(size_t)i]);
-            sum=0;for(int s=0;s<4;++s)sum+=separated[(size_t)s][(size_t)c][(size_t)i];}
-        error=std::max(error,std::abs(sum-original[(size_t)c][(size_t)i]));}
-    if((bool)config["lossless"])need(error<=1e-6,"音轨无损重建校验失败");
-    progress(.96,String::fromUTF8("正在保存音轨"));
-    const String mode=config["mode"].toString();
+    const double deviation = std::sqrt(squares / std::max(1, n - 1)) + 1e-8;
+    const bool wide = n > 2 * border;
+    const int length = n + (wide ? 2 * border : 0);
+    std::vector<int> starts;
+    for (int i = 0;; i += step) { starts.push_back(i); if ((int64)i + segmentSamples >= length) break; }
+    std::array<std::unique_ptr<WaveWriter>, 4> spool;
+    for (int s = 0; s < 4; ++s) spool[(size_t)s] = std::make_unique<WaveWriter>(scratch.getChildFile(String(s) + ".wav"), sampleRate, channels);
+    std::array<std::vector<std::vector<double>>, 4> sums;
+    for (auto& stem : sums) stem = std::vector<std::vector<double>>((size_t)channels, std::vector<double>(segmentSamples));
+    std::vector<double> weights(segmentSamples);
+    int produced = 0;
+    Array<var> executionSegments, policyHistory;
+    int activeSegment = 0;
+    String phase = "preparing";
+    bool restartedOnCpu = false;
+    bool gpuAttempt = model.executionInfo()["provider"].toString() == "DmlExecutionProvider";
+    std::vector<double> times;
+    const File execution = directory.getSiblingFile("execution.json");
+    const auto publishExecution = [&](int completed) {
+        auto info = model.executionInfo(); auto* o = info.getDynamicObject();
+        double average = modelId == "scnet" ? .8 : 2.3;
+        if (!times.empty()) {
+            const auto from = times.size() > 3 ? times.size() - 3 : 0;
+            average = std::accumulate(times.begin() + (ptrdiff_t)from, times.end(), 0.) / (times.size() - from);
+        }
+        o->setProperty("realtime", realtime); o->setProperty("completedSegments", completed);
+        o->setProperty("activeSegment", activeSegment); o->setProperty("phase", phase);
+        o->setProperty("policyRevision", policyRevision); o->setProperty("policyHistory", policyHistory);
+        o->setProperty("restartedOnCpu", restartedOnCpu);
+        o->setProperty("totalSegments", (int)starts.size());
+        o->setProperty("remainingSeconds", average * (starts.size() - completed) + 1.5);
+        o->setProperty("updatedAtMs", Time::currentTimeMillis());
+        atomicJson(execution, info);
+    };
+    publishExecution(0);
+    for (size_t k = 0; k < starts.size();) {
+        const auto boundaryTicks = Time::getHighResolutionTicks();
+        model.setThreads(readPolicy());
+        activeSegment = (int)k + 1; phase = "segment";
+        auto info = model.executionInfo(); info.getDynamicObject()->setProperty("segment", (int)k + 1);
+        info.getDynamicObject()->setProperty("realtime", realtime);
+        info.getDynamicObject()->setProperty("boundaryTicks", boundaryTicks);
+        info.getDynamicObject()->setProperty("policyRevision", policyRevision);
+        info.getDynamicObject()->setProperty("policyPublishedTicks", policyPublishedTicks);
+        info.getDynamicObject()->setProperty("attempt", restartedOnCpu ? 2 : 1);
+        executionSegments.add(info);
+        policyHistory.add(info);
+        publishExecution((int)k);
+        const auto segmentBegan = Clock::now();
+        progress(.08 + .79 * k / starts.size(), String::fromUTF8("正在分离音轨（") + String((int)k + 1) + "/" + String((int)starts.size()) + String::fromUTF8("）"));
+        const int start = starts[k], valid = std::min(segmentSamples, length - start);
+        const auto context = audio.read(start - (wide ? border : 0), valid);
+        Stereo segment;
+        for (int c = 0; c < 2; ++c) {
+            auto& target = segment[(size_t)c]; target.resize(segmentSamples);
+            for (int j = 0; j < segmentSamples; ++j) {
+                if (j >= valid && valid <= segmentSamples / 2) { target[(size_t)j] = 0; continue; }
+                const int at = j < valid ? j : reflect(j, valid);
+                target[(size_t)j] = (float)((context[(size_t)std::min(c, channels - 1)][(size_t)at] - mean) / deviation);
+            }
+        }
+        const auto output = model.segment(segment, [&](double p, const String& m) {
+            // Publish the selected provider at inference entry and immediately
+            // after a GPU failure, before the CPU retry starts.
+            if (p < 1) { phase = "inference"; publishExecution((int)k); }
+            progress(.08 + .79 * (k + p) / starts.size(), m);
+        });
+        if (gpuAttempt && model.executionInfo()["provider"].toString() == "CPUExecutionProvider") {
+            gpuAttempt = false;
+            if (k > 0) {
+                // Earlier GPU segments differ numerically from CPU. Rebuild
+                // every output on CPU so the complete files have CPU parity.
+                spool = {};
+                for (int s = 0; s < 4; ++s)
+                    spool[(size_t)s] = std::make_unique<WaveWriter>(scratch.getChildFile(String(s) + ".wav"), sampleRate, channels);
+                for (auto& stem : sums) for (auto& channel : stem) std::fill(channel.begin(), channel.end(), 0.);
+                std::fill(weights.begin(), weights.end(), 0.);
+                produced = 0; k = 0; times.clear(); executionSegments.clear();
+                restartedOnCpu = true; activeSegment = 0; phase = "restarting";
+                publishExecution(0);
+                progress(.08, String::fromUTF8("已改用 CPU，正在重新生成完整音轨"));
+                continue;
+            }
+            auto effective = model.executionInfo();
+            for (const auto& key : {"segment", "realtime", "boundaryTicks", "policyRevision", "policyPublishedTicks", "attempt"})
+                effective.getDynamicObject()->setProperty(key, info[key]);
+            executionSegments.set((int)k, effective);
+        }
+        for (int j = 0; j < valid; ++j) {
+            const int dest = start + j - (wide ? border : 0); if (dest < 0 || dest >= n) continue;
+            double w = 1;
+            if (k > 0 && j < fade) w = (double)j / (fade - 1);
+            if (k + 1 < starts.size() && j >= segmentSamples - fade) w = std::min(w, (double)(segmentSamples - 1 - j) / (fade - 1));
+            const auto at = (size_t)(dest % segmentSamples); weights[at] += w;
+            for (int s = 0; s < 4; ++s) for (int c = 0; c < channels; ++c) {
+                double value = output[(size_t)s][(size_t)c][(size_t)j];
+                if (channels == 1) value = .5 * (value + output[(size_t)s][1][(size_t)j]);
+                sums[(size_t)s][(size_t)c][at] += value * w;
+            }
+        }
+        // Only the prefix preceding the next window can no longer change.
+        const int until = k + 1 == starts.size() ? n : jlimit(0, n, starts[k + 1] - (wide ? border : 0));
+        while (produced < until) {
+            const int size = std::min(block, until - produced);
+            for (int s = 0; s < 4; ++s) {
+                Channels samples((size_t)channels, std::vector<float>((size_t)size));
+                for (int i = 0; i < size; ++i) {
+                    const auto at = (size_t)((produced + i) % segmentSamples);
+                    need(weights[at] > 0, "音轨分段出现空隙");
+                    for (int c = 0; c < channels; ++c) {
+                        samples[(size_t)c][(size_t)i] = (float)(sums[(size_t)s][(size_t)c][at] * deviation / weights[at]);
+                        sums[(size_t)s][(size_t)c][at] = 0;
+                    }
+                }
+                spool[(size_t)s]->write(samples);
+            }
+            for (int i = 0; i < size; ++i) weights[(size_t)((produced + i) % segmentSamples)] = 0;
+            produced += size;
+        }
+        times.push_back(std::chrono::duration<double>(Clock::now() - segmentBegan).count());
+        phase = "completed";
+        publishExecution((int)k + 1);
+        ++k;
+    }
+    spool = {}; sums = {}; weights.clear();
+
+    std::array<std::unique_ptr<WaveReader>, 4> readers;
+    std::array<std::unique_ptr<Resampler>, 4> resamplers;
+    for (int s = 0; s < 4; ++s) {
+        readers[(size_t)s] = std::make_unique<WaveReader>(scratch.getChildFile(String(s) + ".wav"), channels);
+        resamplers[(size_t)s] = std::make_unique<Resampler>(*readers[(size_t)s], rate);
+    }
+    const String mode = config["mode"].toString(); const bool lossless = (bool)config["lossless"];
+    const StringArray names = mode == "four" ? StringArray{"vocals", "drums", "bass", "other"}
+        : mode == "vocals" ? StringArray{"vocals", "instrumental"} : StringArray{"instrumental"};
+    std::vector<std::unique_ptr<WaveWriter>> writers;
     Array<var> files;
-    const auto write=[&](String name,const Channels& samples){
-        const File file=directory.getChildFile(name+".wav");
-        std::unique_ptr<OutputStream> stream=file.createOutputStream();need(stream!=nullptr,"无法创建分离音轨文件");
-        WavAudioFormat wav;auto writer=wav.createWriterFor(stream,AudioFormatWriterOptions{}.withSampleRate(rate)
-            .withNumChannels(channels).withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint));
-        need(writer!=nullptr,"无法写入分离音轨");std::vector<const float*> pointers;for(const auto& x:samples)pointers.push_back(x.data());
-        need(writer->writeFromFloatArrays(pointers.data(),channels,count),"音轨保存失败");writer.reset();
-        files.add(record({{"stem",name},{"fileName",file.getFileName()},{"frames",count},{"channels",channels},{"sampleRate",rate}}));};
-    if(mode=="four") {write("vocals",separated[3]);write("drums",separated[0]);write("bass",separated[1]);write("other",separated[2]);}
-    else {Channels accompaniment((size_t)channels,std::vector<float>((size_t)count));
-        for(int c=0;c<channels;++c)for(int i=0;i<count;++i)accompaniment[(size_t)c][(size_t)i]=(bool)config["lossless"]
-            ? original[(size_t)c][(size_t)i]-separated[3][(size_t)c][(size_t)i]
-            :separated[0][(size_t)c][(size_t)i]+separated[1][(size_t)c][(size_t)i]+separated[2][(size_t)c][(size_t)i];
-        if(mode=="vocals")write("vocals",separated[3]);write("instrumental",accompaniment);}
-    PROCESS_MEMORY_COUNTERS memory{};memory.cb=sizeof(memory);GetProcessMemoryInfo(GetCurrentProcess(),&memory,sizeof(memory));
-    return record({{"ok",true},{"files",files},{"model",modelId},{"segments",(int)starts.size()},
-        {"sampleRate",rate},{"frames",count},{"channels",channels},{"lossless",config["lossless"]},
-        {"maximumReconstructionError",error},{"residualRmsDbfs",20*std::log10(std::max(1e-30,std::sqrt(residualPower/(count*channels))))},
-        {"inferenceSeconds",model.inferenceSeconds},{"peakWorkingSetBytes",(int64)memory.PeakWorkingSetSize},
-        {"processingSeconds",std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()}});
+    for (const auto& name : names) {
+        const File file = directory.getChildFile(name + ".wav");
+        writers.push_back(std::make_unique<WaveWriter>(file, rate, channels));
+        files.add(record({{"stem", name}, {"fileName", file.getFileName()}, {"frames", count}, {"channels", channels}, {"sampleRate", rate}}));
+    }
+    double error = 0, residualPower = 0;
+    const auto writeBegan = Clock::now();
+    for (int first = 0; first < count; first += block) {
+        progress(.88 + .11 * first / count, String::fromUTF8("流式重采样与保存音轨"));
+        const int size = std::min(block, count - first);
+        std::array<Channels, 4> separated;
+        for (int s = 0; s < 4; ++s) separated[(size_t)s] = resamplers[(size_t)s]->read(first, size);
+        const auto source = original.read(first, size);
+        for (int c = 0; c < channels; ++c) for (int i = 0; i < size; ++i) {
+            const auto ch = (size_t)c, at = (size_t)i;
+            double sum = 0; for (int s = 0; s < 4; ++s) sum += separated[(size_t)s][ch][at];
+            const double residual = source[ch][at] - sum; residualPower += residual * residual;
+            if (lossless) {
+                separated[2][ch][at] = (float)((double)source[ch][at] - separated[0][ch][at] - separated[1][ch][at] - separated[3][ch][at]);
+                sum = 0; for (int s = 0; s < 4; ++s) sum += separated[(size_t)s][ch][at];
+            }
+            error = std::max(error, std::abs(sum - source[ch][at]));
+        }
+        if (mode == "four") {
+            for (int i = 0; i < 4; ++i) writers[(size_t)i]->write(separated[(size_t)std::array<int, 4>{3, 0, 1, 2}[(size_t)i]]);
+        } else {
+            Channels accompaniment((size_t)channels, std::vector<float>((size_t)size));
+            for (int c = 0; c < channels; ++c) for (int i = 0; i < size; ++i) {
+                const auto ch = (size_t)c, at = (size_t)i;
+                accompaniment[ch][at] = lossless ? source[ch][at] - separated[3][ch][at]
+                    : separated[0][ch][at] + separated[1][ch][at] + separated[2][ch][at];
+            }
+            if (mode == "vocals") writers[0]->write(separated[3]);
+            writers.back()->write(accompaniment);
+        }
+    }
+    if (lossless) need(error <= 1e-6, "音轨无损重建校验失败");
+    writers.clear();
+    Array<var> segmentTimes; for (const auto value : times) segmentTimes.add(value);
+    PROCESS_MEMORY_COUNTERS_EX memory{}; memory.cb = sizeof(memory);
+    need(GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)), "无法读取内存指标");
+    return record({{"ok", true}, {"files", files}, {"model", modelId}, {"segments", (int)starts.size()},
+        {"sampleRate", rate}, {"frames", count}, {"channels", channels}, {"lossless", lossless},
+        {"maximumReconstructionError", error}, {"residualRmsDbfs", 20 * std::log10(std::max(1e-30, std::sqrt(residualPower / ((double)count * channels))))},
+        {"execution", model.executionInfo()}, {"executionSegments", executionSegments}, {"segmentSeconds", segmentTimes},
+        {"policyHistory", policyHistory}, {"restartedOnCpu", restartedOnCpu},
+        {"normalizationMean", mean}, {"normalizationDeviation", deviation}, {"streaming", true}, {"overlapBufferFrames", segmentSamples},
+        {"inferenceSeconds", model.inferenceSeconds}, {"stftSeconds", model.stftSeconds}, {"istftSeconds", model.istftSeconds},
+        {"writeSeconds", std::chrono::duration<double>(Clock::now() - writeBegan).count()},
+        {"peakWorkingSetBytes", (int64)memory.PeakWorkingSetSize}, {"peakCommitBytes", (int64)memory.PeakPagefileUsage},
+        {"processingSeconds", std::chrono::duration<double>(Clock::now() - began).count()}});
 }
 }

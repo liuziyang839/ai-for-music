@@ -3,10 +3,15 @@
 #include <onnxruntime_cxx_api.h>
 #include <chrono>
 #include <complex>
+#define NOMINMAX
+#include <windows.h>
+#include <dxgi1_2.h>
+#include <d3d12.h>
+#include <wrl/client.h>
 
 namespace afm::stems {
 using namespace juce;
-static void need(bool condition, const char* message) { analysis::need(condition, String::fromUTF8(message)); }
+static void need(bool condition, const char* message) { if (!condition) analysis::need(false, String::fromUTF8(message)); }
 static void need(bool condition, const String& message) { analysis::need(condition, message); }
 constexpr int fftSize = 4096, hop = 1024, bins = 2049, frames = 476;
 constexpr int plane = bins * frames, paddedSamples = (frames - 1) * hop;
@@ -19,44 +24,147 @@ static void verify(const File& file, const var& entry) {
 }
 
 struct SCNet::Impl {
+    DynamicLibrary directml;
     DynamicLibrary library; // destroyed last
     std::unique_ptr<Ort::Env> environment;
     std::unique_ptr<Ort::Session> session;
     dsp::FFT fft{12};
     std::vector<float> input;
-    explicit Impl(const File& folder, const String& id) : input(4 * plane) {
+    File folder, model;
+    var manifest;
+    bool gpu = false;
+    bool disableMetacommands = false;
+    bool disableDmlArena = false;
+    int threads = 2, requestedThreads = 2;
+    String adapter, fallback;
+#if AFM_STEMS_TESTS
+    String allocationFailureTest;
+    int gpuRuns = 0;
+#endif
+
+    void closeRuntime() {
+        session.reset(); environment.reset(); library.close(); directml.close(); gpu = false;
+    }
+    void createSession() {
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(threads).SetInterOpNumThreads(1).SetExecutionMode(ORT_SEQUENTIAL);
+        options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        options.DisableCpuMemArena().DisableMemPattern();
+        options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+        options.AddConfigEntry("session.inter_op.allow_spinning", "0");
+        if (gpu) {
+            // The fixed SCNet graph cannot CompileGraph on the GTX 1060.
+            // Individual DML operators preserve float32 parity and run quickly.
+            options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
+            if (disableDmlArena) options.AddConfigEntry("ep.dml.disable_memory_arena", "1");
+            options.AppendExecutionProvider("DML", {{"device_id", std::to_string(adapterIndex)},
+                {"disable_metacommands", disableMetacommands ? "true" : "false"}});
+#if AFM_STEMS_TESTS
+            if (allocationFailureTest == "initialization")
+                throw Ort::Exception("Injected DirectML allocation failure (E_OUTOFMEMORY 0x8007000E)", ORT_FAIL);
+#endif
+        }
+        session = std::make_unique<Ort::Session>(*environment, model.getFullPathName().toWideCharPointer(), options);
+        need(session->GetInputCount() == 1 && session->GetOutputCount() == 1, "SCNet 输入输出数量无效");
+        need(session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,4,bins,frames},
+             "SCNet 输入形状无效");
+    }
+    int adapterIndex = -1;
+    void findAdapter() {
+        Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+        need(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))), "无法枚举 GPU");
+        for (UINT i = 0;; ++i) {
+            Microsoft::WRL::ComPtr<IDXGIAdapter1> candidate;
+            if (factory->EnumAdapters1(i, &candidate) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 description{};
+            if (FAILED(candidate->GetDesc1(&description)) || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+            if (FAILED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr))) continue;
+            if (adapterIndex < 0 || description.DedicatedVideoMemory > videoMemory) {
+                adapterIndex = (int)i; videoMemory = description.DedicatedVideoMemory;
+                adapter = String(description.Description);
+            }
+        }
+        need(adapterIndex >= 0, "没有可用的 DirectX 12 GPU");
+    }
+    size_t videoMemory = 0;
+    void loadRuntime(bool useGpu) {
+        closeRuntime();
+        const auto base = useGpu ? folder.getChildFile("inference/directml") : folder;
+        const auto entry = useGpu ? manifest["directml"] : manifest["runtime"];
+        if (useGpu) {
+            findAdapter();
+            need(entry.isObject(), "缺少 DirectML 运行库清单");
+            need(entry["libraries"].getArray() != nullptr, "DirectML 运行库清单无效");
+            for (const auto& asset : *entry["libraries"].getArray()) verify(base.getChildFile(asset["file"].toString()), asset);
+            need(directml.open(base.getChildFile("DirectML.dll").getFullPathName()), "无法加载 DirectML 运行库");
+        } else verify(base.getChildFile("onnxruntime.dll"), entry);
+        need(library.open(base.getChildFile("onnxruntime.dll").getFullPathName()), "无法加载本地 ONNX Runtime");
+        using GetApi = const OrtApiBase* (ORT_API_CALL*)();
+        auto api = reinterpret_cast<GetApi>(library.getFunction("OrtGetApiBase"));
+        need(api && String(api()->GetVersionString()) == entry["version"].toString(), "ONNX Runtime 版本不匹配");
+        Ort::InitApi(api()->GetApi(ORT_API_VERSION));
+        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "AIForMusic SCNet");
+        environment->DisableTelemetryEvents();
+        gpu = useGpu; threads = requestedThreads;
+        createSession();
+    }
+    explicit Impl(const File& application, const String& id, int threadCount, const String& provider)
+        : input(4 * plane), folder(application), requestedThreads(jlimit(1, 16, threadCount)) {
+        // The large model's metacommand implementations raise the GTX 1060
+        // working-set peak. Shader operators retain float32 quality with a
+        // modest execution-time cost and lower host memory use.
+        disableMetacommands = id == "scnet-large";
+#if AFM_STEMS_TESTS
+        allocationFailureTest = SystemStats::getEnvironmentVariable("AFM_STEMS_TEST_GPU_OOM", "");
+        disableDmlArena = SystemStats::getEnvironmentVariable("AFM_STEMS_TEST_DISABLE_DML_ARENA", "0") == "1";
+#endif
         need(id == "scnet" || id == "scnet-large", "未知的音轨分离模型");
-        const auto manifest = JSON::parse(folder.getChildFile("models/manifest.json"));
+        manifest = JSON::parse(folder.getChildFile("models/manifest.json"));
         need((int)manifest["version"] == 1, "模型清单无效");
         var entry;
         const auto models = manifest["models"];
         for (int i = 0; i < models.size(); ++i)
             if (models[i]["id"].toString() == id) entry = models[i];
         need(entry.isObject(), "缺少音轨分离模型清单");
-        const auto model = folder.getChildFile("models").getChildFile(entry["file"].toString());
-        const auto dll = folder.getChildFile("onnxruntime.dll");
-        verify(model, entry); verify(dll, manifest["runtime"]);
-        need(library.open(dll.getFullPathName()), "无法加载本地 ONNX Runtime");
-        using GetApi = const OrtApiBase* (ORT_API_CALL*)();
-        auto api = reinterpret_cast<GetApi>(library.getFunction("OrtGetApiBase"));
-        need(api && String(api()->GetVersionString()) == "1.23.2", "ONNX Runtime 版本不匹配");
-        Ort::InitApi(api()->GetApi(ORT_API_VERSION));
-        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "AIForMusic SCNet");
-        environment->DisableTelemetryEvents();
-        Ort::SessionOptions options;
-        options.SetIntraOpNumThreads(2).SetInterOpNumThreads(1).SetExecutionMode(ORT_SEQUENTIAL);
-        options.SetGraphOptimizationLevel(ORT_ENABLE_EXTENDED);
-        session = std::make_unique<Ort::Session>(*environment, model.getFullPathName().toWideCharPointer(), options);
-        need(session->GetInputCount() == 1 && session->GetOutputCount() == 1, "SCNet 输入输出数量无效");
-        need(session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,4,bins,frames},
-             "SCNet 输入形状无效");
+        model = folder.getChildFile("models").getChildFile(entry["file"].toString());
+        verify(model, entry);
+        if (provider != "cpu") {
+            try { loadRuntime(true); return; }
+            catch (const std::exception& error) { fallback = String::fromUTF8(error.what()); }
+        }
+        loadRuntime(false);
     }
 };
 
-SCNet::SCNet(const File& folder, const String& id) : impl(std::make_unique<Impl>(folder, id)) {}
+SCNet::SCNet(const File& folder, const String& id, int threads, const String& provider)
+    : impl(std::make_unique<Impl>(folder, id, threads, provider)) {}
 SCNet::~SCNet() = default;
+void SCNet::setThreads(int count) {
+    impl->requestedThreads = jlimit(1, 16, count);
+    if (impl->threads != impl->requestedThreads) {
+        // ORT fixes its thread pool at session creation for both providers.
+        // Destroy the previous session before allocating its replacement.
+        impl->session.reset(); impl->threads = impl->requestedThreads;
+        try { impl->createSession(); }
+        catch (const std::exception& error) {
+            if (!impl->gpu) throw;
+            impl->fallback = String::fromUTF8(error.what());
+            impl->loadRuntime(false);
+        }
+    }
+}
+var SCNet::executionInfo() const {
+    return analysis::record({{"provider", impl->gpu ? "DmlExecutionProvider" : "CPUExecutionProvider"},
+        {"device", impl->gpu ? impl->adapter : String("CPU")}, {"threads", impl->threads},
+        {"cpuThreads", impl->requestedThreads}, {"priorityClass", (int)GetPriorityClass(GetCurrentProcess())},
+        {"cpuMemoryArena", false}, {"memoryPattern", false},
+        {"dmlMemoryArena", impl->gpu && !impl->disableDmlArena}, {"dmlMetacommands", impl->gpu && !impl->disableMetacommands},
+        {"fallbackReason", impl->fallback},
+        {"runtimeVersion", impl->gpu ? "1.23.0" : "1.23.2"}});
+}
 
-Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) {
+Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) try {
+    const auto transformBegan = std::chrono::steady_clock::now();
     need(audio[0].size() == segmentSamples && audio[1].size() == segmentSamples, "SCNet 分段长度无效");
     std::array<float, fftSize * 2> work{};
     // SCNet.forward first appends zeros to 486400 samples, then torch.stft
@@ -78,16 +186,36 @@ Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) 
             }
         }
     }
-    progress(.15, String::fromUTF8("SCNet CPU 推理"));
+    stftSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-transformBegan).count();
+    progress(.15, String::fromUTF8(impl->gpu ? "SCNet GPU 推理" : "SCNet CPU 推理"));
     auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const std::array<int64_t, 4> shape{1,4,bins,frames};
     auto input = Ort::Value::CreateTensor<float>(memory, impl->input.data(), impl->input.size(), shape.data(), shape.size());
     const char* ins[]{"mix_spec"}; const char* outs[]{"stems_spec"};
     const auto began = std::chrono::steady_clock::now();
-    auto output = impl->session->Run(Ort::RunOptions{}, ins, &input, 1, outs, 1);
+    std::vector<Ort::Value> output;
+    try {
+#if AFM_STEMS_TESTS
+        if (impl->gpu && ++impl->gpuRuns == impl->allocationFailureTest.getIntValue())
+            throw Ort::Exception("Injected DirectML allocation failure (E_OUTOFMEMORY 0x8007000E)", ORT_FAIL);
+#endif
+        output = impl->session->Run(Ort::RunOptions{}, ins, &input, 1, outs, 1);
+    }
+    catch (const Ort::Exception& error) {
+        if (!impl->gpu) throw;
+        // Nothing from this segment has been accumulated or published yet.
+        // Release every GPU-owned object before constructing the CPU session.
+        input = Ort::Value{nullptr}; memory = Ort::MemoryInfo{nullptr}; output.clear();
+        impl->fallback = String::fromUTF8(error.what()); impl->loadRuntime(false);
+        memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        input = Ort::Value::CreateTensor<float>(memory, impl->input.data(), impl->input.size(), shape.data(), shape.size());
+        progress(.15, String::fromUTF8("GPU 不可用，已改用 CPU"));
+        output = impl->session->Run(Ort::RunOptions{}, ins, &input, 1, outs, 1);
+    }
     inferenceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
     need(output[0].GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,16,bins,frames}, "SCNet 输出形状无效");
     const auto* z = output[0].GetTensorData<float>();
+    const auto inverseBegan = std::chrono::steady_clock::now();
     Sources result;
     for (int s = 0; s < 4; ++s) for (int c = 0; c < 2; ++c) {
         // Accumulate in double so overlapping inverse frames do not amplify
@@ -114,6 +242,12 @@ Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) 
         }
     }
     progress(1, String::fromUTF8("SCNet 分段完成"));
+    istftSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-inverseBegan).count();
     return result;
+} catch (const std::exception& error) {
+    if (!impl->gpu) throw;
+    impl->fallback = String::fromUTF8(error.what());
+    impl->loadRuntime(false);
+    return segment(audio, progress);
 }
 }

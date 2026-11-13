@@ -6,6 +6,24 @@
 namespace afm {
 using namespace juce;
 
+void Session::updateSeparationPolicy() {
+    if (!edit) return;
+    const int realtime = edit->getTransport().isPlaying() || edit->getTransport().isRecording() ? 1 : 0;
+    for (auto& job : jobs) if (job->separation && !job->collected && job->separation->realtime != realtime) {
+        auto& data = *job->separation;
+        const auto revision = data.policyRevision + 1;
+        const auto published = Time::getHighResolutionTicks();
+        TemporaryFile file(data.directory.getChildFile("control.json"));
+        if (file.getFile().replaceWithText(JSON::toString(object({{"realtime", realtime != 0},
+                {"revision", revision}, {"publishedTicks", published}})))
+            && file.overwriteTargetFileWithTemporary()) {
+            data.realtime = realtime;
+            data.policyRevision = revision;
+            data.policyPublishedTicks = published;
+        }
+    }
+}
+
 void Session::cleanSeparation(Job& job) {
     auto& data=*job.separation;
     data.snapshot.deleteFile();
@@ -21,6 +39,7 @@ void Session::stopSeparation(Job& job) {
 }
 void Session::updateSeparation(Job& job) {
     if(job.collected)return;
+    updateSeparationPolicy();
     auto& data=*job.separation;
     if(data.worker && data.worker->isRunning()) {
         if(Time::getMillisecondCounterHiRes()-job.started<7200000)return;
@@ -93,6 +112,21 @@ void Session::updateSeparation(Job& job) {
         result.getDynamicObject()->setProperty("folderId",folder["folderId"]);
         result.getDynamicObject()->setProperty("files",descriptions);
         result.getDynamicObject()->setProperty("elapsedSeconds",(Time::getMillisecondCounterHiRes()-job.started)/1000.);
+        if(const auto* segments=result["executionSegments"].getArray();segments&&!segments->isEmpty()) {
+            const bool realtime=(bool)segments->getReference(0)["realtime"];
+            bool consistent=true;for(const auto& segment:*segments)consistent=consistent&&((bool)segment["realtime"]==realtime);
+            if(consistent) {
+                const auto file=root.getChildFile(".runtime/stem-speeds.json");auto calibration=JSON::parse(file);
+                if(!calibration.isObject())calibration=object({});
+                double sum=0;for(const auto& value:*result["segmentSeconds"].getArray())sum+=(double)value;
+                calibration.getDynamicObject()->setProperty(data.config["quality"].toString()+(realtime?"-playing":"-stopped"),
+                    object({{"cpu",SystemStats::getCpuModel()},{"provider",result["execution"]["provider"]},
+                        {"segmentSeconds",sum/segments->size()},{"fixedSeconds",std::max(0.,(double)result["elapsedSeconds"]-sum)},
+                        {"audioSeconds",(double)data.config["frames"]/(double)data.config["sampleRate"]}}));
+                TemporaryFile temporary(file);
+                if(temporary.getFile().replaceWithText(JSON::toString(calibration,true)))temporary.overwriteTargetFileWithTemporary();
+            }
+        }
     } catch(const std::exception& error) {
         if(transaction && edit){edit->getUndoManager().undoCurrentTransactionOnly();edit->getUndoManager().beginNewTransaction();}
         result=object({{"ok",false},{"cancelled",data.cancelled},{"error",String::fromUTF8(error.what())}});
@@ -103,6 +137,22 @@ void Session::updateSeparation(Job& job) {
 }
 
 var Session::executeSeparation(const String& method,const var& p) {
+    if(method=="stems.estimate") {
+        auto* source=dynamic_cast<te::WaveAudioClip*>(clip(stringField(p,"clipId")));
+        require(source,String::fromUTF8("请选择音频片段"));
+        const String quality=p["quality"].toString()=="high"?"high":"fast";
+        const bool realtime=edit->getTransport().isPlaying()||edit->getTransport().isRecording();
+        const double seconds=source->getPosition().getLength().inSeconds();
+        const int n=std::max(1,(int)std::llround(seconds*44100)),segment=485100,step=segment/4,border=segment-step;
+        const int padded=n+(n>2*border?2*border:0);
+        const int segments=std::max(1,(int)std::ceil((padded-segment)/(double)step)+1);
+        const auto calibration=JSON::parse(root.getChildFile(".runtime/stem-speeds.json"));
+        const auto point=calibration[Identifier(quality+(realtime?"-playing":"-stopped"))];
+        const bool measured=point.isObject()&&point["cpu"].toString()==SystemStats::getCpuModel();
+        const double perSegment=measured?(double)point["segmentSeconds"]:quality=="high"?3.0:1.2;
+        return object({{"estimatedSeconds",(measured?(double)point["fixedSeconds"]:6.)+segments*perSegment},
+            {"measured",measured},{"provider",measured?point["provider"]:var("auto")},{"segments",segments}});
+    }
     if(method=="stems.status")return jobStatus(stringField(p,"jobId"));
     if(method=="stems.cancel") {
         for(auto& job:jobs)if(job->id==stringField(p,"jobId")){require(job->separation && !job->collected,String::fromUTF8("该分离任务已结束"));stopSeparation(*job);return true;}
@@ -148,6 +198,8 @@ var Session::executeSeparation(const String& method,const var& p) {
         job->resultFile=data.directory.getChildFile("render-result.json");
         data.config=object({{"method","stems.separate"},{"path",rendered.getFullPathName()},{"firstFrame",prelude},{"frames",frames},
             {"sampleRate",rate},{"channels",channels},{"mode",mode},{"quality",quality},{"lossless",lossless},
+            {"realtime",edit->getTransport().isPlaying()||edit->getTransport().isRecording()},
+            {"controlFile",data.directory.getChildFile("control.json").getFullPathName()},
             {"outputDirectory",data.directory.getChildFile("output").getFullPathName()},
             {"progressFile",data.directory.getChildFile("progress.json").getFullPathName()},{"cancelFile",data.directory.getChildFile("cancel").getFullPathName()}});
         data.worker=std::make_unique<ChildProcess>();

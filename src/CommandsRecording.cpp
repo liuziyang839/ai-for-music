@@ -552,9 +552,10 @@ void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const 
     if (punchCapture) punchCapture->clips.addArray(clips);
 }
 
-void Session::recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) { remotePlugin::setRecording(true); }
+void Session::recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) { remotePlugin::setRecording(true); updateSeparationPolicy(); }
 void Session::recordingStopped(te::SyncPoint, bool discard) {
     remotePlugin::setRecording(false);
+    updateSeparationPolicy();
     if (auto punch = std::exchange(punchCapture, std::nullopt)) {
         edit->setClickTrackRange({});
         if (!punchPostRollEnd) startTimer(100);
