@@ -1,4 +1,4 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests)
+param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
@@ -26,6 +26,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 if ($BuiltinTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBuiltinDSPTest --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'Built-in DSP test build failed.' }
+}
+if ($PlayersTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMAiPlayersTest --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'AI players engine test build failed.' }
 }
 if ($AnalysisTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBasicPitchTest --parallel $Jobs

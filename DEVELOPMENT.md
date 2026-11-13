@@ -1,5 +1,9 @@
 # 开发与验证
 
+## P2 AI 演奏员阶段 A
+
+独立规则生成器提供鼓手、贝斯、键盘和八种风格，未添加神经网络模型。原生夹具与宿主共用生成代码。`scripts/build.ps1 -SkipUI -PlayersTests` 构建夹具，`python tests/test_ai_players.py --stage A` 验证 100 组确定性、网格、复杂度、力度、填充、和弦音、声部进行、音区和律动跟随。本次 8/8 通过，8 小节的工作线程批次平均耗时最大 0.0431 ms，随机单次最大 0.1051 ms。报告在 `.runtime/ai-players.json`，设计见 [AI 演奏员](docs/ai-players.md)。
+
 ## 2026-11-13 第七轮发布续验通过
 
 发布验证启动器已接入 `.tools/python`，使用仓库的 Python 3.12 和 NumPy 2.5.4。
