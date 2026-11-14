@@ -461,6 +461,10 @@ def audio_contract(exe):
     return result
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite()
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')

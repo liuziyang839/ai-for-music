@@ -1,6 +1,12 @@
-param([int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests)
+param([ValidateRange(1, [int]::MaxValue)][int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'ui-build-cache.ps1')
+if (-not $PSBoundParameters.ContainsKey('Jobs') -and $env:CMAKE_BUILD_PARALLEL_LEVEL) {
+    $parsedJobs = 0
+    if (-not [int]::TryParse($env:CMAKE_BUILD_PARALLEL_LEVEL, [ref]$parsedJobs) -or $parsedJobs -lt 1) { throw 'CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer.' }
+    $Jobs = $parsedJobs
+}
 $setup = Join-Path $projectRoot '.tools\msvc\setup_x64.bat'
 $cmakeExe = Join-Path $projectRoot '.tools\python\cmake\data\bin\cmake.exe'
 $ninjaExe = Join-Path $projectRoot '.tools\python\bin\ninja.exe'
@@ -50,17 +56,30 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'build\AIForMusic_artefacts\Relea
 $uiDirectory = Join-Path $projectRoot 'ui'
 if ($SkipUI) { Write-Output 'Skipping UI build (-SkipUI).' }
 elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {
+    $uiInputHash = Get-UiInputHash $uiDirectory
+    $uiCache = Join-Path $projectRoot '.runtime/build-ui-cache.json'
+    $uiDist = Join-Path $uiDirectory 'dist'
+    $uiDeployed = Join-Path $applicationDirectory 'ui'
+    if (Test-UiBuildCache $uiCache $uiInputHash $uiDist $uiDeployed) {
+        Write-Output 'Skipping UI build (input and deployed output SHA-256 match).'
+        Write-Output (Join-Path $applicationDirectory 'AIForMusic.exe')
+        return
+    }
     Push-Location $uiDirectory
     try {
         if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw 'npm is not installed.' }
-        if (Test-Path -LiteralPath 'package-lock.json') { & npm.cmd ci } else { & npm.cmd install }
-        if ($LASTEXITCODE -ne 0) { throw 'UI dependency installation failed.' }
+        if (-not (Test-Path -LiteralPath 'node_modules')) {
+            if (Test-Path -LiteralPath 'package-lock.json') { & npm.cmd ci } else { & npm.cmd install }
+            if ($LASTEXITCODE -ne 0) { throw 'UI dependency installation failed.' }
+        }
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'UI build failed.' }
         if (-not (Test-Path -LiteralPath 'dist\index.html')) { throw 'UI build did not produce dist/index.html.' }
         $destination = Join-Path $applicationDirectory 'ui'
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
         Copy-Item -Path (Join-Path $uiDirectory 'dist\*') -Destination $destination -Recurse -Force
+        Write-UiBuildCache $uiCache $uiInputHash $uiDist
     } catch { Write-Warning "Native build succeeded; skipping UI: $_" }
     finally { Pop-Location }
 } else { Write-Warning 'ui/package.json is not ready; skipping the UI build.' }

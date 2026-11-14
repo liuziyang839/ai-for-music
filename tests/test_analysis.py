@@ -635,6 +635,10 @@ CASES = {'contracts': contracts,'melody':melody_accuracy,'rhythm':rhythm_accurac
 CASES['ui']=ui_workflow
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('foundation')
 def main():
     global REFERENCE_PYTHON, REQUIRE_REFERENCE
     parser = argparse.ArgumentParser()

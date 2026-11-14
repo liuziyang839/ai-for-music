@@ -421,6 +421,10 @@ def production_ui():
         return dict(result, deployedAssetSha256=assets)
 CASES = {'detection_edits': detection_and_edits, 'quantization': quantization, 'modulation_formants': modulation_and_formants, 'routing_consonants': routing_and_consonants, 'time': time_edit, 'rubberband_curves': rubberband_curves, 'host': host_workflow, 'cache_recovery': cache_recovery, 'realtime': realtime, 'production_ui': production_ui}
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('realtime')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--report', type=Path, default=ROOT / '.runtime/pitch-A.json')

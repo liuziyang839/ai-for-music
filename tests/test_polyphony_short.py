@@ -13,13 +13,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def corpus(exe, split):
+def corpus(exe, split, selected=None):
     definitions = short_polyphony_cases(split)
     fingerprint = hashlib.sha256(json.dumps(definitions, sort_keys=True).encode()).hexdigest()
     root = ROOT / '.runtime' / f'polyphony-short-{split}-corpus-{fingerprint[:8]}'
     root.mkdir(exist_ok=True)
     rows = []
     for index, spec in enumerate(definitions):
+        if selected is not None and index not in selected:
+            continue
         manifest = root / f'{index:02d}.json'
         if manifest.exists():
             row = json.loads(manifest.read_text(encoding='utf8'))
@@ -47,13 +49,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT / 'app/AIForMusic.exe')
     parser.add_argument('--split', choices=['tuning', 'holdout'], default='holdout')
+    parser.add_argument('--only', help='Comma-separated frozen corpus indices')
     parser.add_argument('--report', type=Path, default=ROOT / '.runtime/polyphony-short-production.json')
     args = parser.parse_args()
     started = time.monotonic()
     selection = ROOT / 'tests/fixtures/polyphony-short-selection.json'
     frozen = json.loads(selection.read_text(encoding='utf8'))
     assert frozen['selectedBeforeHoldout']
-    rows, fingerprint = corpus(args.exe, args.split)
+    selected = {int(value) for value in args.only.split(',')} if args.only else None
+    if selected is not None and (not selected or not selected <= set(range(len(short_polyphony_cases(args.split))))):
+        parser.error('Unknown frozen corpus index')
+    rows, fingerprint = corpus(args.exe, args.split, selected)
     assert fingerprint == frozen[f'{args.split}CorpusSha256'], 'Corpus differs from the frozen split'
     scored = []
     # Reuse only immutable PCM/tensors, never cached production note results.

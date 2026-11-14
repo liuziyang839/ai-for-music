@@ -436,6 +436,10 @@ def realtime(exe):
     return fader.realtime_gate(exe, source='vca', output=lambda: realtime_output(exe))
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('positive_live', 'realtime')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe',type=Path,default=ROOT/'app/AIForMusic.exe')

@@ -440,6 +440,10 @@ CASES = {'guard': guard, 'learn': learn, 'resolution': resolution, 'pickup': pic
          'callback_direct': callback_direct, 'latency_contract': latency_contract, 'realtime': realtime}
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('latency_contract', 'realtime')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')

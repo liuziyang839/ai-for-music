@@ -742,6 +742,10 @@ def regressions(report, stage='A', publish_report=publish):
     report['regressionsPassed'] = len(cases) == len(commands) and all(c['passed'] for c in cases.values())
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('cpu', 'wrapper_cpu', 'latency_switches')
 def main():
     global REPORT
     parser = argparse.ArgumentParser()
@@ -778,7 +782,9 @@ def main():
     if not args.regressions:
         report['unverified'].append('Complete P1 regressions')
     publish(report)
-    return 0 if (report['passed'] if args.regressions else report['acceptancePassed']) else 1
+    selected = set(args.only.split(','))
+    selected_passed = bool(selected) and selected <= required and all(c['passed'] for c in report['acceptance'].values())
+    return 0 if (report['passed'] if args.regressions else selected_passed) else 1
 
 
 if __name__ == '__main__':

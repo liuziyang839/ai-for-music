@@ -1,0 +1,698 @@
+{
+  "sourceCommit": "0cd6852",
+  "suiteCount": 45,
+  "suites": [
+    {
+      "name": "ara",
+      "command": [
+        "{python}",
+        "tests/test_ara.py",
+        "--report",
+        ".runtime/p1-ara-acceptance.json"
+      ],
+      "artifact": "p1-ara-acceptance.json",
+      "cases": [
+        "sdk",
+        "ordinary",
+        "reference_audio",
+        "reference_regions_history",
+        "reference_persistence",
+        "reference_render_edit_stress",
+        "production_ui",
+        "real_plugins"
+      ]
+    },
+    {
+      "name": "pitch_engines",
+      "command": [
+        "{python}",
+        "tests/test_pitch_engines.py",
+        "--report",
+        ".runtime/p1-pitch-engine-acceptance.json"
+      ],
+      "artifact": "p1-pitch-engine-acceptance.json",
+      "cases": [
+        "a-90.0-48000",
+        "a-110.0-48000",
+        "a-147.0-48000",
+        "e-90.0-48000",
+        "e-110.0-48000",
+        "e-147.0-48000",
+        "u-90.0-48000",
+        "u-110.0-48000",
+        "u-147.0-48000",
+        "a-110-44100",
+        "a-110-96000",
+        "a-110-vibrato-drift",
+        "a-115-equivalent-48000",
+        "u-115-equivalent-48000",
+        "a-115-equivalent-96000"
+      ]
+    },
+    {
+      "name": "pitch_edit",
+      "command": [
+        "{python}",
+        "tests/test_pitch_edit.py",
+        "--report",
+        ".runtime/p1-pitch-edit-acceptance.json"
+      ],
+      "artifact": "p1-pitch-edit-acceptance.json",
+      "cases": [
+        "detection_edits",
+        "quantization",
+        "modulation_formants",
+        "routing_consonants",
+        "time",
+        "rubberband_curves",
+        "host",
+        "cache_recovery",
+        "realtime",
+        "production_ui"
+      ]
+    },
+    {
+      "name": "analysis",
+      "command": [
+        "{python}",
+        "tests/test_analysis.py",
+        "--stage",
+        "all",
+        "--require-reference",
+        "--report",
+        ".runtime/p1-analysis-acceptance.json"
+      ],
+      "artifact": "p1-analysis-acceptance.json",
+      "cases": [
+        "contracts",
+        "melody",
+        "rhythm",
+        "key",
+        "foundation",
+        "application",
+        "stretch",
+        "polyphony",
+        "poly_application",
+        "sensitivity",
+        "ui"
+      ]
+    },
+    {
+      "name": "polyphony_short",
+      "command": [
+        "{python}",
+        "tests/test_polyphony_short.py",
+        "--report",
+        ".runtime/p1-polyphony-short-acceptance.json"
+      ],
+      "artifact": "p1-polyphony-short-acceptance.json",
+      "cases": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27",
+        "28",
+        "29",
+        "30",
+        "31"
+      ]
+    },
+    {
+      "name": "polyphony_short_metrics",
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_polyphony_short_metrics.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "basic_pitch_decoder",
+      "command": [
+        "{root}/build/AFMBasicPitchTest_artefacts/Release/AFMBasicPitchTest.exe"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "isolation",
+      "command": [
+        "{python}",
+        "tests/run_isolation_regressions.py"
+      ],
+      "artifact": "isolation-phase1-product-regressions.json",
+      "cases": []
+    },
+    {
+      "name": "sync",
+      "command": [
+        "{python}",
+        "tests/test_sync_native.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "commands",
+      "command": [
+        "{python}",
+        "tests/test_commands_v2.py"
+      ],
+      "artifact": "commands-v2.json",
+      "cases": []
+    },
+    {
+      "name": "webhost",
+      "command": [
+        "{python}",
+        "tests/test_webhost.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "fader",
+      "command": [
+        "{python}",
+        "tests/test_fader_live.py"
+      ],
+      "artifact": "fader-live.json",
+      "cases": [
+        "undo",
+        "realtime",
+        "automation",
+        "targets",
+        "benchmark"
+      ]
+    },
+    {
+      "name": "realtime_observation",
+      "command": [
+        "{python}",
+        "tests/test_realtime_observation.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "realtime_latency",
+      "command": [
+        "{python}",
+        "tests/test_realtime_latency.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "fader_ui",
+      "command": [
+        "node",
+        "ui/tests/fader-live.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "automation",
+      "command": [
+        "{python}",
+        "tests/test_automation_modes.py"
+      ],
+      "artifact": "automation-modes.json",
+      "cases": [
+        "contract",
+        "off",
+        "read",
+        "touch",
+        "latch",
+        "write",
+        "loop",
+        "audio",
+        "vst3",
+        "vst2",
+        "in_process_vst3",
+        "in_process_vst2",
+        "quality",
+        "targets",
+        "restrictions",
+        "short",
+        "delayed_vst3",
+        "delayed_vst2",
+        "stop_vst3",
+        "stop_vst2",
+        "fixture_trigger"
+      ]
+    },
+    {
+      "name": "write_same_value",
+      "command": [
+        "{python}",
+        "tests/test_write_same_value.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "folders",
+      "command": [
+        "{python}",
+        "tests/test_folders.py"
+      ],
+      "artifact": "folders.json",
+      "cases": []
+    },
+    {
+      "name": "vca",
+      "command": [
+        "{python}",
+        "tests/test_vca.py"
+      ],
+      "artifact": "vca.json",
+      "cases": [
+        "nested",
+        "membership",
+        "modes",
+        "edges",
+        "positive",
+        "sends",
+        "positive_live",
+        "render_edges",
+        "realtime"
+      ]
+    },
+    {
+      "name": "midi_learn",
+      "command": [
+        "{python}",
+        "tests/test_midi_learn.py"
+      ],
+      "artifact": "midi-learn.json",
+      "cases": [
+        "guard",
+        "learn",
+        "resolution",
+        "pickup",
+        "focus_persistence",
+        "automation",
+        "plugins",
+        "recording",
+        "callback_direct",
+        "latency_contract",
+        "realtime"
+      ]
+    },
+    {
+      "name": "mcu",
+      "command": [
+        "{python}",
+        "tests/test_mcu.py"
+      ],
+      "artifact": null,
+      "cases": [
+        "templates",
+        "knob_template",
+        "controls_feedback",
+        "touch_automation",
+        "two_units",
+        "persistence_validation",
+        "meters",
+        "recording_restrictions",
+        "pending_shutdown"
+      ]
+    },
+    {
+      "name": "midi_tools",
+      "command": [
+        "{python}",
+        "tests/test_midi_tools.py"
+      ],
+      "artifact": "midi-tools.json",
+      "cases": [
+        "quantize",
+        "scales",
+        "merge",
+        "tools",
+        "arp",
+        "mcp"
+      ]
+    },
+    {
+      "name": "builtin_dynamics",
+      "command": [
+        "{python}",
+        "tests/test_builtin_dynamics.py",
+        "--report",
+        ".runtime/p1-dynamics-acceptance.json"
+      ],
+      "artifact": "p1-dynamics-acceptance.json",
+      "cases": [
+        "limiter",
+        "limiter_music",
+        "gate",
+        "saturation",
+        "wet_alignment",
+        "multiband",
+        "cpu",
+        "wrapper_cpu",
+        "latency_switches",
+        "host",
+        "automation",
+        "midi",
+        "mcp"
+      ]
+    },
+    {
+      "name": "builtin_eq_meters",
+      "command": [
+        "{python}",
+        "tests/test_builtin_eq_meters.py",
+        "--report",
+        ".runtime/p1-eq-meters-acceptance.json"
+      ],
+      "artifact": "p1-eq-meters-acceptance.json",
+      "cases": [
+        "eq",
+        "loudness",
+        "lra",
+        "true_peak",
+        "spectrum",
+        "host",
+        "automation",
+        "midi",
+        "realtime",
+        "wrapper_cpu",
+        "mcp",
+        "grouped_gestures",
+        "webview",
+        "dynamics_regression"
+      ]
+    },
+    {
+      "name": "sampler_drums",
+      "command": [
+        "{python}",
+        "tests/test_sampler_drums.py",
+        "--report",
+        ".runtime/p1-sampler-drums-acceptance.json"
+      ],
+      "artifact": "p1-sampler-drums-acceptance.json",
+      "cases": [
+        "root_pitch",
+        "loop_envelopes",
+        "voices_filters",
+        "live_waveform_controls",
+        "host_assets",
+        "uploads",
+        "slice_zones",
+        "drum_patterns_kits",
+        "outputs_sends",
+        "presets",
+        "legacy",
+        "realtime",
+        "wrapper_cpu",
+        "mcp",
+        "webview",
+        "production_ui",
+        "spectrum_fader",
+        "automation",
+        "midi",
+        "previous_stages"
+      ]
+    },
+    {
+      "name": "presets",
+      "command": [
+        "{python}",
+        "tests/test_presets.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "basic",
+      "command": [
+        "{python}",
+        "tests/test_isolation_phase1.py",
+        "--only",
+        "basic"
+      ],
+      "artifact": "isolation-phase1-verification.json",
+      "cases": [
+        "basic"
+      ]
+    },
+    {
+      "name": "vst2",
+      "command": [
+        "{python}",
+        "tests/test_vst2.py",
+        "--only",
+        "ott,serum,preference,fixture"
+      ],
+      "artifact": "vst2-verification.json",
+      "cases": [
+        "ott",
+        "serum",
+        "preference",
+        "fixture"
+      ]
+    },
+    {
+      "name": "pdc",
+      "command": [
+        "{python}",
+        "tests/test_pdc.py"
+      ],
+      "artifact": "pdc-verification.json",
+      "cases": [
+        "insert_0",
+        "insert_1",
+        "insert_37",
+        "insert_64",
+        "insert_256",
+        "insert_1000",
+        "insert_4096",
+        "serial",
+        "bypass",
+        "master",
+        "groups",
+        "send_pre",
+        "send_post",
+        "sidechain",
+        "parallel",
+        "multiout",
+        "midi",
+        "automation",
+        "dynamic",
+        "recording_zero",
+        "recording_driver",
+        "recording_plugin",
+        "renders",
+        "instrument_freeze",
+        "isolated_insert",
+        "isolated_groups",
+        "isolated_send_pre",
+        "isolated_send_post",
+        "isolated_renders",
+        "isolated_dynamic",
+        "isolated_automation",
+        "builtin_sampler_zero",
+        "builtin_drum_machine_zero",
+        "builtin_limiter_short",
+        "builtin_limiter_long",
+        "builtin_limiter_true_peak",
+        "builtin_gate_zero",
+        "builtin_gate_lookahead",
+        "builtin_saturator_off",
+        "builtin_saturator_2x",
+        "builtin_saturator_4x",
+        "builtin_limiter_bypass",
+        "builtin_saturator_bypass",
+        "builtin_eq_zero",
+        "builtin_lufs_zero",
+        "builtin_spectrum_zero"
+      ]
+    },
+    {
+      "name": "sync_store",
+      "command": [
+        "node",
+        "tests/test_sync_store.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "sync_ui",
+      "command": [
+        "{python}",
+        "tests/test_sync_ui.py",
+        "--synthetic"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "mcp",
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "ai",
+        "-p",
+        "test_*.py"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_ara",
+      "command": [
+        "node",
+        "ui/tests/ara.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_automation-modes",
+      "command": [
+        "node",
+        "ui/tests/automation-modes.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_builtin-dynamics",
+      "command": [
+        "node",
+        "ui/tests/builtin-dynamics.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_builtin-eq-meters",
+      "command": [
+        "node",
+        "ui/tests/builtin-eq-meters.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_device-kit",
+      "command": [
+        "node",
+        "ui/tests/device-kit.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_folders",
+      "command": [
+        "node",
+        "ui/tests/folders.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_isolation",
+      "command": [
+        "node",
+        "ui/tests/isolation.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_midi-controllers",
+      "command": [
+        "node",
+        "ui/tests/midi-controllers.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_midi-mapping",
+      "command": [
+        "node",
+        "ui/tests/midi-mapping.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_midi-tools",
+      "command": [
+        "node",
+        "ui/tests/midi-tools.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_pitch-edit",
+      "command": [
+        "node",
+        "ui/tests/pitch-edit.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_sampler-drums",
+      "command": [
+        "node",
+        "ui/tests/sampler-drums.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    },
+    {
+      "name": "ui_vca",
+      "command": [
+        "node",
+        "ui/tests/vca.mjs"
+      ],
+      "artifact": null,
+      "cases": []
+    }
+  ]
+}

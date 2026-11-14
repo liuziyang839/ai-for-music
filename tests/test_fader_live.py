@@ -456,6 +456,10 @@ def benchmark_host(exe, use_live):
                 "maxProcessingMicros": observed.get("maxProcessingMicros")}
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('realtime', 'automation', 'benchmark')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
