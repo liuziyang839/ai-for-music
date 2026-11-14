@@ -1,8 +1,8 @@
 import { midiProps } from "../lib/midiMapping";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { AutomationMode, GlobalAutomationModes } from "./AutomationMode";
 import { visibleFolderTracks } from "../lib/folders";
-import { FolderToggle, createFolder, folderMenuItems, trackDropProps } from "./FolderControls";
+import { FolderToggle, createFolder, folderMenuItems, trackDragHandleProps, trackDropTargetProps } from "./FolderControls";
 import { VcaStrip, VcaMembership, EffectiveLevel, createVca } from "./VcaControls";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
@@ -61,31 +61,29 @@ function Peak({ id }: { id: string }) {
 
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   if (t.kind === "vca") return <VcaStrip track={t} selected={selected} />;
-  if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropProps(t)} className="strip folder-strip"
+  const mute = <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>;
+  const solo = t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>;
+  const name = <div className="name" {...trackDragHandleProps(t)} title={`${t.name} · 拖动名称可调整顺序或放入文件夹`}>
+    <div className="cb" style={{ background: t.kind === "folder" ? "var(--text-3)" : t.color }} />
+    <span className="n">{t.name}</span>
+    <span className="i">{index + 1}{isMixTrack(t.kind) ? ` · ${trackKindNames[t.kind]}` : ""}</span>
+  </div>;
+  if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropTargetProps(t)} className={"strip folder-strip" + (selected ? " selected" : "")}
     onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
-    <FolderToggle track={t} /><span>{t.name}</span><small>纯组织型</small><VcaMembership track={t} />
-    <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} onClick={() => cmd("track.mute", { trackId: t.id,enabled:!t.muted})}>M</button>
-    <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} onClick={() => cmd("track.solo", { trackId: t.id,enabled:!t.solo})}>S</button>
-    <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} onClick={() => cmd("track.arm", { trackId: t.id,enabled:!t.armed})}>R</button>
+    <div className="strip-controls">
+      <div className="strip-meta"><FolderToggle track={t} /><VcaMembership track={t} /></div>
+      <small className="folder-note">纯组织型文件夹</small>
+      <div className="btns">{mute}{solo}
+        <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>
+      </div>
+    </div>
+    <div className="strip-level" />
+    {name}
   </div>;
   return (
-    <div {...trackDropProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}
+    <div {...trackDropTargetProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}
       onContextMenu={t.kind === "folder" ? (e) => openMenu(e, folderMenuItems(t)) : undefined}>
-      <Slots plugins={t.plugins} trackId={t.id} />
-      <FolderToggle track={t} />
-      <AutomationMode track={t} />
-      <VcaMembership track={t} />
-      <div className="panrow">
-        <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
-          onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
-      </div>
-      <div className="panv">{formatPan(t.pan)}</div>
-      <div className="btns">
-        <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
-        {t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
-        {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
-        <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
-      </div>
+      <div className="strip-inserts"><Slots plugins={t.plugins} trackId={t.id} /></div>
       {showRouting && <div className="strip-routing">
         <OutputPicker track={t} />
         <button className="btn flat small" title="在检查器中编辑发送" onClick={() => {
@@ -94,17 +92,28 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
           state.set({ inspectorOpen: true });
         }}>发送 {t.sends?.length ?? 0}</button>
       </div>}
-      <div className="dbrow"><div className="db">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
-      <EffectiveLevel track={t} />
-      <div className="faderzone">
-        <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
-        <Meter trackId={t.id} />
+      <div className="strip-controls">
+        <div className="strip-meta"><FolderToggle track={t} /><AutomationMode track={t} /><VcaMembership track={t} /></div>
+        <div className="panrow">
+          <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar size={28} title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
+            onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
+          <div className="panv">{formatPan(t.pan)}</div>
+        </div>
+        <div className="btns">
+          {mute}{solo}
+          {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
+          <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
+        </div>
       </div>
-      <div className="name" title={t.name}>
-        <div className="cb" style={{ background: t.color }} />
-        <span className="n">{t.name}</span>
-        <span className="i">{index + 1}{isMixTrack(t.kind) ? ` · ${trackKindNames[t.kind]}` : ""}</span>
+      <div className="strip-level">
+        <div className="dbrow"><div className="db" title="推子增益">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
+        <EffectiveLevel track={t} />
+        <div className="faderzone">
+          <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
+          <Meter trackId={t.id} width={12} />
+        </div>
       </div>
+      {name}
     </div>
   );
 }, (a, b) => a.index === b.index && a.selected === b.selected && a.showRouting === b.showRouting
@@ -116,19 +125,23 @@ export function MasterStrip() {
   if (!master) return null;
   return (
     <div className="strip master">
-      <Slots plugins={master.plugins} trackId="master" />
-      <div className="panrow">
-        <Knob live={{ method: "track.pan", params: { trackId: "master" } }} automated={master.panAutomated} value={master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
+      <div className="strip-inserts"><Slots plugins={master.plugins} trackId="master" /></div>
+      <div className="strip-routing master-lufs"><MasterLoudness /></div>
+      <div className="strip-controls">
+        <div className="panrow">
+          <Knob live={{ method: "track.pan", params: { trackId: "master" } }} automated={master.panAutomated} value={master.pan} min={-1} max={1} bipolar size={28} title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
+          <div className="panv">{formatPan(master.pan)}</div>
+        </div>
+        <div className="btns">
+          <button className={"toggle pol" + (master.polarityInverted ? " on" : "")} title="主输出极性反相 180°" aria-label="主输出极性反相" aria-pressed={!!master.polarityInverted} onClick={() => cmd("track.polarity", { trackId: "master", inverted: !master.polarityInverted })}>Ø</button>
+        </div>
       </div>
-      <div className="panv">{formatPan(master.pan)}</div>
-      <div className="btns">
-        <button className={"toggle pol" + (master.polarityInverted ? " on" : "")} title="主输出极性反相 180°" aria-label="主输出极性反相" aria-pressed={!!master.polarityInverted} onClick={() => cmd("track.polarity", { trackId: "master", inverted: !master.polarityInverted })}>Ø</button>
-      </div>
-      <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
-      <MasterLoudness />
-      <div className="faderzone">
-        <Fader live={{ method: "track.gain", params: { trackId: "master" } }} automated={master.gainAutomated} db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
-        <Meter trackId="master" width={14} />
+      <div className="strip-level">
+        <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
+        <div className="faderzone">
+          <Fader live={{ method: "track.gain", params: { trackId: "master" } }} automated={master.gainAutomated} db={master.gainDb} onCommit={(db) => cmd("track.gain", { trackId: "master", db })} />
+          <Meter trackId="master" width={16} />
+        </div>
       </div>
       <div className="name">
         <div className="cb" style={{ background: "var(--accent)" }} />
@@ -139,24 +152,47 @@ export function MasterStrip() {
   );
 }
 
+const VIEW_KEY = "afm.mixer.view";
+type MixerView = { inserts: boolean; routing: boolean; wide: boolean };
+function loadView(): MixerView {
+  try { return { inserts: true, routing: true, wide: false, ...JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") }; }
+  catch { return { inserts: true, routing: true, wide: false }; }
+}
+
 export function Mixer() {
   const s = useStore((st) => st.session);
   const sel = useStore((st) => st.selectedTrackId);
+  const [view, setViewState] = useState(loadView);
+  const setView = (patch: Partial<MixerView>) => {
+    const next = { ...view, ...patch };
+    setViewState(next);
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
+  };
   if (!s) return null;
   return (
     <div className="mixer-view">
       <div className="mixer-toolbar">
+        <div className="mixer-show" role="group" aria-label="显示的区域">
+          <span className="dev-group-title">显示</span>
+          <button type="button" className="dev-toggle" aria-pressed={view.inserts} title="插件槽（面板较矮时自动收起）" onClick={() => setView({ inserts: !view.inserts })}>插件</button>
+          <button type="button" className="dev-toggle" aria-pressed={view.routing} title="输出与发送（面板较矮时自动收起）" onClick={() => setView({ routing: !view.routing })}>路由</button>
+          <button type="button" className="dev-toggle" aria-pressed={view.wide} title="加宽通道条" onClick={() => setView({ wide: !view.wide })}>宽通道</button>
+        </div>
+        <span className="mixer-sep" />
         <GlobalAutomationModes />
-        <button className="btn small" onClick={openMixAssistant}><I.Sliders size={12} />AI 混音与母带…</button>
+        <span className="mixer-sep" />
         <button className="btn small" onClick={createFolder}>新建文件夹</button>
         <button className="btn small" onClick={createVca}>新建 VCA</button>
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
         <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
+        <span className="mixer-fill" />
+        <button className="btn small" onClick={openMixAssistant}><I.Sliders size={12} />AI 混音与母带…</button>
       </div>
-      <div className="mixer">
-        {visibleFolderTracks(s.tracks).map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
-        {s.tracks.length === 0 && <div className="empty" style={{ alignSelf: "center", flex: 1, background: "var(--inset)" }}>还没有轨道</div>}
-        <div style={{ flex: 1, background: "var(--inset)" }} />
+      <div className={"mixer" + (view.inserts ? "" : " hide-inserts") + (view.routing ? "" : " hide-routing") + (view.wide ? " wide" : "")}>
+        <div className="mixer-strips">
+          {visibleFolderTracks(s.tracks).map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
+          {s.tracks.length === 0 && <div className="empty mixer-empty">还没有轨道</div>}
+        </div>
         <MasterStrip />
       </div>
     </div>

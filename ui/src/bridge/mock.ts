@@ -5,6 +5,7 @@ import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
 import { barAt, isMixTrack } from "../lib/music";
+import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -78,9 +79,12 @@ function initialSession(): Session {
       mk("Drums", 0, [midi("Beat A", 0, 16, drumNotes()), midi("Beat A", 16, 16, drumNotes()), midi("Beat B", 32, 32, drumNotes())], [plugin("4OSC 合成器", "instrument", true)]),
       mk("Bass", 1, [midi("Bassline", 16, 16, bassNotes()), midi("Bassline", 32, 16, bassNotes()), midi("Bassline", 48, 16, bassNotes())], [plugin("Serum", "instrument", false, "Xfer Records"), plugin("Pro-C 2", "effect", false, "FabFilter")]),
       mk("Chords", 2, [midi("Chords", 0, 16, demoNotes()), midi("Chords", 32, 32, [...demoNotes(), ...demoNotes().map((n) => ({ ...n, startBeat: n.startBeat + 16 }))])], [plugin("Serum", "instrument", false, "Xfer Records"), plugin("Pro-Q 3", "effect", false, "FabFilter"), plugin("混响", "effect", true)]),
+      { ...mk("Drum Kit", 4, [], [plugin("鼓组采样器", "instrument", true)]), drumRack: { instanceId: "rack-1", pads: mockDrumPads() } },
+      mk("Session Drummer", 5, [{ ...midi("鼓手", 0, 32, drumNotes()), player: mockPlayer() }], [plugin("鼓机", "instrument", true)]),
       mk("Vocal", 3, [{ id: uid(), type: "audio", name: "Lead Vox", startBeat: 32, lengthBeats: 28, offsetBeats: 0, muted: false, file: "Assets/lead.wav", gainDb: 0 }], [plugin("Pro-Q 3", "effect", false, "FabFilter")], "audio"),
     ],
     jobs: [],
+    drumPatterns: [(({ lanes: _lanes, ...rest }) => rest)(mockDrumPattern())],
     recording: false,
     inputs: [
       { id: "audio-in-1", name: "Input 1 + 2", type: "audio", channels: [1, 2] },
@@ -810,6 +814,9 @@ export function createMockBackend(): Backend {
       return true;
     },
   };
+  const drums = mockDrumHandlers(() => s);
+  Object.assign(read, drums.read);
+  Object.assign(write, drums.write);
   const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

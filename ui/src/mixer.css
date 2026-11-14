@@ -1,0 +1,142 @@
+/* Mixer console and channel strips (dock mixer and the inspector's strip pair).
+   Order top→bottom: inserts · routing · controls · level (fills the rest) · name.
+   When the console gets short, sections fold away in that order (Cubase/Logic
+   racks) so the fader always keeps the space. */
+.mixer-view { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.mixer-toolbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--panel-2); border-bottom: 1px solid var(--seam); overflow-x: auto; scrollbar-width: none; }
+.mixer-toolbar::-webkit-scrollbar { display: none; }
+.mixer-toolbar > * { flex: none; }
+.mixer-show { display: flex; align-items: center; gap: 4px; }
+.mixer-show .dev-group-title { margin-right: 2px; }
+.mixer-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
+.mixer-fill { flex: 1 1 0 !important; min-width: 4px; }
+
+.mixer { flex: 1; min-height: 0; display: flex; gap: 1px; background: var(--seam); container: mixer / size; --strip-w: 84px; }
+.mixer.wide { --strip-w: 112px; }
+.mixer-strips { flex: 1; min-width: 0; display: flex; gap: 1px; overflow-x: auto; overflow-y: hidden; background: var(--inset); }
+.mixer-strips > .strip { width: var(--strip-w); }
+.mixer > .strip.master { width: calc(var(--strip-w) + 12px); box-shadow: -3px 0 8px rgba(0,0,0,.25); z-index: 1; }
+.mixer-empty { flex: 1; align-self: center; text-align: center; color: var(--text-3); }
+
+/* ---------- strip skeleton ---------- */
+.strip { width: 92px; flex: none; min-height: 0; display: flex; flex-direction: column; align-items: stretch; background: var(--panel); position: relative; }
+.strip.selected { background: var(--panel-3); }
+.strip.master { background: var(--panel-2); }
+.strip > div { flex: none; }
+.strip-inserts { padding: 5px 4px 4px; border-bottom: 1px solid var(--seam); }
+.strip-routing { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-bottom: 1px solid var(--seam); }
+.strip-routing .route-output { font-size: 10.5px; width: 100%; }
+.strip-routing .btn.small { height: 19px; font-size: 10.5px; justify-content: center; color: var(--text-3); }
+.strip-controls { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 4px 6px; }
+.strip-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px; width: 100%; min-height: 18px; }
+.strip .strip-level { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; padding: 0 4px 4px; }
+.strip .name {
+  flex: none; height: 36px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px;
+  background: var(--panel-2); position: relative; border-top: 1px solid var(--seam); padding: 3px 4px 0; cursor: grab; overflow: hidden;
+}
+.strip .name:active { cursor: grabbing; }
+.strip.master .name { cursor: default; }
+.strip .name .cb { position: absolute; left: 0; right: 0; top: 0; height: 3px; }
+.strip .name .n { font-weight: 600; font-size: 11px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.strip .name .i { font: 9px var(--mono); color: var(--text-3); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+.strip.vca-strip .name .cb { height: 3px; }
+.strip.vca-strip { box-shadow: inset 0 2px 0 var(--accent); }
+.strip .vca-membership { height: 18px; max-width: 100%; padding: 0 7px; border-radius: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 10px var(--font); color: var(--text-3); background: var(--inset); }
+.strip .vca-membership:hover { color: var(--text); }
+.strip .vca-membership.assigned { color: var(--accent); background: var(--accent-soft); }
+.vca-effective { font-size: 10px; color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; }
+.vca-note { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 10px; color: var(--text-3); line-height: 1.4; }
+.folder-strip .folder-note { font-size: 10px; color: var(--text-3); text-align: center; }
+.master-lufs { align-items: center; }
+.master-lufs .master-loudness { font: 600 10.5px var(--mono); color: var(--text-2); padding: 1px 0; }
+
+/* ---------- inserts ---------- */
+.strip .slots { display: flex; flex-direction: column; gap: 2px; height: 88px; overflow-y: auto; }
+.strip .slots::-webkit-scrollbar { width: 0; }
+.slot { height: 19px; flex: none; padding: 0 5px; display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-2); cursor: pointer; white-space: nowrap; overflow: hidden; background: var(--inset); border-radius: 3px; }
+.slot span { overflow: hidden; text-overflow: ellipsis; }
+.slot:hover { color: var(--text); background: var(--raised); }
+.slot .pw { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 50%; background: var(--play); flex: none; cursor: pointer; box-shadow: 0 0 4px color-mix(in srgb, var(--play) 60%, transparent); }
+.slot-editor { min-width: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 3px; height: 100%; border: 0; padding: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.slot-editor:hover:not(:disabled) { color: var(--accent); }
+.slot-editor:disabled { opacity: .6; cursor: default; }
+.slot-sidechain { position: relative; flex: none; padding: 0 3px; border-radius: 3px; font: 9px var(--mono); color: var(--text-3); }
+.slot-sidechain.on, .slot-sidechain:hover, .slot-sidechain:focus-within { color: var(--accent); background: var(--panel-3); }
+.slot-sidechain .input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; cursor: pointer; }
+.slot-outputs.btn { flex: none; padding: 0 2px; height: 15px; font: 9px var(--mono); color: var(--accent); }
+.slot.off .pw { background: var(--text-3); box-shadow: none; }
+.slot.off span { color: var(--text-3); text-decoration: line-through; }
+.slot.inst { color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.slot.add { color: var(--text-3); background: transparent; justify-content: center; border: 1px dashed var(--panel-3); }
+.slot.add:hover { color: var(--text); border-color: var(--text-3); }
+
+/* ---------- controls ---------- */
+.strip .panrow { display: flex; align-items: center; justify-content: center; gap: 5px; height: 28px; }
+.strip .panv { font: 9.5px var(--mono); color: var(--text-3); min-width: 24px; }
+.strip .btns { display: grid; grid-auto-flow: column; grid-auto-columns: 18px; justify-content: center; gap: 2px; }
+.strip .btns .toggle { width: 18px; height: 18px; padding: 0; font-size: 10px; }
+
+/* Automation mode: a compact pill that reads like the host's other chips; the colour is the mode. */
+.automation-mode {
+  appearance: none; -webkit-appearance: none; height: 18px; max-width: 60px; padding: 0 16px 0 7px; border: 0; border-radius: 9px;
+  font: 600 10px var(--font); cursor: pointer; background-color: color-mix(in srgb, currentColor 14%, var(--inset));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 8px top 8px, right 5px top 8px; background-size: 3px 3px, 3px 3px; background-repeat: no-repeat;
+}
+.automation-mode:hover { background-color: color-mix(in srgb, currentColor 22%, var(--inset)); }
+.automation-mode:disabled { opacity: .6; cursor: default; }
+.automation-mode option { color: var(--text); background: var(--panel-3); }
+.automation-mode.writing { box-shadow: inset 0 0 0 1px #ed5b62, 0 0 6px #ed5b6280; animation: automation-pulse 1s ease-in-out infinite alternate; }
+@keyframes automation-pulse { from { box-shadow: inset 0 0 0 1px #ed5b62, 0 0 2px #ed5b6240; } to { box-shadow: inset 0 0 0 1px #ed5b62, 0 0 8px #ed5b62a0; } }
+.automation-writing .faderzone { box-shadow: inset 0 0 0 1px #ed5b6280; border-radius: 4px; }
+
+/* ---------- level: readouts, fader and meter ---------- */
+.strip .dbrow { display: flex; gap: 2px; flex: none; }
+.strip .db { flex: 1; min-width: 0; text-align: center; font: 10px var(--mono); color: var(--text); background: var(--inset); border-radius: 3px; padding: 2px 0; overflow: hidden; }
+.strip .db.peak { color: var(--text-3); cursor: pointer; }
+.strip .db.peak.clip { color: #fff; background: var(--rec); }
+.strip .faderzone { flex: 1; min-height: 72px; display: flex; gap: 6px; justify-content: center; padding: 6px 0 4px 16px; }
+.fader { position: relative; width: 26px; cursor: ns-resize; touch-action: none; }
+.fader .track { position: absolute; left: 11px; width: 4px; top: 8px; bottom: 8px; background: var(--inset); border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.fader .fill { position: absolute; left: 11px; width: 4px; bottom: 8px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.fader .cap {
+  position: absolute; left: 1px; width: 24px; height: 32px; border-radius: 4px; transform: translateY(50%);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--text) 18%, var(--raised)), var(--raised) 45%, color-mix(in srgb, #000 18%, var(--raised)));
+  box-shadow: 0 2px 6px rgba(0,0,0,.5), inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+}
+.fader .cap::after { content: ""; position: absolute; left: 3px; right: 3px; top: 15px; height: 2px; border-radius: 1px; background: var(--text); }
+.fader:hover .cap::after, .fader.automated .cap::after { background: var(--accent); }
+.fader .tick { position: absolute; left: -12px; width: 5px; height: 1px; background: var(--text-3); opacity: .5; }
+.fader .tick b { position: absolute; right: 7px; top: -6px; font: 500 8.5px var(--mono); color: var(--text-3); }
+.automation-indicator { position: absolute; top: -5px; right: -6px; z-index: 1; color: var(--accent); font: 700 9px var(--font); pointer-events: none; }
+.meter { width: 10px; position: relative; background: var(--inset); border-radius: 2px; overflow: hidden; }
+.meter canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ---------- folding for short consoles ---------- */
+.mixer.hide-inserts .strip-inserts, .mixer.hide-routing .strip-routing { display: none; }
+@container mixer (max-height: 540px) { .strip .strip-routing { display: none; } }
+@container mixer (max-height: 470px) { .strip .slots { height: 42px; } }
+@container mixer (max-height: 380px) { .strip .strip-inserts { display: none; } }
+@container mixer (max-height: 250px) {
+  .strip .panv, .strip .vca-effective { display: none; }
+  .strip .strip-controls { gap: 4px; padding: 4px; }
+  .strip .faderzone { min-height: 48px; padding-top: 4px; }
+  .fader .tick b { display: none; }
+  .strip .faderzone { padding-left: 6px; }
+}
+@container mixer (max-height: 190px) {
+  .strip .strip-meta, .strip .panrow { display: none; }
+  .strip .name { height: 26px; } .strip .name .i { display: none; }
+}
+
+/* Inspector: one channel and the master side by side. */
+.strips-pair { display: flex; gap: 1px; background: var(--seam); flex: 1; min-height: 360px; border-bottom: 1px solid var(--seam); }
+.strips-pair .strip { flex: 1; width: auto; min-width: 0; }
+
+/* Plugin faults inside an insert slot. */
+.slot.fault { height: auto; min-height: 42px; padding: 1px 4px; cursor: default; }
+.slot.fault .plugin-fault { background: transparent; }
+.slot.fault .slot-sidechain, .slot.fault .slot-outputs { display: none; }
+.slot.off .plugin-fault span { text-decoration: none; }
+.automation-mode.mode-off { color: var(--text-3); }

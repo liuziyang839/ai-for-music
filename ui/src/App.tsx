@@ -41,24 +41,48 @@ import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/Son
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
+import { DOCK_DEFAULT, DOCK_MIN, dockMax, saveSizes } from "./lib/layout";
 import { snapTo } from "./lib/music";
 import { leafPlugins, openPluginEditor } from "./plugins";
 import { arrangerApi, backend, cmd, openDrums, togglePlayback, translateError, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
+function useViewportHeight() {
+  const [height, setHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const update = () => setHeight(window.innerHeight);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return height;
+}
+
 function Dock() {
   const dock = useStore((s) => s.dock);
-  const height = useStore((s) => s.dockHeight);
+  const sizes = useStore((s) => s.panelSizes);
   const set = useStore((s) => s.set);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
-  // A console strip needs ~420px to show inserts, pan, fader and name without clipping.
-  const h = dock === "mixer" ? Math.max(height, Math.min(440, window.innerHeight - 260)) : height;
+  const viewport = useViewportHeight();
+  // Each panel remembers its own height (the mixer wants more room than the piano
+  // roll), and the dock never takes more than the window can give.
+  const wanted = sizes.dock[dock] ?? DOCK_DEFAULT;
+  const h = Math.round(Math.min(wanted, dockMax(viewport)));
+  const resize = (height: number) => {
+    const current = useStore.getState().panelSizes;
+    const next = { ...current, dock: { ...current.dock, [dock]: Math.round(height) } };
+    set({ panelSizes: next, dockHeight: Math.round(height) });
+    saveSizes(next);
+  };
   return (
     <div className="dock" style={{ height: h }}>
-      <div className="dock-resize" title="拖动调整面板高度" onPointerDown={(e) => {
+      <div className="dock-resize" title="拖动调整面板高度 · 双击恢复默认" onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
         const h0 = h;
-        dragPointer(e, (_dx, dy) => set({ dockHeight: Math.max(160, Math.min(window.innerHeight - 240, h0 - dy)) }));
-      }} />
+        document.body.classList.add("resizing-rows");
+        dragPointer(e, (_dx, dy) => resize(Math.max(DOCK_MIN, Math.min(dockMax(window.innerHeight), h0 - dy))),
+          () => document.body.classList.remove("resizing-rows"), () => document.body.classList.remove("resizing-rows"));
+      }} onDoubleClick={() => resize(dock === "mixer" ? 480 : DOCK_DEFAULT)} />
       <div className="dock-head">
         <div className="seg">
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
@@ -241,7 +265,7 @@ function useShortcuts() {
       }
       const target = e.target as HTMLElement;
       if (target.matches("input, textarea, select, [contenteditable=true]")) return;
-      if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible")) return;
+      if ((e.code === "Space" || e.key === "Enter") && target.matches("button:focus-visible, [role=button]:focus-visible")) return;
       const s = st.session;
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
@@ -317,8 +341,31 @@ function useShortcuts() {
       }
       if (k === "escape") return go(() => { st.selectClips([]); st.set({ tool: "pointer", showHelp: false }); });
     };
+    // Like Cubase/Logic, a mouse click never takes the transport keys away: after a
+    // pointer click on a button, toggle, checkbox, slider or a closed select, give
+    // focus back to the page so Space/Enter/shortcuts keep working. Keyboard focus
+    // (Tab) is untouched, so Space still activates a button reached by keyboard.
+    const releaseFocus = (el: Element | null) => {
+      if (!(el instanceof HTMLElement) || el.closest("[role=dialog], .modal, .menu")) return;
+      setTimeout(() => { if (document.activeElement === el) el.blur(); }, 0);
+    };
+    const nonText = "button, [role=button], [role=tab], a, input[type=checkbox], input[type=radio], input[type=range], input[type=color]";
+    const onClick = (e: MouseEvent) => {
+      if (e.detail === 0) return; // keyboard-activated
+      releaseFocus((e.target as Element | null)?.closest(nonText) ?? null);
+    };
+    const onChange = (e: Event) => {
+      const el = e.target as HTMLElement;
+      if (el.matches("select, input[type=checkbox], input[type=radio], input[type=range]") && !el.matches(":focus-visible")) releaseFocus(el);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("change", onChange, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("change", onChange, true);
+    };
   }, []);
 }
 

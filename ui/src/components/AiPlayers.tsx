@@ -3,8 +3,7 @@ import type { Clip, PlayerKind, PlayerSettings } from "../bridge/types";
 import { createPlayerGesture, DRUM_PIECES, PLAYER_KINDS, PLAYER_NAMES, PLAYER_STYLES, playerPosition } from "../lib/aiPlayers";
 import { barAt } from "../lib/music";
 import { backend, cmd, transportRef, useStore } from "../store";
-import { Group, Readout } from "./device/kit";
-import { Knob } from "./Knob";
+import { Group, ValueKnob } from "./device/kit";
 import "./ai-players.css";
 
 export function openPlayer(clipId?: string, trackId?: string) {
@@ -14,21 +13,6 @@ export function openPlayer(clipId?: string, trackId?: string) {
 }
 
 const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error), "error");
-
-function PlayerKnob({ name, value, min = 0, max = 1, defaultValue = .5, onCommit }: {
-  name: string; value: number; min?: number; max?: number; defaultValue?: number; onCommit: (value: number) => Promise<unknown>;
-}) {
-  const [local, setLocal] = useState<number | null>(null);
-  const shown = local ?? value;
-  return <div className="dev-knob">
-    <span className="label">{name}</span>
-    <Knob min={min} max={max} value={value} size={32} defaultValue={defaultValue}
-      title={name} onChange={setLocal} onCommit={async (next) => {
-        try { await onCommit(next); } finally { setLocal(null); }
-      }} />
-    <span className="value">{max <= 1 ? `${Math.round(shown * 100)}%` : Math.round(shown)}</span>
-  </div>;
-}
 
 function PlayerXY({ clipId, player }: { clipId: string; player: PlayerSettings }) {
   const [local, setLocal] = useState<number[] | null>(null);
@@ -67,6 +51,7 @@ function PlayerXY({ clipId, player }: { clipId: string; player: PlayerSettings }
     }}>
     <span className="player-axis left">简单</span><span className="player-axis right">复杂</span>
     <span className="player-axis top">响</span><span className="player-axis bottom">轻</span>
+    <span className="player-cross" style={{ left: `${complexity * 100}%` }} /><span className="player-cross h" style={{ top: `${(1 - energy) * 100}%` }} />
     <span className="player-point" style={{ left: `${complexity * 100}%`, top: `${(1 - energy) * 100}%` }} />
     <output className="player-xy-value">复杂度 {Math.round(complexity * 100)}% · 能量 {Math.round(energy * 100)}%</output>
   </div>;
@@ -119,18 +104,32 @@ function CreatePlayer({ clip }: { clip?: Clip }) {
       }
     } finally { setBusy(false); }
   };
+  const preset = PLAYER_STYLES.find((entry) => entry.id === style)!;
   return <div className="ai-player player-create">
-    <Group title="演奏员"><div className="dev-seg" role="group" aria-label="演奏员类型">
-      {PLAYER_KINDS.map((entry) => <button key={entry} aria-pressed={kind === entry} onClick={() => setKind(entry)}>{PLAYER_NAMES[entry]}</button>)}
-    </div></Group>
-    <Group title="风格"><StylePicker value={style} change={setStyle} /></Group>
-    <div className="player-create-actions">
-      <button className="btn primary" disabled={busy || session.recording} onClick={() => void create()}>新建 8 小节{PLAYER_NAMES[kind]}</button>
-      {clip?.type === "midi" && <button className="btn" disabled={busy || session.recording || !!clip.harmonyPart || !!clip.drumPatternId}
-        onClick={() => void create(true)}>生成到所选片段</button>}
+    <div className="player-create-card">
+      <div className="player-create-head">
+        <strong>AI 演奏员</strong>
+        <span>跟随和弦轨与段落自动演奏；改参数会重新生成，随时可以转为普通 MIDI。</span>
+      </div>
+      <Group title="演奏员"><div className="dev-seg player-kinds" role="group" aria-label="演奏员类型">
+        {PLAYER_KINDS.map((entry) => <button key={entry} aria-pressed={kind === entry} onClick={() => setKind(entry)}>{PLAYER_NAMES[entry]}</button>)}
+      </div><span className="player-kind-note">{PLAYER_NOTES[kind]}</span></Group>
+      <Group title="风格"><StylePicker value={style} change={setStyle} /></Group>
+      <div className="player-create-actions">
+        <button className="btn primary" disabled={busy || session.recording} onClick={() => void create()}>新建 8 小节{PLAYER_NAMES[kind]}</button>
+        {clip?.type === "midi" && <button className="btn" disabled={busy || session.recording || !!clip.harmonyPart || !!clip.drumPatternId}
+          onClick={() => void create(true)}>生成到所选片段</button>}
+        <span className="player-create-hint">从播放头所在小节开始 · {preset.name}</span>
+      </div>
     </div>
   </div>;
 }
+
+const PLAYER_NOTES = {
+  drummer: "鼓组律动与过门，输出到鼓机；可以单独开关各鼓件。",
+  bass: "跟随和弦根音与经过音，可以贴合鼓手的底鼓。",
+  keyboard: "钢琴或电钢的和弦伴奏：柱式、分解或切分织体。",
+};
 
 function StylePicker({ value, change }: { value: string; change: (value: string) => void }) {
   return <div className="dev-seg player-styles" role="group" aria-label="演奏风格">
@@ -152,64 +151,79 @@ function PlayerEditor({ clip, player, trackId }: { clip: Clip; player: PlayerSet
   }, [clip.id, session.revision]);
   const set = (values: Partial<PlayerSettings>) => cmd("players.set", { clipId: clip.id, ...values });
   const references = session.tracks.filter((track) => track.id !== trackId && !track.frozen && (track.kind === "audio" || track.kind === "instrument"));
+  const harmony = stats?.harmonySource?.includes("chord_track") ? "跟随和弦轨" : stats?.harmonySource?.includes("detected") ? "跟随检测和弦" : "跟随工程调式";
   return <section className="ai-player" aria-label={`${PLAYER_NAMES[player.kind]}演奏员编辑器`}>
-    <div className="player-display-column">
-      <div className="player-title"><span>{PLAYER_NAMES[player.kind]} · {clip.name}</span>
-        <button className="btn flat small" onClick={() => openPlayer()}>新建</button></div>
-      <PlayerXY clipId={clip.id} player={player} />
-      <div className="player-actions">
-        <button className="btn small" onClick={() => cmd("players.regenerate", { clipId: clip.id })}>重新生成</button>
-        <button className="btn small" onClick={async () => {
-          if (await cmd("players.convert", { clipId: clip.id })) useStore.getState().set({ dock: "editor" });
-        }}>转为 MIDI</button>
-      </div>
-    </div>
-    <div className="player-controls">
-      <Group title="风格"><StylePicker value={player.style} change={(style) => {
-        const preset = PLAYER_STYLES.find((item) => item.id === style)!;
-        void set({ style, swing: preset.swing });
-      }} /></Group>
-      <Group title="演奏"><div className="player-knobs">
-        <PlayerKnob name="填充频率" value={player.fill} onCommit={(fill) => set({ fill })} />
-        <PlayerKnob name="摇摆" value={player.swing} min={.5} max={.75} onCommit={(swing) => set({ swing })} />
-        <PlayerKnob name="人性化" value={player.humanize} defaultValue={.12} onCommit={(humanize) => set({ humanize })} />
-        <PlayerKnob name="律动强度" value={player.grooveAmount} defaultValue={1} onCommit={(grooveAmount) => set({ grooveAmount })} />
-      </div></Group>
-      {player.kind === "drummer" && <Group title="鼓件"><div className="player-pieces">
-        {Object.entries(DRUM_PIECES).map(([key, name]) => <button type="button" key={key} className="dev-toggle"
-          aria-pressed={player.pieces[key as keyof typeof DRUM_PIECES]}
-          onClick={() => void set({ pieces: { ...player.pieces, [key]: !player.pieces[key as keyof typeof DRUM_PIECES] } })}>{name}</button>)}
-      </div></Group>}
-      {player.kind !== "drummer" && <Group title="音区"><div className="player-register">
-        <RegisterInput label="最低音" value={player.low} commit={(low) => set({ low })} />
-        <RegisterInput label="最高音" value={player.high} commit={(high) => set({ high })} />
-      </div></Group>}
-      {player.kind === "keyboard" && <Group title="织体"><div className="dev-seg" role="group" aria-label="键盘织体">
-        {(["block", "arpeggio", "syncopated"] as const).map((texture, index) => <button key={texture}
-          aria-pressed={player.texture === texture} onClick={() => void set({ texture })}>{["柱式", "分解", "切分"][index]}</button>)}
-      </div></Group>}
-      {player.kind === "bass" && <Group title="底鼓跟随"><div className="player-follow">
-        <button className="dev-toggle" aria-pressed={player.followKick} onClick={() => void set({ followKick: !player.followKick })}>跟随底鼓</button>
-        <select className="input" aria-label="底鼓参考轨" value={player.kickTrackId} onChange={(event) => void set({ kickTrackId: event.target.value })}>
-          <option value="">自动选择鼓手</option>{references.filter((track) => track.kind === "instrument").map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-        </select>
-      </div></Group>}
-      <Group title="律动参考"><select className="input" aria-label="律动参考轨" value={player.grooveTrackId}
-        onChange={(event) => void set({ grooveTrackId: event.target.value, grooveId: "" })}>
-        <option value="">无参考轨</option>{references.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-      </select>
-        <select className="input" aria-label="律动模板" value={player.grooveId} onChange={(event) => void set({ grooveId: event.target.value, grooveTrackId: "" })}>
-          <option value="">无模板</option>{(session.grooves ?? []).map((groove) => <option key={groove.id} value={groove.id}>{groove.name}</option>)}
-        </select></Group>
-      <Group title="随机种子"><input className="input player-seed" aria-label="随机种子" type="number" min={0} max={4294967295} step={1}
-        value={seed} onChange={(event) => setSeed(event.target.value)} onBlur={() => {
-          const next = Number(seed);
-          if (Number.isInteger(next) && next >= 0 && next <= 4294967295) void set({ seed: next }); else setSeed(String(player.seed));
-        }} /></Group>
-      <Readout label="音符" value={String(clip.notes?.length ?? 0)} />
-      {stats?.generationMs !== undefined && <Readout label="生成" value={stats.generationMs.toFixed(2)} unit="ms" />}
-      <span className="player-source">{stats?.harmonySource?.includes("chord_track") ? "跟随和弦轨" : stats?.harmonySource?.includes("detected") ? "跟随检测和弦" : "跟随工程调式"}</span>
+    <header className="player-head">
+      <span className={`player-badge kind-${player.kind}`}>{PLAYER_NAMES[player.kind]}</span>
+      <span className="player-clip" title={clip.name}>{clip.name}</span>
+      <span className="player-chip">{harmony}</span>
+      <span className="player-chip">{clip.notes?.length ?? 0} 个音符</span>
+      {stats?.generationMs !== undefined && <span className="player-chip">生成 {stats.generationMs.toFixed(1)} ms</span>}
       {stats?.warning && <span className="player-warning" role="status">{stats.warning}</span>}
+      <span className="player-fill" />
+      <button className="btn small" title="换一个随机种子重新生成" onClick={() => cmd("players.regenerate", { clipId: clip.id })}>重新生成</button>
+      <button className="btn small" title="变成普通 MIDI 片段，可以自由编辑" onClick={async () => {
+        if (await cmd("players.convert", { clipId: clip.id })) useStore.getState().set({ dock: "editor" });
+      }}>转为 MIDI</button>
+      <button className="btn flat small" title="新建另一个演奏员" onClick={() => openPlayer()}>新建</button>
+    </header>
+    <div className="player-body">
+      <div className="player-pad-column">
+        <PlayerXY clipId={clip.id} player={player} />
+      </div>
+      <div className="player-column player-main">
+        <Group title="风格"><StylePicker value={player.style} change={(style) => {
+          const preset = PLAYER_STYLES.find((item) => item.id === style)!;
+          void set({ style, swing: preset.swing });
+        }} /></Group>
+        <Group title="演奏手感"><div className="dev-row player-knobs">
+          <ValueKnob label="填充频率" value={player.fill} defaultValue={.5} onCommit={(fill) => set({ fill })} />
+          <ValueKnob label="摇摆" value={player.swing} min={.5} max={.75} defaultValue={.5} format={(v) => `${Math.round((v - .5) * 400)}%`} onCommit={(swing) => set({ swing })} />
+          <ValueKnob label="人性化" value={player.humanize} defaultValue={.12} onCommit={(humanize) => set({ humanize })} />
+          <ValueKnob label="律动强度" value={player.grooveAmount} defaultValue={1} onCommit={(grooveAmount) => set({ grooveAmount })} />
+        </div></Group>
+      </div>
+      <div className="player-column">
+        {player.kind === "drummer" && <Group title="鼓件"><div className="player-pieces">
+          {Object.entries(DRUM_PIECES).map(([key, name]) => <button type="button" key={key} className="dev-toggle"
+            aria-pressed={player.pieces[key as keyof typeof DRUM_PIECES]}
+            onClick={() => void set({ pieces: { ...player.pieces, [key]: !player.pieces[key as keyof typeof DRUM_PIECES] } })}>{name}</button>)}
+        </div></Group>}
+        {player.kind !== "drummer" && <Group title="音区"><div className="player-register">
+          <RegisterInput label="最低音" value={player.low} commit={(low) => set({ low })} />
+          <span className="player-register-dash">–</span>
+          <RegisterInput label="最高音" value={player.high} commit={(high) => set({ high })} />
+        </div></Group>}
+        {player.kind === "keyboard" && <Group title="织体"><div className="dev-seg" role="group" aria-label="键盘织体">
+          {(["block", "arpeggio", "syncopated"] as const).map((texture, index) => <button key={texture}
+            aria-pressed={player.texture === texture} onClick={() => void set({ texture })}>{["柱式", "分解", "切分"][index]}</button>)}
+        </div></Group>}
+        {player.kind === "bass" && <Group title="底鼓跟随"><div className="player-follow">
+          <button className="dev-toggle" aria-pressed={player.followKick} onClick={() => void set({ followKick: !player.followKick })}>跟随底鼓</button>
+          <select className="input" aria-label="底鼓参考轨" value={player.kickTrackId} onChange={(event) => void set({ kickTrackId: event.target.value })}>
+            <option value="">自动选择鼓手</option>{references.filter((track) => track.kind === "instrument").map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+          </select>
+        </div></Group>}
+      </div>
+      <div className="player-column">
+        <Group title="律动参考"><div className="dev-col">
+          <select className="input" aria-label="律动参考轨" title="从另一条轨道提取律动，让演奏贴合它" value={player.grooveTrackId}
+            onChange={(event) => void set({ grooveTrackId: event.target.value, grooveId: "" })}>
+            <option value="">无参考轨</option>{references.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+          </select>
+          <select className="input" aria-label="律动模板" value={player.grooveId} onChange={(event) => void set({ grooveId: event.target.value, grooveTrackId: "" })}>
+            <option value="">无模板</option>{(session.grooves ?? []).map((groove) => <option key={groove.id} value={groove.id}>{groove.name}</option>)}
+          </select>
+        </div></Group>
+        <Group title="随机种子"><div className="player-seed-row">
+          <input className="input player-seed" aria-label="随机种子" type="number" min={0} max={4294967295} step={1}
+            value={seed} onChange={(event) => setSeed(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} onBlur={() => {
+              const next = Number(seed);
+              if (Number.isInteger(next) && next >= 0 && next <= 4294967295) { if (next !== player.seed) void set({ seed: next }); } else setSeed(String(player.seed));
+            }} />
+          <span className="player-seed-hint">相同种子结果相同</span>
+        </div></Group>
+      </div>
     </div>
   </section>;
 }

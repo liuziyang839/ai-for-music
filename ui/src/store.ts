@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { applyPatch, reconcile, type StatePatch, type SyncReply } from "./bridge/sync";
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
+import { loadSizes, type PanelSizes } from "./lib/layout";
 import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Response, SceneQuantize, Session, Transport } from "./bridge/types";
 import { usePreferences } from "./lib/preferences";
 
@@ -50,6 +51,8 @@ interface State {
   dock: DockTab;
   dockOpen: boolean;
   dockHeight: number;
+  /** Remembered height of each dock panel, and the sidebar widths. */
+  panelSizes: PanelSizes;
   warpPage: "anchors" | "transients";
   sceneQuantize: SceneQuantize;
   browserOpen: boolean;
@@ -112,6 +115,7 @@ export const useStore = create<State>((set, get) => ({
   dock: "editor",
   dockOpen: true,
   dockHeight: 300,
+  panelSizes: loadSizes(),
   warpPage: "anchors",
   sceneQuantize: "bar",
   browserOpen: true,
