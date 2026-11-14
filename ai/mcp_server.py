@@ -31,8 +31,10 @@ if __package__:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler)
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
+                              PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
+                              PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
@@ -42,8 +44,10 @@ else:
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler)
+                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
+                              PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
+                              PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
 
 mcp = FastMCP(
     "AI for Music",
@@ -238,6 +242,9 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
         item["midi_channel"] = clip.get("midiChannel", 1)
         if part := clip.get("harmonyPart"):
             item["harmony_part"] = _harmony_part(part)
+        if player := clip.get("player"):
+            item["player"] = {"kind": player["kind"], "style": player["style"],
+                              "complexity": player["complexity"], "energy": player["energy"]}
         if pattern_id := clip.get("drumPatternId"):
             item["drum_pattern_id"] = pattern_id
         if stack := clip.get("midiTakeStack"):
@@ -2631,6 +2638,112 @@ def disable_clip_ara(clip_id: Id) -> dict[str, Any]:
 def show_clip_ara_editor(clip_id: Id, visible: bool) -> dict[str, Any]:
     """Open or close the enabled clip ARA editor. Close a briefly inspected editor when verification is finished."""
     return _mutate("ara.editor", {"clipId": clip_id, "visible": visible})
+
+
+def _player_settings(*, style: PlayerStyle | None = None, complexity: PlayerUnit | None = None,
+                     energy: PlayerUnit | None = None, fill: PlayerUnit | None = None,
+                     swing: PlayerSwing | None = None, humanize: PlayerUnit | None = None,
+                     seed: PlayerSeed | None = None, pieces: PlayerPieces | None = None,
+                     low: PlayerPitch | None = None, high: PlayerPitch | None = None,
+                     follow_kick: PlayerStrictBool | None = None, texture: PlayerTexture | None = None,
+                     groove_track_id: PlayerReferenceId | None = None, groove_id: PlayerReferenceId | None = None,
+                     groove_amount: PlayerUnit | None = None, kick_track_id: PlayerReferenceId | None = None) -> dict[str, Any]:
+    low_pitch = parse_note_pitch(low) if low is not None else None
+    high_pitch = parse_note_pitch(high) if high is not None else None
+    if low_pitch is not None and high_pitch is not None and high_pitch < low_pitch:
+        raise ValueError("high must be greater than or equal to low")
+    if groove_track_id and groove_id:
+        raise ValueError("Choose groove_track_id or groove_id, not both")
+    params: dict[str, Any] = {}
+    for key, value in [
+        ("style", style), ("complexity", complexity), ("energy", energy), ("fill", fill),
+        ("swing", swing), ("humanize", humanize), ("seed", seed), ("low", low_pitch), ("high", high_pitch),
+        ("followKick", follow_kick), ("texture", texture), ("grooveTrackId", groove_track_id),
+        ("grooveId", groove_id), ("grooveAmount", groove_amount), ("kickTrackId", kick_track_id),
+    ]:
+        if value is not None:
+            params[key] = value
+    if pieces is not None:
+        params["pieces"] = pieces.model_dump(by_alias=True, exclude_none=True)
+    return params
+
+
+@_tool(name="players.list", annotations=READ_ONLY)
+def list_players() -> dict[str, Any]:
+    """List active and frozen AI session-player clips with diagnostics, plus the eight built-in style definitions."""
+    return _read("players.list")
+
+
+@_tool(name="players.create")
+def create_player(kind: PlayerKind, track_id: TrackId | None = None, start_beat: PlayerStartBeat | None = None,
+                  length_beats: PlayerLengthBeats | None = None, name: Name | None = None,
+                  style: PlayerStyle | None = None, complexity: PlayerUnit | None = None,
+                  energy: PlayerUnit | None = None, fill: PlayerUnit | None = None,
+                  swing: PlayerSwing | None = None, humanize: PlayerUnit | None = None,
+                  seed: PlayerSeed | None = None, pieces: PlayerPieces | None = None,
+                  low: PlayerPitch | None = None, high: PlayerPitch | None = None,
+                  follow_kick: PlayerStrictBool | None = None, texture: PlayerTexture | None = None,
+                  groove_track_id: PlayerReferenceId | None = None, groove_id: PlayerReferenceId | None = None,
+                  groove_amount: PlayerUnit | None = None, kick_track_id: PlayerReferenceId | None = None) -> dict[str, Any]:
+    """Create a linked drummer, bass or keyboard AI player clip in one undo step. Omit track_id to create a synthesized drum kit or FourOsc bass/electric-keyboard track."""
+    params: dict[str, Any] = {"kind": kind}
+    for key, value in (("trackId", track_id), ("startBeat", start_beat), ("lengthBeats", length_beats), ("name", name)):
+        if value is not None:
+            params[key] = value
+    params.update(_player_settings(style=style, complexity=complexity, energy=energy, fill=fill, swing=swing,
+                                   humanize=humanize, seed=seed, pieces=pieces, low=low, high=high,
+                                   follow_kick=follow_kick, texture=texture, groove_track_id=groove_track_id,
+                                   groove_id=groove_id, groove_amount=groove_amount, kick_track_id=kick_track_id))
+    return _mutate("players.create", params)
+
+
+@_tool(name="players.set")
+def set_player(clip_id: Id, style: PlayerStyle | None = None, complexity: PlayerUnit | None = None,
+               energy: PlayerUnit | None = None, fill: PlayerUnit | None = None,
+               swing: PlayerSwing | None = None, humanize: PlayerUnit | None = None,
+               seed: PlayerSeed | None = None, pieces: PlayerPieces | None = None,
+               low: PlayerPitch | None = None, high: PlayerPitch | None = None,
+               follow_kick: PlayerStrictBool | None = None, texture: PlayerTexture | None = None,
+               groove_track_id: PlayerReferenceId | None = None, groove_id: PlayerReferenceId | None = None,
+               groove_amount: PlayerUnit | None = None, kick_track_id: PlayerReferenceId | None = None) -> dict[str, Any]:
+    """Update settings of an existing AI player clip and regenerate invalidated bars in one undo step. Pass empty strings to clear reference IDs."""
+    settings = _player_settings(style=style, complexity=complexity, energy=energy, fill=fill, swing=swing,
+                                humanize=humanize, seed=seed, pieces=pieces, low=low, high=high,
+                                follow_kick=follow_kick, texture=texture, groove_track_id=groove_track_id,
+                                groove_id=groove_id, groove_amount=groove_amount, kick_track_id=kick_track_id)
+    if not settings:
+        raise ValueError("Choose at least one player setting to update")
+    return _mutate("players.set", {"clipId": clip_id, **settings})
+
+
+@_tool(name="players.regenerate")
+def regenerate_player(clip_id: Id) -> dict[str, Any]:
+    """Advance an AI player clip's unsigned 32-bit seed and regenerate a new deterministic variation in one undo step."""
+    return _mutate("players.regenerate", {"clipId": clip_id})
+
+
+@_tool(name="players.convert")
+def convert_player_to_midi(clip_id: Id) -> dict[str, Any]:
+    """Detach the AI player link while preserving its exact native MIDI note sequence for manual editing in one undo step."""
+    return _mutate("players.convert", {"clipId": clip_id})
+
+
+@_tool(name="players.generate")
+def generate_player_clip(clip_id: Id, kind: PlayerKind, style: PlayerStyle | None = None,
+                         complexity: PlayerUnit | None = None, energy: PlayerUnit | None = None,
+                         fill: PlayerUnit | None = None, swing: PlayerSwing | None = None,
+                         humanize: PlayerUnit | None = None, seed: PlayerSeed | None = None,
+                         pieces: PlayerPieces | None = None, low: PlayerPitch | None = None,
+                         high: PlayerPitch | None = None, follow_kick: PlayerStrictBool | None = None,
+                         texture: PlayerTexture | None = None, groove_track_id: PlayerReferenceId | None = None,
+                         groove_id: PlayerReferenceId | None = None, groove_amount: PlayerUnit | None = None,
+                         kick_track_id: PlayerReferenceId | None = None) -> dict[str, Any]:
+    """Generate drummer, bass or keyboard notes once into an existing ordinary non-looped instrument MIDI clip in one undo step."""
+    settings = _player_settings(style=style, complexity=complexity, energy=energy, fill=fill, swing=swing,
+                                humanize=humanize, seed=seed, pieces=pieces, low=low, high=high,
+                                follow_kick=follow_kick, texture=texture, groove_track_id=groove_track_id,
+                                groove_id=groove_id, groove_amount=groove_amount, kick_track_id=kick_track_id)
+    return _mutate("players.generate", {"clipId": clip_id, "kind": kind, **settings})
 
 
 if __name__ == "__main__":

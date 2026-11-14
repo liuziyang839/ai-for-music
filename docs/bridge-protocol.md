@@ -1,5 +1,60 @@
 # UI ↔ Engine bridge protocol (v3, v2 commands compatible)
 
+## AI session players
+
+Stage A (`0cd6852`), Stage B (`2c1f783`) and Stage C are implemented, fixing persisted XML
+attribute restoration, equal-beat bar-note ordering and frozen-clip ID serialization, and
+exposing six typed MCP tools (`players.list`, `players.create`, `players.set`,
+`players.regenerate`, `players.convert`, `players.generate`). See [verification status](ai-players.md#当前验收状态).
+
+Player clips are native MIDI clips with optional `player` settings in clip snapshots.
+`AFM_PLAYER` stores the settings and per-bar dependency keys. Generated notes use the
+ordinary native playback, freeze, export and persistence paths. See [player design](ai-players.md).
+
+| Command | Parameters and behavior |
+|---|---|
+| `players.create` | `{kind,trackId?,startBeat?:0,lengthBeats?:32,name?,...settings}` creates a linked clip. Omit trackId to create a drum machine with a synthesized kit or a FourOsc bass/electric-keyboard voice. Returns settings plus clipId, trackId, noteCount and generation diagnostics. |
+| `players.set` | `{clipId,...settings}` patches settings and generated notes in one undo transaction. |
+| `players.regenerate` | `{clipId}` increments the unsigned 32-bit seed, regenerates and supports one-step undo. |
+| `players.convert` | `{clipId}` removes the player link while retaining the exact native note sequence. One undo restores the link. |
+| `players.list` | Read-only `{}` returns `{players,styles}`. Styles include names, suggestedSwing and backbeatMinimum. Frozen entries include frozen=true. |
+| `players.generate` | `{clipId,kind,...settings}` generates once into an ordinary non-looped instrument MIDI clip. Resulting notes are editable. One undo restores the original notes. |
+
+Kinds are `drummer`, `bass`, `keyboard`. Styles are `pop`, `rock`, `rnb`, `lofi`,
+`electronic`, `jazz`, `funk`, `bossa`. Common settings are complexity=.5, energy=.5,
+fill=.5, humanize=.12 and grooveAmount=1, each in 0–1. Swing is .5–.75 and defaults
+to the selected style's suggestion on creation. Seed is an integer 0–4294967295.
+Identical settings, seed and dependencies reproduce identical note events.
+
+`pieces` is a partial boolean object with kick, snare, closedHat, openHat, toms,
+crash, percussion and clap. Clap defaults off, the other pieces default on.
+Bass defaults to low=28/high=52 and keyboard to low=48/high=84. Low/high are inclusive
+MIDI pitches 0–127. A narrow keyboard register uses fewer voices. Registers unable
+to contain the required tones reject publication. Texture is block, arpeggio or
+syncopated. `followKick` defaults false. `kickTrackId:""` automatically selects the
+first drummer, while an explicit ID selects a MIDI track's kick notes 35/36.
+
+Choose either `grooveTrackId` or `grooveId`, with empty strings clearing references.
+Audio reference capture uses the existing worker-side transient detector and Groove.
+MIDI references include visible loop iterations. The dependency graph rejects cycles
+before state changes. Missing groove references report a warning and use the player's grid.
+
+Harmony resolves per range from the chord track, applied harmony-analysis MIDI,
+then the project key's default progression. The default progression uses major when
+project.key.mode is off. SongMap chorus sections increase energy and section endings
+apply the fill probability. Dependency keys cover only relevant bars and groove cells.
+Keyboard voicing dependencies propagate until the outgoing voices stabilize.
+List diagnostics include updatedBars, generationMs, publicationMs, harmonySource and
+workerThread. Generation timing includes worker planning and dependency comparisons.
+
+The UI uses `players.set {clipId,gestureId,phase,...settings}` with phase begin,
+update, end or cancel. Updates preview native MIDI during playback. End commits both
+axes and dependent players in one undo action. Cancel restores the captured state.
+Other edits and save commit an active gesture first. These internal gesture fields
+use the ordinary revision/retry envelope. Generation completes on a worker before
+publication and command return. Linked notes require conversion before manual MIDI
+editing. Structural player edits reject recording.
+
 ## Private realtime diagnostics
 
 Normal release builds accept `--test-latency` only together with

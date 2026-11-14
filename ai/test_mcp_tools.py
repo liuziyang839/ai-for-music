@@ -109,6 +109,78 @@ class NoteParsingTests(unittest.TestCase):
                     MidiNote(pitch=value, start_beat=0, length_beats=1)
 
 
+class AiPlayersToolTests(unittest.TestCase):
+    def test_players_read_and_mutation_payloads(self):
+        with patch.object(server, "_read", return_value={"players": [], "styles": []}) as read:
+            self.assertEqual(server.list_players(), {"players": [], "styles": []})
+            read.assert_called_once_with("players.list")
+
+        with patch.object(server, "_mutate", return_value={"ok": True, "revision": 8, "result": {"clipId": "c9"}}) as mutate:
+            server.create_player("drummer")
+            mutate.assert_called_with("players.create", {"kind": "drummer"})
+
+            from tool_models import PlayerPieces
+            server.create_player(
+                "bass", track_id="t1", start_beat=4.0, length_beats=16.0, name="主歌贝斯",
+                style="funk", complexity=0.6, energy=0.8, fill=0.4, swing=0.58, humanize=0.1,
+                seed=4294967295, pieces=PlayerPieces(kick=True, closed_hat=False, openHat=True),
+                low="E1", high=52, follow_kick=True, texture="syncopated",
+                groove_track_id="t2", groove_amount=0.75, kick_track_id="t3",
+            )
+            mutate.assert_called_with("players.create", {
+                "kind": "bass", "trackId": "t1", "startBeat": 4.0, "lengthBeats": 16.0, "name": "主歌贝斯",
+                "style": "funk", "complexity": 0.6, "energy": 0.8, "fill": 0.4, "swing": 0.58,
+                "humanize": 0.1, "seed": 4294967295, "low": 28, "high": 52, "followKick": True,
+                "texture": "syncopated", "grooveTrackId": "t2", "grooveAmount": 0.75, "kickTrackId": "t3",
+                "pieces": {"kick": True, "closedHat": False, "openHat": True},
+            })
+
+            server.set_player("c1", style="jazz", swing=0.66, groove_id="", kick_track_id="")
+            mutate.assert_called_with("players.set", {"clipId": "c1", "style": "jazz", "swing": 0.66,
+                                                      "grooveId": "", "kickTrackId": ""})
+            server.regenerate_player("c1")
+            mutate.assert_called_with("players.regenerate", {"clipId": "c1"})
+            server.convert_player_to_midi("c1")
+            mutate.assert_called_with("players.convert", {"clipId": "c1"})
+            server.generate_player_clip("c1", "keyboard", style="bossa", texture="arpeggio", low="C3", high="C6")
+            mutate.assert_called_with("players.generate", {
+                "clipId": "c1", "kind": "keyboard", "style": "bossa", "texture": "arpeggio", "low": 48, "high": 84,
+            })
+
+    def test_invalid_player_inputs_never_reach_native_bridge(self):
+        async def exercise():
+            invalid_calls = [
+                ("players.create", {"kind": "guitar"}),
+                ("players.create", {"kind": "drummer", "style": "metal"}),
+                ("players.create", {"kind": "keyboard", "texture": "strum"}),
+                ("players.create", {"kind": "drummer", "complexity": -0.01}),
+                ("players.create", {"kind": "drummer", "energy": 1.01}),
+                ("players.create", {"kind": "drummer", "complexity": True}),
+                ("players.create", {"kind": "drummer", "swing": 0.49}),
+                ("players.create", {"kind": "drummer", "swing": 0.76}),
+                ("players.create", {"kind": "drummer", "seed": True}),
+                ("players.create", {"kind": "drummer", "seed": -1}),
+                ("players.create", {"kind": "drummer", "seed": 4294967296}),
+                ("players.create", {"kind": "drummer", "seed": 1.5}),
+                ("players.create", {"kind": "drummer", "pieces": {}}),
+                ("players.create", {"kind": "drummer", "pieces": {"kick": 1}}),
+                ("players.create", {"kind": "drummer", "pieces": {"cowbell": True}}),
+                ("players.create", {"kind": "keyboard", "low": 72, "high": 60}),
+                ("players.create", {"kind": "bass", "groove_track_id": "t2", "groove_id": "g1"}),
+                ("players.create", {"kind": "bass", "groove_track_id": "x" * 129}),
+                ("players.set", {"clip_id": "c1"}),
+                ("players.generate", {"clip_id": "c1", "kind": "bass", "follow_kick": 1}),
+            ]
+            with patch.object(server, "_mutate") as mutate, patch.object(server, "_read") as read:
+                for tool_name, arguments in invalid_calls:
+                    with self.subTest(tool=tool_name, args=arguments), self.assertRaises(ToolError):
+                        await server.mcp.call_tool(tool_name, arguments)
+                mutate.assert_not_called()
+                read.assert_not_called()
+
+        asyncio.run(exercise())
+
+
 class ToolTests(unittest.TestCase):
     def setUp(self):
         self.state = session_state()
@@ -419,9 +491,12 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_197_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_203_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 197)
+        self.assertEqual(len(tools), 203)
+        self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
+                         'players.convert', 'players.generate'} <= set(tools))
+        self.assertTrue(tools['players.list'].annotations.readOnlyHint)
         self.assertTrue({'analysis.audio_to_midi','analysis.tempo','analysis.key','get_analysis_job',
                          'cancel_audio_analysis','analysis.apply_midi','analysis.apply_tempo','analysis.apply_key'} <= set(tools))
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
@@ -702,7 +777,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 197)
+                self.assertEqual(len(tools), 203)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1971,6 +2046,15 @@ class ToolTests(unittest.TestCase):
                 client.call("anything")
 
 
+    def test_project_summary_exposes_player_clip_metadata(self):
+        self.state["tracks"][0]["clips"][0]["player"] = {
+            "kind": "keyboard", "style": "jazz", "complexity": 0.65, "energy": 0.5,
+            "fill": 0.4, "swing": 0.66, "humanize": 0.12, "seed": 42,
+        }
+        clip = self.tool("get_project")["tracks"][0]["clips"][0]
+        self.assertEqual(clip["player"], {"kind": "keyboard", "style": "jazz", "complexity": 0.65, "energy": 0.5})
+
+
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
         params = StdioServerParameters(command=sys.executable, args=[str(Path(server.__file__).resolve())])
@@ -1978,8 +2062,12 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 197)
-                self.assertNotIn("edit_project", [tool.name for tool in tools.tools])
+                names = [tool.name for tool in tools.tools]
+                self.assertEqual(len(tools.tools), 203)
+                for expected in ("players.list", "players.create", "players.set",
+                                 "players.regenerate", "players.convert", "players.generate"):
+                    self.assertIn(expected, names)
+                self.assertNotIn("edit_project", names)
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})
                 self.assertTrue(invalid.isError)
                 self.assertIn("beat", invalid.content[0].text)

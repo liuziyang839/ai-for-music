@@ -5,7 +5,7 @@ import re
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Id = Annotated[str, Field(min_length=1, description="Native ID returned by a discovery tool.")]
 AnalysisSensitivity = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False,
@@ -1000,3 +1000,42 @@ class ParameterValue(InputModel):
     parameter_id: Annotated[str, Field(min_length=1, description="Parameter ID from get_plugin_parameters.")]
     normalized: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False,
                                        description="Normalized plugin value, 0..1 (not dB or Hz).")]
+
+
+PlayerKind = Literal["drummer", "bass", "keyboard"]
+PlayerStyle = Literal["pop", "rock", "rnb", "lofi", "electronic", "jazz", "funk", "bossa"]
+PlayerTexture = Literal["block", "arpeggio", "syncopated"]
+PlayerUnit = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+PlayerSwing = Annotated[float, Field(strict=True, ge=0.5, le=0.75, allow_inf_nan=False)]
+PlayerSeed = Annotated[int, Field(strict=True, ge=0, le=4294967295)]
+PlayerPitch = Annotated[RackMidiValue | str, AfterValidator(parse_note_pitch)]
+PlayerStartBeat = Annotated[float, Field(strict=True, ge=0, le=1_000_000, allow_inf_nan=False,
+                                         description="Clip start in quarter-note beats, 0..1000000.")]
+PlayerLengthBeats = Annotated[float, Field(strict=True, ge=0.0625, le=4096, allow_inf_nan=False,
+                                           description="Player clip duration in quarter-note beats, 0.0625..4096.")]
+PlayerReferenceId = Annotated[str, Field(strict=True, max_length=128,
+                                         description="Reference track or groove ID; empty string clears the reference.")]
+PlayerStrictBool = Annotated[bool, Field(strict=True)]
+
+
+class PlayerPieces(InputModel):
+    """Enabled drum pieces for a drummer player clip."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    kick: PlayerStrictBool | None = None
+    snare: PlayerStrictBool | None = None
+    closed_hat: Annotated[PlayerStrictBool | None, Field(
+        validation_alias=AliasChoices("closed_hat", "closedHat"), serialization_alias="closedHat")] = None
+    open_hat: Annotated[PlayerStrictBool | None, Field(
+        validation_alias=AliasChoices("open_hat", "openHat"), serialization_alias="openHat")] = None
+    toms: PlayerStrictBool | None = None
+    crash: PlayerStrictBool | None = None
+    percussion: PlayerStrictBool | None = None
+    clap: PlayerStrictBool | None = None
+
+    @model_validator(mode="after")
+    def require_piece(self) -> PlayerPieces:
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("Choose at least one drum piece flag")
+        return self

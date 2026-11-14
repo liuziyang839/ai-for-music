@@ -1,5 +1,15 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
+AI session players add six typed tools (`players.list`, `players.create`,
+`players.set`, `players.regenerate`, `players.convert`, `players.generate`),
+bringing the typed MCP catalog to 203 entries (138 unit tests + live host bridge
+verified). Compact `get_project` clip summaries include `player` (`kind`, `style`,
+`complexity`, `energy`) for linked session-player clips. Pitch bounds (`low`, `high`)
+accept MIDI integers `0..127` or note names (`E1`, `C4`), and `pieces` accepts both
+snake_case (`closed_hat`, `open_hat`) and camelCase (`closedHat`, `openHat`).
+See [the bridge protocol](../docs/bridge-protocol.md#ai-session-players) and
+[player acceptance](../docs/ai-players.md).
+
 The release-host realtime investigation adds no MCP tools. SCNet separation adds
 three tools, bringing the catalog to 197 entries. Private `test.realtime.start/get` are available only with
 `--headless --test-inputs --test-latency`, without enabling MIDI injection.
@@ -134,6 +144,7 @@ Stage B validation passes 9/9 MCU/template cases, 10/10 Stage A replay cases and
 | Playback orders | `get_arrangement_chain`, `edit_arrangement_chain`, `audition_arrangement_chain`, `save_arrangement_project` |
 | Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
 | Harmony | `get_harmony`, `edit_harmony`, `preview_harmony_part`, `generate_harmony_part`, `edit_harmony_part`, `audition_chord`, `stamp_chord` |
+| AI session players | `players.list`, `players.create`, `players.set`, `players.regenerate`, `players.convert`, `players.generate` |
 | Drum rack and patterns | `get_drum_rack`, `edit_drum_pad`, `audition_drum_pad`, `get_drum_patterns`, `preview_drum_pattern`, `edit_drum_pattern`, `place_drum_pattern` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |

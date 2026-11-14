@@ -1,5 +1,11 @@
 # 开发与验证
 
+## 2026-11-13 AI 演奏员阶段 B 修复与阶段 C 完成
+
+阶段 A 以 `0cd6852` 提交，阶段 B 修复了 `AiPlayers.cpp` 中 XML 持久化属性的数值／布尔类型恢复、同拍小节音符的确定性排序与冻结片段字符串 ID 序列化，并以 `2c1f783` 提交（受保护界面文件差异为 0）。阶段 C 新增 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具（目录总计 203 项，138/138 项单元测试及实机桥接通过），并使用真实宿主音源渲染 8 种风格 × 3 种声部共 24 段 8 小节（48 kHz 32-bit float WAV）试听示例至 `.runtime/ai-players-demos/`（峰值 `0.082357..0.393311`，共 2522 个音符）。
+
+`python tests/test_ai_players.py --stage C --skip-webview` 全部 21 组检查通过：8 小节工作线程生成中位数／最大耗时分别为鼓手 `0.0230 / 0.0305 ms`、贝斯 `0.0240 / 0.0252 ms`、键盘 `0.0350 / 0.0428 ms`，300 次随机单次生成最大 `0.1394 ms`；播放中 60 次实时 XY 拖动 `callbackOverruns = 0`、`captureOverflows = 0` 且合并为 1 个撤销步；鼓机冻结前后采样误差为 `0.0`（`<= 2e-6`）；全部 16 套 Node UI 套件通过。在隔离 Win32 桌面（`WinSta0\exebox-*`）沙盒中，`explorer.exe`（`WinSta0\Default`）降权拉起的 `msedgewebview2.exe` 无法跨桌面挂载子窗口，默认 `production_ui` 检查保留原门槛，供交互式桌面复核。完整报告在 `.runtime/ai-players.json`。
+
 ## P2 AI 演奏员阶段 A
 
 独立规则生成器提供鼓手、贝斯、键盘和八种风格，未添加神经网络模型。原生夹具与宿主共用生成代码。`scripts/build.ps1 -SkipUI -PlayersTests` 构建夹具，`python tests/test_ai_players.py --stage A` 验证 100 组确定性、网格、复杂度、力度、填充、和弦音、声部进行、音区和律动跟随。本次 8/8 通过，8 小节的工作线程批次平均耗时最大 0.0431 ms，随机单次最大 0.1051 ms。报告在 `.runtime/ai-players.json`，设计见 [AI 演奏员](docs/ai-players.md)。

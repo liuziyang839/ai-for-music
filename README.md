@@ -1,5 +1,7 @@
 # AI for Music — 桌面音乐宿主
 
+AI 演奏员（鼓手、贝斯、键盘）已完成阶段 A（`0cd6852`）、阶段 B（`2c1f783`）与阶段 C 接入：支持八种风格（流行、摇滚、R&B、Lo-fi、电子、爵士、Funk、Bossa）、工程和弦轨／和声分析／调式三级和声跟随、副歌能量抬升与段末填充、参考律动与底鼓跟随、播放中零超时的二维 XY 实时手势（单步撤销）、一键转为普通可编辑 MIDI，以及 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具。24 段 8 小节宿主实机渲染试听 WAV 位于 `.runtime/ai-players-demos/`，设计与验证详情见 [AI 演奏员](docs/ai-players.md)。
+
 音频片段右键“分离音轨…”提供四轨、只提取人声和去除人声。快速档采用 SCNet INT8，
 高质量档采用 SCNet-large INT8，均为作者明确授予 MIT 的权重并附带本地 SHA-256 校验。
 结果按原位置放入新的文件夹轨，保留淡入淡出；默认无损重建、原片段静音保留，支持
