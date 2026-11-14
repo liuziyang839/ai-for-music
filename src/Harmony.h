@@ -32,4 +32,6 @@ void validateHarmony(const HarmonyMap&, const te::tempo::Sequence&);
 std::optional<juce::Array<var>> planLinkedHarmony(const te::Clip&, double start, double end);
 void replaceHarmonyNotes(te::MidiClip&, const juce::Array<var>&);
 void refreshVersionHarmony(te::MidiClip&);
+std::vector<int> harmonyTones(const HarmonyChord&);
+std::optional<HarmonyChord> detectHarmonyChord(const std::vector<int>& pitches, double start, double end);
 }

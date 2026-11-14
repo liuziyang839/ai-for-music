@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AiPlayers.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "AutomationModes.h"
@@ -45,6 +46,7 @@ bool updateEntity(var& cached, var next) {
 }
 
 void Session::detachStateListeners() {
+    aiPlayers.reset();
     for (const auto& [id, upload] : sampleUploads) upload.file.deleteFile();
     sampleUploads.clear();
     automationModes.reset();
@@ -65,6 +67,7 @@ void Session::detachStateListeners() {
     observedState = {};
 }
 void Session::attachStateListeners() {
+    aiPlayers = std::make_unique<AiPlayers>(*this);
     syncFolderControls(*edit);
     syncVcaMuteSolo(*edit);
     refreshVcaControls(*edit);
@@ -190,6 +193,7 @@ void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& prope
 void Session::valueTreeChildAdded(ValueTree& parent, ValueTree& child) {
     const juce::MessageManager::ScopedTaskObservation task("listener.child_added");
     if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
+    if (aiPlayers && (child.hasType(playerType) || child.getChildWithName(playerType).isValid())) aiPlayers->hasPlayers = true;
     markStateDirty(parent, true);
     if (te::Clip::isClipState(child)) dirtyClips.insert(child[te::IDs::id].toString());
 }

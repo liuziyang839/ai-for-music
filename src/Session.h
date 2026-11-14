@@ -23,6 +23,7 @@ class AutomationModes;
 class MidiMapping;
 class MidiControllers;
 class BuiltinContinuity;
+class AiPlayers;
 struct PitchPublication;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
@@ -48,6 +49,7 @@ public:
     std::unique_ptr<MidiMapping> midiMapping;
     std::unique_ptr<MidiControllers> midiControllers;
     std::unique_ptr<BuiltinContinuity> builtinContinuity;
+    std::unique_ptr<AiPlayers> aiPlayers;
     void newProject();
     void openProject(juce::File manifest);
     void save();

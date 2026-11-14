@@ -236,6 +236,30 @@ HarmonyMap readHarmony(const te::Edit& edit) {
     return map;
 }
 
+std::vector<int> harmonyTones(const HarmonyChord& chord) {
+    std::vector<int> tones;
+    for (const auto step : quality(chord.quality).steps()) tones.push_back(pc(chord.root + step));
+    if (chord.bass && std::find(tones.begin(), tones.end(), *chord.bass) == tones.end()) tones.push_back(*chord.bass);
+    return tones;
+}
+
+std::optional<HarmonyChord> detectHarmonyChord(const std::vector<int>& pitches, double start, double end) {
+    std::set<int> heard;
+    for (const auto pitch : pitches) heard.insert(pc(pitch));
+    if (heard.size() < 3) return {};
+    std::optional<HarmonyChord> best;
+    double bestScore = -1.e9;
+    for (const auto& item : qualities) for (int root = 0; root < 12; ++root) {
+        const HarmonyChord candidate{.quality = item.name, .start = start, .end = end, .root = root};
+        const auto tones = harmonyTones(candidate);
+        int matches = 0;
+        for (const auto tone : tones) matches += heard.contains(tone);
+        const auto score = 3. * matches - 2. * ((int)heard.size() - matches) - 2.5 * ((int)tones.size() - matches);
+        if (score > bestScore) { bestScore = score; best = candidate; }
+    }
+    return best;
+}
+
 void validateHarmony(const HarmonyMap& map, const te::tempo::Sequence& timeline) {
     require(map.chords.size() <= maxTimelinePoints && map.keys.size() <= maxTimelinePoints, "Harmony map would exceed 512 events per lane");
     const auto inTime = [&](double beat) {
@@ -421,6 +445,7 @@ var Session::executeHarmony(const String& method, const var& p) {
         return object({{"clipId", id}, {"noteCount", notes.size()}, {"linked", true}});
     }
     require(method == "harmony.stamp", "Unknown harmony command");
+    require(!clip->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!link.isValid(), "Detach the harmony part before editing its notes");
     require(!clip->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     require(!clip->isLooping(), "Stamp chords into a non-looped MIDI clip");

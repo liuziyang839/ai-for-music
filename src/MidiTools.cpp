@@ -264,6 +264,7 @@ var executeMidiTools(Session& session, const String& method, const var& p) {
     auto* clip = dynamic_cast<te::MidiClip*>(item);
     require(clip, "MIDI clip required");
     require(!session.edit->getTransport().isRecording(), "Stop recording before editing MIDI tools");
+    require(!clip->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!clip->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
     require(!clip->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     if (auto* track = clip->getAudioTrack()) requireEditableClips(*track);
@@ -406,6 +407,7 @@ var mergeMidiClips(Session& session, const var& p) {
         require(id.isString() && seen.insert(id.toString()).second, "Use each clip ID once");
         auto* clip = dynamic_cast<te::MidiClip*>(session.clip(id.toString()));
         require(clip, "MIDI clips required for merge");
+        require(!clip->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再合并演奏员片段");
         if (!track) track = clip->getAudioTrack();
         require(track && track == clip->getAudioTrack(), "Merge clips on the same track");
         requireEditableClips(*track);

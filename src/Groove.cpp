@@ -183,6 +183,7 @@ struct MidiPlan {
 
 MidiPlan planMidi(te::MidiClip& clip, const var& target, const GrooveMap& groove, const GrooveSettings& settings) {
     if (auto* track = clip.getAudioTrack()) requireEditableClips(*track);
+    require(!clip.state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!clip.state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
     require(!clip.state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     const auto length = clipLength(clip);
@@ -284,6 +285,26 @@ GrooveMap readGroove(const te::Edit& edit, const String& id) {
         groove.cells[(size_t)index] = GrooveCell{offset, velocity};
     }
     if (count > 0) groove.meanVelocity = (double)sum / count;
+    return groove;
+}
+
+GrooveMap capturePlayerMidiGroove(te::MidiClip& clip, double grid, int steps) {
+    require(grid >= .03125 && grid <= 4 && steps >= 1 && steps <= maxSteps, "Invalid groove capture range");
+    GrooveMap groove{grid, std::vector<std::optional<GrooveCell>>((size_t)steps), 0};
+    for (const auto& note : visibleNotes(clip)) {
+        if ((bool)note["muted"] || (bool)note["startsBeforeClip"]) continue;
+        const double beat = note["startBeat"];
+        if (beat < 0 || beat >= steps * grid) continue;
+        const auto index = std::llround(beat / grid);
+        const auto offset = beat - index * grid;
+        const int velocity = note["velocity"];
+        auto& cell = groove.cells[(size_t)(index % steps)];
+        if (!cell || velocity > cell->velocity.value_or(0)
+            || (velocity == cell->velocity && std::abs(offset) < std::abs(cell->offset))) cell = GrooveCell{offset, velocity};
+    }
+    int count = 0;
+    for (const auto& cell : groove.cells) if (cell && cell->velocity) { groove.meanVelocity += *cell->velocity; ++count; }
+    if (count > 0) groove.meanVelocity /= count;
     return groove;
 }
 

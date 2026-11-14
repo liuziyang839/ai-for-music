@@ -42,6 +42,7 @@ std::vector<Bar> bars(const var& value) {
         Bar bar;
         bar.start = start + i * length;
         bar.end = bar.start + length;
+        bar.gridOrigin = value.getProperty("gridOrigin", -1.);
         bar.sectionEnd = (i + 1) % 4 == 0;
         if (value.hasProperty("sectionEnd")) bar.sectionEnd = value["sectionEnd"];
         bar.energyLift = value.getProperty("energyLift", 0.);

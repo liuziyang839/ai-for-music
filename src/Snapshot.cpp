@@ -19,6 +19,7 @@
 #include "Articulations.h"
 #include "MidiTools.h"
 #include "Arpeggiator.h"
+#include "AiPlayers.h"
 
 namespace afm {
 using namespace juce;
@@ -102,6 +103,7 @@ var describeClip(te::Clip& c) {
         {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
     if (mc) {
         item.getDynamicObject()->setProperty("scale", clipScaleSettings(*mc));
+        if (auto player = playerSnapshot(c); player.isObject()) item.getDynamicObject()->setProperty("player", player);
         item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
         item.getDynamicObject()->setProperty("looped", mc->isLooping());
         if (mc->isLooping()) {

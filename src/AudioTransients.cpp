@@ -124,6 +124,7 @@ struct TransientAnalysis::Run {
             return a.strength == b.strength ? a.frame < b.frame : a.strength > b.strength;
         });
     }
+    var snapshot(double sensitivity, double gapMs) const;
 };
 
 TransientAnalysis::TransientAnalysis() = default;
@@ -155,12 +156,23 @@ var TransientAnalysis::inspect(const File& file, double rate, int64 first, int64
     if (!run->ready.load(std::memory_order_acquire))
         return object({{"status", "analyzing"}, {"progress", run->progress.load(std::memory_order_relaxed)}});
     require(run->error.isEmpty(), run->error);
-    const auto strongest = run->peaks.empty() ? 0.0 : run->peaks.front().strength;
+    return run->snapshot(sensitivity, gapMs);
+}
+
+var TransientAnalysis::inspectBlocking(const File& file, double rate, int64 first, int64 end, double sensitivity, double gapMs) {
+    jassert(!MessageManager::getInstance()->isThisTheMessageThread());
+    Run run(file, first, end, rate);
+    run.analyze();
+    return run.snapshot(sensitivity, gapMs);
+}
+
+var TransientAnalysis::Run::snapshot(double sensitivity, double gapMs) const {
+    const auto strongest = peaks.empty() ? 0.0 : peaks.front().strength;
     const auto threshold = std::max(0.00015, strongest * (.52 * std::pow(.055, sensitivity)));
     const auto gap = (int64)std::llround(rate * gapMs / 1000.0);
     std::map<int64, double> selected;
     bool limited = false;
-    for (const auto& peak : run->peaks) {
+    for (const auto& peak : peaks) {
         if (peak.strength < threshold) break;
         const auto next = selected.lower_bound(peak.frame);
         if ((next != selected.end() && next->first - peak.frame < gap)

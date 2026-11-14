@@ -26,6 +26,7 @@ struct GrooveSettings {
 };
 
 GrooveMap readGroove(const te::Edit&, const String& id);
+GrooveMap capturePlayerMidiGroove(te::MidiClip&, double grid, int steps);
 GrooveSettings grooveSettings(const var&);
 juce::Array<var> grooveSummaries(const te::Edit&);
 }

@@ -85,7 +85,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     setSelected(new Set(notes.filter(n => n.noteId && ids.has(n.noteId)).map(key)));
     useStore.setState({ midiNoteSelection: null });
   }, [toolSelection, clip.id, notes]);
-  const linked = !!clip.harmonyPart || !!clip.drumPatternId;
+  const linked = !!clip.harmonyPart || !!clip.drumPatternId || !!clip.player;
   const [stamp, setStamp] = useState("off");
   const harmonyGuide = useStore((s) => s.harmonyGuide);
   const harmony = session?.harmony;
@@ -159,7 +159,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const noteLength = (beat: number) => grid === 4 ? barAt(clip.startBeat + beat, session).end - clip.startBeat - beat : grid;
 
   const commit = async (next: Note[], select?: Note[]) => {
-    if (linked) return useStore.getState().toast("先解除和弦联动，再编辑音符");
+    if (linked) return useStore.getState().toast(clip.player ? "先转为 MIDI，再编辑演奏员音符" : "先解除和弦联动，再编辑音符");
     const clean = next
       .filter((n) => n.pitch >= 0 && n.pitch <= 127 && n.startBeat >= 0 && n.startBeat < clip.lengthBeats && n.lengthBeats > 0)
       .map((n) => ({ ...n, lengthBeats: Math.min(n.lengthBeats, clip.lengthBeats - n.startBeat), velocity: Math.round(Math.max(1, Math.min(127, n.velocity))) }));
@@ -695,7 +695,10 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         useStore.setState({ editClipId: e.target.value, selectedTrackId: owner?.id ?? track.id });
       }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</select>}
       <span className="label">{notes.length} 音符</span>
-      {clip.drumPatternId ? <>
+      {clip.player ? <>
+        <button className="btn on small" onClick={() => useStore.getState().set({ dock: "players" })}>演奏员</button>
+        <button className="btn small" onClick={() => cmd("players.convert", { clipId: clip.id })}>转为 MIDI</button>
+      </> : clip.drumPatternId ? <>
         <button className="btn on small" onClick={() => openDrums(track.id, clip, scene)} title="编辑这段引用的共享节奏">节奏引用</button>
         <button className="btn small" onClick={() => cmd("drum.pattern_detach", { clipId: clip.id })} title="保留音符，改为普通 MIDI">解除</button>
       </> : linked ? <>

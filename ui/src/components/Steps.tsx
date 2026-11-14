@@ -94,14 +94,14 @@ const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: bo
               const label = `${noteName(pitch)} · 第 ${step + 1} 步`;
               return <button key={step} className={"step-cell" + (on ? " on" : "") + (step * grid % 1 === 0 ? " beat" : "")}
                 title={on ? `${label} · 力度 ${value}` : label} aria-label={label} aria-pressed={on}
-                disabled={lengthBeats < 0.001 || !!clip.harmonyPart}
+                disabled={lengthBeats < 0.001 || !!clip.harmonyPart || !!clip.player}
                 onClick={() => cmd("midi.step_set", { clipId: clip.id, pitch: !on && scale.snap ? snapPitch(pitch, scale) : pitch, startBeat, enabled: !on,
                   ...(!on ? { lengthBeats, velocity } : {}) })} />;
             })}
           </div>
         ))}
       </div>
-      <div className="step-hint">{clip.harmonyPart ? "此声部跟随和弦轨。可在钢琴卷帘中解除联动后编辑。"
+      <div className="step-hint">{clip.player ? "在演奏员面板调节演奏，转为 MIDI 后可手动编辑音符。" : clip.harmonyPart ? "此声部跟随和弦轨。可在钢琴卷帘中解除联动后编辑。"
         : "点亮即写入 MIDI 音符。未落在网格上的音符可在钢琴卷帘中编辑。实际音色由当前音源决定。"}</div>
     </div>
   );

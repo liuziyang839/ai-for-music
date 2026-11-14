@@ -42,7 +42,26 @@ Array<var> visibleNotes(te::MidiClip& c, const te::MidiList* source) {
     Array<var> result;
     const auto offset = c.getOffsetInBeats().inBeats();
     const auto length = clipLength(c);
-    for (auto* n : (source ? *source : c.getSequence()).getNotes()) {
+    std::vector<te::MidiNote*> ordered;
+    const auto& raw = (source ? *source : c.getSequence()).getNotes();
+    ordered.reserve((size_t)raw.size());
+    bool hasPlayerNotes = false;
+    for (auto* n : raw) {
+        ordered.push_back(n);
+        hasPlayerNotes |= n->state.hasProperty("AFM_PLAYER_BAR_START");
+    }
+    if (hasPlayerNotes) {
+        std::stable_sort(ordered.begin(), ordered.end(), [](const te::MidiNote* a, const te::MidiNote* b) {
+            if (a->getStartBeat() != b->getStartBeat()) return a->getStartBeat() < b->getStartBeat();
+            if (a->state.hasProperty("AFM_PLAYER_BAR_START") && b->state.hasProperty("AFM_PLAYER_BAR_START")) {
+                if (a->getNoteNumber() != b->getNoteNumber()) return a->getNoteNumber() < b->getNoteNumber();
+                if (a->getLengthBeats() != b->getLengthBeats()) return a->getLengthBeats() < b->getLengthBeats();
+                return a->getVelocity() < b->getVelocity();
+            }
+            return false;
+        });
+    }
+    for (auto* n : ordered) {
         const auto onset = n->getStartBeat().inBeats() - offset;
         const auto start = jmax(0.0, onset);
         const auto end = jmin(length, onset + n->getLengthBeats().inBeats());
@@ -343,6 +362,7 @@ var Session::executeClips(const String& method, const var& p) {
         }
         return true;
     }
+    require(!mc->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
     require(!mc->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
     if (method == "midi.set_notes") { replaceMidiNotes(*mc, validatedNotes(p, length)); return true; }

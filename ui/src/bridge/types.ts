@@ -22,6 +22,7 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  player?: PlayerSettings;
   scale?: MidiScale & { inherited: boolean };
   referenceNotes?: Note[];
   sourceNotes?: Note[];
@@ -59,6 +60,27 @@ export interface Clip {
   takeStack?: TakeStack;
   midiTakeStack?: MidiTakeStack;
   warp?: { version: string; anchorCount: number };
+}
+
+export type PlayerKind = "drummer" | "bass" | "keyboard";
+export interface PlayerSettings {
+  kind: PlayerKind;
+  style: string;
+  complexity: number;
+  energy: number;
+  fill: number;
+  swing: number;
+  humanize: number;
+  seed: number;
+  pieces: Record<"kick" | "snare" | "closedHat" | "openHat" | "toms" | "crash" | "percussion" | "clap", boolean>;
+  low: number;
+  high: number;
+  followKick: boolean;
+  texture: "block" | "arpeggio" | "syncopated";
+  grooveTrackId: string;
+  grooveId: string;
+  grooveAmount: number;
+  kickTrackId: string;
 }
 
 export type FadeCurve = "linear" | "equal_power" | "smooth" | "slow";

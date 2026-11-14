@@ -11,6 +11,7 @@
 #include "MidiTools.h"
 #include "Arpeggiator.h"
 #include "AraEdits.h"
+#include "AiPlayers.h"
 
 namespace afm {
 using namespace juce;
@@ -52,6 +53,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("players.")) return aiPlayers->command(method, p);
     if (method.startsWith("stems.")) return executeSeparation(method, p);
     if (method.startsWith("analysis.")) return executeAnalysis(method, p);
     if (method.startsWith("pitch.")) return executePitch(method, p);

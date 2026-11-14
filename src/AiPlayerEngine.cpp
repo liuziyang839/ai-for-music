@@ -27,7 +27,7 @@ uint32_t hash(uint32_t value) {
     return value ^ (value >> 16);
 }
 double random(const Parameters& p, const Bar& bar, int lane, int step, int purpose) {
-    const auto origin = (uint64_t)std::llround(bar.start * 960.);
+    const auto origin = (uint64_t)std::llround((bar.gridOrigin >= 0 ? bar.gridOrigin : bar.start) * 960.);
     auto value = p.seed ^ hash((uint32_t)origin) ^ hash((uint32_t)(origin >> 32));
     value ^= hash((uint32_t)lane + 101) ^ hash((uint32_t)step + 131071) ^ hash((uint32_t)purpose + 524287);
     return (hash(value) + .5) / 4294967296.;
@@ -60,6 +60,7 @@ std::vector<int> voice(const Parameters& p, const Chord& chord, const std::vecto
     }
     const auto centre = (p.low + p.high) / 2;
     auto reference = previous.empty() ? std::vector<int>{centre - 4, centre, centre + 3} : previous;
+    while (reference.size() < 3) reference.push_back(reference.back() + 4);
     std::vector<int> candidates;
     for (int pitch = p.low; pitch <= p.high; ++pitch) if (contains(tones, pitch)) candidates.push_back(pitch);
     double bestScore = std::numeric_limits<double>::max();
@@ -71,7 +72,14 @@ std::vector<int> voice(const Parameters& p, const Chord& chord, const std::vecto
             + .02 * (c - a) + .001 * std::abs(a + b + c - centre * 3);
         if (score < bestScore) { bestScore = score; best = {a, b, c}; }
     }
-    if (best.empty()) throw std::invalid_argument("Choose a keyboard register spanning at least two octaves");
+    if (best.empty()) {
+        for (const auto a : candidates) for (const auto c : candidates) if (a < c) {
+            const auto score = std::abs(a - reference[0]) + std::abs(c - reference[1]);
+            if (score < bestScore) { bestScore = score; best = {a, c}; }
+        }
+    }
+    if (best.empty() && !candidates.empty()) best = {closestPitch(pc(candidates[0]), centre, p.low, p.high)};
+    if (best.empty()) throw std::invalid_argument("The keyboard register contains no chord tones");
     return best;
 }
 
@@ -81,8 +89,9 @@ struct Builder {
     Result result;
 
     double swung(double beat) const {
-        const auto step = (int)std::llround((beat - bar.start) * 4.);
-        if (std::abs(bar.start + step * .25 - beat) < epsilon && step % 2 != 0)
+        const auto origin = bar.gridOrigin >= 0 ? bar.gridOrigin : bar.start;
+        const auto step = (int)std::llround((beat - origin) * 4.);
+        if (std::abs(origin + step * .25 - beat) < epsilon && step % 2 != 0)
             return beat + .25 * (2 * p.swing - 1);
         return beat;
     }
@@ -118,11 +127,13 @@ bool isStep(const std::array<int, 4>& steps, int step) {
 void drums(Builder& b) {
     const auto& p = b.p;
     const auto& s = style(p.style);
-    const auto steps = (int)std::ceil((b.bar.end - b.bar.start) * 4 - epsilon);
+    const auto origin = b.bar.gridOrigin >= 0 ? b.bar.gridOrigin : b.bar.start;
+    const auto first = (int)std::ceil((b.bar.start - origin) * 4 - epsilon);
+    const auto steps = (int)std::ceil((b.bar.end - origin) * 4 - epsilon);
     const auto fill = b.bar.sectionEnd && random(p, b.bar, toms, 0, 7) < p.fill;
     b.result.filled = fill && p.pieces[toms];
-    for (int step = 0; step < steps; ++step) {
-        const auto at = b.bar.start + step * .25;
+    for (int step = first; step < steps; ++step) {
+        const auto at = origin + step * .25;
         const auto chance = random(p, b.bar, kick, step, 3);
         if (p.pieces[kick] && (isStep(s.kicks, step) || (isStep(s.extraKicks, step) && chance < p.complexity * s.density)))
             b.add(36, at, .18, kick, step, 6);
@@ -144,23 +155,30 @@ void drums(Builder& b) {
             b.add(std::array{45, 47, 50}[(size_t)(step % 3)], at, .16, toms, step, 2, true);
     }
     if (p.pieces[crash] && b.bar.energyLift > 0 && random(p, b.bar, crash, 0, 3) < p.complexity)
-        b.add(49, b.bar.start, .4, crash, 0, 2);
+        b.add(49, origin + first * .25, .4, crash, first, 2);
 }
 
 void bass(Builder& b) {
     const auto& p = b.p;
+    const auto& s = style(p.style);
+    const auto filling = b.bar.sectionEnd && random(p, b.bar, 10, 0, 7) < p.fill;
     struct Pulse { double beat; bool kick; };
     std::vector<Pulse> pulses;
     if (p.followKick && !b.bar.kicks.empty()) {
         for (const auto at : b.bar.kicks) pulses.push_back({at, true});
     } else {
-        const auto steps = (int)std::ceil((b.bar.end - b.bar.start) * 4 - epsilon);
-        for (int step = 0; step < steps; ++step) {
-            const auto core = step % 8 == 0;
+        const auto origin = b.bar.gridOrigin >= 0 ? b.bar.gridOrigin : b.bar.start;
+        const auto first = (int)std::ceil((b.bar.start - origin) * 4 - epsilon);
+        const auto steps = (int)std::ceil((b.bar.end - origin) * 4 - epsilon);
+        for (int step = first; step < steps; ++step) {
+            const auto core = isStep(s.kicks, step);
             const auto threshold = step % 4 == 0 ? .15 : step % 2 == 0 ? .45 : .7;
-            if (core || p.complexity > threshold + random(p, b.bar, 10, step, 3) * (1 - threshold))
-                pulses.push_back({b.bar.start + step * .25, false});
+            const auto styled = isStep(s.extraKicks, step) && random(p, b.bar, 10, step, 6) < p.complexity * s.density;
+            if (core || styled || p.complexity * (.6 + .5 * s.density) > threshold + random(p, b.bar, 10, step, 3) * (1 - threshold))
+                pulses.push_back({origin + step * .25, false});
         }
+        if (filling) for (double at = std::max(b.bar.start, b.bar.end - 1.); at < b.bar.end - epsilon; at += .25)
+            if (std::none_of(pulses.begin(), pulses.end(), [&](const auto& pulse) { return std::abs(pulse.beat - at) < epsilon; })) pulses.push_back({at, false});
     }
     for (const auto& chord : b.bar.chords) {
         const auto at = std::max(b.bar.start, chord.start);
@@ -180,7 +198,7 @@ void bass(Builder& b) {
         const auto pitch = closestPitch(tone, previous, p.low, p.high);
         const auto end = index + 1 < pulses.size() ? pulses[index + 1].beat : b.bar.end;
         const auto duration = std::max(.04, std::min(end, chord.end) - pulse.beat) * .82;
-        b.add(pitch, pulse.beat, duration, 10, (int)index, strong ? 4 : -3, false,
+        b.add(pitch, pulse.beat, duration, 10, (int)index, (strong ? 4 : -3) + 6 * (s.density - .55), filling && pulse.beat >= b.bar.end - 1.,
               pulse.kick ? std::optional(pulse.beat) : std::nullopt);
         previous = pitch;
     }
@@ -188,6 +206,7 @@ void bass(Builder& b) {
 
 void keyboard(Builder& b, const std::vector<int>& previousVoicing) {
     auto previous = previousVoicing;
+    const auto accent = -12 + 8 * style(b.p.style).density;
     int event = 0;
     for (const auto& chord : b.bar.chords) {
         const auto first = std::max(chord.start, b.bar.start), last = std::min(chord.end, b.bar.end);
@@ -197,16 +216,34 @@ void keyboard(Builder& b, const std::vector<int>& previousVoicing) {
         const auto texture = b.p.texture;
         const auto step = texture == Texture::arpeggio ? (b.p.complexity >= .55 ? .25 : .5)
             : texture == Texture::syncopated ? .5 : b.p.complexity >= .7 ? 1. : 2.;
-        for (double at = first; at < last - epsilon; at += step, ++event) {
-            const auto duration = std::min(last - at, step * (texture == Texture::block ? .92 : .72));
+        for (double pulse = first; pulse < last - epsilon; pulse += step, ++event) {
+            const auto syncStyle = b.p.style == "funk" || b.p.style == "rnb" || b.p.style == "bossa";
+            const auto at = pulse + (syncStyle && texture == Texture::block && pulse > first + epsilon ? .5 : 0.);
+            if (at >= last - epsilon) continue;
+            const auto gate = b.p.style == "lofi" ? .96 : b.p.style == "electronic" || b.p.style == "funk" ? .6
+                : texture == Texture::block ? .92 : .72;
+            const auto duration = std::min(last - at, step * gate);
             if (texture == Texture::arpeggio) {
-                const auto selected = (size_t)((event + b.p.seed % 3) % 3);
-                b.add(pitches[selected], at, duration, 20, event, -4);
+                const auto order = (size_t)((event + b.p.seed % pitches.size()) % pitches.size());
+                const auto selected = b.p.style == "jazz" || b.p.style == "rnb" ? pitches.size() - 1 - order : order;
+                b.add(pitches[selected], at, duration, 20, event, accent + 2);
             } else {
                 const auto sync = texture == Texture::syncopated && at > first + epsilon && event % 2 == 0;
                 if (sync && random(b.p, b.bar, 20, event, 3) > b.p.complexity) continue;
-                for (size_t v = 0; v < pitches.size(); ++v) b.add(pitches[v], at, duration, 20 + (int)v, event, -6);
+                for (size_t v = 0; v < pitches.size(); ++v) b.add(pitches[v], at, duration, 20 + (int)v, event, accent);
             }
+        }
+    }
+    if (b.bar.sectionEnd && random(b.p, b.bar, 20, 0, 7) < b.p.fill) {
+        b.result.filled = true;
+        for (int step = 0; step < 2; ++step) {
+            const auto at = b.bar.end - .5 + step * .25;
+            if (at < b.bar.start) continue;
+            const auto& chord = chordAt(b.bar, at);
+            const auto pitches = voice(b.p, chord, previous);
+            const auto pitch = pitches[(size_t)((step + b.p.seed) % pitches.size())];
+            if (std::none_of(b.result.notes.begin(), b.result.notes.end(), [&](const auto& note) { return note.pitch == pitch && std::abs(note.gridBeat - at) < epsilon; }))
+                b.add(pitch, at, std::min(.18, chord.end - at), 24, step, accent + 3, true);
         }
     }
     b.result.lastVoicing = previous;
@@ -223,8 +260,8 @@ void validate(const Parameters& p) {
     for (const auto value : {p.complexity, p.energy, p.fill, p.humanize})
         if (!std::isfinite(value) || value < 0 || value > 1) throw std::invalid_argument("Player amounts must be between 0 and 1");
     if (!std::isfinite(p.swing) || p.swing < .5 || p.swing > .75) throw std::invalid_argument("Player swing must be between 0.5 and 0.75");
-    if (p.low < 0 || p.high > 127 || p.high - p.low < (p.kind == Kind::keyboard ? 24 : 12))
-        throw std::invalid_argument("Player register must span at least one octave, or two octaves for keyboard");
+    if (p.low < 0 || p.high > 127 || p.high < p.low)
+        throw std::invalid_argument("Player register must stay in MIDI range with low no higher than high");
 }
 Result generateBar(const Parameters& p, const Bar& bar, const std::vector<int>& previousVoicing) {
     validate(p);

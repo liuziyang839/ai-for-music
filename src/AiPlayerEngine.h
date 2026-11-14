@@ -52,6 +52,7 @@ struct Groove {
 };
 struct Bar {
     double start = 0, end = 4;
+    double gridOrigin = -1;
     double energyLift = 0;
     bool sectionEnd = false;
     std::vector<Chord> chords;

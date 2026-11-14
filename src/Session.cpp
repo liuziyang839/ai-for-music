@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "AiPlayers.h"
 #include "AraEdits.h"
 #include "RealtimeLatencyProbe.h"
 #include "TrackMacros.h"
@@ -467,6 +468,7 @@ void Session::finishRecording(bool keepPlaying) {
 }
 void Session::save() {
     const ScopedValueSetter<bool> operation(requestActive, true);
+    if (aiPlayers && aiPlayers->finishGesture()) ++revision;
     require(edit != nullptr, "No project loaded");
     require(!recovery || !recovery->pending, "Choose a recovery version before saving");
     if (recovery) recovery->wait();
@@ -614,6 +616,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "players.list") return true;
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
@@ -844,6 +847,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method.startsWith("players.") && method != "players.list") return true;
     if (method == "ara.enable" || method == "ara.disable") return true;
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
     if (method.startsWith("analysis.apply_")) return true;
@@ -868,7 +872,8 @@ var Session::request(const var& envelope, Source source) {
     // catch/rollback path too, so a nested request cannot replace its processor.
     const ScopedValueSetter<bool> operation(requestActive, true);
     String id, method = envelope["method"].toString();
-    const bool live = method == "parameter.live";
+    const bool playerLive = method == "players.set" && envelope["params"].hasProperty("phase");
+    const bool live = method == "parameter.live" || playerLive;
     if (midiMapping && !nestedRequest) midiMapping->drain();
     const bool liveCommit = live && envelope["params"]["phase"].toString() == "end";
     const bool keyQuery = method == "project.key" && !envelope["params"].hasProperty("root") && !envelope["params"].hasProperty("mode")
@@ -932,6 +937,7 @@ var Session::request(const var& envelope, Source source) {
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
+            if (!live && aiPlayers && aiPlayers->finishGesture()) ++revision;
             transaction = !live && !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
@@ -954,6 +960,8 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
+        if (aiPlayers && !live && !readOnly && transaction && !startsTrackRender
+            && method != "project.save" && method != "project.save_as") aiPlayers->refresh(&edit->getUndoManager());
         if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate") refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
             || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"

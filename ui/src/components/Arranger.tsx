@@ -26,6 +26,8 @@ import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openAudioAnalysis } from "./AudioAnalysis";
 import { openStemSeparation } from "./StemSeparation";
+import { openPlayer } from "./AiPlayers";
+import { drawPlayerClip, PLAYER_NAMES } from "../lib/aiPlayers";
 import { openPitch } from "./PitchEditor";
 import { openAra } from "./AraEditor";
 import { openMenu, type MenuItem } from "./Menu";
@@ -344,12 +346,14 @@ export function Arranger() {
       roundRect(ctx, x, y, cw, ch, 4); ctx.clip();
       ctx.fillStyle = T.regionHead(base, selected);
       ctx.fillRect(x, y, cw, 15);
+      if (c.player) drawPlayerClip(ctx, x, y, cw, ch, c.player.kind, T.regionInk);
       if (cw > 22) {
         ctx.fillStyle = "rgba(10,11,12,.88)";
         ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
         ctx.textBaseline = "middle";
         const takes = c.takeStack ?? c.midiTakeStack;
-        ctx.fillText(takes ? `${c.name} · ${takes.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name, x + 6, y + 8, cw - 10);
+        ctx.fillText(c.player ? `${PLAYER_NAMES[c.player.kind]} · ${c.name}` : takes ? `${c.name} · ${takes.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name,
+          x + (c.player ? 22 : 6), y + 8, cw - (c.player ? 26 : 10));
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
@@ -794,7 +798,8 @@ export function Arranger() {
     if (rowAt(y)?.inLane || hitFade(x, y)) return;
     const h = hit(x, y);
     if (h) {
-      if (h.clip.drumPatternId) openDrums(h.track.id, h.clip);
+      if (h.clip.player) openPlayer(h.clip.id, h.track.id);
+      else if (h.clip.drumPatternId) openDrums(h.track.id, h.clip);
       else if (h.clip.midiTakeStack) openTakes(h.clip.id, h.track.id);
       else if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
       else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
@@ -849,6 +854,11 @@ export function Arranger() {
       }
       openMenu(e, [
         ...(h.clip.type === "midi" ? [
+          ...(h.clip.player ? [
+            { label: "编辑演奏员", action: () => openPlayer(h.clip.id, h.track.id) },
+            { label: "重新生成演奏", action: () => cmd("players.regenerate", { clipId: h.clip.id }) },
+            { label: "转为 MIDI", action: () => cmd("players.convert", { clipId: h.clip.id }) },
+          ] : [{ label: "AI 生成到所选片段…", action: () => openPlayer(h.clip.id, h.track.id) }]),
           ...(h.clip.midiTakeStack ? [{ label: "打开 MIDI 录次", icon: <I.Piano />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           { label: h.clip.drumPatternId ? "查看 MIDI 音符" : "在钢琴卷帘中编辑", icon: <I.Piano />,
             kbd: h.clip.drumPatternId || h.clip.midiTakeStack ? undefined : "双击",
@@ -857,7 +867,7 @@ export function Arranger() {
             action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
           { label: "从 MIDI 提取律动…", icon: <I.Note />, action: () => openGroove({ mode: "capture", source: { clipId: h.clip.id } }) },
           { label: "对所选 MIDI 应用律动…", icon: <I.Magnet />, action: () => openGroove({ mode: "apply", targets: midiTargets }) },
-            ...midiToolItems(h.clip, ids),
+            ...(!h.clip.player ? midiToolItems(h.clip, ids) : []),
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
@@ -874,7 +884,7 @@ export function Arranger() {
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
-        ...(h.clip.type === "midi" ? [{ label: "量化到 1/16", action: () => cmd("midi.quantize", { clipIds: midiTargets.map(target => target.clipId), grid: 0.25 }) }] : []),
+        ...(h.clip.type === "midi" && !h.clip.player ? [{ label: "量化到 1/16", action: () => cmd("midi.quantize", { clipIds: midiTargets.map(target => target.clipId), grid: 0.25 }) }] : []),
         { label: "缩放到所选", kbd: "Z", action: zoomToFit },
         { sep: true },
         { label: "删除", icon: <I.Trash />, kbd: "Del", danger: true, action: () => cmd("clip.delete", { clipIds: ids }) },
@@ -968,6 +978,7 @@ export function Arranger() {
       <div className="arr-toolbar">
         <button className="btn small" onClick={() => openAddTrack("instrument")} title="添加乐器轨：选择音源和设置 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
         <button className="btn small" onClick={() => openAddTrack("audio")} title="添加音频轨：选择输入和设置 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
+        <button className="btn small" onClick={() => openPlayer()} title="创建跟随和弦与段落的鼓手、贝斯或键盘"><I.Note size={13} />AI 演奏员</button>
         <button className="btn small" onClick={createFolder} title="将所选轨道放入新文件夹，可拖入或移出">文件夹</button>
         <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
         <button className="btn small" onClick={autoColorTracks}

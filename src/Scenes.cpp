@@ -73,6 +73,7 @@ void trimFade(ValueTree state, const FadeFields& fields, bool in, double trim, d
 ValueTree makeCellState(te::Clip& source, bool loop) {
     auto state = source.state.createCopy();
     state.removeChild(state.getChildWithName(harmonyPartType), nullptr);
+    state.removeChild(state.getChildWithName("AFM_PLAYER"), nullptr);
     const auto length = clipLength(source);
     require(length >= 0.0625 - timelineEpsilon && length <= 4096, "Scene clips must be between 1/16 and 4096 beats long");
     auto offset = source.getOffsetInBeats().inBeats();

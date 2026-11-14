@@ -64,6 +64,7 @@ var Session::executeAnalysis(const String& method,const var&p) {
             }
             result=execute("midi.add",object({{"trackId",trackId},{"startBeat",startBeat},{"lengthBeats",std::max(.01,endBeat-startBeat)},{"notes",notes}}));
             result.getDynamicObject()->setProperty("trackId",trackId);
+            if(a.mode=="harmony") clip(result["clipId"].toString())->state.setProperty("AFM_DETECTED_HARMONY",true,&edit->getUndoManager());
             if(job->result["pitchBends"].size()>0) {
                 auto*midi=dynamic_cast<te::MidiClip*>(clip(result["clipId"].toString()));
                 for(const auto&bend:*job->result["pitchBends"].getArray()) {
