@@ -475,7 +475,7 @@ class EnableWarp(InputModel):
 class SetWarpAnchors(InputModel):
     action: Literal["replace_anchors"]
     revision: Annotated[int, Field(strict=True, ge=0, description="Revision returned by get_audio_warp. Stale changes are rejected.")]
-    anchors: Annotated[list[WarpAnchor], Field(min_length=2, max_length=256)]
+    anchors: Annotated[list[WarpAnchor], Field(min_length=2, max_length=4098)]
 
     @model_validator(mode="after")
     def ordered_anchors(self) -> SetWarpAnchors:

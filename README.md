@@ -1,5 +1,7 @@
 # AI for Music — 桌面音乐宿主
 
+片段右键“智能速度…”支持自由音频与 MIDI 的逐拍速度曲线分析、拍点拖动与键盘微调、第一拍修正、跟随演奏（默认保持其他片段绝对时间不变声，可选跟随小节）以及对齐到工程速度（音频启用保持音高的 Warp，MIDI 逐拍分段重映射），并接入 `tempo.detect_curve/adapt_to_clip/conform_clip` 三项 MCP 工具；96 组多形态实测第一拍准确率 100%，60 秒持续播放期间分析零回调超时，详情见 [开发说明](DEVELOPMENT.md) 与 [桥接协议](docs/bridge-protocol.md#smart-tempo)。
+
 AI 演奏员（鼓手、贝斯、键盘）已完成阶段 A（`0cd6852`）、阶段 B（`2c1f783`）与阶段 C 接入：支持八种风格（流行、摇滚、R&B、Lo-fi、电子、爵士、Funk、Bossa）、工程和弦轨／和声分析／调式三级和声跟随、副歌能量抬升与段末填充、参考律动与底鼓跟随、播放中零超时的二维 XY 实时手势（单步撤销）、一键转为普通可编辑 MIDI，以及 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具。24 段 8 小节宿主实机渲染试听 WAV 位于 `.runtime/ai-players-demos/`，设计与验证详情见 [AI 演奏员](docs/ai-players.md)。
 
 音频片段右键“分离音轨…”提供四轨、只提取人声和去除人声。快速档采用 SCNet INT8，

@@ -45,7 +45,8 @@ struct PolyphonyOptions {
 PolyphonyOptions polyphonyOptions(double sensitivity = .5);
 String sha256(const File&);
 var modelCatalog(const File& applicationFolder, bool licenses = false);
-Audio readAudio(const File&, double first, double end, const Progress&);
+Audio readAudio(const File&, double first, double end, const Progress&, double targetRate = 22050,
+                bool preserveChannelAttacks = false);
 std::vector<Onset> transients(const File&, double first, double end, double rate, const Progress&);
 var melody(const Audio&, const std::vector<Onset>&, bool bends, const Progress&);
 var drums(const Audio&, const std::vector<Onset>&, const File& scratch, const Progress&);

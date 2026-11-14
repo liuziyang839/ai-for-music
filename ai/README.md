@@ -1,9 +1,10 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
 AI session players add six typed tools (`players.list`, `players.create`,
-`players.set`, `players.regenerate`, `players.convert`, `players.generate`),
-bringing the typed MCP catalog to 203 entries (138 unit tests + live host bridge
-verified). Compact `get_project` clip summaries include `player` (`kind`, `style`,
+`players.set`, `players.regenerate`, `players.convert`, `players.generate`) and
+Smart Tempo adds three typed tools (`tempo.detect_curve`, `tempo.adapt_to_clip`,
+`tempo.conform_clip`), bringing the typed MCP catalog to 206 entries (all unit
+tests + live host bridge verified). Compact `get_project` clip summaries include `player` (`kind`, `style`,
 `complexity`, `energy`) for linked session-player clips. Pitch bounds (`low`, `high`)
 accept MIDI integers `0..127` or note names (`E1`, `C4`), and `pieces` accepts both
 snake_case (`closed_hat`, `open_hat`) and camelCase (`closedHat`, `openHat`).
@@ -590,7 +591,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 197
+test launches the actual server, completes the MCP handshake, discovers the 206
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
@@ -633,3 +634,14 @@ clip fades/gain, and mutes the original clip in one undo transaction. Cancellati
 no partial result; changed source/project is rejected. Lossless assigns the residual to other or
 accompaniment. Training-data restrictions are distinct from the explicitly MIT pretrained weights.
 See [SCNet design, sources and gates](../docs/stem-separation.md).
+
+### Smart Tempo
+
+`tempo.detect_curve(clip_id, beats_per_bar=None)` starts a read-only isolated worker job for
+visible audio or MIDI clips and returns `{jobId}`; poll with `get_analysis_job(job_id)` or cancel
+with `cancel_audio_analysis(job_id)`. `tempo.adapt_to_clip(clip_id, job_id=None, other_content="time")`
+writes integrated per-beat tempo intervals and a meter anchor at the first detected downbeat in one
+undo transaction while preserving absolute playback timing of the source and other clips by default
+(`other_content="bars"` uses timeline beat remapping). `tempo.conform_clip(clip_id, job_id=None, target_beat=None)`
+conforms audio clips through pitch-preserving Warp anchors and MIDI clips through piecewise beat
+mapping in one undo transaction. Combined with the six AI session-player tools, the typed catalog contains 206 entries.

@@ -1,0 +1,15 @@
+.smart-tempo { width: min(780px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+.smart-tempo-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.smart-tempo-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.smart-tempo-body small { color: var(--text-3); }
+.smart-tempo-timeline { overflow: auto; padding-bottom: 8px; }
+.smart-tempo-wave { position: relative; height: 104px; margin: 8px 6px 0; border: 1px solid var(--dev-display-edge); border-radius: var(--dev-r); background: var(--dev-display); }
+.smart-tempo-wave svg { width: 100%; height: 100%; }
+.smart-tempo-wave polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.smart-tempo-beat { position: absolute; top: 4px; bottom: 4px; width: 17px; margin-left: -8px; padding: 0; border: 0; border-left: 1px solid var(--text-3); border-radius: 0; background: transparent; color: var(--text-2); cursor: ew-resize; touch-action: none; font-size: 9px; }
+.smart-tempo-beat.downbeat, .smart-tempo-beat.selected { border-left-color: var(--accent); color: var(--accent); }
+.smart-tempo-beat.selected { background: var(--dev-grid-strong); }
+.smart-tempo-affected { max-height: 96px; overflow: auto; margin: 0; padding-left: 20px; color: var(--text-2); }
+.smart-tempo-clip-beats { position: absolute; left: 0; right: 0; height: 14px; pointer-events: none; }
+.smart-tempo-clip-beat { position: absolute; height: 13px; width: 7px; margin-left: -3px; padding: 0; border: 0; border-left: 1px solid var(--text-2); border-radius: 0; background: transparent; pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.smart-tempo-clip-beat.downbeat { border-left: 2px solid var(--accent); }

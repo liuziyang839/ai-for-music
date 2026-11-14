@@ -49,6 +49,29 @@ def session_state() -> dict:
     }
 
 
+class SmartTempoToolTests(unittest.TestCase):
+    def test_detection_uses_read_only_job(self):
+        with patch.object(server, '_read', return_value={'jobId': 'tempo1'}) as read:
+            self.assertEqual(server.detect_tempo_curve('clip1'), {'jobId': 'tempo1'})
+            read.assert_called_with('tempo.detect_curve', {'clipId': 'clip1'})
+            server.detect_tempo_curve('clip1', 3)
+            read.assert_called_with('tempo.detect_curve', {'clipId': 'clip1', 'beatsPerBar': 3})
+
+    def test_adaptation_defaults_to_absolute_time(self):
+        with patch.object(server, '_mutate', return_value={'ok': True}) as mutate:
+            server.adapt_tempo_to_clip('clip1', 'tempo1')
+            mutate.assert_called_with('tempo.adapt_to_clip', {'clipId': 'clip1', 'jobId': 'tempo1', 'otherContent': 'time'})
+            server.adapt_tempo_to_clip('clip1', other_content='bars')
+            mutate.assert_called_with('tempo.adapt_to_clip', {'clipId': 'clip1', 'otherContent': 'bars'})
+
+    def test_conform_passes_optional_grid_origin(self):
+        with patch.object(server, '_mutate', return_value={'ok': True}) as mutate:
+            server.conform_tempo_clip('clip1', 'tempo1', 8)
+            mutate.assert_called_with('tempo.conform_clip', {'clipId': 'clip1', 'jobId': 'tempo1', 'targetBeat': 8})
+            server.conform_tempo_clip('clip1')
+            mutate.assert_called_with('tempo.conform_clip', {'clipId': 'clip1'})
+
+
 class AnalysisToolTests(unittest.TestCase):
     def test_native_analysis_defaults_and_read_only_requests(self):
         with patch.object(server, '_read', return_value={'jobId': 'analysis1'}) as read:
@@ -491,12 +514,14 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(call.args, (method, params))
         self.assertEqual(uuid.UUID(call.kwargs["request_id"]).version, 4)
 
-    def test_catalog_has_203_typed_tools_and_no_old_catchall(self):
+    def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 203)
+        self.assertEqual(len(tools), 206)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
-                         'players.convert', 'players.generate'} <= set(tools))
+                         'players.convert', 'players.generate',
+                         'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip'} <= set(tools))
         self.assertTrue(tools['players.list'].annotations.readOnlyHint)
+        self.assertTrue(tools['tempo.detect_curve'].annotations.readOnlyHint)
         self.assertTrue({'analysis.audio_to_midi','analysis.tempo','analysis.key','get_analysis_job',
                          'cancel_audio_analysis','analysis.apply_midi','analysis.apply_tempo','analysis.apply_key'} <= set(tools))
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
@@ -777,7 +802,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 203)
+                self.assertEqual(len(tools), 206)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2063,9 +2088,10 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 203)
+                self.assertEqual(len(tools.tools), 206)
                 for expected in ("players.list", "players.create", "players.set",
-                                 "players.regenerate", "players.convert", "players.generate"):
+                                 "players.regenerate", "players.convert", "players.generate",
+                                 "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip"):
                     self.assertIn(expected, names)
                 self.assertNotIn("edit_project", names)
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})

@@ -84,6 +84,9 @@ var Session::execute(const String& method, const var& p) {
     if (method == "audio.transients" || method == "audio.transient_preview" || method == "audio.transient_apply")
         return executeTransients(method, p);
     if (method.startsWith("warp.")) return executeWarp(method, p);
+    if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.set_curve"
+        || method == "tempo.adapt_to_clip" || method == "tempo.conform_clip" || method.startsWith("tempo.settings"))
+        return executeSmartTempo(method, p);
     if (method.startsWith("tempo.")) return executeTempo(method, p);
     if (method.startsWith("section.")) return executeArrangement(method, p);
     if (method.startsWith("chain.")) return executeChain(method, p);

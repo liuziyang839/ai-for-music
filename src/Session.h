@@ -174,6 +174,9 @@ private:
     var executePresets(const String&, const var&);
     var executeSongMap(const String&, const var&);
     var executeTempo(const String&, const var&);
+    var executeSmartTempo(const String&, const var&);
+    void collectSmartTempo();
+    std::vector<std::pair<juce::ValueTree, String>> pendingSmartTempo;
     var executeArrangement(const String&, const var&);
     var executeChain(const String&, const var&);
     var chainPlan(const String&);

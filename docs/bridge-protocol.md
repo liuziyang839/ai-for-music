@@ -83,6 +83,52 @@ TCP response envelopes, with raw host QPC phase timestamps and frequency.
 durations. Neither optional envelope is project state or part of public tool
 results; client and host clocks must not be subtracted from one another.
 
+## Smart Tempo
+
+Audio and MIDI performances use the existing isolated analysis worker and job
+progress/cancellation protocol. Beat times are seconds relative to the visible
+clip start. Detection returns an onset-envelope, interval-state dynamic-programming
+path with slowly changing tempo and skipped-beat interpolation. Accents estimate
+the downbeat phase. Confidence values describe onset support and accent separation.
+
+| Command | Parameters and behavior |
+|---|---|
+| `tempo.detect_curve` | Read-only `{clipId, beatsPerBar?}` returns `{jobId}`. Audio uses native-rate decoding and highest-magnitude channel samples for onset extraction. MIDI uses distinct note-on times and velocity/chord strength. The visible range is 0.1–600 seconds. |
+| `jobs.get` | Completed Smart Tempo results add `clipId`, `beats:[{seconds,confidence,bpm?,downbeat}]`, `beatsPerBar`, `beatUnit`, `downbeatIndex`, `bpm`, `confidence`, `downbeatConfidence`, `elapsedSeconds` and `secondsPerMinute`. `beatUnit` is quarter notes per detected beat. |
+| `tempo.get_curve` | Read-only `{clipId,jobId?}` returns `{curve,affectedClips,duration,expectedRevision}`. A completed job or saved correction must match the source and project session. |
+| `tempo.set_curve` | `{clipId,jobId?,beats?,downbeatIndex?}` saves corrections in one undo step. Supply 4–4096 strictly ordered `{seconds,confidence?}` points. Adjacent intervals must fit 20–300 quarter-note BPM. |
+| `tempo.adapt_to_clip` | `{clipId,jobId?,beats?,downbeatIndex?,otherContent?:"time"|"bars"}`. The default is `time`. Writes integrated per-beat tempo intervals and a meter anchor at the first detected downbeat. The source performance retains absolute timing. |
+| `tempo.conform_clip` | `{clipId,jobId?,beats?,downbeatIndex?,targetBeat?}`. Conforms to the current tempo grid through pitch-preserving Warp for audio and piecewise event mapping for MIDI. `targetBeat` optionally locates the first detected beat. |
+| `tempo.settings` | Read-only `{}` returns `{autoAnalyzeRecording:false}` on fresh settings. |
+| `tempo.settings_set` | `{autoAnalyzeRecording:boolean}` persists the global recording preference outside project history. Completed recordings queue background analysis when enabled. Application remains explicit. |
+
+Applying or correcting a curve uses the ordinary expected-revision transaction
+boundary. Each application is one undo step. Corrections are stored in an
+`AFM_SMART_TEMPO` clip child and survive project save/reopen. Job application checks
+the Edit identity, clip state and audio source size/modification stamp. MIDI job
+validation also includes the tempo map used to convert note times.
+
+Adaptation preserves every beat's integrated time with step-tempo intervals. A
+same-meter change at the first detected downbeat supports pickups and establishes
+the new bar origin. In `time` mode, MIDI note-on/off, controller and SysEx times are
+converted through the old/new tempo sequences. Loops are expanded and existing
+MIDI quantisation/groove timing is materialized for absolute-time preservation.
+Existing Warp maps acquire equivalent time-mapped anchors.
+In `bars` mode, other content uses the host's musical-position remapper, including
+automation and loop bounds. Ordinary source-speed audio retains its duration.
+
+The clip context menu opens the Chinese design-system dialog. It lists other
+clips before adaptation, defaults to absolute time, displays both confidences,
+and supports pointer/keyboard beat correction and manual downbeat selection.
+Selected clips display draggable beat markers in the arrangement. The three
+public MCP names are `tempo.detect_curve`, `tempo.adapt_to_clip` and
+`tempo.conform_clip`. `get_analysis_job` and `cancel_audio_analysis` manage jobs.
+
+Run `python tests/test_smart_tempo.py` for the synthesized acceptance corpus,
+edit/render/reopen checks, actual deployed UI and MCP checks. Timing checks acquire
+the repository-global exclusive `realtime.lock`. Results are written to
+`.runtime/smart-tempo.json`.
+
 ## Native audio analysis
 
 Analysis is asynchronous and read-only until an application command. Harmony uses
@@ -696,7 +742,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 ### Audio Warp
 
 - Read-only `warp.get` {clipId} returns {clipId, enabled, available, reason, sourceDuration, sourceStart, sourceEnd, startBeat, lengthBeats, offsetBeats, anchors}. Source bounds and duration are in seconds. Each anchor has {sourceSeconds, targetBeat}. The anchor's project beat is `startBeat - offsetBeats + targetBeat`.
-- `warp.enable` {clipId, sourceBpm?} initializes the two file boundary anchors. With no source BPM, it infers the rate from the current clip length. `warp.set` {clipId, anchors} replaces the map in one undoable edit. Use 2–256 anchors with increasing source time and target beats. Include the fixed {sourceSeconds: 0, targetBeat: 0} and the end of the original file. Segment rates are 10–600 BPM. The visible source window is retained when anchor positions change.
+- `warp.enable` {clipId, sourceBpm?} initializes the two file boundary anchors. With no source BPM, it infers the rate from the current clip length. `warp.set` {clipId, anchors} replaces the map in one undoable edit. Use 2–4098 anchors with increasing source time and target beats. Include the fixed {sourceSeconds: 0, targetBeat: 0} and the end of the original file. Segment rates are 10–600 BPM. The visible source window is retained when anchor positions change.
 - `warp.disable` {clipId} restores source-speed playback of the current source window. The three edits return the same shape as `warp.get`. Warp clip trims and positions follow the project beat grid.
 
 ### Audio takes

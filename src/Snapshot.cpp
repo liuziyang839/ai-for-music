@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "SmartTempo.h"
 #include "AraEdits.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
@@ -136,6 +137,8 @@ var describeClip(te::Clip& c) {
         if (auto warp = warpState(c); warp.isValid())
             item.getDynamicObject()->setProperty("warp", object({{"version", warp["version"]}, {"anchorCount", warp.getNumChildren()}}));
     }
+    if (auto smartTempo = smartTempoSummary(c); smartTempo.isObject())
+        item.getDynamicObject()->setProperty("smartTempo", smartTempo);
     return item;
 }
 

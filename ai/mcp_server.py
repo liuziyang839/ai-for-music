@@ -237,6 +237,9 @@ def _take_summary(stack: dict[str, Any]) -> dict[str, Any]:
 def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
     item = {"id": clip["id"], "type": clip["type"], "name": clip["name"],
             "start_beat": clip["startBeat"], "length_beats": clip["lengthBeats"], "mute": clip.get("muted", False)}
+    if curve := clip.get("smartTempo"):
+        item["smart_tempo"] = {"beat_count": len(curve["beats"]), "downbeat_index": curve["downbeatIndex"],
+                               "confidence": curve["confidence"]}
     if clip["type"] == "midi":
         item["note_count"] = len(clip.get("notes", []))
         item["midi_channel"] = clip.get("midiChannel", 1)
@@ -2572,6 +2575,38 @@ def analyze_audio_to_midi(clip_id: Id, mode: Literal["melody", "harmony", "drums
 def analyze_audio_tempo(clip_id: Id) -> dict[str, Any]:
     """Start constant-tempo analysis. Result has preferred and half/double BPM and first beat in clip-relative seconds. No project edits."""
     return _read("analysis.tempo", {"clipId": clip_id})
+
+
+@_tool(name="tempo.detect_curve", annotations=READ_ONLY)
+def detect_tempo_curve(clip_id: Id,
+                       beats_per_bar: Annotated[int | None, Field(strict=True, ge=1, le=32)] = None) -> dict[str, Any]:
+    """Analyze a free audio or MIDI performance in an isolated background worker. Returns jobId for get_analysis_job. The completed result contains every beat in clip-relative seconds, first downbeat index, meter and confidence. Leaves the project untouched."""
+    params: dict[str, Any] = {"clipId": clip_id}
+    if beats_per_bar is not None:
+        params["beatsPerBar"] = beats_per_bar
+    return _read("tempo.detect_curve", params)
+
+
+@_tool(name="tempo.adapt_to_clip")
+def adapt_tempo_to_clip(clip_id: Id, job_id: Id | None = None,
+                        other_content: Literal["time", "bars"] = "time") -> dict[str, Any]:
+    """Apply a completed Smart Tempo job or a saved corrected curve. Generates a variable project tempo map and aligns bar lines with the performance downbeats. Keeps the source performance at its original absolute times. Other clips default to absolute time with preserved MIDI event timing. Choose bars explicitly to retain their musical positions. One undo step."""
+    params: dict[str, Any] = {"clipId": clip_id, "otherContent": other_content}
+    if job_id is not None:
+        params["jobId"] = job_id
+    return _mutate("tempo.adapt_to_clip", params)
+
+
+@_tool(name="tempo.conform_clip")
+def conform_tempo_clip(clip_id: Id, job_id: Id | None = None,
+                       target_beat: Beat | None = None) -> dict[str, Any]:
+    """Conform a free audio or MIDI performance to the existing project beat grid using its completed Smart Tempo job or saved corrections. Audio uses pitch-preserving Warp anchors at every beat. MIDI maps notes, controllers and SysEx events through the same piecewise timing curve. target_beat optionally sets the first detected beat. One undo step."""
+    params: dict[str, Any] = {"clipId": clip_id}
+    if job_id is not None:
+        params["jobId"] = job_id
+    if target_beat is not None:
+        params["targetBeat"] = target_beat
+    return _mutate("tempo.conform_clip", params)
 
 
 @_tool(name="analysis.key", annotations=READ_ONLY)

@@ -100,6 +100,7 @@ void Session::updateJob(Job& job) {
 void Session::timerCallback() {
     const juce::MessageManager::ScopedTaskObservation task("session.timer");
     if (requestActive || !edit) return;
+    collectSmartTempo();
     if (isolationInitialHistoryPending && !edit->isLoading()) {
         isolationInitialHistoryPending = false;
         // Tracktion intentionally ignores processor notifications while loading.
@@ -178,6 +179,8 @@ var Session::jobStatus(const String& id) {
             }
         }
         if (job->analysis) {
+            status.getDynamicObject()->setProperty("clipId", job->analysis->clipId);
+            status.getDynamicObject()->setProperty("method", job->analysis->method);
             const auto progress = JSON::parse(job->analysis->progressFile);
             status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
             status.getDynamicObject()->setProperty("message", progress["message"]);

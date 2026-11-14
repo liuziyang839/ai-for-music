@@ -1,6 +1,7 @@
 import { MidiMappingLayer, toggleMidiMapping } from "./components/MidiMapping";
 import { AiPlayers } from "./components/AiPlayers";
 import { AudioAnalysisDialog } from "./components/AudioAnalysis";
+import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
 import { Recovery } from "./components/Recovery";
 import { PluginIsolationSuggestion } from "./components/PluginIsolation";
@@ -366,6 +367,7 @@ export function App() {
       <TrackVersionsDialog />
       <TrackMacrosDialog />
       <AudioAnalysisDialog />
+      <SmartTempoDialog />
       <StemSeparationDialog />
     </div>
   );

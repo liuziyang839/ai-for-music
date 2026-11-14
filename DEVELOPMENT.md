@@ -1,10 +1,27 @@
 # 开发与验证
 
+## Smart Tempo
+
+片段右键“智能速度…”支持自由音频和 MIDI 的逐拍速度曲线、拍点和第一拍修正、
+跟随演奏与对齐到工程速度。原生入口和字段见 `docs/bridge-protocol.md`。
+拍点检测使用原采样率起音包络和带速度变化代价的动态规划，运行于现有隔离分析子进程。
+跟随演奏默认保留其他片段和 MIDI 事件的绝对时间，显式选择“跟随小节”使用宿主重映射。
+设置中的“自由录音后自动分析速度”默认为关闭，完成分析后由用户显式应用。
+
+构建使用 `powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -Jobs 5`，
+再在 `ui/` 运行 `npm.cmd run build`，将生成的 `dist/` 部署到本 worktree 的 `app/ui/`。
+验收命令为 `python tests/test_smart_tempo.py`（隔离桌面环境可附加 `--skip-webview` 改由 `ui_node` 回归），报告在 `.runtime/smart-tempo.json`。
+素材由测试脚本使用原生合成 909 鼓机套件与钢琴类谐波合成生成，包含恒定、渐慢、渐快、
+±5% rubato、90→120 BPM 和摇摆节奏。脚本对每个参考拍点计分并检查漏拍、多拍和第一拍。
+实测 96 组（6 类速度形态 × 2 音色 × 4 相位 × 音频/MIDI）全部零漏拍/多拍，第一拍准确率 100%（门槛 ≥95%），音频拍点中位数误差 ≤2.67 ms（门槛 ≤10 ms）、p95 ≤2.75 ms（门槛 ≤25 ms），MIDI 误差为浮点零；一分钟音频在持续播放期间后台分析 worker 耗时 0.494 s、墙钟 0.632 s（门槛 ≤3 s），播放回调超时 `callbackOverruns=0`。
+录音开关、裁剪/立体声/多采样率、旧工程量化/循环/CC 迁移、撤销重做、保存重开、实际输出和 UI/MCP（含 138 项 MCP 单测）共 10/10 专项全部通过；真实录音素材与人工听感保持待验证。
+性能及播放回调检查持有主工作区的 `.runtime/locks/realtime.lock`。
+
 ## 2026-11-13 AI 演奏员阶段 B 修复与阶段 C 完成
 
-阶段 A 以 `0cd6852` 提交，阶段 B 修复了 `AiPlayers.cpp` 中 XML 持久化属性的数值／布尔类型恢复、同拍小节音符的确定性排序与冻结片段字符串 ID 序列化，并以 `2c1f783` 提交（受保护界面文件差异为 0）。阶段 C 新增 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具（目录总计 203 项，138/138 项单元测试及实机桥接通过），并使用真实宿主音源渲染 8 种风格 × 3 种声部共 24 段 8 小节（48 kHz 32-bit float WAV）试听示例至 `.runtime/ai-players-demos/`（峰值 `0.082357..0.393311`，共 2522 个音符）。
+阶段 A 以 `0cd6852` 提交，阶段 B 修复了 `AiPlayers.cpp` 中 XML 持久化属性的数值／布尔类型恢复、同拍小节音符的确定性排序与冻结片段字符串 ID 序列化，并以 `2c1f783` 提交（受保护界面文件差异为 0）。阶段 C 新增 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具（合并 Smart Tempo 三项工具后目录总计 206 项，MCP 单元测试及实机桥接全部通过），并使用真实宿主音源渲染 8 种风格 × 3 种声部共 24 段 8 小节（48 kHz 32-bit float WAV）试听示例至 `.runtime/ai-players-demos/`（峰值 `0.082357..0.393311`，共 2522 个音符）。
 
-`python tests/test_ai_players.py --stage C --skip-webview` 全部 21 组检查通过：8 小节工作线程生成中位数／最大耗时分别为鼓手 `0.0230 / 0.0305 ms`、贝斯 `0.0240 / 0.0252 ms`、键盘 `0.0350 / 0.0428 ms`，300 次随机单次生成最大 `0.1394 ms`；播放中 60 次实时 XY 拖动 `callbackOverruns = 0`、`captureOverflows = 0` 且合并为 1 个撤销步；鼓机冻结前后采样误差为 `0.0`（`<= 2e-6`）；全部 16 套 Node UI 套件通过。在隔离 Win32 桌面（`WinSta0\exebox-*`）沙盒中，`explorer.exe`（`WinSta0\Default`）降权拉起的 `msedgewebview2.exe` 无法跨桌面挂载子窗口，默认 `production_ui` 检查保留原门槛，供交互式桌面复核。完整报告在 `.runtime/ai-players.json`。
+`python tests/test_ai_players.py --stage C --skip-webview` 全部 21 组检查通过：8 小节工作线程生成中位数／最大耗时分别为鼓手 `0.0230 / 0.0305 ms`、贝斯 `0.0240 / 0.0252 ms`、键盘 `0.0350 / 0.0428 ms`，300 次随机单次生成最大 `0.1394 ms`；播放中 60 次实时 XY 拖动 `callbackOverruns = 0`、`captureOverflows = 0` 且合并为 1 个撤销步；鼓机冻结前后采样误差为 `0.0`（`<= 2e-6`）；全部 Node UI 套件通过。在隔离 Win32 桌面（`WinSta0\exebox-*`）沙盒中，`explorer.exe`（`WinSta0\Default`）降权拉起的 `msedgewebview2.exe` 无法跨桌面挂载子窗口，默认 `production_ui` 检查保留原门槛，供交互式桌面复核。完整报告在 `.runtime/ai-players.json`。
 
 ## 分层并行回归测试基础设施
 
