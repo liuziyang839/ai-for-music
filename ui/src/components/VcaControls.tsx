@@ -35,9 +35,9 @@ export function vcaMembershipItems(track: Track): MenuItem[] {
 
 export function VcaMembership({ track }: { track: Track }) {
   const names = track.vcaControllers?.map((controller) => controller.name).join("、");
-  return <button className="btn flat small vca-membership" title={names ? `VCA 归属 ${names}` : "分配 VCA"}
+  return <button className={"btn flat small vca-membership" + (names || track.kind === "vca" ? " assigned" : "")} title={names ? `VCA 归属 ${names} · 点击修改` : "分配 VCA"}
     onClick={(event) => openMenu(event, vcaMembershipItems(track))}>
-    {track.kind === "vca" ? `成员 ${track.vcaMembers?.length ?? 0}` : names ? `VCA · ${names}` : "分配 VCA"}
+    {track.kind === "vca" ? `成员 ${track.vcaMembers?.length ?? 0}` : names ? names : "VCA"}
   </button>;
 }
 
@@ -67,19 +67,23 @@ export function VcaStrip({ track, selected }: { track: Track; selected: boolean 
   ]);
   return <div className={`strip vca-strip${selected ? " selected" : ""}${track.automationWriting ? " automation-writing" : ""}`}
     onPointerDown={() => useStore.getState().selectTrack(track.id)} onContextMenu={menu}>
-    <AutomationMode track={track} />
-    <VcaMembership track={track} />
-    <div className="btns">
-      <button {...midiProps({ method: "track.mute", params: { trackId: track.id } })} className={`toggle m${track.muted ? " on" : ""}`} title="静音成员"
-        onClick={() => cmd("track.mute", { trackId: track.id, enabled: !track.muted })}>M</button>
-      <button {...midiProps({ method: "track.solo", params: { trackId: track.id } })} className={`toggle s${track.solo ? " on" : ""}`} title="独奏成员"
-        onClick={() => cmd("track.solo", { trackId: track.id, enabled: !track.solo })}>S</button>
+    <div className="strip-inserts vca-note"><span>VCA 控制成员推子</span></div>
+    <div className="strip-controls">
+      <div className="strip-meta"><AutomationMode track={track} /><VcaMembership track={track} /></div>
+      <div className="btns">
+        <button {...midiProps({ method: "track.mute", params: { trackId: track.id } })} className={`toggle m${track.muted ? " on" : ""}`} title="静音成员"
+          onClick={() => cmd("track.mute", { trackId: track.id, enabled: !track.muted })}>M</button>
+        <button {...midiProps({ method: "track.solo", params: { trackId: track.id } })} className={`toggle s${track.solo ? " on" : ""}`} title="独奏成员"
+          onClick={() => cmd("track.solo", { trackId: track.id, enabled: !track.solo })}>S</button>
+      </div>
     </div>
-    <div className="dbrow"><div className="db">{formatDb(track.gainDb)}</div></div>
-    <EffectiveLevel track={track} />
-    <div className="faderzone">
-      <Fader maximumDb={12} live={{ method: "vca.gain", params: { vcaId: track.id } }} automated={track.gainAutomated}
-        db={track.gainDb} onCommit={(db) => cmd("vca.gain", { vcaId: track.id, db })} />
+    <div className="strip-level">
+      <div className="dbrow"><div className="db">{formatDb(track.gainDb)}</div></div>
+      <EffectiveLevel track={track} />
+      <div className="faderzone">
+        <Fader maximumDb={12} live={{ method: "vca.gain", params: { vcaId: track.id } }} automated={track.gainAutomated}
+          db={track.gainDb} onCommit={(db) => cmd("vca.gain", { vcaId: track.id, db })} />
+      </div>
     </div>
     <div className="name"><div className="cb" style={{ background: track.color }} /><span className="n">{track.name}</span><span className="i">VCA</span></div>
   </div>;

@@ -91,6 +91,25 @@ export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bi
   </div>;
 }
 
+/** Knob for a plain value that is not a plugin parameter (pads, steps, players).
+ *  Same look as DeviceKnob; commits once on release. */
+export function ValueKnob({ label, value, min = 0, max = 1, defaultValue, format, onCommit, size = "m", bipolar, disabled, title, color }: {
+  label: string; value: number; min?: number; max?: number; defaultValue?: number; format?: (value: number) => string;
+  onCommit: (value: number) => unknown; size?: keyof typeof KNOB_SIZE; bipolar?: boolean; disabled?: boolean; title?: string; color?: string;
+}) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  const shownValue = dragging ?? value;
+  const shown = format ? format(shownValue) : max <= 1 && min >= -1 ? `${Math.round(shownValue * 100)}%` : String(Math.round(shownValue));
+  return <div className={"dev-knob" + (size === "s" ? " small" : size === "l" ? " large" : "")} aria-disabled={disabled || undefined}
+    title={`${title ?? label}：${shown}（拖动或滚轮调节 · Shift 微调 · 双击恢复默认）`}>
+    <span className="label">{label}</span>
+    <Knob value={value} min={min} max={max} size={KNOB_SIZE[size]} bipolar={bipolar} defaultValue={defaultValue} disabled={disabled}
+      title={label} color={color} onChange={setDragging}
+      onCommit={async (next) => { try { await onCommit(next); } finally { setDragging(null); } }} />
+    <span className="value">{shown}</span>
+  </div>;
+}
+
 // ---------- choices ----------
 const midiTarget = (ctx: DeviceContext, param: Param) =>
   JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: ctx.plugin.id, parameterId: param.id } });

@@ -20,6 +20,7 @@ import { openWarp } from "./Warp";
 import { openPresetSave } from "./Presets";
 import { openTrackVersions } from "./TrackVersions";
 import { openTrackMacros } from "./TrackMacros";
+import { SideResize, useSideWidth } from "./SideResize";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -222,8 +223,10 @@ export function Inspector() {
   const frozenClip = useStore((s) => s.session?.tracks.some((track) =>
     track.frozen && track.clips.some((clip) => clip.id === selectedClip?.id)));
   usePluginList();
+  const sideWidth = useSideWidth("inspector");
   return (
-    <div className="side right inspector">
+    <div className="side right inspector" style={{ width: sideWidth }}>
+      <SideResize side="inspector" />
       <div className="phead"><span className="title">检查器</span></div>
       <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
         {sceneCell?.clip.type === "audio" && !t?.frozen && <AudioClipSettings key={sceneCell.clip.id} clip={sceneCell.clip} scene />}

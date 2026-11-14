@@ -37,7 +37,12 @@ vcaMembershipItems(parent)[0].action();
 assert.deepEqual(globalThis.vcaCalls.pop(), ["vca.assign", { vcaId: "parent", trackIds: ["member"] }]);
 assert.match(VcaMembership({ track: member }).props.title, /子 VCA/);
 const strip = VcaStrip({ track: child, selected: true });
-const fader = strip.props.children.flatMap((item) => item?.props?.children ?? []).find((item) => item?.props?.live);
+const findLive = (node) => {
+  if (!node || typeof node !== "object") return undefined;
+  if (Array.isArray(node)) { for (const item of node) { const hit = findLive(item); if (hit) return hit; } return undefined; }
+  return node.props?.live ? node : findLive(node.props?.children);
+};
+const fader = findLive(strip.props.children);
 assert.deepEqual(fader.props.live, { method: "vca.gain", params: { vcaId: "child" } });
 assert.equal(fader.props.maximumDb, 12);
 fader.props.onCommit(-9);

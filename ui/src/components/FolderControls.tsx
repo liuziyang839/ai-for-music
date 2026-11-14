@@ -26,10 +26,9 @@ export function folderMenuItems(track: Track): MenuItem[] {
     ...(track.folderId ? [{ label: "移出当前文件夹", action: () => cmd("folder.remove_tracks", { folderId: track.folderId, trackIds: [track.id] }) }] : []),
   ];
 }
-export function trackDropProps(track: Track) {
+/** Drop target for track reordering/foldering. Put it on the whole strip or header. */
+export function trackDropTargetProps(track: Track) {
   return {
-    draggable: true,
-    onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData(TRACK_DRAG_TYPE, track.id); e.dataTransfer.effectAllowed = "move"; },
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) { e.preventDefault(); e.stopPropagation(); } },
     onDrop: (e: React.DragEvent) => {
       const id = e.dataTransfer.getData(TRACK_DRAG_TYPE); if (!id) return;
@@ -38,4 +37,18 @@ export function trackDropProps(track: Track) {
       if (action) cmd(action.method, action.params);
     },
   };
+}
+
+/** Drag source for a track. Only put it on a grab area (name plate) that holds no
+ *  faders or knobs: a native drag on an ancestor steals the pointer from them. */
+export function trackDragHandleProps(track: Track) {
+  return {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData(TRACK_DRAG_TYPE, track.id); e.dataTransfer.effectAllowed = "move"; },
+  };
+}
+
+/** Whole element is both source and target. Only for headers without continuous controls. */
+export function trackDropProps(track: Track) {
+  return { ...trackDropTargetProps(track), ...trackDragHandleProps(track) };
 }

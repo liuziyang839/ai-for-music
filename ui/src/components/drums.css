@@ -1,0 +1,108 @@
+/* Drum dock: shared step patterns (FL channel-rack style) and pad rack (4×4 grid).
+   Built on the device tokens in device.css. */
+.drums { height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; container: drums / size; }
+.drum-bar, .drum-subbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.drum-bar { background: var(--panel-2); border-bottom: 1px solid var(--seam); }
+.drum-bar::-webkit-scrollbar, .drum-subbar::-webkit-scrollbar { display: none; }
+.drum-bar > *, .drum-subbar > * { flex: none; }
+.drum-bar select { width: 150px; }
+.drum-bar-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
+.drum-bar-fill { flex: 1 1 0 !important; min-width: 4px; }
+.drum-lock { font-size: 11px; color: var(--cycle); padding: 0 6px; }
+.drum-chip { font: 10.5px var(--mono); color: var(--text-3); padding: 2px 6px; border-radius: 3px; background: var(--inset); white-space: nowrap; }
+.drum-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--text-3); font-size: 12px; }
+.drum-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+.drum-empty span { max-width: 460px; line-height: 1.6; }
+.drum-num { width: 64px; } .drum-name { width: 150px; }
+
+/* ---------- pattern rack ---------- */
+.drum-pattern { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.drum-subbar { padding-top: 6px; padding-bottom: 4px; }
+.drum-rack-scroll { flex: 1 1 auto; min-height: 56px; overflow: auto; padding: 2px 10px 8px; }
+.drum-rack { display: grid; gap: 3px 2px; align-items: stretch; min-width: max-content; }
+.drum-rack .step-row { display: contents; }
+.drum-rack-corner { font-size: 10px; color: var(--text-3); align-self: end; padding: 0 0 2px 6px; }
+.drum-rack .step-number { font: 9.5px var(--mono); color: var(--text-3); text-align: center; align-self: end; padding-bottom: 2px; opacity: .6; }
+.drum-rack .step-number.beat { opacity: 1; color: var(--text-2); }
+.drum-chan { display: flex; align-items: stretch; height: 26px; border-radius: 4px; background: var(--panel-3); overflow: hidden; margin-right: 6px; box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
+.drum-chan.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--dev-display-edge); }
+.drum-chan-play { flex: none; width: 22px; border: 0; padding: 0; display: grid; place-items: center; background: transparent; color: var(--text-3); cursor: pointer; border-right: 1px solid var(--seam); }
+.drum-chan-play:hover { color: var(--play); background: var(--hover); }
+.drum-chan-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; border: 0; background: transparent; color: var(--text); font: 500 11.5px var(--font); text-align: left; cursor: pointer; }
+.drum-chan-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-chan-name small { flex: none; font: 9.5px var(--mono); color: var(--text-3); }
+.drum-cell {
+  position: relative; height: 26px; min-width: 0; padding: 0; border: 0; border-radius: 3px; cursor: pointer; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 9%, var(--panel)); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18);
+}
+.drum-cell.alt { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.drum-cell:hover { background: color-mix(in srgb, var(--text) 18%, var(--panel)); }
+.drum-cell.alt:hover { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.drum-cell.on { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.drum-cell .drum-vel { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 2px 2px 0 0; pointer-events: none; }
+.drum-cell.chance .drum-vel { background: repeating-linear-gradient(135deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 45%, transparent) 4px 7px); }
+.drum-cell .drum-rep { position: absolute; top: 1px; right: 2px; font: 700 8.5px var(--mono); color: var(--accent-text); mix-blend-mode: normal; pointer-events: none; }
+.drum-cell.repeated { opacity: .5; }
+.drum-cell.selected { outline: 2px solid var(--text); outline-offset: -2px; }
+.drum-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.drum-cell:disabled { cursor: default; }
+.drum-add-lane { height: 24px; width: 100%; margin-right: 6px; font-size: 11px; color: var(--text-3); background: transparent; border: 1px dashed var(--panel-3); }
+.drum-add-lane:hover { color: var(--text); border-color: var(--text-3); }
+
+/* ---------- inspector & placement ---------- */
+.drum-inspector { flex: none; display: flex; gap: 0; align-items: stretch; border-top: 1px solid var(--seam); background: var(--panel-2); min-height: 0; overflow-x: auto; }
+.drum-step-fields { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; padding: 8px 12px; min-width: 0; }
+.drum-step-title { display: flex; flex-direction: column; gap: 3px; width: 128px; flex: none; margin-right: 6px; }
+.drum-step-title strong { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-step-title > span { font: 10px var(--mono); color: var(--text-3); }
+.drum-step-title .dev-row { gap: 2px; margin-left: -7px; }
+.drum-hint { font-size: 11px; color: var(--text-3); line-height: 1.6; }
+.drum-field { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); white-space: nowrap; }
+.drum-subbar .input { height: 22px; }
+.drum-subbar .drum-name { width: 120px; }
+.drum-subbar select { width: 96px; }
+.drum-placement { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--seam); background: var(--panel-2); overflow-x: auto; }
+.drum-placement > * { flex: none; }
+.drum-placement label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); }
+.drum-placement select { width: 140px; }
+
+/* Short dock: keep the grid usable first, then the step knobs; settings and placement go. */
+@container drums (max-height: 300px) { .drum-placement { display: none; } }
+@container drums (max-height: 230px) { .drum-inspector, .drum-subbar { display: none; } }
+
+/* ---------- pad rack ---------- */
+.drum-pads-view { flex: 1; min-height: 0; display: flex; gap: 14px; padding: 10px 12px; overflow: auto; }
+.drum-pad-side { flex: none; display: flex; flex-direction: column; gap: 8px; width: clamp(260px, 40cqw, 420px); min-height: 0; }
+.drum-banks { flex-wrap: wrap; }
+.drum-banks button { padding: 0 6px; font-family: var(--mono); font-size: 9.5px; }
+.drum-banks button.used:not([aria-pressed="true"]) { color: var(--text-2); }
+.drum-pads { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(34px, 1fr); gap: 5px; }
+.drum-pad {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 1px; min-width: 0; min-height: 0;
+  padding: 5px 7px; border: 0; border-radius: 5px; text-align: left; cursor: pointer; overflow: hidden;
+  background: var(--panel-3); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--dev-display-edge), inset 0 -3px 0 rgba(0,0,0,.2);
+}
+.drum-pad:hover { background: var(--raised); }
+.drum-pad strong { font: 600 11.5px var(--font); color: var(--text-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-pad span, .drum-pad small { font: 9.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+.drum-pad.loaded { background: color-mix(in srgb, var(--accent) 16%, var(--panel-3)); }
+.drum-pad.loaded strong { color: var(--text); }
+.drum-pad.loaded::before { content: ""; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.drum-pad.muted { opacity: .55; } .drum-pad.missing small { color: var(--rec); }
+.drum-pad.selected { box-shadow: inset 0 0 0 2px var(--accent), inset 0 -3px 0 rgba(0,0,0,.2); }
+.drum-pad:active { transform: translateY(1px); }
+@container drums (max-height: 260px) { .drum-pad span, .drum-pad small { display: none; } .drum-pad { justify-content: center; } }
+.drum-pad-detail { flex: 1; min-width: 300px; display: flex; flex-direction: column; gap: 10px; }
+.drum-pad-head { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--seam); }
+.drum-pad-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.drum-pad-title strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-pad-title span { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+.drum-pad-empty { color: var(--text-3); font-size: 12px; padding: 12px 0; }
+.drum-pad-fields { display: flex; flex-direction: column; gap: 10px; }
+.drum-pad-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.drum-pad-file span { font: 10.5px var(--mono); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-pad-file span.missing { color: var(--rec); }
+.drum-knobs { display: flex; flex-wrap: wrap; gap: 10px 0; align-items: flex-start; }
+.drum-knobs .dev-group { padding-right: 12px; }
+.drum-knobs .dev-group + .dev-group { padding-left: 12px; }
+.drum-choke { width: 130px; height: 22px; }

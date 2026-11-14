@@ -8,6 +8,7 @@ import { importAudio } from "./Arranger";
 import * as I from "./Icons";
 import { PluginGrouping } from "./PluginGrouping";
 import { openPresetBrowser, PresetPanel } from "./Presets";
+import { SideResize, useSideWidth } from "./SideResize";
 
 let pluginCache: AvailablePlugin[] = [];
 export const cachedPlugins = () => pluginCache;
@@ -78,9 +79,11 @@ export function Browser() {
     catalog.filter((p) => tab === "all" || p.instrument === (tab === "inst")), grouping, q,
   ), [catalog, tab, grouping, q]);
   const searching = !!q.trim();
+  const sideWidth = useSideWidth("browser");
 
   return (
-    <div className="side left browser">
+    <div className="side left browser" style={{ width: sideWidth }}>
+      <SideResize side="browser" />
       <div className="phead">
         <span className="title">浏览器</span>
         <button className="btn flat icon small" title="导入音频文件到当前轨道 (Ctrl+I)" onClick={() => importAudio(useStore.getState().selectedTrackId ?? undefined)}><I.Wave size={14} /></button>
