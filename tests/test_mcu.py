@@ -236,6 +236,10 @@ CASES = {'templates': templates, 'knob_template':knob_template, 'controls_feedba
          'pending_shutdown':pending_shutdown}
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('pending_shutdown')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, default=ROOT/'app/AIForMusic.exe')
@@ -257,7 +261,8 @@ def main():
             print(stage['cases'][name]['error'], flush=True)
         stage['passed'] = all(stage['cases'].get(k, {}).get('passed', False) for k in CASES)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
-    return 0 if stage['passed'] else 1
+    selected = args.only.split(',') if args.only else list(CASES)
+    return 0 if selected and all(stage['cases'][name]['passed'] for name in selected) else 1
 
 
 if __name__ == '__main__':

@@ -165,9 +165,9 @@ def cases():
     return definitions
 
 
-def calibrate(folder):
+def calibrate(folder, definitions=None):
     rows = []
-    for spec in cases():
+    for spec in cases() if definitions is None else definitions:
         fields = dict(rate=spec['rate'], fundamental=spec['f0'], vowel=spec['vowel'], vibrato=spec['vibrato'], drift=spec['drift'])
         audio = synth_vowel(**fields)
         path = folder / (spec['name'] + '.wav')
@@ -236,15 +236,26 @@ def render_case(folder, spec, engine, preserve):
     return row
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite()
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--report', type=Path, default=ROOT / '.runtime/pitch-engine-comparison.json')
     parser.add_argument('--calibrate-only', action='store_true')
+    parser.add_argument('--only', help='Comma-separated corpus names, all three engines still run')
     args = parser.parse_args()
+    definitions = cases()
+    if args.only:
+        chosen = set(args.only.split(','))
+        if not chosen or not chosen <= {spec['name'] for spec in definitions}:
+            parser.error('Unknown pitch-engine corpus name')
+        definitions = [spec for spec in definitions if spec['name'] in chosen]
     folder = ROOT / '.runtime/pitch-engine-corpus'
     folder.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    report = dict(observer=calibrate(folder), cases=[], engines={}, selectedEngine=None, passed=False,
+    report = dict(observer=calibrate(folder, definitions), cases=[], engines={}, selectedEngine=None, passed=False,
                   observerScriptSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   benchSha256=hashlib.sha256(BENCH.read_bytes()).hexdigest() if BENCH.exists() else None,
                   corpus='Program-synthesized harmonic vowels, fixed drift/vibrato, no recordings',
@@ -256,7 +267,7 @@ def main():
     if not report['observerPassed'] or args.calibrate_only:
         return 0 if report['observerPassed'] else 1
     for engine in ['psola', 'rubberband', 'signalsmith']:
-        for spec in cases():
+        for spec in definitions:
             for preserve in [True, False]:
                 print('RENDER', engine, spec['name'], preserve, flush=True)
                 try:

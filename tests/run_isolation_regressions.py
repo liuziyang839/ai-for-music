@@ -1,4 +1,5 @@
 """Run the requested legacy suites against one published development executable."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -21,8 +22,16 @@ SUITES = [
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--only', help='Comma-separated legacy script names')
+    args = parser.parse_args()
+    selected = set(args.only.split(',')) if args.only else {name for name, _ in SUITES}
+    if not selected or not selected <= {name for name, _ in SUITES}:
+        parser.error('Unknown isolation regression script')
     report = dict(executableSha256=hashlib.sha256(EXE.read_bytes()).hexdigest(), suites=[], passed=False)
     for name, extra in SUITES:
+        if name not in selected:
+            continue
         print('START', name, flush=True)
         start = time.monotonic()
         result = subprocess.run([sys.executable, str(ROOT / 'tests' / name), *extra], cwd=ROOT,

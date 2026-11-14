@@ -360,6 +360,10 @@ CASES=dict(folders_undo_reopen=folders_undo_reopen,fades_alignment=fades_and_ali
            performance=playback_performance,ui=ui_workflow)
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('performance')
 def main():
     global OUT
     parser=argparse.ArgumentParser();parser.add_argument('--only');parser.add_argument('--report',type=Path,default=ROOT/'.runtime/stems-integration.json')

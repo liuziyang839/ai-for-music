@@ -38,7 +38,7 @@ def apply(state, reply):
 
 def main():
     workspace=ROOT/'.runtime'/('sync-native-'+uuid.uuid4().hex[:8]);workspace.mkdir(parents=True)
-    child=subprocess.Popen([str(ROOT/'app/AIForMusic.exe'),'--headless','--test-inputs','--workspace',str(workspace)],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
+    child=subprocess.Popen([str(ROOT/'app/AIForMusic.exe'),'--headless','--test-inputs','--workspace',str(workspace),'--settings-dir',str(workspace/'.runtime/settings')],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
     checks=[]
     try:
         endpoint=workspace/'.runtime/session.json';deadline=time.monotonic()+45

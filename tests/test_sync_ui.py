@@ -13,6 +13,10 @@ def hashes(folder):
     return {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.rglob('*') if p.is_file()}
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite()
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--synthetic',action='store_true');args=parser.parse_args()
     original=Path('E:/Workplace/AI for music/Project-4-01-Import/Project-4-01')

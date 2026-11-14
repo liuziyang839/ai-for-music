@@ -1,5 +1,13 @@
 # 开发与验证
 
+## 分层并行回归测试基础设施
+
+统一回归入口 `tests/run_regressions.py` 提供 `--tier quick` 与 `--tier full` 分层执行、`--only`/`--skip` 精确过滤、`--exe`/`--baseline-exe` 外部构建验证及旧入口 `tests/run_p1_regressions.py` 兼容转发。冻结自 `0cd6852` 的全部 45 个 P1 套件与默认子用例保存在 `tests/fixtures/regressions-full.json`，不缩减用例、不放宽任何数值或延迟断言。每个套件组在短路径私有工作区 `.runtime/w/<id>/` 中获得独立的受控源码副本、私有 `app/` 与 `models/` 负载、私有 `TEMP`/`settings` 及 Windows Job Object 进程树回收，规避深层 VST3/分轨路径的 Win32 `MAX_PATH` 限制并杜绝全局误杀。
+
+调度器将混合套件自动拆分为 `parallel` 与 `realtime` 两组，在排空全部并发工作线程后才通过 `tests/realtime_lock.py` 获取跨 worktree 全局锁 `.runtime/locks/realtime.lock`（兼容其他并行通道的 `{lane, pid}` 锁格式、支持进程创建时间防 PID 复用与死锁回收、支持嵌套子进程租约继承）。实时组失败时由 `tests/regression_flakiness.py` 自动执行同构建 10 次与 `--baseline-exe` 交替 10 轮复测，按中位数差 ≤ 1 ms、p95 差 ≤ 2 ms 判定 `环境偶发`、`回归` 或 `需基线`。`scripts/build.ps1` 接入 `scripts/ui-build-cache.ps1` 内容哈希与双端产物 SHA-256 校验，热构建自 44.25 s 降至 6.73 s。
+
+基于 `6169ebbc07a40a77614ac0d8fa33746e4bff348fde6dc3bef64194c7394aee2a` 构建实测：20 项基础设施与断点续跑单元测试全部通过；`--tier quick --skip webhost,sync_ui --jobs 3` 完成 44 套（43 通过、1 真实商业 ARA2 待验证、0 失败），墙钟耗时 **379.109 s**（6.32 分钟）；`--tier full` 全部 38 套纯无头/原生/Node P1 套件在 `--jobs 4` 下 38/38 通过，墙钟耗时 **881.750 s**（子套件累计 1411.716 s）。受代理 `WinSta0\exebox-*` 隔离桌面无法跨桌面挂载 `WinSta0\Default` 下 `msedgewebview2.exe` 子窗口限制，嵌入原生 WebView2 的套件（`quick` 中的 `webhost`、`sync_ui`，以及 `full` 中含 WebView2 子用例的 `ara`、`pitch_edit`、`analysis`、`builtin_eq_meters`、`sampler_drums` 与 P2 `stems`）保留原始门禁，待在交互式 `WinSta0\Default` 桌面补跑完整 45 套对照。详见 [回归测试基础设施说明](docs/regressions.md)。
+
 ## P2 AI 演奏员阶段 A
 
 独立规则生成器提供鼓手、贝斯、键盘和八种风格，未添加神经网络模型。原生夹具与宿主共用生成代码。`scripts/build.ps1 -SkipUI -PlayersTests` 构建夹具，`python tests/test_ai_players.py --stage A` 验证 100 组确定性、网格、复杂度、力度、填充、和弦音、声部进行、音区和律动跟随。本次 8/8 通过，8 小节的工作线程批次平均耗时最大 0.0431 ms，随机单次最大 0.1051 ms。报告在 `.runtime/ai-players.json`，设计见 [AI 演奏员](docs/ai-players.md)。

@@ -674,6 +674,10 @@ def previous_stages(exe):
     return dict(stageBAcceptance=report['stageB']['acceptance'],stageAReplayed=True,report=str(artifact),log=str(log))
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('realtime', 'wrapper_cpu', 'spectrum_fader', 'previous_stages')
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--exe',type=Path,default=ROOT/'app/AIForMusic.exe')
@@ -690,7 +694,8 @@ def main():
                production_ui=lambda:production_ui(args.exe),spectrum_fader=lambda:spectrum_fader(args.exe),
                automation=lambda:automation(args.exe,TYPES),midi=lambda:midi(args.exe,TYPES),
                previous_stages=lambda:previous_stages(args.exe))
-    aggregate=json.loads((ROOT/'.runtime/builtin-B-accepted.json').read_text(encoding='utf8'))
+    prior=ROOT/'.runtime/builtin-B-accepted.json'
+    aggregate=json.loads(prior.read_text(encoding='utf8')) if prior.exists() else dict(stages={})
     aggregate['commitsB']=['5e97101','c622ce8']
     aggregate['stages']['C']='in_progress'
     aggregate['passed']=False

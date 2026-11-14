@@ -347,7 +347,7 @@ def realtime(exe):
         before = metrics(h)
         time.sleep(1)
         closed = metrics(h)
-        assert closed['callbackOverruns']-before['callbackOverruns'] == 0
+        assert closed['callbackOverruns']-before['callbackOverruns'] == 0, dict(before=before, closed=closed)
         assert h.read('plugin.telemetry',dict(instanceId=eq))['fftFrames'] == 0
         for instance in [eq,analyser]:
             h.read('plugin.analysis_subscribe',dict(instanceId=instance,subscriptionId='gate',enabled=True))
@@ -357,7 +357,7 @@ def realtime(exe):
             for instance in [eq,analyser]:
                 h.read('plugin.analysis_subscribe',dict(instanceId=instance,subscriptionId='gate',enabled=True))
         opened = metrics(h)
-        assert opened['callbackOverruns']-closed['callbackOverruns'] == 0
+        assert opened['callbackOverruns']-closed['callbackOverruns'] == 0, dict(closed=closed, opened=opened)
         snapshots = {instance:h.read('plugin.telemetry',dict(instanceId=instance)) for instance in [eq,meter,analyser,'master']}
         assert all(row['droppedSamples']==row['droppedPackets']==0 for row in snapshots.values())
         assert snapshots[eq]['fftFrames'] > 0 and snapshots[analyser]['fftFrames'] > 0
@@ -565,6 +565,10 @@ def dynamics_regression(exe):
     return dict(acceptanceGroups=13,report=str(destination),log=str(log))
 
 
+from realtime_lock import realtime_suite
+
+
+@realtime_suite('realtime', 'wrapper_cpu', 'dynamics_regression')
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe',type=Path,default=ROOT/'app/AIForMusic.exe')
@@ -577,7 +581,8 @@ def main():
                  realtime=lambda:realtime(args.exe),wrapper_cpu=lambda:wrapper_cpu(args.exe),mcp=lambda:mcp(args.exe),
                  grouped_gestures=lambda:grouped_gestures(args.exe),webview=lambda:webview(args.exe),
                  dynamics_regression=lambda:dynamics_regression(args.exe))
-    stage_a = json.loads((ROOT/'.runtime/builtin-A-accepted.json').read_text(encoding='utf8'))
+    prior = ROOT/'.runtime/builtin-A-accepted.json'
+    stage_a = json.loads(prior.read_text(encoding='utf8')) if prior.exists() else {}
     aggregate = dict(stages=dict(A='passed',B='in_progress',C='pending'),stageA=stage_a,
                      commitsA=['b01659a','a48df22','1b82cb1'],passed=False)
     phase = dict(stage='B',passed=False,executableSha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),
