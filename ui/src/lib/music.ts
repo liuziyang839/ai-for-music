@@ -17,7 +17,7 @@ export const isBlackKey = (pitch: number) => [1, 3, 6, 8, 10].includes(pitch % 1
 const tolerance = 1e-8;
 
 export function barAt(position: number, s: Session | null) {
-  const beat = Math.max(0, position);
+  const beat = Number.isFinite(position) ? Math.max(0, position) : 0;
   const map = s?.timeSignatureMap;
   let low = 0;
   let high = (map?.length ?? 1) - 1;

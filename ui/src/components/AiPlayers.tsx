@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Clip, PlayerKind, PlayerSettings } from "../bridge/types";
 import { createPlayerGesture, DRUM_PIECES, PLAYER_KINDS, PLAYER_NAMES, PLAYER_STYLES, playerPosition } from "../lib/aiPlayers";
 import { barAt } from "../lib/music";
-import { backend, cmd, useStore } from "../store";
+import { backend, cmd, transportRef, useStore } from "../store";
 import { Group, Readout } from "./device/kit";
 import { Knob } from "./Knob";
 import "./ai-players.css";
@@ -105,7 +105,8 @@ function CreatePlayer({ clip }: { clip?: Clip }) {
   const create = async (once = false) => {
     setBusy(true);
     try {
-      const start = barAt(session.positionBeats, session).start;
+      const rawBeat = transportRef.current.positionBeats ?? useStore.getState().transport?.positionBeats ?? session.positionBeats ?? 0;
+      const start = barAt(Number.isFinite(rawBeat) ? rawBeat : 0, session).start;
       let end = start;
       for (let bar = 0; bar < 8; ++bar) end = barAt(end + 1e-6, session).end;
       const preset = PLAYER_STYLES.find((entry) => entry.id === style)!;

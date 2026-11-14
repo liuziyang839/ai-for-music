@@ -13,6 +13,7 @@ globalThis.playerCalls = [];
 globalThis.playerRefreshes = 0;
 globalThis.playerRequest = async () => ({ ok: true });
 globalThis.playerState = { session: null };
+globalThis.playerTransport = {};
 const frames = new Map();
 let frameId = 0;
 globalThis.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId; };
@@ -34,8 +35,8 @@ const store = { name: "player-host", setup(builder) {
       globalThis.playerCalls.push({method,params}); return globalThis.playerRequest(method,params);
     }};
     export const refreshSession = async()=>{++globalThis.playerRefreshes;};
-    export const cmd = async(method,params)=>{globalThis.playerCalls.push({method,params});};
-    export const transportRef = {current:{}};
+    export const cmd = async(method,params)=>{globalThis.playerCalls.push({method,params}); return { clipId: "new-clip", trackId: "new-track" };};
+    export const transportRef = { get current() { return globalThis.playerTransport; }, set current(v) { globalThis.playerTransport = v; } };
     export const translateError = (value)=>value;
   ` }));
   builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
@@ -105,6 +106,56 @@ assert.deepEqual(globalThis.playerState.selectedClipIds, []);
 globalThis.playerState.session.tracks[0].clips = [];
 html = renderToStaticMarkup(React.createElement(component.AiPlayers));
 assert.ok(html.includes("新建 8 小节") && html.includes("鼓手") && html.includes("贝斯") && html.includes("键盘"));
+
+// Regression: session.sync omits positionBeats (it lives on transportRef.current.positionBeats).
+// Clicking "新建 8 小节鼓手" must send finite numeric startBeat & lengthBeats (never NaN -> JSON null).
+delete globalThis.playerState.session.positionBeats;
+globalThis.playerState.transport = { playing: false, recording: false, positionBeats: 9.5, positionSeconds: 4.75, bpm: 120 };
+globalThis.playerTransport = { positionBeats: 9.5 };
+globalThis.playerCalls = [];
+const prevDispatcher = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher.current;
+function findCreateButton(node) {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const child of node) { const hit = findCreateButton(child); if (hit) return hit; }
+    return null;
+  }
+  if (typeof node.type === "function") return findCreateButton(node.type(node.props || {}));
+  if (node.type === "button" && typeof node.props?.onClick === "function" && String(node.props.children).includes("新建 8 小节")) return node;
+  return findCreateButton(node.props?.children);
+}
+try {
+  React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher.current = {
+    useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+    useEffect: () => {},
+    useRef: (init) => ({ current: init }),
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useContext: (ctx) => ctx._currentValue,
+    useSyncExternalStore: (_sub, getSnap) => getSnap(),
+  };
+  const createBtn = findCreateButton(React.createElement(component.AiPlayers));
+  assert.ok(createBtn, "Found create 8-bar player button");
+  await createBtn.props.onClick();
+  assert.equal(globalThis.playerCalls.length, 1);
+  const wirePayload = JSON.parse(JSON.stringify(globalThis.playerCalls[0]));
+  assert.equal(wirePayload.method, "players.create");
+  assert.equal(wirePayload.params.startBeat, 8);
+  assert.equal(wirePayload.params.lengthBeats, 32);
+
+  // Fallback when both session.positionBeats and transportRef.current.positionBeats are undefined
+  globalThis.playerTransport = {};
+  delete globalThis.playerState.transport;
+  globalThis.playerCalls = [];
+  const createBtnFallback = findCreateButton(React.createElement(component.AiPlayers));
+  await createBtnFallback.props.onClick();
+  const fallbackPayload = JSON.parse(JSON.stringify(globalThis.playerCalls[0]));
+  assert.equal(fallbackPayload.params.startBeat, 0);
+  assert.equal(fallbackPayload.params.lengthBeats, 32);
+} finally {
+  React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher.current = prevDispatcher;
+}
+
 const arranger = readFileSync(new URL("../src/components/Arranger.tsx", import.meta.url), "utf8");
 assert.ok(arranger.includes("drawPlayerClip") && arranger.includes("编辑演奏员") && arranger.includes("players.convert"));
 console.log("AI players controls, all styles and kinds, exact gesture values, coalescing, cancellation and arrangement integration passed");

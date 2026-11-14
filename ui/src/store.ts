@@ -442,6 +442,10 @@ export function translateError(e: string): string {
     [/Marker end must be after/i, "段落的终点须晚于起点"],
     [/Time signature changes must be/i, "两次拍号变化之间至少要间隔一个 MIDI 刻度"],
     [/Choose an unused position/i, "请选择没有拍号标记的位置，起始拍号须保留在开头"],
+    [/Player clip would overlap/i, "当前小节已有片段重叠，请移动播放头到空白小节再新建演奏员"],
+    [/Stop recording before editing a? ?players?/i, "请先停止录音，再编辑 AI 演奏员"],
+    [/Choose an ordinary non-looped MIDI clip/i, "请选择未循环的普通 MIDI 片段"],
+    [/Player requires an instrument track|Choose an instrument track/i, "请选择乐器轨"],
     [/Unknown method/i, "引擎还不支持这个操作：" + e.replace(/.*Unknown method:\s*/i, "")],
   ];
   for (const [re, zh] of map) if (re.test(e)) return zh;
