@@ -1,0 +1,286 @@
+.mix-assistant {
+  width: min(940px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mix-assistant-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.mix-assistant-body small {
+  color: var(--text-3);
+}
+
+.mix-config-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 780px) {
+  .mix-config-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mix-inline-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mix-inline-fields label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mix-inline-fields input[type="number"],
+.mix-inline-fields select,
+.mix-role-grid select {
+  background: var(--inset);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.mix-role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-top: 4px;
+}
+
+.mix-role-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--inset);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.mix-role-row .tname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mix-role-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mix-actions-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mix-actions-bar progress {
+  flex: 1;
+  min-width: 140px;
+  height: 8px;
+}
+
+.mix-banner {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--edge);
+  background: var(--inset);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mix-banner.warn {
+  border-color: rgba(242, 201, 76, 0.55);
+  color: #f2c94c;
+}
+
+.mix-banner.ok {
+  border-color: rgba(79, 212, 94, 0.5);
+  color: #6ee27d;
+}
+
+.mix-banner.error {
+  border-color: rgba(255, 92, 92, 0.55);
+  color: #ff7a7a;
+}
+
+.mix-audition-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mix-spectrum-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.mix-band-col {
+  background: var(--inset);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.mix-band-bars {
+  height: 54px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 0;
+}
+
+.mix-band-bar {
+  width: 11px;
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.mix-band-bar.before {
+  background: rgba(160, 174, 196, 0.55);
+}
+
+.mix-band-bar.after {
+  background: var(--accent);
+}
+
+.mix-band-bar.ref {
+  background: #4fd45e;
+}
+
+.mix-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mix-diag-card {
+  padding: 7px 9px;
+  border-radius: 4px;
+  background: var(--inset);
+  border: 1px solid var(--edge);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mix-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.mix-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  background: rgba(124, 156, 191, 0.16);
+  color: var(--text-2);
+}
+
+.mix-badge.warn {
+  background: rgba(242, 201, 76, 0.18);
+  color: #f2c94c;
+}
+
+.mix-badge.ok {
+  background: rgba(79, 212, 94, 0.18);
+  color: #6ee27d;
+}
+
+.mix-changes-wrap {
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--inset);
+}
+
+.mix-changes-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.mix-changes-table th,
+.mix-changes-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mix-changes-table th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  color: var(--text-2);
+  font-weight: 600;
+  z-index: 1;
+}
+
+.mix-change-val {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mix-change-arrow {
+  color: var(--accent);
+  margin: 0 4px;
+}
+
+.mix-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.strip .btns .toggle.pol.on {
+  background: #d97724;
+  color: #fff;
+  border-color: #d97724;
+}

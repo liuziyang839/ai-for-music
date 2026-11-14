@@ -25,6 +25,7 @@ class MidiControllers;
 class BuiltinContinuity;
 class AiPlayers;
 struct PitchPublication;
+struct MixAssistantState;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -269,6 +270,19 @@ private:
         double first = 0, end = 0, start = 0;
         bool cancelled = false;
     };
+    var executeMixAssistant(const String&, const var&);
+    void updateMixJob(Job&);
+    void stopMixJob(Job&);
+    void stopMixAudition();
+    var mixAuditionSnapshot() const;
+    std::shared_ptr<MixAssistantState> mixAssistant;
+    struct MixJob {
+        std::unique_ptr<juce::ChildProcess> worker;
+        juce::File directory, snapshotFile, configFile, progressFile, cancelFile;
+        juce::int64 expectedRevision = 0;
+        String sourceFingerprint, referenceFingerprint;
+        bool cancelled = false;
+    };
     var startStemExport(const var&);
     var cancelExport(const String&);
     var startTrackRender(const String&, const var&);
@@ -338,6 +352,7 @@ private:
         std::unique_ptr<AnalysisJob> analysis;
         std::unique_ptr<SeparationJob> separation;
         std::unique_ptr<PitchJob> pitch;
+        std::unique_ptr<MixJob> mix;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;

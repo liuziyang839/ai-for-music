@@ -18,6 +18,7 @@ import * as I from "./Icons";
 import { devicePresetItems } from "./Presets";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { MasterLoudness } from "./BuiltinAnalysis";
+import { openMixAssistant } from "./MixAssistant";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
@@ -83,6 +84,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>
         {t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>}
         {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
+        <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
       </div>
       {showRouting && <div className="strip-routing">
         <OutputPicker track={t} />
@@ -119,7 +121,9 @@ export function MasterStrip() {
         <Knob live={{ method: "track.pan", params: { trackId: "master" } }} automated={master.panAutomated} value={master.pan} min={-1} max={1} bipolar title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
       </div>
       <div className="panv">{formatPan(master.pan)}</div>
-      <div className="btns" style={{ height: 18 }} />
+      <div className="btns">
+        <button className={"toggle pol" + (master.polarityInverted ? " on" : "")} title="主输出极性反相 180°" aria-label="主输出极性反相" aria-pressed={!!master.polarityInverted} onClick={() => cmd("track.polarity", { trackId: "master", inverted: !master.polarityInverted })}>Ø</button>
+      </div>
       <div className="dbrow"><div className="db">{formatDb(master.gainDb)}</div><Peak id="master" /></div>
       <MasterLoudness />
       <div className="faderzone">
@@ -143,6 +147,7 @@ export function Mixer() {
     <div className="mixer-view">
       <div className="mixer-toolbar">
         <GlobalAutomationModes />
+        <button className="btn small" onClick={openMixAssistant}><I.Sliders size={12} />AI 混音与母带…</button>
         <button className="btn small" onClick={createFolder}>新建文件夹</button>
         <button className="btn small" onClick={createVca}>新建 VCA</button>
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>

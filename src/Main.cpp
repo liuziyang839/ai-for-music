@@ -17,6 +17,7 @@
 #include "BuiltinAnalysis.h"
 #include "DrumRack.h"
 #include "AnalysisWorker.h"
+#include "MixAssistant.h"
 #include "PitchEdits.h"
 #include "MessageThreadDiagnostics.h"
 #include <future>
@@ -65,6 +66,11 @@ public:
             args.remove(i + 1); args.remove(i); --i;
         }
         if (args.size() == 3 && args[0] == "--scan") { scan(); quit(); return; }
+        if (args.size() == 3 && args[0] == "--mix-worker") {
+            resultFile = File(args[2]);
+            finish(runMixWorkerProcess(File(args[1]), settingsDirectory));
+            return;
+        }
         if (args.size() == 3 && args[0] == "--probe-asio") {
             String error = "Invalid ASIO probe setup";
             if (auto setup = XmlDocument::parse(File(args[1])); setup && setup->getStringAttribute("deviceType") == "ASIO") {

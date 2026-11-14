@@ -13,6 +13,7 @@ import { openMidiRecall } from "./MidiRecall";
 import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
+import { openMixAssistant } from "./MixAssistant";
 
 export async function openProject() {
   const path = await backend.dialog("open_project", "打开工程");
@@ -242,6 +243,7 @@ function Menus() {
       { label: "全选片段", kbd: "Ctrl+A", action: () => st.selectClips(st.session?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []) },
       { label: "工程律动库…", icon: <I.Note />, action: () => openGroove() },
       { label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall() },
+      { label: "AI 混音与母带助手…", icon: <I.Sliders />, action: openMixAssistant },
       { sep: true },
       ...trackCreationItems,
     ];

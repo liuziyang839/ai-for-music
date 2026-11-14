@@ -53,6 +53,7 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method.startsWith("mix.")) return executeMixAssistant(method, p);
     if (method.startsWith("players.")) return aiPlayers->command(method, p);
     if (method.startsWith("stems.")) return executeSeparation(method, p);
     if (method.startsWith("analysis.")) return executeAnalysis(method, p);
@@ -251,6 +252,15 @@ var Session::execute(const String& method, const var& p) {
         // Monophonic audition: releasing the previous key first keeps glissandos clean.
         target->playGuideNote(pitch, channel, velocity, true, true, false);
         return object({{"played", true}, {"pitch", pitch}});
+    }
+    if (method == "track.polarity") {
+        auto id = stringField(p, "trackId");
+        auto* volume = id == "master" ? edit->getMasterVolumePlugin().get() : track(id)->getVolumePlugin();
+        require(volume != nullptr, "Volume plugin unavailable");
+        const bool inverted = boolField(p, "inverted");
+        beginParameterEdit(*edit, {}, volume);
+        volume->polarity.setValue(inverted, &edit->getUndoManager());
+        return object({{"trackId", id}, {"polarityInverted", volume->polarity.get()}});
     }
     if (method == "track.gain" || method == "track.pan") {
         auto id = stringField(p, "trackId");

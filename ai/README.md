@@ -1,10 +1,13 @@
 AI for Music exposes typed tools through the official MCP Python SDK over stdio.
 
 AI session players add six typed tools (`players.list`, `players.create`,
-`players.set`, `players.regenerate`, `players.convert`, `players.generate`) and
+`players.set`, `players.regenerate`, `players.convert`, `players.generate`),
 Smart Tempo adds three typed tools (`tempo.detect_curve`, `tempo.adapt_to_clip`,
-`tempo.conform_clip`), bringing the typed MCP catalog to 206 entries (all unit
-tests + live host bridge verified). Compact `get_project` clip summaries include `player` (`kind`, `style`,
+`tempo.conform_clip`), and the white-box AI Mixing & Mastering Assistant adds five
+typed tools (`track.polarity`, `mix.analyze`, `mix.get_plan`, `mix.audition`,
+`mix.apply`), bringing the typed MCP catalog to 211 entries (all unit tests + live
+host bridge verified). Compact `get_project` summaries conditionally include
+`polarity_inverted` on tracks/`master`, `mix_audition` when active, and `player` (`kind`, `style`,
 `complexity`, `energy`) for linked session-player clips. Pitch bounds (`low`, `high`)
 accept MIDI integers `0..127` or note names (`E1`, `C4`), and `pieces` accepts both
 snake_case (`closed_hat`, `open_hat`) and camelCase (`closedHat`, `openHat`).
@@ -146,6 +149,7 @@ Stage B validation passes 9/9 MCU/template cases, 10/10 Stage A replay cases and
 | Scenes | `get_scene_grid`, `edit_scene_grid`, `trigger_scene`, `capture_scene_performance` |
 | Harmony | `get_harmony`, `edit_harmony`, `preview_harmony_part`, `generate_harmony_part`, `edit_harmony_part`, `audition_chord`, `stamp_chord` |
 | AI session players | `players.list`, `players.create`, `players.set`, `players.regenerate`, `players.convert`, `players.generate` |
+| AI mixing & mastering | `track.polarity`, `mix.analyze`, `mix.get_plan`, `mix.audition`, `mix.apply` |
 | Drum rack and patterns | `get_drum_rack`, `edit_drum_pad`, `audition_drum_pad`, `get_drum_patterns`, `preview_drum_pattern`, `edit_drum_pattern`, `place_drum_pattern` |
 | Tracks | `add_track`, `delete_track`, `duplicate_track`, `update_track`, `set_mix` |
 | Routing | `set_track_output`, `set_send`, `remove_send`, `set_plugin_sidechain`, `set_instrument_outputs` |
@@ -591,7 +595,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 206
+test launches the actual server, completes the MCP handshake, discovers the 211
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
@@ -644,4 +648,18 @@ writes integrated per-beat tempo intervals and a meter anchor at the first detec
 undo transaction while preserving absolute playback timing of the source and other clips by default
 (`other_content="bars"` uses timeline beat remapping). `tempo.conform_clip(clip_id, job_id=None, target_beat=None)`
 conforms audio clips through pitch-preserving Warp anchors and MIDI clips through piecewise beat
-mapping in one undo transaction. Combined with the six AI session-player tools, the typed catalog contains 206 entries.
+mapping in one undo transaction.
+
+### White-box AI Mixing & Mastering Assistant
+
+`track.polarity(track_id, inverted)` toggles 180-degree polarity inversion on any audio/instrument/group/folder
+track or `"master"` in one undo transaction. `mix.analyze(goal="balanced", ceiling_dbtp=-1.0, target_loudness_lufs=None, ...)`
+starts an isolated `--mix-worker` subprocess that renders post-insert/pre-fader stems plus the return/bus
+residual, runs ITU-R BS.1770-4 / EBU R128 loudness & 4x oversampled true-peak diagnostics, Kick–808 event-gated
+sub-120 Hz phase alignment, directional cross-track masking analysis, persistent narrowband resonance detection,
+and a deterministic multi-objective white-box coordinate/Powell solver with 70%/30% fit/holdout generalization
+pruning. Poll `mix.get_plan(job_id=None)` for diagnostics and explainable `changes`, audition with static
+loudness-matched 15 ms crossfade via `mix.audition(mode="before"|"after"|"reference"|"off", loudness_match=True)`,
+and commit all or selected `change_ids` onto native mixer controls and built-in DSP plugins in a single undo
+transaction with `mix.apply(job_id=None, change_ids=None)` (stale plans after project edits are rejected).
+Combined with Smart Tempo and AI session players, the typed catalog contains 211 entries.

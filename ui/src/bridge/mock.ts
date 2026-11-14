@@ -376,6 +376,7 @@ export function createMockBackend(): Backend {
   ];
   const read: Record<string, Handler> = {
     "note.preview": () => ({ played: false }),
+    "mix.get_plan": () => ({ available: false, audition: s.mixAudition ?? null }),
     "audio.devices": () => ({
       types: AUDIO_TYPES,
       current: { ...audio, availableSampleRates: [44100, 48000, 96000], availableBufferSizes: [128, 256, 480, 512, 1024],
@@ -541,6 +542,13 @@ export function createMockBackend(): Backend {
     },
     "track.gain": (p) => { if (p.trackId === "master") s.master.gainDb = p.db; else findTrack(p.trackId).gainDb = p.db; },
     "track.pan": (p) => { if (p.trackId === "master") s.master.pan = p.pan; else findTrack(p.trackId).pan = p.pan; },
+    "track.polarity": (p) => {
+      const inverted = Boolean(p.inverted);
+      if (p.trackId === "master") s.master.polarityInverted = inverted;
+      else findTrack(p.trackId).polarityInverted = inverted;
+      return { trackId: p.trackId, polarityInverted: inverted };
+    },
+    "mix.audition_stop": () => { s.mixAudition = null; return { playing: false, mode: "off" }; },
     "track.mute": (p) => { findTrack(p.trackId).muted = p.enabled; },
     "track.solo": (p) => { findTrack(p.trackId).solo = p.enabled; },
     "track.arm": (p) => { findTrack(p.trackId).armed = p.enabled; },

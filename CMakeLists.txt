@@ -125,7 +125,7 @@ target_compile_definitions(AIForMusic PRIVATE
     JUCE_USE_CURL=0 JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp
-    src/SmartTempo.cpp src/SmartTempoDSP.cpp)
+    src/SmartTempo.cpp src/SmartTempoDSP.cpp src/MixAssistant.cpp src/MixAssistantDSP.cpp)
 target_sources(AIForMusic PRIVATE src/AiPlayerEngine.cpp src/AiPlayerContext.cpp src/AiPlayers.cpp)
 target_sources(AIForMusic PRIVATE src/SCNetInference.cpp src/StemWorker.cpp src/StemSeparation.cpp)
 # Scope the application's switch to SCNet; the standalone probe defines its own.
@@ -141,7 +141,7 @@ set_source_files_properties(.deps/rubberband-4.0.0/single/RubberBandSingle.cpp P
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra juce::juce_dsp juce_ara_sdk avrt psapi dbghelp dxgi d3d12)
+    juce::juce_gui_extra juce::juce_dsp juce::juce_cryptography juce_ara_sdk avrt psapi dbghelp dxgi d3d12)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
     target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)
@@ -208,6 +208,13 @@ target_link_libraries(AFMBuiltinDSPTest PRIVATE juce::juce_dsp juce::juce_audio_
 target_compile_definitions(AFMBuiltinDSPTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 if(MSVC)
     target_compile_options(AFMBuiltinDSPTest PRIVATE /utf-8 /W3)
+endif()
+juce_add_console_app(AFMMixAssistantTest PRODUCT_NAME "AFM Mix Assistant Test")
+target_sources(AFMMixAssistantTest PRIVATE tests/MixAssistantDSPTest.cpp src/MixAssistantDSP.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinAnalysisDSP.cpp)
+target_link_libraries(AFMMixAssistantTest PRIVATE juce::juce_dsp juce::juce_audio_formats)
+target_compile_definitions(AFMMixAssistantTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+if(MSVC)
+    target_compile_options(AFMMixAssistantTest PRIVATE /utf-8 /W3)
 endif()
 option(AFM_BUILD_ISOLATION_PROBE "Build the standalone phase 0 isolation probe" OFF)
 if(AFM_BUILD_ISOLATION_PROBE AND WIN32)

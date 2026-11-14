@@ -300,6 +300,7 @@ Session::~Session() {
     for (auto& j : jobs) {
         if (j->separation) stopSeparation(*j);
         if (j->analysis) stopAnalysis(*j);
+        if (j->mix) stopMixJob(*j);
         if (j->process.isRunning()) {
             j->process.kill();
             j->process.waitForProcessToFinish(1000);
@@ -392,6 +393,8 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
         transport.removeChangeListener(this);
     }
     if (midiMapping) midiMapping->clearLatencyObservation();
+    stopMixAudition();
+    mixAssistant.reset();
     detachStateListeners();
     pendingNativeRestores.clear();
     commandTransactions.reset();
@@ -617,6 +620,7 @@ te::Plugin* Session::plugin(const String& id) const {
 }
 bool Session::isReadOnly(const String& method) {
     if (method == "players.list") return true;
+    if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;
     if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.settings") return true;
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
@@ -848,6 +852,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method == "mix.apply") return true;
     if (method.startsWith("players.") && method != "players.list") return true;
     if (method == "ara.enable" || method == "ara.disable") return true;
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
@@ -914,11 +919,12 @@ var Session::request(const var& envelope, Source source) {
             && (method == "transport.stop" || method == "transport.toggle"));
         const bool midiPreviewCommand = method == "midi_takes.audition" || method == "midi_takes.audition_stop";
         const bool midiPreviewStop = midiTakePreview && (method == "transport.stop" || method == "transport.toggle");
+        const bool mixAuditionCommand = method == "mix.audition" || method == "mix.audition_stop";
         const bool sceneLive = method == "scene.launch" || method == "scene.stop" || method == "scene.return"
             || method == "scene.capture_begin" || method == "scene.capture_end" || method == "scene.capture_discard";
         const bool isAudition = method == "takes.audition" || method == "takes.audition_stop"
             || method == "harmony.audition" || method == "drum.pad_audition" || chainStop || sceneLive
-            || midiPreviewCommand || midiPreviewStop;
+            || midiPreviewCommand || midiPreviewStop || mixAuditionCommand;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         const bool engineOnly = method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
@@ -938,6 +944,7 @@ var Session::request(const var& envelope, Source source) {
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
+            if (!mixAuditionCommand && method != "project.save" && method != "midi.export") stopMixAudition();
             if (!live && aiPlayers && aiPlayers->finishGesture()) ++revision;
             transaction = !live && !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
             if (transaction) {
@@ -948,7 +955,7 @@ var Session::request(const var& envelope, Source source) {
         }
         te::Plugin::Ptr refreshTarget;
         const auto args = envelope["params"];
-        if (method == "track.gain" || method == "track.pan") {
+        if (method == "track.gain" || method == "track.pan" || method == "track.polarity") {
             const auto trackId = stringField(args, "trackId");
             refreshTarget = trackId == "master" ? edit->getMasterVolumePlugin().get() : track(trackId)->getVolumePlugin();
         } else if (method == "plugin.parameter_set") refreshTarget = plugin(stringField(args, "instanceId"));

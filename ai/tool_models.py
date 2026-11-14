@@ -1039,3 +1039,15 @@ class PlayerPieces(InputModel):
         if not self.model_dump(exclude_none=True):
             raise ValueError("Choose at least one drum piece flag")
         return self
+
+
+MixGoal = Literal["balanced", "vocal_focus", "bright", "warm", "punchy", "wide"]
+MixTrackRole = Literal[
+    "auto", "vocal", "kick", "bass", "snare", "drums",
+    "keys", "guitar", "pad", "synth", "fx", "bus",
+]
+MixAuditionMode = Literal["before", "after", "reference", "off"]
+MixCeilingDbTp = Annotated[float, Field(strict=True, ge=-6.0, le=-0.1, allow_inf_nan=False,
+                                        description="True-peak limiter ceiling in dBTP, -6.0..-0.1.")]
+MixTargetLoudnessLufs = Annotated[float, Field(strict=True, ge=-30.0, le=-5.0, allow_inf_nan=False,
+                                               description="Optional target integrated loudness in LUFS, -30.0..-5.0.")]

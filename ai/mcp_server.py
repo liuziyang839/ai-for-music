@@ -26,7 +26,8 @@ if __package__:
     from .client import HostClient
     from .midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                              Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                              Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal, MixTargetLoudnessLufs, MixTrackId, MixTrackRole,
+                              Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                               SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -39,7 +40,8 @@ else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                            Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixTrackId, Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
+                            Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal, MixTargetLoudnessLufs, MixTrackId, MixTrackRole,
+                            Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
                             SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
                               ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
                               HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -353,6 +355,7 @@ def get_project() -> dict[str, Any]:
                        **({"track_versions": versions} if versions else {}),
                        **({"macro_count": track["macroCount"]} if "macroCount" in track else {}),
                        **({"articulation_count": len(track["articulationMap"])} if "articulationMap" in track else {}),
+                       **({"polarity_inverted": True} if track.get("polarityInverted") else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -384,7 +387,9 @@ def get_project() -> dict[str, Any]:
             "inputs": state.get("inputs", []), "position_beat": state["positionBeats"], "position_seconds": state.get("positionSeconds", 0),
             "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
             "master": {"gain_db": master.get("gainDb"), "pan": master.get("pan"),
+                       **({"polarity_inverted": True} if master.get("polarityInverted") else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in master.get("plugins", [])]},
+            **({"mix_audition": state["mixAudition"]} if state.get("mixAudition") else {}),
             "tracks": tracks, "jobs": [_job_summary(job) for job in state.get("jobs", [])]}
 
 
@@ -2779,6 +2784,87 @@ def generate_player_clip(clip_id: Id, kind: PlayerKind, style: PlayerStyle | Non
                                 follow_kick=follow_kick, texture=texture, groove_track_id=groove_track_id,
                                 groove_id=groove_id, groove_amount=groove_amount, kick_track_id=kick_track_id)
     return _mutate("players.generate", {"clipId": clip_id, "kind": kind, **settings})
+
+
+@_tool(name="track.polarity", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def set_track_polarity(track_id: MixTrackId, inverted: PlayerStrictBool) -> dict[str, Any]:
+    """Invert (180 degrees) or restore channel polarity on any track or 'master' in one undo step."""
+    response = _mutate("track.polarity", {"trackId": track_id, "inverted": inverted})
+    return _result(response, f"{'Inverted' if inverted else 'Restored'} polarity on {track_id}",
+                   polarity_inverted=response["result"]["polarityInverted"])
+
+
+@_tool(name="mix.analyze", annotations=READ_ONLY)
+def analyze_mix(goal: MixGoal = "balanced", ceiling_dbtp: MixCeilingDbTp = -1.0,
+                target_loudness_lufs: MixTargetLoudnessLufs | None = None,
+                reference_path: HostPath | None = None, reference_clip_id: Id | None = None,
+                track_ids: Annotated[list[TrackId], Field(min_length=1, max_length=64)] | None = None,
+                roles: dict[TrackId, MixTrackRole] | None = None,
+                start_beat: Beat | None = None, end_beat: Beat | None = None,
+                max_evaluations: Annotated[int, Field(strict=True, ge=16, le=256)] = 192,
+                seed: PlayerSeed | None = None) -> dict[str, Any]:
+    """Start background post-insert/pre-fader stem analysis and white-box mixing/mastering optimization. Poll with jobs.get or mix.get_plan; cancel with cancel_export_job."""
+    if reference_path is not None and reference_clip_id is not None:
+        raise ValueError("Choose reference_path or reference_clip_id, not both")
+    if (start_beat is not None) != (end_beat is not None):
+        raise ValueError("Supply both start_beat and end_beat, or omit both")
+    if start_beat is not None and end_beat is not None and end_beat < start_beat + 0.25:
+        raise ValueError("end_beat must be at least 0.25 beats after start_beat")
+    params: dict[str, Any] = {
+        "goal": goal,
+        "ceilingDbTp": ceiling_dbtp,
+        "maxEvaluations": max_evaluations,
+    }
+    if target_loudness_lufs is not None:
+        params["targetLoudnessLufs"] = target_loudness_lufs
+    if reference_path is not None:
+        params["referencePath"] = reference_path
+    if reference_clip_id is not None:
+        params["referenceClipId"] = reference_clip_id
+    if track_ids is not None:
+        params["trackIds"] = track_ids
+    if roles is not None:
+        params["roles"] = roles
+    if start_beat is not None and end_beat is not None:
+        params["startBeat"] = start_beat
+    if start_beat is not None and end_beat is not None:
+        params["endBeat"] = end_beat
+    if seed is not None:
+        params["seed"] = seed
+    return _read("mix.analyze", params)
+
+
+@_tool(name="mix.get_plan", annotations=READ_ONLY)
+def get_mix_plan(job_id: Id | None = None) -> dict[str, Any]:
+    """Read the latest or specified white-box MixPlan, diagnostics, before/after LUFS & dBTP metrics, holdout validation, and staleness state."""
+    return _read("mix.get_plan", {"jobId": job_id} if job_id is not None else {})
+
+
+@_tool(name="mix.audition", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def audition_mix(mode: MixAuditionMode = "after", loudness_match: PlayerStrictBool = True,
+                 restart: PlayerStrictBool = False, job_id: Id | None = None) -> dict[str, Any]:
+    """Audition cached 'before', 'after', or 'reference' audio with fixed static loudness matching and 15 ms clickless crossfade, or pass mode='off' to stop. Does not edit project state or undo history."""
+    if mode == "off":
+        return _mutate("mix.audition_stop", {})["result"]
+    params: dict[str, Any] = {"mode": mode, "loudnessMatch": loudness_match, "restart": restart}
+    if job_id is not None:
+        params["jobId"] = job_id
+    return _mutate("mix.audition", params)["result"]
+
+
+@_tool(name="mix.apply", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+def apply_mix_plan(job_id: Id | None = None,
+                   change_ids: Annotated[list[Id], Field(min_length=1, max_length=512)] | None = None) -> dict[str, Any]:
+    """Apply all or selected changeIds from a completed white-box MixPlan onto native mixer controls and built-in DSP devices in a single undoable step. Rejects stale plans if the project changed since analysis."""
+    params: dict[str, Any] = {}
+    if job_id is not None:
+        params["jobId"] = job_id
+    if change_ids is not None:
+        params["changeIds"] = change_ids
+    response = _mutate("mix.apply", params)
+    return _result(response, "Applied intelligent mix plan",
+                   applied_changes=response["result"]["appliedChanges"],
+                   inserted_devices=response["result"]["insertedDevices"])
 
 
 if __name__ == "__main__":

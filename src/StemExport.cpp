@@ -191,6 +191,10 @@ void Session::collectStem(Job& job, const var& result) {
 
 var Session::cancelExport(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
+        if (job->mix && !job->collected) {
+            stopMixJob(*job);
+            return true;
+        }
         require((job->stems || job->trackRender || job->slicePads) && !job->collected,
             "No running stem export or track render for this job");
         if (job->process.isRunning() && !job->process.kill())

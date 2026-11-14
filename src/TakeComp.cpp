@@ -370,6 +370,7 @@ void Session::applyAudioPunch(te::WaveAudioClip& captured, te::TimeRange range) 
 
 void Session::stopTakePreview() {
     stopMidiTakePreview();
+    stopMixAudition();
     if (!takePreviewSource) return;
     engine.getDeviceManager().deviceManager.removeAudioCallback(&takePreviewPlayer);
     takePreviewPlayer.setSource(nullptr);

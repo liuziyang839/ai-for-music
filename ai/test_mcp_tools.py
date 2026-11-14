@@ -416,6 +416,11 @@ class ToolTests(unittest.TestCase):
             result = copy.deepcopy(self.jobs[0])
             if len(self.jobs) > 1:
                 self.jobs.pop(0)
+        elif method == "mix.analyze":
+            result = {"jobId": "mix-job-1", "kind": "mix", "running": True, "revision": self.state["revision"]}
+        elif method == "mix.get_plan":
+            result = {"hasPlan": True, "jobId": params.get("jobId", "mix-job-1"), "revision": self.state["revision"],
+                      "stale": False, "applied": False, "plan": {"goal": "balanced", "changes": [{"id": "gain:t1"}]}}
         else:
             if method == "warp.set" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -482,13 +487,22 @@ class ToolTests(unittest.TestCase):
                       "section.apply": {"startBeat": 0, "endBeat": 3.5, "bar": 1, "affectedClips": 4, "newClips": 2,
                                         "splitClips": 2, "automationLanes": 1, "addedMarkers": 0,
                                         "marker": {**self.marker, "startBeat": 0, "endBeat": 3.5}},
+                      "track.polarity": {"trackId": params.get("trackId"), "polarityInverted": params.get("inverted")},
+                      "mix.audition": {"active": True, "jobId": params.get("jobId", "mix-job-1"),
+                                       "mode": params.get("mode", "after"), "loudnessMatch": params.get("loudnessMatch", True),
+                                       "compensationDb": -1.4},
+                      "mix.audition_stop": {"active": False, "jobId": "", "mode": "off", "loudnessMatch": True,
+                                            "compensationDb": 0.0},
+                      "mix.apply": {"jobId": params.get("jobId", "mix-job-1"),
+                                    "appliedChanges": len(params.get("changeIds") or ["gain:t1", "pan:t1"]),
+                                    "insertedDevices": 1},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
             if method == "routing.instrument_outputs_set":
                 result = {"instanceId": params["instanceId"], "outputBuses": [
                     {"index": 1, "name": "Aux", "channels": 2, "enabled": 1 in params["busIndices"], "trackId": "out1"}]}
-            if method not in ("harmony.audition", "drum.pad_audition"):
+            if method not in ("harmony.audition", "drum.pad_audition", "mix.audition", "mix.audition_stop"):
                 self.state["revision"] += 1
         response = {"id": request_id, "ok": True, "revision": self.state["revision"], "result": result}
         self.cache[request_id] = (method, copy.deepcopy(params), expected_revision, response)
@@ -516,12 +530,18 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 206)
+        self.assertEqual(len(tools), 211)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
-                         'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip'} <= set(tools))
+                         'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
+                         'track.polarity', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply'} <= set(tools))
         self.assertTrue(tools['players.list'].annotations.readOnlyHint)
         self.assertTrue(tools['tempo.detect_curve'].annotations.readOnlyHint)
+        self.assertTrue(tools['mix.analyze'].annotations.readOnlyHint)
+        self.assertTrue(tools['mix.get_plan'].annotations.readOnlyHint)
+        self.assertFalse(tools['mix.audition'].annotations.readOnlyHint)
+        self.assertFalse(tools['mix.apply'].annotations.readOnlyHint)
+        self.assertFalse(tools['track.polarity'].annotations.readOnlyHint)
         self.assertTrue({'analysis.audio_to_midi','analysis.tempo','analysis.key','get_analysis_job',
                          'cancel_audio_analysis','analysis.apply_midi','analysis.apply_tempo','analysis.apply_key'} <= set(tools))
         self.assertTrue(tools['get_track_automation_mode'].annotations.readOnlyHint)
@@ -802,7 +822,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 206)
+                self.assertEqual(len(tools), 211)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2079,6 +2099,71 @@ class ToolTests(unittest.TestCase):
         clip = self.tool("get_project")["tracks"][0]["clips"][0]
         self.assertEqual(clip["player"], {"kind": "keyboard", "style": "jazz", "complexity": 0.65, "energy": 0.5})
 
+    def test_mix_assistant_and_polarity_tools(self):
+        start_rev = self.state["revision"]
+        pol = self.tool("track.polarity", track_id="t1", inverted=True)
+        self.assertEqual((pol["track_id"], pol["polarity_inverted"], pol["revision"]), ("t1", True, start_rev + 1))
+        self.assert_request("track.polarity", {"trackId": "t1", "inverted": True})
+        master_pol = self.tool("track.polarity", track_id="master", inverted=False)
+        self.assertEqual((master_pol["track_id"], master_pol["polarity_inverted"]), ("master", False))
+        self.assert_request("track.polarity", {"trackId": "master", "inverted": False})
+
+        self.state["tracks"][0]["polarityInverted"] = True
+        self.state["master"] = {"gainDb": 0.0, "pan": 0.0, "polarityInverted": True}
+        self.state["mixAudition"] = {"active": True, "jobId": "mix-job-1", "mode": "after", "loudnessMatch": True}
+        proj = self.tool("get_project")
+        self.assertTrue(proj["tracks"][0]["polarity_inverted"])
+        self.assertTrue(proj["master"]["polarity_inverted"])
+        self.assertEqual(proj["mix_audition"]["mode"], "after")
+
+        job = self.tool("mix.analyze", goal="vocal_focus", ceiling_dbtp=-1.2, target_loudness_lufs=-14.0,
+                        reference_clip_id="a1", track_ids=["t1"], roles={"t1": "kick"},
+                        start_beat=0.0, end_beat=8.0, max_evaluations=96, seed=1234)
+        self.assertEqual(job["jobId"], "mix-job-1")
+        self.assertEqual(self.calls("mix.analyze")[-1].args[1], {
+            "goal": "vocal_focus", "ceilingDbTp": -1.2, "targetLoudnessLufs": -14.0,
+            "referenceClipId": "a1", "trackIds": ["t1"], "roles": {"t1": "kick"},
+            "startBeat": 0.0, "endBeat": 8.0, "maxEvaluations": 96, "seed": 1234,
+        })
+
+        plan = self.tool("mix.get_plan", job_id="mix-job-1")
+        self.assertTrue(plan["hasPlan"])
+        self.assertEqual(self.calls("mix.get_plan")[-1].args[1], {"jobId": "mix-job-1"})
+        self.tool("mix.get_plan")
+        self.assertEqual(self.calls("mix.get_plan")[-1].args[1], {})
+
+        rev_before_audition = self.state["revision"]
+        aud = self.tool("mix.audition", mode="before", loudness_match=False, restart=True, job_id="mix-job-1")
+        self.assertEqual((aud["active"], aud["mode"], aud["loudnessMatch"]), (True, "before", False))
+        self.assert_request("mix.audition", {"mode": "before", "loudnessMatch": False, "restart": True, "jobId": "mix-job-1"})
+        off = self.tool("mix.audition", mode="off")
+        self.assertFalse(off["active"])
+        self.assert_request("mix.audition_stop", {})
+        self.assertEqual(self.state["revision"], rev_before_audition)
+
+        applied = self.tool("mix.apply", job_id="mix-job-1", change_ids=["gain:t1"])
+        self.assertEqual((applied["job_id"], applied["applied_changes"], applied["inserted_devices"], applied["revision"]),
+                         ("mix-job-1", 1, 1, rev_before_audition + 1))
+        self.assert_request("mix.apply", {"jobId": "mix-job-1", "changeIds": ["gain:t1"]})
+
+    def test_mix_assistant_rejects_invalid_arguments_without_mutating(self):
+        before = len(self.mutations())
+        for tool_name, kwargs in [
+            ("track.polarity", {"track_id": "t1", "inverted": 1}),
+            ("mix.analyze", {"reference_path": "C:/ref.wav", "reference_clip_id": "a1"}),
+            ("mix.analyze", {"reference_path": "relative/ref.wav"}),
+            ("mix.analyze", {"start_beat": 4.0}),
+            ("mix.analyze", {"start_beat": 4.0, "end_beat": 4.1}),
+            ("mix.analyze", {"ceiling_dbtp": 0.5}),
+            ("mix.analyze", {"target_loudness_lufs": -3.0}),
+            ("mix.analyze", {"max_evaluations": 8}),
+            ("mix.audition", {"mode": "invalid"}),
+            ("mix.apply", {"change_ids": []}),
+        ]:
+            with self.subTest(tool_name=tool_name, kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool(tool_name, **kwargs)
+        self.assertEqual(len(self.mutations()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2088,10 +2173,11 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 206)
+                self.assertEqual(len(tools.tools), 211)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
-                                 "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip"):
+                                 "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
+                                 "track.polarity", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply"):
                     self.assertIn(expected, names)
                 self.assertNotIn("edit_project", names)
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})

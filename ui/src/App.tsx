@@ -3,6 +3,7 @@ import { AiPlayers } from "./components/AiPlayers";
 import { AudioAnalysisDialog } from "./components/AudioAnalysis";
 import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
+import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
 import { PluginIsolationSuggestion } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
@@ -104,7 +105,7 @@ function HintBar() {
   return (
     <div className="hintbar">
       <span className="hint">{hint ? <><I.Help size={12} />{hint}</> : <span style={{ color: "var(--text-3)" }}>{t.name}工具 · 把鼠标放在任何按钮上，这里会显示它的作用 · 按 F1 查看快捷键</span>}</span>
-      {running.map((j) => j.kind === "separation" ? <StemSeparationTask key={j.jobId} jobId={j.jobId} /> : j.kind === "track_render"
+      {running.map((j) => j.kind === "separation" ? <StemSeparationTask key={j.jobId} jobId={j.jobId} /> : j.kind === "mix" ? <MixAssistantTask key={j.jobId} jobId={j.jobId} /> : j.kind === "track_render"
         ? <span key={j.jobId} className="item job" role="status" title={j.result?.trackName}>
           {j.result?.operation === "slice_pads" ? "正在生成鼓垫…" : j.result?.operation === "freeze" ? "正在冻结轨道…" : "正在生成音频轨…"}
           <button className="btn flat small" onClick={() => cmd("jobs.cancel", { jobId: j.jobId })}>取消</button>
@@ -125,7 +126,8 @@ function HintBar() {
         }}>{lastSlice ? `已生成 ${last.result.padCount} 个鼓垫 · 打开鼓组`
           : last.result.operation === "freeze" ? "已冻结轨道 · 选中片段" : "已生成音频轨 · 选中片段"}</button>}
       {!running.length && last?.result?.ok && last.kind === "separation" && <span className="item" role="status">音轨分离完成 · 可一步撤销</span>}
-      {!running.length && last?.result?.ok && !lastTrackRender && last.kind !== "separation" && <button className="btn flat small item" title={last.result.path}
+      {!running.length && last?.result?.ok && last.kind === "mix" && <button className="btn flat small item" onClick={openMixAssistant}>智能混音方案已就绪 · 查看与应用</button>}
+      {!running.length && last?.result?.ok && !lastTrackRender && last.kind !== "separation" && last.kind !== "mix" && <button className="btn flat small item" title={last.result.path}
         onClick={async () => {
           if (!await backend.revealExport(last.jobId)) useStore.getState().toast("无法打开导出位置", "error");
         }}>
@@ -138,6 +140,7 @@ function HintBar() {
       )}
       {!running.length && last?.result && !last.result.ok && <span className="item" role="status" title={last.result.error}>
         {last.kind === "separation" ? last.result.cancelled ? "音轨分离已取消" : "音轨分离失败 · " + last.result.error
+          : last.kind === "mix" ? last.result.cancelled ? "智能混音分析已取消" : "智能混音分析失败 · " + last.result.error
           : lastSlice ? last.result.cancelled ? "鼓垫生成已取消" : "鼓垫生成失败 · " + translateError(last.result.error)
           : lastTrackRender ? last.result.cancelled ? "轨道渲染已取消" : "轨道渲染失败 · " + translateError(last.result.error)
           : last.result.cancelled ? "导出已取消" : "导出失败 · " + last.result.error}
@@ -369,6 +372,7 @@ export function App() {
       <AudioAnalysisDialog />
       <SmartTempoDialog />
       <StemSeparationDialog />
+      <MixAssistantDialog />
     </div>
   );
 }

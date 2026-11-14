@@ -72,6 +72,7 @@ CASE_NAMES = {
     'pdc': 'insert_0 insert_1 insert_37 insert_64 insert_256 insert_1000 insert_4096 serial bypass master groups send_pre send_post sidechain parallel multiout midi automation dynamic recording_zero recording_driver recording_plugin renders instrument_freeze isolated_insert isolated_groups isolated_send_pre isolated_send_post isolated_renders isolated_dynamic',
     'stems': 'folders_undo_reopen fades_alignment modes_mono_high cancel_stale pipeline_reference tamper_mcp fractional_alignment progress_replacement performance ui',
     'smart_tempo': 'detection contracts ranges legacy_midi recording editing conform performance mcp ui_node ui',
+    'mix_assistant': 'polarity diagnostics_and_solver reference_and_audition apply_undo_stale cancel_and_isolation realtime_performance mcp ui_node',
 }
 CASE_NAMES = {name: tuple(value.split()) for name, value in CASE_NAMES.items()}
 CASE_NAMES['pdc'] += ('isolated_automation', 'builtin_sampler_zero', 'builtin_drum_machine_zero', 'builtin_limiter_short', 'builtin_limiter_long', 'builtin_limiter_true_peak', 'builtin_gate_zero', 'builtin_gate_lookahead', 'builtin_saturator_off', 'builtin_saturator_2x', 'builtin_saturator_4x', 'builtin_limiter_bypass', 'builtin_saturator_bypass', 'builtin_eq_zero', 'builtin_lufs_zero', 'builtin_spectrum_zero')
@@ -104,6 +105,7 @@ QUICK = {
     'pdc': ('insert_37', 'serial', 'renders', 'isolated_insert'),
     'stems': ('folders_undo_reopen', 'fades_alignment', 'cancel_stale', 'tamper_mcp'),
     'smart_tempo': ('contracts', 'editing', 'conform', 'performance', 'mcp', 'ui_node'),
+    'mix_assistant': ('polarity', 'diagnostics_and_solver', 'apply_undo_stale', 'realtime_performance', 'mcp', 'ui_node'),
 }
 
 # Whole-suite serialization uses '*'. Nested stage replays include timed CPU and
@@ -125,6 +127,7 @@ REALTIME = {
     'stems': ('performance',),
     'ai_players': ('*',),
     'smart_tempo': ('detection', 'performance'),
+    'mix_assistant': ('*',),
 }
 
 # Full defaults are exactly the starting HEAD's P1 list. P2 can also be selected
@@ -136,6 +139,8 @@ EXTRA_SUITES = [
      'ai-players.json'),
     ('smart_tempo', [sys.executable, 'tests/test_smart_tempo.py'],
      'smart-tempo.json'),
+    ('mix_assistant', [sys.executable, 'tests/test_mix_assistant.py'],
+     'mix-assistant.json'),
 ]
 EXTRA_SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
                     for p in sorted((ROOT/'ui/tests').glob('*.mjs'))
@@ -143,7 +148,7 @@ EXTRA_SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
 REPORTS = {'sync': 'sync-native-verification.json', 'webhost': 'webhost-verification.json',
            'mcu': 'midi-learn.json', 'presets': 'presets-verification.json',
            'sync_ui': 'sync-large-ui-verification.json', 'ai_players': 'ai-players.json',
-           'smart_tempo': 'smart-tempo.json'}
+           'smart_tempo': 'smart-tempo.json', 'mix_assistant': 'mix-assistant.json'}
 CONTAINERS = {'builtin_dynamics': ('acceptance',), 'builtin_eq_meters': ('stageB', 'acceptance'),
               'sampler_drums': ('stageC', 'acceptance'), 'midi_tools': ('acceptance',),
               'midi_learn': ('stageA', 'cases'), 'mcu': ('stageB', 'cases'), 'basic': ('groups',),

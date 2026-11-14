@@ -376,6 +376,7 @@ export interface Track {
   armed: boolean;
   gainDb: number;
   pan: number;
+  polarityInverted?: boolean;
   clips: Clip[];
   plugins: Plugin[];
   drumRack?: DrumRack;
@@ -415,7 +416,7 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "analysis";
+  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "analysis" | "mix";
   clipId?: string;
   method?: string;
   running: boolean;
@@ -547,15 +548,191 @@ export interface Session {
   sampleRate: number;
   bufferSize: number;
   aiEndpoint: boolean;
-  master: { gainDb: number; pan: number; gainAutomated?: boolean; panAutomated?: boolean; plugins: Plugin[] };
+  master: { gainDb: number; pan: number; polarityInverted?: boolean; gainAutomated?: boolean; panAutomated?: boolean; plugins: Plugin[] };
   tracks: Track[];
   jobs: Job[];
   recording?: boolean;
   recordingNotice?: string;
   takePreview?: { clipId: string; takeId: number } | null;
   midiTakePreview?: { clipId: string; takeId: number } | null;
+  mixAudition?: MixAuditionState | null;
   midiCycleMode?: "takes" | "overdub";
   inputs?: SessionInput[];
+}
+
+export interface MixAuditionState {
+  playing: boolean;
+  jobId: string;
+  mode: "before" | "after" | "reference" | "off";
+  loudnessMatch: boolean;
+  appliedGainDb: number;
+  matchedLufs: number;
+  commonHeadroomTrimDb: number;
+  crossfadeMs: number;
+  durationSeconds: number;
+  hasReference: boolean;
+}
+
+export type MixGoal = "balanced" | "vocal_focus" | "bright" | "warm" | "punchy" | "wide";
+export type MixTrackRole =
+  | "auto" | "vocal" | "kick" | "bass" | "snare" | "drums"
+  | "keys" | "guitar" | "pad" | "synth" | "fx" | "bus" | "master";
+
+export interface MixMetrics {
+  durationSeconds: number;
+  integratedLufs: number;
+  shortTermMedianLufs: number;
+  shortTermP95Lufs: number;
+  momentaryMaxLufs: number;
+  lraLu: number;
+  truePeakDbTp: number;
+  samplePeakDbFs: number;
+  activeRmsDbFs: number;
+  dutyCycle: number;
+  crestFactorDb: number;
+  plrDb: number;
+  noiseFloorDbFs: number;
+  dcOffset: number;
+  clippedSamples: number;
+  silent: boolean;
+  sparse: boolean;
+  bandRelDb: number[];
+  bandAbsDb: number[];
+  bandSideToMidDb: number[];
+  spectralCentroidHz: number;
+  spectralTiltDbPerOct: number;
+  sideToMidDb: number;
+  lrBalanceDb: number;
+  stereoCorrelation: number;
+  lowMonoCorrelation: number;
+  lowMonoDropDb: number;
+  resonances: { frequencyHz: number; prominenceDb: number; persistence: number; suggestedQ: number; suggestedCutDb: number }[];
+}
+
+export interface MixParameterChange {
+  changeId: string;
+  groupId: string;
+  trackId: string;
+  trackName: string;
+  actionKind: "track_gain" | "track_pan" | "track_polarity" | "send_level" | "insert_builtin" | "plugin_param";
+  category: string;
+  deviceType: string;
+  deviceId: string;
+  returnId: string;
+  parameterId: string;
+  parameterName: string;
+  unit: string;
+  beforeValue: number;
+  afterValue: number;
+  beforeText: string;
+  afterText: string;
+  confidence: number;
+  evidence: string;
+}
+
+export interface MixPlan {
+  goal: MixGoal;
+  goalLabel: string;
+  sampleRate: number;
+  startSeconds: number;
+  durationSeconds: number;
+  elapsedSeconds?: number;
+  tapPosition: string;
+  projectRevision: string;
+  sourceFingerprint: string;
+  referenceFingerprint: string;
+  seed: number;
+  candidateEvaluations: number;
+  maxEvaluations: number;
+  limiterMaxReductionDb: number;
+  hasReference: boolean;
+  referenceName: string;
+  referenceMetrics: MixMetrics;
+  arrangementMismatchWarning: boolean;
+  arrangementMismatchReason: string;
+  segments: { startSeconds: number; endSeconds: number; kind: string; activityDb: number }[];
+  tracks: {
+    trackId: string;
+    trackName: string;
+    kind: string;
+    role: MixTrackRole;
+    roleLabel: string;
+    roleUserConfirmed: boolean;
+    roleConfidence: number;
+    before: MixMetrics;
+    after: MixMetrics;
+    warnings: string[];
+  }[];
+  maskingConflicts: {
+    maskerTrackId: string;
+    maskerTrackName: string;
+    maskedTrackId: string;
+    maskedTrackName: string;
+    bandIndex: number;
+    centerFrequencyHz: number;
+    severity: number;
+    cooccurrence: number;
+    dynamicConflict: boolean;
+    summary: string;
+  }[];
+  lowEndPhaseReports: {
+    anchorTrackId: string;
+    anchorTrackName: string;
+    targetTrackId: string;
+    targetTrackName: string;
+    sharedEvents: number;
+    zeroLagCorrelation: number;
+    bestLagMs: number;
+    bestCorrelation: number;
+    eventAgreement: number;
+    polarityFlipGainDb: number;
+    recommendPolarityFlip: boolean;
+    variablePitchPhase: boolean;
+    summary: string;
+  }[];
+  warnings: string[];
+  beforeMaster: MixMetrics;
+  afterMaster: MixMetrics;
+  beforeFit: MixMetrics;
+  afterFit: MixMetrics;
+  beforeHoldout: MixMetrics;
+  afterHoldout: MixMetrics;
+  fitBeforeObjective: { total: number; masking: number; spectral: number; dynamics: number; spatial: number };
+  fitAfterObjective: { total: number; masking: number; spectral: number; dynamics: number; spatial: number };
+  holdoutBeforeObjective: { total: number; masking: number; spectral: number; dynamics: number; spatial: number };
+  holdoutAfterObjective: { total: number; masking: number; spectral: number; dynamics: number; spatial: number };
+  holdoutImprovedOrNeutral: boolean;
+  audition: {
+    matchedLufs: number;
+    beforeGainDb: number;
+    afterGainDb: number;
+    referenceGainDb: number;
+    commonHeadroomTrimDb: number;
+  };
+  changes: MixParameterChange[];
+  pruned: {
+    trackId: string;
+    trackName: string;
+    description: string;
+    fitDelta: number;
+    holdoutDelta: number;
+    reason: string;
+  }[];
+}
+
+export interface MixPlanResponse {
+  available: boolean;
+  running?: boolean;
+  jobId?: string;
+  progress?: number;
+  message?: string;
+  expectedRevision?: number;
+  currentRevision?: number;
+  stale?: boolean;
+  staleReason?: string;
+  applied?: boolean;
+  plan?: MixPlan;
+  audition?: MixAuditionState | null;
 }
 
 export interface MidiScale { root: number; mode: string; fold: boolean; snap: boolean }

@@ -52,6 +52,7 @@ void Session::updateJob(Job& job) {
     if (job.separation) { updateSeparation(job); return; }
     if (job.pitch) { updatePitch(job); return; }
     if (job.analysis) { updateAnalysis(job); return; }
+    if (job.mix) { updateMixJob(job); return; }
     if (job.stems && job.stems->cancelled) {
         if (!job.process.isRunning()) collectStem(job, object({{"ok", false}, {"cancelled", true}, {"error", "Export cancelled"}}));
         return;
@@ -189,6 +190,16 @@ var Session::jobStatus(const String& id) {
         if (job->pitch) {
             const auto progress = JSON::parse(job->pitch->directory.getChildFile("progress.json"));
             status.getDynamicObject()->setProperty("progress", job->collected ? 1. : (double)progress["progress"]);
+        }
+        if (job->mix) {
+            const auto progress = JSON::parse(job->mix->progressFile);
+            auto* fields = status.getDynamicObject();
+            fields->setProperty("method", "mix.analyze");
+            fields->setProperty("expectedRevision", job->mix->expectedRevision);
+            fields->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
+            fields->setProperty("message", progress["message"]);
+            fields->setProperty("workerPid", progress["workerPid"]);
+            fields->setProperty("elapsedSeconds", (Time::getMillisecondCounterHiRes() - job->started) / 1000.0);
         }
         return status;
     }

@@ -1,5 +1,11 @@
 # 开发与验证
 
+## P2-3 白盒 AI 混音与母带助手
+
+混音台工具栏“AI 混音与母带…”与顶栏“编辑 → AI 混音与母带助手…”接入可解释白盒混音与母带求解器，通道条及总输出新增 `Ø` 180° 极性反相按钮（`track.polarity`，单步可撤销）。后台独立子进程 `--mix-worker` 离线渲染轨道插入后／推子前（post-insert / pre-fader）分轨及返回／母线残差，避免对已有插入效果重复建模；计算 ITU-R BS.1770-4 / EBU R128 积分／短期响度、LRA、4× 过采样真峰值 dBTP、低频单声道相关性、底鼓—808 事件门限低频相位对齐、方向性跨轨频谱掩蔽与全曲持续窄带共振，并以 70% 拟合段／30% 留出段泛化校验驱动受约束多目标坐标／Powell 求解，自动剔除留出段退化的微调项。
+
+界面支持六种混音目标（均衡通透、人声突出、明亮清晰、温暖饱满、紧凑有力、宽广空间）、真峰值上限与可选目标响度、外部参考音频文件或工程音频片段对齐（编曲稀疏度差异过大时自动发出松弛提示）、分轨角色确认、固定静态响度匹配 + 15 ms 采样同步无咔哒声 A/B/参考曲与随机盲听 X/Y 对比（试听不递增工程 `revision`、不污染撤销栈）、按勾选子集 `changeIds` 单步可撤销写回原生推子／声像／极性／发送及内置 `afm_spectral_eq` / `afm_multiband` / `afm_gate` / `afm_saturator` / `afm_limiter` 参数，以及工程变更后的 `sourceFingerprint` 过期拦截。MCP 新增 `track.polarity`、`mix.analyze`、`mix.get_plan`、`mix.audition`、`mix.apply` 五项工具，类型化工具目录增至 211 项。原生 DSP 单元测试使用 `scripts/build.ps1 -MixTests` 构建 `AFMMixAssistantTest.exe`，端到端与实时安全验收运行 `python tests/test_mix_assistant.py` 及 `node ui/tests/mix-assistant.mjs`，报告位于 `.runtime/mix-assistant.json`。
+
 ## Smart Tempo
 
 片段右键“智能速度…”支持自由音频和 MIDI 的逐拍速度曲线、拍点和第一拍修正、

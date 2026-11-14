@@ -217,6 +217,7 @@ void Session::pollStateSources() {
     auto stamp = object({{"jobs", statuses}, {"recovery", recoveryStatus()}, {"notice", recordingNotice},
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
         {"takePreview", takePreview.isPlaying()}, {"midiPreview", midiTakePreview.has_value()},
+        {"mixAudition", mixAuditionSnapshot()},
         {"presets", presetLibraryRevision}, {"endpoint", aiEndpoint}});
     if (!equalState(stamp, syncSourceStamp)) { syncSourceStamp = stamp; syncHeaderDirty = true; }
 }

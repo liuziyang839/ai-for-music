@@ -1,5 +1,7 @@
 # AI for Music — 桌面音乐宿主
 
+混音台“AI 混音与母带…”与“编辑 → AI 混音与母带助手…”提供白盒可解释混音与母带优化，并在所有轨道及总输出通道条提供 `Ø` 极性反相开关（`track.polarity`）。后台 `--mix-worker` 子进程对插入后／推子前分轨与母线残差执行 BS.1770-4 响度与 4× 真峰值测量、底鼓—808 相位抵消检测、跨轨方向性掩蔽诊断、持续窄带共振抑制与 70%/30% 拟合／留出段防过拟合求解；支持外部参考曲对齐、固定响度匹配 15 ms 无缝 A/B 与盲听 X/Y 试听、逐条勾选 `changeIds` 单步撤销写回原生混音台与内置效果器，以及 `mix.analyze/get_plan/audition/apply` 与 `track.polarity` 五项 MCP 工具（目录总计 211 项），详情见 [开发说明](DEVELOPMENT.md) 与 [研究蓝图](docs/research/01-intelligent-mixing-and-mastering.md)。
+
 片段右键“智能速度…”支持自由音频与 MIDI 的逐拍速度曲线分析、拍点拖动与键盘微调、第一拍修正、跟随演奏（默认保持其他片段绝对时间不变声，可选跟随小节）以及对齐到工程速度（音频启用保持音高的 Warp，MIDI 逐拍分段重映射），并接入 `tempo.detect_curve/adapt_to_clip/conform_clip` 三项 MCP 工具；96 组多形态实测第一拍准确率 100%，60 秒持续播放期间分析零回调超时，详情见 [开发说明](DEVELOPMENT.md) 与 [桥接协议](docs/bridge-protocol.md#smart-tempo)。
 
 AI 演奏员（鼓手、贝斯、键盘）已完成阶段 A（`0cd6852`）、阶段 B（`2c1f783`）与阶段 C 接入：支持八种风格（流行、摇滚、R&B、Lo-fi、电子、爵士、Funk、Bossa）、工程和弦轨／和声分析／调式三级和声跟随、副歌能量抬升与段末填充、参考律动与底鼓跟随、播放中零超时的二维 XY 实时手势（单步撤销）、一键转为普通可编辑 MIDI，以及 `players.list/create/set/regenerate/convert/generate` 六项 MCP 工具。24 段 8 小节宿主实机渲染试听 WAV 位于 `.runtime/ai-players-demos/`，设计与验证详情见 [AI 演奏员](docs/ai-players.md)。

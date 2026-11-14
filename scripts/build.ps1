@@ -1,4 +1,4 @@
-param([ValidateRange(1, [int]::MaxValue)][int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests)
+param([ValidateRange(1, [int]::MaxValue)][int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests, [switch]$MixTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'ui-build-cache.ps1')
@@ -36,6 +36,10 @@ if ($BuiltinTests) {
 if ($PlayersTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMAiPlayersTest --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'AI players engine test build failed.' }
+}
+if ($MixTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMMixAssistantTest --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'Mix assistant DSP test build failed.' }
 }
 if ($AnalysisTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMBasicPitchTest --parallel $Jobs

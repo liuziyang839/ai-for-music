@@ -160,6 +160,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
         {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
+        {"polarityInverted", volume ? volume->polarity.get() : false},
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
@@ -247,11 +248,13 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
         {"midiTakePreview", midiTakePreview && transport.isPlaying() ? midiTakePreview->state : var()},
+        {"mixAudition", mixAuditionSnapshot()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
         {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},
         {"positionBeats", timeBeat(*edit, transport.getPosition())}, {"lengthBeats", length},
         {"master", object({{"gainDb", staticGain(volume.get())}, {"pan", staticPan(volume.get())},
+            {"polarityInverted", volume ? volume->polarity.get() : false},
             {"gainAutomated", volume->volParam->hasAutomationPoints()}, {"panAutomated", volume->panParam->hasAutomationPoints()},
             {"plugins", pluginSnapshot(edit->getMasterPluginList())}})}, {"jobs", jobList}});
 }
