@@ -59,6 +59,17 @@ export interface Clip {
   takeStack?: TakeStack;
   midiTakeStack?: MidiTakeStack;
   warp?: { version: string; anchorCount: number };
+  smartTempo?: TempoCurve;
+}
+
+export interface TempoCurve {
+  beats: { seconds: number; confidence: number; downbeat: boolean }[];
+  downbeatIndex: number;
+  beatsPerBar: number;
+  beatUnit: number;
+  confidence: number;
+  downbeatConfidence: number;
+  bpm?: number;
 }
 
 export type FadeCurve = "linear" | "equal_power" | "smooth" | "slow";
@@ -382,7 +393,9 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems" | "track_render" | "separation";
+  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "analysis";
+  clipId?: string;
+  method?: string;
   running: boolean;
   result: any;
 }

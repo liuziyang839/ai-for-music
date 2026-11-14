@@ -614,6 +614,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.settings") return true;
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
@@ -915,7 +916,7 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {

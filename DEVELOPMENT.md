@@ -1,5 +1,22 @@
 # 开发与验证
 
+## Smart Tempo
+
+片段右键“智能速度…”支持自由音频和 MIDI 的逐拍速度曲线、拍点和第一拍修正、
+跟随演奏与对齐到工程速度。原生入口和字段见 `docs/bridge-protocol.md`。
+拍点检测使用原采样率起音包络和带速度变化代价的动态规划，运行于现有隔离分析子进程。
+跟随演奏默认保留其他片段和 MIDI 事件的绝对时间，显式选择“跟随小节”使用宿主重映射。
+设置中的“自由录音后自动分析速度”默认为关闭，完成分析后由用户显式应用。
+
+构建使用 `powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -Jobs 5`，
+再在 `ui/` 运行 `npm.cmd run build`，将生成的 `dist/` 部署到本 worktree 的 `app/ui/`。
+验收命令为 `python tests/test_smart_tempo.py`（隔离桌面环境可附加 `--skip-webview` 改由 `ui_node` 回归），报告在 `.runtime/smart-tempo.json`。
+素材由测试脚本使用原生合成 909 鼓机套件与钢琴类谐波合成生成，包含恒定、渐慢、渐快、
+±5% rubato、90→120 BPM 和摇摆节奏。脚本对每个参考拍点计分并检查漏拍、多拍和第一拍。
+实测 96 组（6 类速度形态 × 2 音色 × 4 相位 × 音频/MIDI）全部零漏拍/多拍，第一拍准确率 100%（门槛 ≥95%），音频拍点中位数误差 ≤2.67 ms（门槛 ≤10 ms）、p95 ≤2.75 ms（门槛 ≤25 ms），MIDI 误差为浮点零；一分钟音频在持续播放期间后台分析 worker 耗时 0.494 s、墙钟 0.632 s（门槛 ≤3 s），播放回调超时 `callbackOverruns=0`。
+录音开关、裁剪/立体声/多采样率、旧工程量化/循环/CC 迁移、撤销重做、保存重开、实际输出和 UI/MCP（含 138 项 MCP 单测）共 10/10 专项全部通过；真实录音素材与人工听感保持待验证。
+性能及播放回调检查持有主工作区的 `.runtime/locks/realtime.lock`。
+
 ## P2 AI 演奏员阶段 A
 
 独立规则生成器提供鼓手、贝斯、键盘和八种风格，未添加神经网络模型。原生夹具与宿主共用生成代码。`scripts/build.ps1 -SkipUI -PlayersTests` 构建夹具，`python tests/test_ai_players.py --stage A` 验证 100 组确定性、网格、复杂度、力度、填充、和弦音、声部进行、音区和律动跟随。本次 8/8 通过，8 小节的工作线程批次平均耗时最大 0.0431 ms，随机单次最大 0.1051 ms。报告在 `.runtime/ai-players.json`，设计见 [AI 演奏员](docs/ai-players.md)。

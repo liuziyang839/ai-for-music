@@ -170,7 +170,7 @@ var Session::executeWarp(const String& method, const var& p) {
     } else if (method == "warp.set") {
         require(old.size() >= 2, "Enable Warp before editing anchors");
         const auto* items = p["anchors"].getArray();
-        require(items && items->size() >= 2 && items->size() <= maxWarpAnchors, "Use 2 to 256 Warp anchors");
+        require(items && items->size() >= 2 && items->size() <= maxWarpAnchors, "Use 2 to 4098 Warp anchors");
         for (const auto& item : *items)
             anchors.push_back({numberField(item, "sourceSeconds", 0, duration + epsilon),
                 numberField(item, "targetBeat", 0, maxBeat)});

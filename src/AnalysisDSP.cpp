@@ -27,7 +27,8 @@ double median(std::vector<double> values) {
     std::sort(values.begin(),values.end()); return values[values.size()/2];
 }
 }
-Audio readAudio(const File& file, double first, double end, const Progress& progress) {
+Audio readAudio(const File& file, double first, double end, const Progress& progress, double targetRate,
+                bool preserveChannelAttacks) {
     juce::AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     need(reader && reader->numChannels>0 && reader->numChannels<=8,"Cannot decode analysis audio");
@@ -42,10 +43,20 @@ Audio readAudio(const File& file, double first, double end, const Progress& prog
         progress(.01+.07*pos/std::max(1,count),"Decoding audio");
         const int n=std::min(count-pos,block.getNumSamples());
         need(reader->read(&block,0,n,start+pos,true,true),"Cannot read analysis audio");
-        for(int i=0;i<n;++i) { double x=0; for(int ch=0;ch<block.getNumChannels();++ch)x+=block.getSample(ch,i);
-            need(std::isfinite(x),"Audio contains non-finite samples"); mono[(size_t)(pos+i)]=(float)(x/block.getNumChannels()); }
+        for (int i = 0; i < n; ++i) {
+            double mixed = 0;
+            for (int channel = 0; channel < block.getNumChannels(); ++channel) {
+                const double value = block.getSample(channel, i);
+                need(std::isfinite(value), "Audio contains non-finite samples");
+                if (preserveChannelAttacks) {
+                    if (std::abs(value) > std::abs(mixed)) mixed = value;
+                } else mixed += value;
+            }
+            mono[(size_t)(pos + i)] = (float)(preserveChannelAttacks ? mixed : mixed / block.getNumChannels());
+        }
     }
-    Audio result; const auto ratio=reader->sampleRate/result.rate;
+    Audio result; result.rate = targetRate > 0 ? targetRate : reader->sampleRate;
+    const auto ratio=reader->sampleRate/result.rate;
     need(!mono.empty(),"Analysis audio is empty");
     if(std::abs(ratio-1.)<1e-12){result.samples=std::move(mono);return result;}
     result.samples.resize((size_t)std::llround(count/ratio));

@@ -1,5 +1,6 @@
 #include "AnalysisWorker.h"
 #include "StemWorker.h"
+#include "SmartTempoDSP.h"
 #include <chrono>
 #define NOMINMAX
 #include <windows.h>
@@ -22,13 +23,34 @@ var runWorker(const File& configFile,const File& applicationFolder) {
     try {
         need(config.isObject(),"Invalid analysis configuration");
         if(config["method"].toString()=="stems.separate")return stems::separateFile(config,applicationFolder,progress);
+        if (config["method"].toString() == "tempo.detect_curve" && config["onsets"].isArray()) {
+            std::vector<BeatOnset> onsets;
+            for (const auto& row : *config["onsets"].getArray())
+                onsets.push_back({(double)row["seconds"], (double)row["strength"], (double)row["bass"]});
+            auto result = tempoCurve(onsets, (double)config["duration"], (int)config["beatsPerBar"],
+                (double)config["beatUnit"], progress);
+            auto* fields = result.getDynamicObject();
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            fields->setProperty("ok", true);
+            fields->setProperty("algorithm", "onset-envelope-interval-dp-1");
+            fields->setProperty("elapsedSeconds", elapsed);
+            fields->setProperty("secondsPerMinute", elapsed * 60 / (double)config["duration"]);
+            progress(1, "Analysis complete");
+            return result;
+        }
         const File source(config["path"].toString());
         const auto size=source.getSize(),modified=source.getLastModificationTime().toMilliseconds();
         const double first=config.hasProperty("firstSeconds")?(double)config["firstSeconds"]:0;
-        auto audio=readAudio(source,first,config.hasProperty("endSeconds")?(double)config["endSeconds"]:-1,progress);
+        auto audio=readAudio(source,first,config.hasProperty("endSeconds")?(double)config["endSeconds"]:-1,progress,
+            config["method"].toString() == "tempo.detect_curve" ? 0 : 22050,
+            config["method"].toString() == "tempo.detect_curve");
         const auto method=config["method"].toString();var result;String algorithm;
         const bool harmony=method=="analysis.audio_to_midi"&&config["mode"].toString()=="harmony";
-        if(method=="analysis.inference_probe"||harmony) {
+        if (method == "tempo.detect_curve") {
+            result = tempoCurve(audio, (int)config["beatsPerBar"], (double)config["beatUnit"], progress);
+            algorithm = "onset-envelope-interval-dp-1";
+        }
+        else if(method=="analysis.inference_probe"||harmony) {
             const Progress inferenceProgress=[&](double value,const String&message){progress(harmony?.15+.68*value:value,message);};
             const auto model=runBasicPitch(audio,applicationFolder,inferenceProgress,harmony||(bool)config["captureTensors"]);
             auto options=polyphonyOptions(config.hasProperty("sensitivity")?(double)config["sensitivity"]:.5);

@@ -7,7 +7,7 @@ struct WarpAnchor {
     bool operator==(const WarpAnchor&) const = default;
 };
 using WarpMap = std::vector<WarpAnchor>;
-inline constexpr int maxWarpAnchors = 256;
+inline constexpr int maxWarpAnchors = 4098;
 
 inline juce::ValueTree warpState(const te::Clip& clip) {
     return clip.state.getChildWithName(te::IDs::AFM_WARP);

@@ -579,7 +579,7 @@ python -m unittest ai.test_mcp_tools -v
 
 Tests use `HostClient` mocks for request shapes, validation, conflicts, lost
 replies, concurrent-note preservation, batch failures and render jobs. The stdio
-test launches the actual server, completes the MCP handshake, discovers the 197
+test launches the actual server, completes the MCP handshake, discovers the 200
 tools and checks a validation error without needing a running DAW. Native audio
 rendering and the new bridge commands require a built host and are not exercised
 by this suite.
@@ -622,3 +622,14 @@ clip fades/gain, and mutes the original clip in one undo transaction. Cancellati
 no partial result; changed source/project is rejected. Lossless assigns the residual to other or
 accompaniment. Training-data restrictions are distinct from the explicitly MIT pretrained weights.
 See [SCNet design, sources and gates](../docs/stem-separation.md).
+
+### Smart Tempo
+
+`tempo.detect_curve(clip_id, beats_per_bar=None)` starts a read-only isolated worker job for
+visible audio or MIDI clips and returns `{jobId}`; poll with `get_analysis_job(job_id)` or cancel
+with `cancel_audio_analysis(job_id)`. `tempo.adapt_to_clip(clip_id, job_id=None, other_content="time")`
+writes integrated per-beat tempo intervals and a meter anchor at the first detected downbeat in one
+undo transaction while preserving absolute playback timing of the source and other clips by default
+(`other_content="bars"` uses timeline beat remapping). `tempo.conform_clip(clip_id, job_id=None, target_beat=None)`
+conforms audio clips through pitch-preserving Warp anchors and MIDI clips through piecewise beat
+mapping in one undo transaction. These three tools bring this branch's catalog to 200 entries.

@@ -25,6 +25,7 @@ import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openAudioAnalysis } from "./AudioAnalysis";
+import { openSmartTempo, SmartTempoClipBeats } from "./SmartTempo";
 import { openStemSeparation } from "./StemSeparation";
 import { openPitch } from "./PitchEditor";
 import { openAra } from "./AraEditor";
@@ -84,6 +85,7 @@ export function Arranger() {
   const follow = useStore((s) => s.follow);
   const lanes = useStore((s) => s.autoLanes);
   const selectedTrackId = useStore((s) => s.selectedTrackId);
+  const selClips = useStore((s) => s.selectedClipIds);
   const set = useStore((s) => s.set);
   const [scrollX, setScrollX] = useState(0);
   const [scrollY, setScrollY] = useState(0);
@@ -870,6 +872,7 @@ export function Arranger() {
           ...(crossfadePair(st.session, ids) ? [{ label: "交叉淡变…", icon: <I.Wave />, kbd: "X", action: () => openCrossfade(ids) }] : []),
           { label: "片段增益和淡入淡出", icon: <I.Wave />, action: () => set({ selectedClipIds: [h.clip.id], inspectorOpen: true }) },
         ]),
+        { label: "智能速度…", icon: <I.Wave />, action: () => openSmartTempo(h.clip.id) },
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
         { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
@@ -1011,6 +1014,8 @@ export function Arranger() {
           onDragOver={onDragOver} onDragLeave={() => setDropTrack(null)} onDrop={onDrop}
           title={tool === "pointer" ? "中键拖动平移视图 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放 · 双击空白处新建片段" : undefined}>
           <canvas ref={canvas} />
+          {session && rows.flatMap((row) => row.t.clips.filter((clip) => selClips.includes(clip.id)).map((clip) =>
+            <SmartTempoClipBeats key={clip.id} clip={clip} session={session} top={row.y + rulerHeight - scrollY + th - 18} ppb={ppb} scroll={scrollX} />))}
           <div ref={playheadRef} className="arr-playhead" style={{ top: barTop }} aria-hidden="true" />
           {session && <SongMapBands session={session} scroll={scrollX} ppb={ppb} top={LOOP_BAND} />}
           {tracks.length === 0 && (

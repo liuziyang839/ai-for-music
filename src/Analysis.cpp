@@ -27,6 +27,7 @@ bool Session::updateAnalysis(Job& job) {
     if(!job.result.isObject())job.result=JSON::parse(job.resultFile);
     if(a.cancelled)job.result=object({{"ok",false},{"cancelled",true},{"error","Analysis cancelled"}});
     if(!job.result.isObject())job.result=object({{"ok",false},{"error","Analysis worker exited without a result"}});
+    if (a.method == "tempo.detect_curve") job.result.getDynamicObject()->setProperty("clipId", a.clipId);
     a.worker.reset(); // Release the native process handle even while history retains this job.
     a.configFile.deleteFile();a.cancelFile.deleteFile();
     a.configFile.getSiblingFile("templates").deleteRecursively();

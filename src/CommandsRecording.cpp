@@ -568,6 +568,8 @@ void Session::clearPunchPostRoll() {
 
 void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array& clips) {
     if (punchCapture) punchCapture->clips.addArray(clips);
+    if (engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_SMART_TEMPO_AUTO", false))
+        for (auto* clip : clips) pendingSmartTempo.emplace_back(edit->state, clip->itemID.toString());
 }
 
 void Session::recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) { remotePlugin::setRecording(true); updateSeparationPolicy(); }
