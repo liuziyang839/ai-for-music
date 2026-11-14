@@ -7,7 +7,6 @@ import "@fontsource/jetbrains-mono/500.css";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import "./mixer.css";
 import "./device.css";
 import type { Plugin, Session } from "./bridge/types";
 import { backend, refreshSession, useStore } from "./store";

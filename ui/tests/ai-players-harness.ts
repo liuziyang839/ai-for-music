@@ -40,6 +40,8 @@ async function main() {
   for (let index = 0; index < names.length; ++index) {
     if (index) { button("新建", document.querySelector(".ai-player")!)!.click(); await wait(() => document.querySelector(".player-create"), "New player chooser"); }
     button(names[index], document.querySelector(".player-create")!)!.click();
+    // React 18 renders the chosen kind in a microtask; wait for the relabelled button.
+    await wait(() => button(`新建 8 小节${names[index]}`), "Player kind selection reflected");
     button(`新建 8 小节${names[index]}`)!.click();
     await wait(() => document.querySelector("[aria-label='" + names[index] + "演奏员编辑器']"), "Player editor opened");
     const player = (await read("players.list")).players.find((entry: any) => entry.kind === kinds[index]);
