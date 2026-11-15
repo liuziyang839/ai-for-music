@@ -10,7 +10,7 @@ import { effectiveScale, inScale, movePitch, pitchRows, referenceNotes, snapPitc
 export { SCALES } from "../lib/midiTools";
 import { backend, cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
 import * as I from "./Icons";
-import { openMenu } from "./Menu";
+import { openMenu, type MenuItem } from "./Menu";
 import { openHarmony } from "./Harmony";
 import { openGroove } from "./Groove";
 import { ArticulationLane } from "./Articulations";
@@ -76,6 +76,9 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const [lastLen, setLastLen] = useState<number | null>(null);
   const [hover, setHover] = useState("default");
   const [articulationsOpen, showArticulations] = useState(!!clip.articulations);
+  const [laneMode, setLaneMode] = useState<LaneMode>("velocity");
+  const laneRef = useRef<LaneMode>(laneMode);
+  laneRef.current = laneMode;
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
@@ -264,14 +267,20 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       const vel = n.velocity / 127;
       roundRect(ctx, x, y + 0.5, nw, rh - 2, 2);
       if (ghost) { ctx.fillStyle = hexToRgba(referenceColor ?? color, n.muted ? 0.12 : 0.25); ctx.fill(); return; }
+      const chance = n.chance ?? 1;
       const grad = ctx.createLinearGradient(0, y, 0, y + rh);
       grad.addColorStop(0, mix(base, "#ffffff", 0.18));
       grad.addColorStop(1, mix(base, "#000000", 0.12 + 0.2 * (1 - vel)));
       ctx.fillStyle = grad;
+      // Notes that may not play are drawn fainter with a dashed outline.
+      ctx.globalAlpha = chance < 1 ? 0.4 + 0.5 * chance : 1;
       ctx.fill();
-      ctx.strokeStyle = isSel ? T.text : "rgba(0,0,0,.55)";
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isSel ? T.text : chance < 1 ? mix(base, "#ffffff", 0.35) : "rgba(0,0,0,.55)";
       ctx.lineWidth = 1;
+      if (chance < 1) ctx.setLineDash([3, 2]);
       ctx.stroke();
+      ctx.setLineDash([]);
       if (!inScale(n.pitch, scale)) {
         ctx.fillStyle = T.text;
         ctx.font = "bold 10px sans-serif";
@@ -281,7 +290,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         ctx.fillStyle = "rgba(10,11,12,.85)";
         ctx.font = "600 9.5px 'Segoe UI', sans-serif";
         ctx.textBaseline = "middle";
-        ctx.fillText(noteName(n.pitch), x + 4, y + rh / 2, nw - 6);
+        ctx.fillStyle = chance < 1 ? T.text : "rgba(10,11,12,.85)";
+        ctx.fillText(chance < 1 && nw > 44 ? `${noteName(n.pitch)} ${Math.round(chance * 100)}%` : noteName(n.pitch), x + 4, y + rh / 2, nw - 6);
       }
     };
     references.forEach(n => drawNote(n, false, true, n.color));
@@ -386,17 +396,41 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     dragPointer(e, (_dx, _dy, ev) => seek(ev.clientX));
   };
 
+  // Lane below the grid: velocity, velocity range (random spread, Ableton/Bitwig) or chance.
   const velCanvas = useCanvas((ctx, w, h) => {
     const { list, sel } = preview();
+    const mode = laneRef.current;
     ctx.fillStyle = T.lane; ctx.fillRect(0, 0, w, h);
     for (const f of [0.25, 0.5, 0.75]) { ctx.fillStyle = T.gridSub; ctx.fillRect(0, Math.round(h * f), w, 1); }
+    const yOf = (v: number) => h - 4 - (v / 127) * (h - 8);
     list.forEach((n, i) => {
-      const x = b2x(n.startBeat);
+      const x = Math.round(b2x(n.startBeat));
       if (x < -4 || x > w) return;
-      const vh = (n.velocity / 127) * (h - 8);
-      ctx.fillStyle = sel.has(i) ? T.accent : color;
-      ctx.fillRect(Math.round(x), h - vh, 2, vh);
-      ctx.beginPath(); ctx.arc(Math.round(x) + 1, h - vh, 3, 0, Math.PI * 2); ctx.fill();
+      const tint = sel.has(i) ? T.accent : color;
+      if (mode === "chance") {
+        const chance = n.chance ?? 1;
+        const y = h - 4 - chance * (h - 8);
+        ctx.fillStyle = hexToRgba(tint, chance < 1 ? 0.95 : 0.35);
+        ctx.fillRect(x, y, 2, h - y);
+        ctx.beginPath(); ctx.arc(x + 1, y, 3, 0, Math.PI * 2); ctx.fill();
+        const nw = n.lengthBeats * v.current.ppb;
+        if (chance < 1 && nw > 26) {
+          ctx.fillStyle = T.text; ctx.font = "600 9.5px 'Segoe UI', sans-serif"; ctx.textBaseline = "middle";
+          ctx.fillText(Math.round(chance * 100) + "%", x + 6, Math.max(8, y + 1));
+        }
+        return;
+      }
+      const range = n.velocityRange ?? 0;
+      const y = yOf(n.velocity);
+      if (range) {
+        const y2 = yOf(Math.max(1, Math.min(127, n.velocity + range)));
+        ctx.fillStyle = hexToRgba(tint, mode === "range" ? 0.38 : 0.22);
+        ctx.fillRect(x - 3, Math.min(y, y2), 8, Math.abs(y2 - y));
+        if (mode === "range") { ctx.fillStyle = tint; ctx.fillRect(x - 3, Math.round(y2), 8, 2); }
+      }
+      ctx.fillStyle = mode === "range" ? hexToRgba(tint, 0.55) : tint;
+      ctx.fillRect(x, y, 2, h - y);
+      ctx.beginPath(); ctx.arc(x + 1, y, 3, 0, Math.PI * 2); ctx.fill();
     });
   });
 
@@ -585,19 +619,28 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   };
 
   const onVelDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
+    // Alt-drag in the velocity view edits the range, like Ableton's Cmd-drag.
+    const mode = e.altKey && laneMode === "velocity" ? "range" : laneMode;
     const apply = (cx: number, cy: number) => {
       const b = x2b(cx - r.left);
-      const vel = Math.round(Math.max(1, Math.min(127, (1 - (cy - r.top - 4) / (r.height - 8)) * 127)));
+      const level = Math.max(0, Math.min(1, 1 - (cy - r.top - 4) / (r.height - 8)));
+      const vel = Math.round(Math.max(1, Math.min(127, level * 127)));
       const sel = v.current.selected;
       const tol = 6 / v.current.ppb;
       let target = v.current.notes.filter((n) => Math.abs(n.startBeat - b) < tol);
       if (sel.size && target.some((n) => sel.has(key(n)))) target = v.current.notes.filter((n) => sel.has(key(n)));
-      return { target: new Set(target.map(key)), vel };
+      return { target: new Set(target.map(key)), vel, chance: Math.round(level * 100) / 100 };
+    };
+    const change = (n: Note): Note => {
+      if (mode === "chance") return withChance(n, last.chance);
+      if (mode === "range") return withRange(n, last.vel - n.velocity);
+      return { ...n, velocity: last.vel };
     };
     let last = apply(e.clientX, e.clientY);
-    const working = () => v.current.notes.map((n) => (last.target.has(key(n)) ? { ...n, velocity: last.vel } : n));
+    const working = () => v.current.notes.map((n) => (last.target.has(key(n)) ? change(n) : n));
     v.current.notes = working();
     dragPointer(e, (_dx, _dy, ev) => { last = apply(ev.clientX, ev.clientY); v.current.notes = working(); }, () => {
       if (last.target.size) commit(working());
@@ -673,15 +716,24 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     ]);
   };
 
-  const velMenu = (e: React.MouseEvent) => openMenu(e, [
-    { header: "力度" },
-    ...[127, 110, 100, 80, 64, 40].map((vel) => ({
-      label: `全部设为 ${vel}`, action: () => {
-        const sel = v.current.selected;
-        commit(notes.map((n) => (!sel.size || sel.has(key(n)) ? { ...n, velocity: vel } : n)));
-      },
-    })),
-  ]);
+  const randomized = notes.some((n) => (n.chance ?? 1) < 1 || (n.velocityRange ?? 0) !== 0);
+  const velMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const sel = v.current.selected;
+    const scope = sel.size ? `所选 ${sel.size} 个音符` : "全部音符";
+    const each = (fn: (n: Note) => Note) => () => commit(notes.map((n) => (!sel.size || sel.has(key(n)) ? fn(n) : n)));
+    const reroll: MenuItem[] = [{ sep: true }, {
+      label: "重新抽取随机结果", note: "种子 " + (clip.seed ?? 0), disabled: linked || !randomized,
+      action: () => void cmd("midi.note_chance_set", { clipId: clip.id, reroll: true }),
+    }];
+    if (laneMode === "chance") return openMenu(e, [{ header: "几率 · " + scope },
+      ...[100, 90, 75, 50, 25].map((pct) => ({ label: `设为 ${pct}%`, action: each((n) => withChance(n, pct / 100)) })), ...reroll]);
+    if (laneMode === "range") return openMenu(e, [{ header: "随机范围 · " + scope },
+      ...[0, -10, -20, -40, 20].map((range) => ({ label: range === 0 ? "不随机" : `${range > 0 ? "+" : ""}${range}`,
+        note: range < 0 ? "更轻" : range > 0 ? "更响" : undefined, action: each((n) => withRange(n, range)) })), ...reroll]);
+    return openMenu(e, [{ header: "力度 · " + scope },
+      ...[127, 110, 100, 80, 64, 40].map((vel) => ({ label: `设为 ${vel}`, action: each((n) => ({ ...n, velocity: vel })) })), ...reroll]);
+  };
 
   const hz = Math.log(ppb / 8) / Math.log(600 / 8);
   const bar = toolbar && createPortal(
@@ -749,12 +801,33 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         </div>
       </div>
       <div className="roll-vel">
-        <div className="lbl label" onContextMenu={velMenu} title="右键批量设置">力度</div>
+        <div className="lbl roll-lanes" role="tablist" aria-label="音符参数" onContextMenu={velMenu}>
+          {LANES.map((lane) => <button type="button" key={lane.mode} role="tab" aria-selected={laneMode === lane.mode}
+            title={lane.title} onClick={() => setLaneMode(lane.mode)}>{lane.label}</button>)}
+        </div>
         <div className="area" onPointerDown={onVelDown} onWheel={onWheel} onContextMenu={velMenu}><canvas ref={velCanvas} /></div>
       </div>
     </div>
   );
 });
+
+type LaneMode = "velocity" | "range" | "chance";
+const LANES: { mode: LaneMode; label: string; title: string }[] = [
+  { mode: "velocity", label: "力度", title: "拖动设置力度 · Alt+拖动设置随机范围 · 右键批量设置" },
+  { mode: "range", label: "随机", title: "力度随机范围：每次播放在原力度和这里之间随机取值（拖向上或向下）" },
+  { mode: "chance", label: "几率", title: "音符几率：每次播放按这个几率决定是否发声，100% 总是发声" },
+];
+// Default values are left out so untouched notes stay byte-identical to old projects.
+function withChance(n: Note, chance: number): Note {
+  const { chance: _old, ...rest } = n;
+  const value = Math.max(0, Math.min(1, Math.round(chance * 100) / 100));
+  return value >= 1 ? rest : { ...rest, chance: value };
+}
+function withRange(n: Note, range: number): Note {
+  const { velocityRange: _old, ...rest } = n;
+  const value = Math.max(-127, Math.min(127, Math.round(range)));
+  return Math.abs(value) < 2 ? rest : { ...rest, velocityRange: value };
+}
 
 function preview_apply(ns: Note[], sel: Set<string>, g: Extract<Gesture, { kind: "resize" }>): Note[] {
   return ns.map((n) => {

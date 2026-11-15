@@ -6,6 +6,7 @@ import type {
 } from "./types";
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
+import { mockSceneHandlers, mockScenes } from "./mockScenes";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -99,6 +100,7 @@ type Handler = (p: any) => unknown;
 
 export function createMockBackend(): Backend {
   let s = initialSession();
+  { const demo = mockScenes(s); s.scenes = demo.scenes; s.sceneFollowSeed = demo.seed; }
   const undoStack: { label: string; state: Session }[] = [];
   const redoStack: { label: string; state: Session }[] = [];
   const listeners: Record<string, Set<(p: any) => void>> = {};
@@ -817,6 +819,7 @@ export function createMockBackend(): Backend {
   const drums = mockDrumHandlers(() => s);
   Object.assign(read, drums.read);
   Object.assign(write, drums.write);
+  Object.assign(write, mockSceneHandlers(() => s));
   const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

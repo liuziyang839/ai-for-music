@@ -1,10 +1,29 @@
-import type { CSSProperties, MouseEvent } from "react";
-import type { Clip, Scene, SceneCell, SceneQuantize, Track } from "../bridge/types";
+import { useCallback, useState, type CSSProperties, type MouseEvent } from "react";
+import type { CellFollowAction, Clip, Scene, SceneCell, SceneFollowAction, SceneQuantize, Track } from "../bridge/types";
+import { followBadge, followSummary } from "../lib/follow";
 import { barAt, isMixTrack, trackColors } from "../lib/music";
 import { backend, cmd, openDrums, transportRef, useStore } from "../store";
 import { EditableText } from "./Controls";
+import { FollowEditor, type FollowTarget } from "./FollowActions";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
+
+type OpenFollow = (sceneId: string, trackId: string | undefined, anchor: Element) => void;
+
+/** Shows what happens next (e.g. "↓ 下一个", "↓↻ 70%"); a faint "+" on hover when nothing is set. */
+function FollowBadge({ follow, scope, clipBeats, names, disabled, onOpen }: {
+  follow?: CellFollowAction | SceneFollowAction; scope: "cell" | "scene"; clipBeats?: number; names: string[];
+  disabled: boolean; onOpen: (anchor: Element) => void;
+}) {
+  const badge = followBadge(follow, names);
+  const summary = followSummary(follow, scope, clipBeats, names);
+  return <button type="button" className={"fa-badge" + (badge ? "" : " off")} disabled={disabled}
+    aria-label={(scope === "cell" ? "片段" : "场景") + "后续动作：" + summary}
+    title={(badge ? summary : scope === "cell" ? "设置后续动作：播放完后自动切到其他片段" : "设置场景后续动作：N 小节后自动切换场景") + " · 点击编辑"}
+    onClick={(e) => { e.stopPropagation(); onOpen(e.currentTarget); }}>
+    {badge ? <><b>{badge.glyph}</b>{badge.text}</> : "⤳"}
+  </button>;
+}
 
 function options(e: MouseEvent, items: MenuItem[]) {
   const r = e.currentTarget.getBoundingClientRect();
@@ -18,9 +37,9 @@ function openCell(trackId: string, clip: Clip, dock: "editor" | "steps" | "scene
     ...(clip.type === "audio" ? { inspectorOpen: true } : {}) });
 }
 
-function Cell({ row, track, cell, quantize, source, editable, canPlay }: {
+function Cell({ row, track, cell, quantize, source, editable, canPlay, names, openFollow }: {
   row: Scene; track: Track; cell?: SceneCell; quantize: SceneQuantize; source?: Clip;
-  editable: boolean; canPlay: boolean;
+  editable: boolean; canPlay: boolean; names: string[]; openFollow: OpenFollow;
 }) {
   const clip = cell?.clip;
   const loop = cell?.loop ?? false;
@@ -37,6 +56,8 @@ function Cell({ row, track, cell, quantize, source, editable, canPlay }: {
       { label: clip.type === "midi" ? "在钢琴卷帘中打开" : "查看增益与淡变", action: edit },
       ...(clip.type === "midi" ? [{ label: "在步进格中打开", action: () => openCell(track.id, clip, "steps") }] : []),
       { label: loop ? "切换为单次播放" : "切换为循环播放", disabled: !canEdit, action: () => update({ loop: !loop }) },
+      { label: "后续动作…", note: followSummary(cell?.follow, "cell", clip.lengthBeats, names), disabled: !canPlay,
+        action: () => { const el = document.querySelector(`[data-cell="${row.id}:${track.id}"]`); if (el) openFollow(row.id, track.id, el); } },
       { label: "停止这条轨道的场景片段", disabled: !canPlay, action: () => cmd("scene.stop", { trackId: track.id, quantize }) },
       { sep: true } as const,
     ] : []),
@@ -53,13 +74,15 @@ function Cell({ row, track, cell, quantize, source, editable, canPlay }: {
     aria-label={"添加片段 · " + row.name + " · " + track.name} title="添加编曲片段或新建 MIDI"><I.Plus size={13} /></button></td>;
   return <td onContextMenu={open}>
     <div className={"scene-clip" + (selected ? " selected" : "") + (live ? " live" : "") + (queued ? " queued" : "")}
-      style={{ "--cell-color": clip.color } as CSSProperties}>
+      data-cell={row.id + ":" + track.id} style={{ "--cell-color": clip.color } as CSSProperties}>
       <button className="btn flat icon small scene-cell-launch" aria-label={"启动 " + clip.name} disabled={!canPlay || !!track.frozen}
         title={queued === "stop" ? "等待停止" : queued ? "已排队" : live ? "正在播放 · 再按重新启动" : "按所选对齐方式启动"}
         onClick={() => cmd("scene.launch", { ...fields, quantize })}><I.Play size={14} /></button>
       <button className="scene-clip-title" onClick={edit} title={clip.name}>
         <strong>{clip.name}</strong><span>{clip.type === "midi" ? "MIDI" : "音频"} · {queued === "stop" ? "待停止" : queued ? "排队" : loop ? "循环" : "单次"}</span>
       </button>
+      <FollowBadge follow={cell.follow} scope="cell" clipBeats={clip.lengthBeats} names={names} disabled={!canPlay || !!track.frozen}
+        onOpen={(el) => openFollow(row.id, track.id, el.closest(".scene-clip") ?? el)} />
       <button className="btn flat icon small" onClick={open} aria-label={clip.name + " 的单元选项"} title="单元选项">⋯</button>
     </div>
   </td>;
@@ -87,8 +110,15 @@ export function Scenes() {
   const recording = useStore((st) => st.transport.recording);
   const capture = useStore((st) => st.transport.scenePlayback?.capture);
   const quantize = useStore((st) => st.sceneQuantize);
-  if (!backend.native) return <div className="roll-empty">在桌面版打开场景网格。</div>;
+  const activeScene = useStore((st) => st.transport.scenePlayback?.activeSceneId ?? null);
+  const [follow, setFollow] = useState<FollowTarget | null>(null);
+  const openFollow = useCallback<OpenFollow>((sceneId, trackId, anchor) =>
+    setFollow((now) => now && now.sceneId === sceneId && now.trackId === trackId ? null
+      : { sceneId, trackId, anchor: anchor.getBoundingClientRect() }), []);
+  const closeFollow = useCallback(() => setFollow(null), []);
+  if (!backend.native && !s?.scenes) return <div className="roll-empty">在桌面版打开场景网格。</div>;
   const rows = s?.scenes ?? [];
+  const names = rows.map((row) => row.name);
   const tracks = s?.tracks.filter((t) => !isMixTrack(t.kind)) ?? [];
   const source = selected.length === 1 ? tracks.flatMap((t) => t.clips).find((c) => c.id === selected[0]) : undefined;
   const editable = !playing && !recording;
@@ -145,8 +175,9 @@ export function Scenes() {
             const save = (p: Record<string, unknown>) => cmd("scene.save", { sceneId: row.id, name: row.name, ...p });
             const move = (index: number) => cmd("scene.move", { sceneId: row.id, index });
             return <tr key={row.id}>
-              <th scope="row" className="scene-row-header" style={{ "--cell-color": row.color } as CSSProperties}>
-                <div className="scene-row-name">
+              <th scope="row" className={"scene-row-header" + (activeScene === row.id ? " scene-row-active" : "")}
+                style={{ "--cell-color": row.color } as CSSProperties}>
+                <div className="scene-row-name" data-scene-row={row.id}>
                   <button className="btn icon small scene-row-launch" aria-label={"播放整行 · " + row.name} title="播放整行"
                     disabled={!canPlay || (!row.cells.length && !row.stopEmpty)} onClick={() => cmd("scene.launch", { sceneId: row.id, quantize })}>
                     <I.Play size={14} />
@@ -154,8 +185,13 @@ export function Scenes() {
                   {editable ? <EditableText value={row.name} className="scene-name" onCommit={(name) => save({ name })} />
                     : <span className="scene-name" title={row.name}>{row.name}</span>}
                   {row.stopEmpty && <I.Stop size={11} aria-label="空单元会停止" />}
+                  <FollowBadge follow={row.follow} scope="scene" names={names} disabled={!canPlay}
+                    onOpen={(el) => openFollow(row.id, undefined, el.closest(".scene-row-header") ?? el)} />
                   <button className="btn flat icon small" aria-label={row.name + " 的场景选项"} title="场景选项" disabled={!editable}
                     onClick={(e) => options(e, [
+                      { label: "场景后续动作…", note: followSummary(row.follow, "scene", 4, names), action: () => {
+                        const el = document.querySelector(`[data-scene-row="${row.id}"]`); if (el) openFollow(row.id, undefined, el);
+                      } },
                       { label: row.stopEmpty ? "空单元继续播放" : "空单元停止场景片段", action: () => save({ stopEmpty: !row.stopEmpty }) },
                       { label: "上移场景", disabled: index === 0, action: () => move(index - 1) },
                       { label: "下移场景", disabled: index === rows.length - 1, action: () => move(index + 1) },
@@ -165,15 +201,16 @@ export function Scenes() {
                 </div>
               </th>
               {tracks.map((track) => <Cell key={track.id} row={row} track={track} cell={cells.get(track.id)}
-                quantize={quantize} source={source} editable={editable} canPlay={canPlay} />)}
+                quantize={quantize} source={source} editable={editable} canPlay={canPlay} names={names} openFollow={openFollow} />)}
             </tr>;
           })}</tbody>
         </table>
       </div>}
       <div className="scene-footer">
         {source ? <>已选编曲片段 <strong>{source.name}</strong> · 点击「＋」复制</>
-          : !tracks.length ? "先添加音频轨或乐器轨" : "点击三角启动 · 双击场景名重命名 · 单元菜单可编辑与切换循环"}
+          : !tracks.length ? "先添加音频轨或乐器轨" : "点击三角启动 · 双击场景名重命名 · ⤳ 设置播放完后自动切到哪里"}
       </div>
+      {follow && <FollowEditor target={follow} onClose={closeFollow} />}
     </section>
   );
 }

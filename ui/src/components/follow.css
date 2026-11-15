@@ -1,0 +1,75 @@
+/* Follow action editor (scene cells and rows) and the small badges in the grid. */
+.fa-pop {
+  --fa-a: var(--accent); --fa-b: #a986ee;
+  position: fixed; z-index: 120; width: 312px; padding: 0; background: var(--panel-3); border-radius: 8px;
+  box-shadow: var(--shadow); color: var(--text); font-size: 12px; overflow: hidden;
+}
+.fa-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--seam); background: var(--panel-2); }
+.fa-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.fa-title strong { font-size: 12.5px; font-weight: 620; }
+.fa-title span { color: var(--text-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fa-switch { flex: none; width: 34px; height: 18px; border-radius: 9px; border: 0; padding: 2px; background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--seam); cursor: pointer; transition: background .12s; }
+.fa-switch i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--text-3); transition: transform .12s, background .12s; }
+.fa-switch.on { background: color-mix(in srgb, var(--fa-a) 55%, var(--inset)); }
+.fa-switch.on i { transform: translateX(16px); background: #fff; }
+.fa-switch:disabled { opacity: .5; cursor: default; }
+
+.fa-body { padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 6px; }
+.fa-body.idle .fa-branch.none select { color: var(--text-2); }
+.fa-label { margin-top: 6px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; }
+.fa-row { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.fa-sub { width: 52px; flex: none; color: var(--text-2); }
+.fa-hint { color: var(--text-3); font-size: 11px; margin-left: auto; white-space: nowrap; }
+.fa-chip-value { padding: 3px 8px; border-radius: var(--r); background: var(--inset); color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.fa-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 5px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--seam); }
+.fa-seg button { border: 0; background: none; color: var(--text-2); padding: 3px 8px; border-radius: 3px; font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.fa-seg button:hover:enabled { color: var(--text); background: var(--hover); }
+.fa-seg button[aria-checked="true"] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.fa-seg button:disabled { opacity: .5; cursor: default; }
+
+.fa-stepper { display: inline-flex; align-items: center; height: 24px; border-radius: 5px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--seam); }
+.fa-stepper button { width: 22px; height: 100%; border: 0; background: none; color: var(--text-2); font-size: 14px; line-height: 1; cursor: pointer; }
+.fa-stepper button:hover:enabled { color: var(--text); background: var(--hover); }
+.fa-stepper button:disabled { opacity: .35; cursor: default; }
+.fa-stepper input { width: 44px; height: 100%; border: 0; border-radius: 0; background: none; text-align: center; padding: 0;
+  font-variant-numeric: tabular-nums; box-shadow: none; }
+.fa-unit { padding: 0 8px 0 2px; color: var(--text-3); font-size: 11px; }
+
+.fa-branch { display: flex; align-items: center; gap: 6px; }
+.fa-tag { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 4px; font-size: 10.5px; font-weight: 700;
+  color: #0c0d10; background: var(--fa-a); }
+.fa-b .fa-tag { background: var(--fa-b); }
+.fa-branch.none .fa-tag { background: var(--raised); color: var(--text-3); }
+.fa-glyph { width: 16px; text-align: center; color: var(--text-2); font-size: 13px; }
+.fa-branch select { flex: 1; min-width: 0; height: 26px; }
+.fa-branch .fa-jump { flex: 1.2; }
+
+.fa-split { position: relative; height: 22px; margin: 0 0 0 24px; border-radius: 5px; overflow: hidden; cursor: ew-resize; touch-action: none;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--fa-a) 70%, var(--inset)) 0 var(--a), color-mix(in srgb, var(--fa-b) 60%, var(--inset)) var(--a) 100%);
+  box-shadow: inset 0 0 0 1px var(--seam); font-size: 10.5px; font-weight: 650; color: #0c0d10; font-variant-numeric: tabular-nums; }
+.fa-split:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fa-split.disabled { cursor: default; filter: saturate(.25); opacity: .55; }
+.fa-split-a, .fa-split-b { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; pointer-events: none; }
+.fa-split-a { left: 7px; }
+.fa-split-b { right: 7px; }
+.fa-split-thumb { position: absolute; top: 2px; bottom: 2px; left: calc(var(--a) - 2px); width: 4px; border-radius: 2px; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); pointer-events: none; }
+
+.fa-summary { margin: 0; padding: 8px 12px; background: var(--panel-2); border-top: 1px solid var(--seam); color: var(--text-2); line-height: 1.45; }
+.fa-foot { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-top: 1px solid var(--seam); color: var(--text-3); font-size: 11px; }
+.fa-foot code { font-family: var(--mono); color: var(--text-2); }
+.fa-fill { flex: 1; }
+
+/* Badges in the scene grid */
+.fa-badge { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 16px; padding: 0 5px; border-radius: 8px; border: 0;
+  font: inherit; font-size: 10px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap;
+  color: var(--text); background: color-mix(in srgb, var(--accent) 26%, var(--panel-3)); }
+.fa-badge:hover { background: color-mix(in srgb, var(--accent) 40%, var(--panel-3)); }
+.fa-badge.off { background: none; color: var(--text-3); padding: 0 3px; opacity: 0; }
+.scene-clip:hover .fa-badge.off, .scene-row-name:hover .fa-badge.off, .fa-badge.off:focus-visible { opacity: 1; }
+.fa-badge.off:hover { color: var(--text); background: var(--hover); }
+.fa-badge b { font-weight: 600; font-size: 11px; }
+.scene-row-active { box-shadow: inset 3px 0 0 var(--play); }

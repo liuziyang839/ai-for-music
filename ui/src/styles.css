@@ -441,6 +441,10 @@ select.input { padding: 0 4px; }
 .roll-vel { height: 76px; flex: none; display: flex; border-top: 1px solid var(--seam); }
 .roll-vel .lbl { width: 70px; flex: none; border-right: 1px solid var(--seam); display: flex; align-items: center; justify-content: center; background: var(--panel); }
 .roll-vel .area { flex: 1; position: relative; }
+.roll-vel .roll-lanes { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 4px 6px; }
+.roll-lanes button { height: 20px; border: 0; border-radius: 3px; background: none; color: var(--text-3); font: inherit; font-size: 11px; cursor: pointer; }
+.roll-lanes button:hover { color: var(--text); background: var(--hover); }
+.roll-lanes button[aria-selected="true"] { color: var(--text); background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
 .roll-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); text-align: center; line-height: 1.7; }
 
 /* ---------- mixer ---------- */
