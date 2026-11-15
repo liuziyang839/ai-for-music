@@ -441,6 +441,9 @@ var mergeMidiClips(Session& session, const var& p) {
             const auto end = std::min(offset + length, n->getEndBeat().inBeats());
             if (end <= at) continue;
             auto copy = te::MidiNote::createNote(*n, te::BeatPosition::fromBeats(at + shift), te::BeatDuration::fromBeats(end - at));
+            copy.removeProperty("AFM_LOOP_IDX", nullptr);
+            copy.removeProperty("AFM_SRC_NOTE_IDX", nullptr);
+            copy.removeProperty("AFM_SRC_START", nullptr);
             const auto noteId = n->state[noteIdProperty].toString();
             const auto loopShift = originalSourceStarts.contains(noteId) ? n->getStartBeat().inBeats() - originalSourceStarts[noteId] : 0;
             shiftOriginalTiming(copy, shift + loopShift);

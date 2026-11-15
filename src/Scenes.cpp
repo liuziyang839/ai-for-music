@@ -2,6 +2,7 @@
 #include "DrumPattern.h"
 #include "Harmony.h"
 #include "Warp.h"
+#include "FollowActions.h"
 
 namespace afm {
 using namespace juce;
@@ -196,7 +197,8 @@ var Session::sceneLibrarySnapshot() const {
         const auto slots = track->getClipSlotList().getClipSlots();
         for (int i = 0; i < std::min(rows.size(), slots.size()); ++i)
             if (auto* clip = slots[i]->getClip(); clip && clip->state.hasProperty(sceneLoop))
-                cells[(size_t)i].add(object({{"trackId", track->itemID.toString()}, {"loop", (bool)clip->state[sceneLoop]}, {"clip", describeClip(*clip)}}));
+                cells[(size_t)i].add(object({{"trackId", track->itemID.toString()}, {"loop", (bool)clip->state[sceneLoop]},
+                    {"clip", describeClip(*clip)}, {"follow", describeCellFollow(*clip)}}));
     }
     Array<var> result;
     for (int i = 0; i < rows.size(); ++i) {
@@ -204,7 +206,8 @@ var Session::sceneLibrarySnapshot() const {
         if (row.state.hasProperty(sceneId))
             result.add(object({{"id", row.state[sceneId]}, {"name", row.name.get()},
                 {"color", "#" + row.colour.get().toDisplayString(false).toLowerCase()},
-                {"stopEmpty", (bool)row.state[stopEmpty]}, {"cells", cells[(size_t)i]}}));
+                {"stopEmpty", (bool)row.state[stopEmpty]}, {"follow", describeSceneFollow(row.state)},
+                {"cells", cells[(size_t)i]}}));
     }
     return result;
 }
@@ -231,10 +234,13 @@ var Session::scenePlaybackSnapshot() const {
         capture = object({{"state", c.active ? "recording" : c.error.isEmpty() ? "ready" : "invalid"},
             {"startBeat", c.start}, {"lengthBeats", c.end - c.start}, {"clipCount", c.count}, {"error", c.error}});
     }
-    return object({{"overrides", overrides}, {"cells", cells}, {"capture", capture}});
+    const auto activeScene = activeFollowSceneId(*edit);
+    return object({{"overrides", overrides}, {"cells", cells}, {"capture", capture},
+        {"activeSceneId", activeScene.isEmpty() ? var() : var(activeScene)}});
 }
 
 void Session::returnSceneTracks(te::AudioTrack* only) {
+    if (edit) notifyFollowStopped(*edit, only ? std::optional(only->itemID) : std::nullopt, std::nullopt);
     for (auto* track : te::getAudioTracks(*edit)) {
         if (only && track != only) continue;
         visitCells(*track, [](te::Clip& clip) { clip.getLaunchHandle()->stop({}); });
@@ -308,6 +314,7 @@ var Session::writeSceneCapture(const var& p) {
             auto state = cell.state.createCopy();
             state.removeProperty(sceneLoop, nullptr);
             state.removeProperty(drumPatternProperty, nullptr);
+            stripFollowActionState(state);
             if (state.getChildWithName(te::IDs::AFM_WARP).isValid()) {
                 trimFade(state, fadeIn, true, sourceTime(cycle) - sourceTime(first), range.getLength().inSeconds());
                 trimFade(state, fadeOut, false, sourceTime(cycle + cell.length) - sourceTime(end), range.getLength().inSeconds());
@@ -324,7 +331,10 @@ var Session::writeSceneCapture(const var& p) {
 }
 
 var Session::executeScenes(const String& method, const var& p, bool liveDrumPlacement) {
-    if (method == "scene.get") return object({{"scenes", sceneLibrarySnapshot()}, {"playback", scenePlaybackSnapshot()}});
+    if (method == "scene.get") return object({{"scenes", sceneLibrarySnapshot()}, {"playback", scenePlaybackSnapshot()},
+        {"followSeed", (int64)projectFollowSeed(*edit)}});
+    if (method == "scene.follow_set") return executeFollowSet(*this, p);
+    if (method == "scene.follow_seed") return executeFollowSeed(*this, p);
     if (method == "scene.capture_write") return writeSceneCapture(p);
     if (method == "scene.capture_discard") { sceneCapture.reset(); return true; }
     if (method == "scene.capture_end") {
@@ -386,6 +396,12 @@ var Session::executeScenes(const String& method, const var& p, bool liveDrumPlac
                 if (&other != cell) other.getLaunchHandle()->stop(target.target);
             });
             if (cell) cell->getLaunchHandle()->play(target.target);
+        }
+        if (row) {
+            if (only) notifyFollowCellLaunched(*edit, only->itemID, row->getIndex(), target.beat, target.target);
+            else notifyFollowSceneLaunched(*edit, row->getIndex(), target.beat, target.target);
+        } else {
+            notifyFollowStopped(*edit, only ? std::optional(only->itemID) : std::nullopt, target.target);
         }
         if (launches > 0 && !transport.isPlaying()) transport.play(false);
         return object({{"beat", target.beat}, {"clipCount", launches}});

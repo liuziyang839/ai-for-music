@@ -1,0 +1,478 @@
+diff --git a/modules/tracktion_engine/midi/tracktion_MidiList.cpp b/modules/tracktion_engine/midi/tracktion_MidiList.cpp
+index 62d81f2..74a43c1 100644
+--- a/modules/tracktion_engine/midi/tracktion_MidiList.cpp
++++ b/modules/tracktion_engine/midi/tracktion_MidiList.cpp
+@@ -353,7 +353,7 @@ static double getNoteEdgeTime (const MidiClip& clip, MidiList::TimeBase tb, cons
+ 
+ static void addToSequence (juce::MidiMessageSequence& seq, const MidiClip& clip, MidiList::TimeBase tb,
+                            const MidiNote& note, int channelNumber, const MidiNote* nextOverlappingNote,
+-                           const GrooveTemplate* grooveTemplate)
++                           const GrooveTemplate* grooveTemplate, int overrideVelocity = -1)
+ {
+     jassert (channelNumber < 17); // SysEx?
+ 
+@@ -370,7 +370,8 @@ static void addToSequence (juce::MidiMessageSequence& seq, const MidiClip& clip,
+ 
+     if (upTime > downTime && upTime > 0.0)
+     {
+-        seq.addEvent (juce::MidiMessage::noteOn (channelNumber, note.getNoteNumber(), (uint8_t) note.getVelocity()), std::max (0.0, downTime));
++        const auto vel = overrideVelocity > 0 ? overrideVelocity : note.getVelocity();
++        seq.addEvent (juce::MidiMessage::noteOn (channelNumber, note.getNoteNumber(), (uint8_t) vel), std::max (0.0, downTime));
+         seq.addEvent (juce::MidiMessage::noteOff (channelNumber, note.getNoteNumber(), static_cast<uint8_t> (note.getNoteOffVelocity())), upTime);
+     }
+ }
+@@ -1880,6 +1881,92 @@ void MidiList::importFromEditTimeSequenceWithNoteExpression (const juce::MidiMes
+ }
+ 
+ //==============================================================================
++namespace
++{
++    thread_local int gPlaybackVariationCycle = -1;
++
++    inline uint32_t afmMix32 (uint32_t h) noexcept
++    {
++        h ^= h >> 16;
++        h *= 0x85ebca6bu;
++        h ^= h >> 13;
++        h *= 0xc2b2ae35u;
++        h ^= h >> 16;
++        return h;
++    }
++
++    inline uint32_t afmHashNote (uint32_t seed, uint32_t cycleIdx, uint32_t noteIdx,
++                                 int pitch, double startBeat, uint32_t salt) noexcept
++    {
++        uint32_t h = afmMix32 (seed ^ 0x9e3779b9u);
++        h = afmMix32 (h ^ (cycleIdx * 0xcc9e2d51u));
++        h = afmMix32 (h ^ (noteIdx * 0x1b873593u));
++        h = afmMix32 (h ^ static_cast<uint32_t> (pitch & 0xff));
++        h = afmMix32 (h ^ static_cast<uint32_t> (std::llround (startBeat * 9600.0)));
++        h = afmMix32 (h ^ salt);
++        return h;
++    }
++
++    inline bool afmEvaluateNoteProbability (uint32_t clipSeed, uint32_t cycleIdx, uint32_t noteIdx,
++                                            const MidiNote& note, int& outVelocity) noexcept
++    {
++        outVelocity = note.getVelocity();
++        const double rawStart = note.state.hasProperty ("AFM_SRC_START")
++            ? static_cast<double> (note.state["AFM_SRC_START"])
++            : note.getStartBeat().inBeats();
++
++        if (note.state.hasProperty ("AFM_CHANCE"))
++        {
++            const double chance = juce::jlimit (0.0, 1.0, static_cast<double> (note.state["AFM_CHANCE"]));
++            if (chance <= 0.0)
++                return false;
++            if (chance < 1.0)
++            {
++                const double u = (static_cast<double> (afmHashNote (clipSeed, cycleIdx, noteIdx, note.getNoteNumber(), rawStart, 0x43484E43u)) + 0.5) / 4294967296.0;
++                if (u >= chance)
++                    return false;
++            }
++        }
++
++        if (note.state.hasProperty ("AFM_VELOCITY_RANGE"))
++        {
++            const int range = juce::jlimit (-127, 127, static_cast<int> (note.state["AFM_VELOCITY_RANGE"]));
++            if (range != 0)
++            {
++                const int baseVel = juce::jlimit (1, 127, note.getVelocity());
++                const int targetVel = juce::jlimit (1, 127, baseVel + range);
++                const int lo = std::min (baseVel, targetVel);
++                const int hi = std::max (baseVel, targetVel);
++                const double u = (static_cast<double> (afmHashNote (clipSeed, cycleIdx, noteIdx, note.getNoteNumber(), rawStart, 0x56454C52u)) + 0.5) / 4294967296.0;
++                outVelocity = juce::jlimit (lo, hi, lo + static_cast<int> (u * static_cast<double> (hi - lo + 1)));
++            }
++        }
++
++        return true;
++    }
++}
++
++int MidiList::setPlaybackVariationCycle (int cycle) noexcept
++{
++    const int prev = gPlaybackVariationCycle;
++    gPlaybackVariationCycle = cycle;
++    return prev;
++}
++
++bool MidiList::hasNoteProbability (const MidiList& list) noexcept
++{
++    for (auto* note : list.getNotes())
++    {
++        if (note->state.hasProperty ("AFM_CHANCE")
++            && std::abs (static_cast<double> (note->state["AFM_CHANCE"]) - 1.0) > 1.0e-9)
++            return true;
++        if (note->state.hasProperty ("AFM_VELOCITY_RANGE")
++            && static_cast<int> (note->state["AFM_VELOCITY_RANGE"]) != 0)
++            return true;
++    }
++    return false;
++}
++
+ juce::MidiMessageSequence MidiList::exportToPlaybackMidiSequence (MidiClip& clip, TimeBase tb, bool generateMPE) const
+ {
+     return clip.edit.engine.getEngineBehaviour().createPlaybackMidiSequence (*this, clip, tb, generateMPE);
+@@ -1939,11 +2026,40 @@ juce::MidiMessageSequence MidiList::createDefaultPlaybackMidiSequence (const Mid
+             addToSequence (destSequence, clip, timeBase, *e, channelNumber);
+     }
+ 
++    const bool evaluateProbability = (timeBase != TimeBase::beatsRaw || gPlaybackVariationCycle >= 0) && hasNoteProbability (list);
++    std::vector<uint8_t> notePlays;
++    std::vector<int> sampledVelocities;
++
++    if (evaluateProbability && numNotes > 0)
++    {
++        const uint32_t clipSeed = static_cast<uint32_t> (static_cast<juce::int64> (clip.state.getProperty ("AFM_CLIP_SEED", 0)));
++        notePlays.resize ((size_t) numNotes, 1);
++        sampledVelocities.resize ((size_t) numNotes, -1);
++
++        for (int i = 0; i < numNotes; ++i)
++        {
++            const auto& note = *notes.getUnchecked (i);
++            const uint32_t cycleIdx = (timeBase == TimeBase::beatsRaw && gPlaybackVariationCycle >= 0)
++                ? static_cast<uint32_t> (gPlaybackVariationCycle)
++                : static_cast<uint32_t> (std::max (0, static_cast<int> (note.state.getProperty ("AFM_LOOP_IDX", 0))));
++            const uint32_t srcIdx = note.state.hasProperty ("AFM_SRC_NOTE_IDX")
++                ? static_cast<uint32_t> (std::max (0, static_cast<int> (note.state["AFM_SRC_NOTE_IDX"])))
++                : static_cast<uint32_t> (i);
++
++            int vel = note.getVelocity();
++            notePlays[(size_t) i] = afmEvaluateNoteProbability (clipSeed, cycleIdx, srcIdx, note, vel) ? 1u : 0u;
++            sampledVelocities[(size_t) i] = vel;
++        }
++    }
++
+     // Then the note events
+     if (! generateMPE)
+     {
+         for (int i = 0; i < numNotes; ++i)
+         {
++            if (evaluateProbability && ! notePlays[(size_t) i])
++                continue;
++
+             auto& note = *notes.getUnchecked (i);
+ 
+             // check for subsequent overlaps
+@@ -1958,6 +2074,9 @@ juce::MidiMessageSequence MidiList::createDefaultPlaybackMidiSequence (const Mid
+ 
+             for (int j = i + 1; j < numNotes; ++j)
+             {
++                if (evaluateProbability && ! notePlays[(size_t) j])
++                    continue;
++
+                 const auto& note2 = *notes.getUnchecked (j);
+                 const auto s = note2.getStartBeat();
+ 
+@@ -1972,15 +2091,21 @@ juce::MidiMessageSequence MidiList::createDefaultPlaybackMidiSequence (const Mid
+             }
+ 
+             if (thisNoteEnd > firstNoteBeat)
+-                addToSequence (destSequence, clip, timeBase, note, channelNumber, nextOverlappingNote, grooveTemplate);
++                addToSequence (destSequence, clip, timeBase, note, channelNumber, nextOverlappingNote, grooveTemplate,
++                               evaluateProbability ? sampledVelocities[(size_t) i] : -1);
+         }
+     }
+     else
+     {
+         MPEChannelAssigner assigner (destSequence, clip, timeBase, grooveTemplate);
+ 
+-        for (auto note : notes)
+-            assigner.addNote (*note);
++        for (int i = 0; i < numNotes; ++i)
++        {
++            if (evaluateProbability && ! notePlays[(size_t) i])
++                continue;
++
++            assigner.addNote (*notes.getUnchecked (i));
++        }
+     }
+ 
+     // Add the SysEx events:
+diff --git a/modules/tracktion_engine/midi/tracktion_MidiList.h b/modules/tracktion_engine/midi/tracktion_MidiList.h
+index 8ccc92e..aca18b3 100644
+--- a/modules/tracktion_engine/midi/tracktion_MidiList.h
++++ b/modules/tracktion_engine/midi/tracktion_MidiList.h
+@@ -150,6 +150,8 @@ public:
+ 
+     /** Creates the default MIDI playback sequence. */
+     static juce::MidiMessageSequence createDefaultPlaybackMidiSequence (const MidiList&, MidiClip&, TimeBase, bool generateMPE);
++    static int setPlaybackVariationCycle (int cycle) noexcept;
++    static bool hasNoteProbability (const MidiList&) noexcept;
+ 
+     //==============================================================================
+     static bool looksLikeMPEData (const juce::File&);
+diff --git a/modules/tracktion_engine/model/clips/tracktion_MidiClip.cpp b/modules/tracktion_engine/model/clips/tracktion_MidiClip.cpp
+index 021d3e0..72ba2e0 100644
+--- a/modules/tracktion_engine/model/clips/tracktion_MidiClip.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_MidiClip.cpp
+@@ -30,8 +30,10 @@ static std::unique_ptr<MidiList> createLoopRangeDefinesAllRepetitionsSequence (M
+         const auto nextLoopPos = loopLengthBeats * (i + 1);
+ 
+         // add the midi notes
++        int srcNoteIdx = 0;
+         for (auto note : notes)
+         {
++            const int currentSrcIdx = srcNoteIdx++;
+             auto start  = (note->getStartBeat() - loopStartBeats) + loopPos;
+             auto length = note->getLengthBeats();
+ 
+@@ -45,7 +47,13 @@ static std::unique_ptr<MidiList> createLoopRangeDefinesAllRepetitionsSequence (M
+                 length = length - ((start + length) - nextLoopPos);
+ 
+             if (start >= loopPos && start < nextLoopPos && length > BeatDuration())
+-                v.addChild (MidiNote::createNote (*note, toPosition (start), length), -1, nullptr);
++            {
++                auto copied = MidiNote::createNote (*note, toPosition (start), length);
++                copied.setProperty ("AFM_LOOP_IDX", i, nullptr);
++                copied.setProperty ("AFM_SRC_NOTE_IDX", currentSrcIdx, nullptr);
++                copied.setProperty ("AFM_SRC_START", note->getStartBeat().inBeats(), nullptr);
++                v.addChild (copied, -1, nullptr);
++            }
+         }
+ 
+         // add the sysex
+@@ -788,7 +796,8 @@ void MidiClip::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Iden
+         else if (id == IDs::volDb || id == IDs::mpeMode
+                  || id == IDs::loopStartBeats || id == IDs::loopLengthBeats
+                  || id == IDs::loopedSequenceType
+-                 || id == IDs::grooveStrength)
++                 || id == IDs::grooveStrength
++                 || id == juce::Identifier ("AFM_CLIP_SEED"))
+         {
+             clearCachedLoopSequence();
+         }
+diff --git a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+index 9ebe388..e0e9f19 100644
+--- a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+@@ -168,7 +168,7 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
+                         || i == IDs::loopedSequenceType || i == IDs::grooveStrength
+                         || i == IDs::proxyAllowed || i == IDs::resamplingQuality || i == IDs::warpTime
+                         || i == IDs::disabled || i == IDs::followActionBeats || i == IDs::followActionNumLoops
+-                        || i == IDs::followActionDurationType)
++                        || i == IDs::followActionDurationType || i == juce::Identifier ("AFM_CLIP_SEED"))
+             {
+                 restart();
+             }
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
+index 6029589..35309e1 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_ArrangerLauncherSwitchingNode.cpp
+@@ -139,6 +139,7 @@ void ArrangerLauncherSwitchingNode::prefetchBlock (juce::Range<int64_t> referenc
+ void ArrangerLauncherSwitchingNode::process (ProcessContext& pc)
+ {
+     activeNode->store (this, std::memory_order_release);
++    track->edit.engine.getEngineBehaviour().prepareLauncherBlock (track->edit, getProcessState(), pc.referenceSampleRange, track->edit.isRendering());
+ 
+     auto destAudioView = pc.buffers.audio;
+     assert (destAudioView.getNumChannels() == launcherSampleFader->getNumChannels());
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 3c11bcb..2d9da83 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -783,8 +783,23 @@ std::unique_ptr<tracktion::graph::Node> createNodeForMidiClip (MidiClip& clip, c
+ 
+     if (timeBase == MidiList::TimeBase::beatsRaw)
+     {
++        auto& sourceList = audition ? *audition : clip.getSequence();
++        const int numVariations = MidiList::hasNoteProbability (sourceList) ? 256 : 1;
+         std::vector<juce::MidiMessageSequence> sequences;
+-        sequences.emplace_back ((audition ? *audition : clip.getSequence()).exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
++        sequences.reserve ((size_t) numVariations);
++        if (numVariations == 1)
++        {
++            sequences.emplace_back (sourceList.exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
++        }
++        else
++        {
++            for (int cycle = 0; cycle < numVariations; ++cycle)
++            {
++                const int previousCycle = MidiList::setPlaybackVariationCycle (cycle);
++                struct Guard { int prev; ~Guard() { MidiList::setPlaybackVariationCycle (prev); } } guard { previousCycle };
++                sequences.emplace_back (sourceList.exportToPlaybackMidiSequence (clip, timeBase, generateMPE));
++            }
++        }
+         const auto clipBeatRange = role == ClipRole::launcher ? getLauncherContentRange (clip)
+                                                               : BeatRange (clip.getStartBeat(), clip.getEndBeat());
+ 
+@@ -1296,7 +1311,9 @@ std::unique_ptr<tracktion::graph::Node> createClipsNode (AudioTrack& at, const T
+         return false;
+     };
+ 
+-    if (params.allowClipSlots && params.forRendering && at.playSlotClips.get()
++    const bool renderClipSlots = params.forRendering && at.edit.engine.getEngineBehaviour().shouldRenderClipSlots (at.edit);
++
++    if (params.allowClipSlots && params.forRendering && ! renderClipSlots && at.playSlotClips.get()
+          && ! isRenderingArrangerClipsOnTrack())
+         return {};
+ 
+@@ -1310,7 +1327,7 @@ std::unique_ptr<tracktion::graph::Node> createClipsNode (AudioTrack& at, const T
+     if (auto araNode = createARAClipsNode (clips, trackMuteState, params))
+         arrangerNodes.push_back (std::move (araNode));
+ 
+-    if (! params.allowClipSlots || params.forRendering)
++    if (! params.allowClipSlots || (params.forRendering && ! renderClipSlots))
+     {
+         if (arrangerNodes.empty())
+             return {};
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
+index f8b26d6..f29c989 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
+@@ -750,6 +750,7 @@ public:
+ 
+     //==============================================================================
+     virtual void cacheSequence (double /*offset*/, std::optional<juce::Range<double>> /*clipRange*/) {}
++    virtual void setSequenceIndex (size_t) {}
+ 
+     virtual void setTime (double) = 0;
+     virtual bool advance() = 0;
+@@ -889,6 +890,9 @@ public:
+           groove (grooveTemplate),
+           grooveStrength (grooveStrength_)
+     {
++        if (! sequences.empty())
++            currentSequenceIndex = sequences.size() - 1;
++
+         // Cache the sequence at 0.0 time to reserve the required storage
+         cacheSequence (0.0, {});
+ 
+@@ -947,6 +951,13 @@ public:
+         generator.setTime (editBeatPosition + cachedSequenceOffset);
+     }
+ 
++    void setSequenceIndex (size_t idx) override
++    {
++        explicitSequenceIndexing = true;
++        if (! sequences.empty())
++            currentSequenceIndex = idx % sequences.size();
++    }
++
+     void cacheSequence (double offsetBeats, std::optional<juce::Range<double>> clipRange) override
+     {
+         // Create a new sequence by:
+@@ -958,7 +969,7 @@ public:
+         // - Setting the sequence to be iterated
+         // - Updating the offset used
+ 
+-        if (sequences.size() > 0)
++        if (sequences.size() > 0 && ! explicitSequenceIndexing)
+             if (++currentSequenceIndex >= sequences.size())
+                 currentSequenceIndex = 0;
+ 
+@@ -1023,6 +1034,7 @@ private:
+ 
+     size_t currentSequenceIndex = 0;
+     double cachedSequenceOffset = 0.0;
++    bool explicitSequenceIndexing = false;
+ };
+ 
+ //==============================================================================
+@@ -1123,6 +1135,13 @@ public:
+         return generator->exhausted();
+     }
+ 
++    void setSequenceIndex (size_t idx) override
++    {
++        generator->setSequenceIndex (idx);
++        if (loopTimes.isEmpty())
++            generator->cacheSequence (0.0, {});
++    }
++
+ private:
+     //==============================================================================
+     std::unique_ptr<MidiGenerator> generator;
+@@ -1149,6 +1168,7 @@ private:
+             return;
+ 
+         loopIndex = newLoopIndex;
++        generator->setSequenceIndex (static_cast<size_t> (std::max (0, loopIndex)));
+         const auto sequenceOffset = clipRange.getStart() + (loopIndex * loopTimes.getLength());
+         generator->cacheSequence (sequenceOffset, loopTimes + sequenceOffset);
+     }
+@@ -1214,6 +1234,11 @@ public:
+         return generator->exhausted();
+     }
+ 
++    void setSequenceIndex (size_t idx) override
++    {
++        generator->setSequenceIndex (idx);
++    }
++
+ private:
+     //==============================================================================
+     std::unique_ptr<MidiGenerator> generator;
+@@ -1276,17 +1301,30 @@ public:
+             shouldCreateMessagesForTime |= std::any_of (sequences.begin(), sequences.end(), MidiHelpers::hasArticulationEvents);
+         }
+ 
++        hasMultipleSequences = sequences.size() > 1;
+         auto cachingGenerator = std::make_unique<CachingMidiEventGenerator> (std::move (sequences),
+                                                                              std::move (quantisation), std::move (groove), grooveStrength);
+         auto loopedGenerator = std::make_unique<LoopedMidiEventGenerator> (std::move (cachingGenerator),
+                                                                            activeNoteList, clipRangeRaw, loopRangeRaw);
+         generator = std::make_unique<OffsetMidiEventGenerator> (std::move (loopedGenerator),
+                                                                 offset.inBeats(), dynamicOffsetBeats);
++        if (hasMultipleSequences && loopRangeRaw.isEmpty() && dynamicOffsetBeats != nullptr)
++        {
++            const auto cycle = static_cast<size_t> (std::max<int64_t> (0, std::llround (dynamicOffsetBeats->inBeats()
++                / std::max (0.0001, editRange.getLength().inBeats()))));
++            generator->setSequenceIndex (cycle);
++        }
+ 
+         controllerMessagesScratchBuffer.ensureStorageAllocated (32);
+         initialised = true;
+     }
+ 
++    void setLauncherCycleIndex (size_t cycleIndex)
++    {
++        if (initialised && hasMultipleSequences && loopRange.isEmpty() && generator != nullptr)
++            generator->setSequenceIndex (cycleIndex);
++    }
++
+     const std::shared_ptr<ActiveNoteList>& getActiveNoteList() const
+     {
+         return activeNoteList;
+@@ -1509,6 +1547,7 @@ private:
+     GrooveTemplate groove;
+     float grooveStrength = 0.0f;
+     bool initialised = false;
++    bool hasMultipleSequences = false;
+ 
+     bool shouldCreateMessagesForTime = false, shouldSendNoteOffsForNotesNoLongerPlaying = false;
+     juce::Array<juce::MidiMessage> controllerMessagesScratchBuffer;
+@@ -1566,6 +1605,9 @@ void LoopingMidiNode::setDynamicOffsetBeats (BeatDuration newOffset)
+         return;
+ 
+     (*dynamicOffsetBeats) = newOffset;
++    const auto cycle = static_cast<size_t> (std::max<int64_t> (0, std::llround (newOffset.inBeats()
++        / std::max (0.0001, editRange.getLength().inBeats()))));
++    generatorAndNoteList->setLauncherCycleIndex (cycle);
+ }
+ 
+ void LoopingMidiNode::killActiveNotes (MidiMessageArray& dest, double timestampForNoteOffs)
+diff --git a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+index 366275a..bb7c981 100644
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -10,6 +10,8 @@
+ 
+ namespace tracktion::inline engine {
+ 
++struct ProcessState;
++
+ /**
+     Contains the limits of the various elements that can be added to an Edit.
+     @see EngineBehaviour::getEditLimits
+@@ -336,6 +338,9 @@ public:
+ 
+     /// Restore a custom control surface from custom XML
+     virtual ControlSurface* getCustomControlSurfaceForXML (ExternalControllerManager&, const juce::XmlElement&)     { return {}; }
++
++    virtual void prepareLauncherBlock (Edit&, ProcessState&, juce::Range<int64_t>, bool)                            {}
++    virtual bool shouldRenderClipSlots (const Edit&) const                                                          { return false; }
+ };
+ 
+ } // namespace tracktion::inline engine

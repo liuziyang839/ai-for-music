@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "ParallelRacks.h"
+#include "FollowActions.h"
 #include <limits>
 
 namespace afm {
@@ -80,12 +81,19 @@ var Session::startTrackRender(const String& method, const var& p) {
     const auto mode = freeze && p.hasProperty("mode") ? stringField(p, "mode") : "pre_fader";
     require(mode == "pre_fader" || mode == "instrument", "Unknown freeze mode");
     const bool sourceOnly = mode == "instrument";
+    const auto explicitSceneId = (p.hasProperty("sceneId") && !p["sceneId"].isVoid()) ? stringField(p, "sceneId") : String();
+    const auto* material = aux ? track(instrumentOutputSource(*source)["trackId"].toString()) : source;
+    const bool sceneMode = explicitSceneId.isNotEmpty() || hasActiveScenePlayback(*edit, material);
     if (freeze) {
         require(!isFrozenTrack(*source), "This track is already frozen");
         require(canFreezeTrack(*source), "Freeze is unavailable for multi-output instruments");
         require(!(bool)source->state["AFM_ARMED"], "Disarm the track before freezing");
         require(!edit->getTransport().isPlaying(), "Stop playback before freezing");
-        require(!p.hasProperty("startBeat") && !p.hasProperty("endBeat"), "Freeze always renders the whole track");
+        if (sceneMode)
+            require(!p.hasProperty("startBeat") || numberField(p, "startBeat", 0, 1000000) == 0.0,
+                "Scene freeze starts at beat 0");
+        else
+            require(!p.hasProperty("startBeat") && !p.hasProperty("endBeat"), "Freeze always renders the whole track");
     }
     const auto slots = freeze ? pluginsToFreeze(*source, sourceOnly) : Array<te::Plugin*>{};
     require(!sourceOnly || !slots.isEmpty(), "Source-only freeze requires an instrument");
@@ -94,16 +102,30 @@ var Session::startTrackRender(const String& method, const var& p) {
         if (auto* rack = parallelRack(*plugin))
             for (auto* member : rack->type->getPlugins()) require(isPluginReady(*member), "Plugin is still loading: " + member->getName());
     }
-    const auto* material = aux ? track(instrumentOutputSource(*source)["trackId"].toString()) : source;
     double first = std::numeric_limits<double>::infinity(), last = 0;
     for (auto* clip : material->getClips()) {
         first = jmin(first, clip->getPosition().getStart().inSeconds());
         last = jmax(last, clip->getPosition().getEnd().inSeconds());
     }
+    if (sceneMode) {
+        const double reqStartBeat = p.hasProperty("startBeat") ? numberField(p, "startBeat", 0, 1000000) : 0.0;
+        const double fallbackEndBeat = p.hasProperty("beats")
+            ? (reqStartBeat + numberField(p, "beats", 0.0625, 1000000))
+            : (p.hasProperty("endBeat")
+                ? numberField(p, "endBeat", 0, 1000000)
+                : defaultSceneRenderEndBeat(*edit, reqStartBeat, explicitSceneId, material));
+        first = jmin(first, beatTime(*edit, reqStartBeat).inSeconds());
+        last = jmax(last, beatTime(*edit, fallbackEndBeat).inSeconds());
+    }
     require(std::isfinite(first) && last > first, "This track has no clips to render");
-    const bool hasRange = p.hasProperty("startBeat") || p.hasProperty("endBeat");
-    const auto start = hasRange ? beatTime(*edit, numberField(p, "startBeat", 0, 1000000)).inSeconds() : jmax(0.0, first);
-    const auto end = hasRange ? beatTime(*edit, numberField(p, "endBeat", 0, 1000000)).inSeconds() : last;
+    const bool hasRange = (!freeze || sceneMode) && (p.hasProperty("startBeat") || p.hasProperty("endBeat") || p.hasProperty("beats"));
+    const auto start = (p.hasProperty("startBeat") && !freeze)
+        ? beatTime(*edit, numberField(p, "startBeat", 0, 1000000)).inSeconds() : jmax(0.0, first);
+    const auto end = p.hasProperty("endBeat")
+        ? beatTime(*edit, numberField(p, "endBeat", 0, 1000000)).inSeconds()
+        : (p.hasProperty("beats")
+            ? beatTime(*edit, timeBeat(*edit, te::TimePosition::fromSeconds(start)) + numberField(p, "beats", 0.0625, 1000000)).inSeconds()
+            : last);
     require(end > start && start < last && end > first, "Render range must overlap the track");
     const auto tail = p.hasProperty("tailSeconds") ? numberField(p, "tailSeconds", 0, 30) : 0.0;
     require(tail == 0 || end >= last - 1e-6, "Track render tails require the range to reach the last clip");
@@ -146,8 +168,12 @@ var Session::startTrackRender(const String& method, const var& p) {
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
     job->result = object({{"trackId", render.trackId.toString()}, {"trackName", render.trackName}, {"operation", freeze ? "freeze" : "bounce"}});
     try {
+        const auto sceneRender = sceneMode
+            ? buildSceneRenderState(*edit, timeBeat(*edit, te::TimePosition::fromSeconds(start)), explicitSceneId)
+            : ValueTree{};
         captureNativeParameterState(true);
         require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save track render snapshot");
+        writeSceneRenderMetadata(job->snapshotFile, sceneRender);
         for (auto* plugin : slots) if (dynamic_cast<te::ExternalPlugin*>(plugin)) {
             ValueTree chunk("CHUNK");
             chunk.setProperty("instanceId", plugin->itemID.toString(), nullptr);

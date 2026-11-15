@@ -108,6 +108,10 @@ PluginStateProperties = Annotated[dict[Id, PluginStateValue], Field(description=
 ))]
 
 
+NoteChance = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)] | Annotated[int, Field(strict=True, ge=0, le=1)]
+NoteVelocityRange = Annotated[int, Field(strict=True, ge=-127, le=127)]
+
+
 class MidiNote(InputModel):
     pitch: Annotated[int, Field(strict=True, ge=0, le=127)] | Annotated[
         str, Field(pattern=r"^\s*[A-Ga-g][#b♯♭]?-?\d{1,2}\s*$")
@@ -117,15 +121,29 @@ class MidiNote(InputModel):
     length_beats: Annotated[float, Field(ge=0.001, le=4096, allow_inf_nan=False,
                                         description="Duration in quarter-note beats, 0.001..4096; must fit inside the clip.")]
     velocity: Annotated[int, Field(strict=True, ge=1, le=127, description="MIDI velocity, integer 1..127.")] = 100
+    chance: Annotated[NoteChance | None, Field(
+        description="Optional per-note playback probability 0..1 (default 1.0 plays every cycle).")] = None
+    velocity_range: Annotated[NoteVelocityRange | None, Field(
+        description="Optional signed uniform velocity deviation -127..127 around velocity (default 0).")] = None
 
     @field_validator("pitch")
     @classmethod
     def resolve_pitch(cls, value: int | str) -> int:
         return parse_note_pitch(value)
 
+    @field_validator("chance")
+    @classmethod
+    def normalize_chance(cls, value: float | int | None) -> float | None:
+        return None if value is None else float(value)
+
     def native(self) -> dict:
-        return {"pitch": self.pitch, "startBeat": self.start_beat,
+        item = {"pitch": self.pitch, "startBeat": self.start_beat,
                 "lengthBeats": self.length_beats, "velocity": self.velocity}
+        if self.chance is not None and abs(float(self.chance) - 1.0) > 1e-9:
+            item["chance"] = float(self.chance)
+        if self.velocity_range not in (None, 0):
+            item["velocityRange"] = self.velocity_range
+        return item
 
 
 Notes = Annotated[list[MidiNote], Field(max_length=10000, description=(
@@ -748,6 +766,15 @@ class SetSceneCell(InputModel):
 
 
 SceneCommand = Annotated[SaveScene | RemoveScene | MoveScene | SetSceneCell, Field(discriminator="action")]
+
+FollowActionType = Literal["none", "stop", "again", "previous", "next", "first", "last", "any", "other", "jump"]
+FollowQuantize = Literal["none", "bar", "beat", "half", "immediate"]
+FollowSeed = Annotated[int, Field(strict=True, ge=0, le=4294967295, description="Unsigned 32-bit PRNG seed, 0..4294967295.")]
+FollowChance = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)] | Annotated[int, Field(strict=True, ge=0, le=1)]
+FollowBeats = Annotated[float, Field(strict=True, ge=0.0625, le=4096, allow_inf_nan=False)] | Annotated[int, Field(strict=True, ge=1, le=4096)]
+FollowLoops = Annotated[int, Field(strict=True, ge=1, le=1024, description="Number of follow-time cycles before evaluating A/B, 1..1024.")]
+FollowBars = Annotated[int, Field(strict=True, ge=1, le=1024, description="Number of bars before evaluating scene follow actions, 1..1024.")]
+JumpIndex = Annotated[int, Field(strict=True, ge=0, le=63, description="Zero-based target scene row index.")]
 
 
 PitchClass = Annotated[

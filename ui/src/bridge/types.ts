@@ -9,6 +9,8 @@ export interface Note {
   lengthBeats: number;
   velocity: number;
   startsBeforeClip?: boolean;
+  chance?: number;
+  velocityRange?: number;
 }
 
 export type ArticulationKind = "key" | "cc" | "program";
@@ -22,6 +24,7 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  seed?: number;
   player?: PlayerSettings;
   scale?: MidiScale & { inherited: boolean };
   referenceNotes?: Note[];
@@ -519,6 +522,7 @@ export interface Session {
   drumPatterns?: DrumPatternSummary[];
   grooves?: GrooveSummary[];
   scenes?: Scene[];
+  sceneFollowSeed?: number;
   scenePlayback?: ScenePlayback;
   revision: number;
   presetLibraryRevision?: number;
@@ -799,12 +803,39 @@ export interface HarmonyPart {
 export interface HarmonyPreview { startBeat: number; endBeat: number; part: HarmonyPart; notes: Note[] }
 
 export type SceneQuantize = "bar" | "beat" | "half" | "immediate";
-export interface SceneCell { trackId: string; loop: boolean; clip: Clip }
-export interface Scene { id: string; name: string; color: string; stopEmpty: boolean; cells: SceneCell[] }
+export type FollowActionType = "none" | "stop" | "again" | "previous" | "next" | "first" | "last" | "any" | "other" | "jump";
+export type FollowQuantize = "none" | "bar" | "beat" | "half";
+export interface CellFollowAction {
+  enabled: boolean;
+  actionA: FollowActionType;
+  actionB: FollowActionType;
+  chanceA: number;
+  chanceB: number;
+  linked: boolean;
+  followBeats: number;
+  loops: number;
+  jumpIndexA: number;
+  jumpIndexB: number;
+  quantize: FollowQuantize;
+}
+export interface SceneFollowAction {
+  enabled: boolean;
+  actionA: FollowActionType;
+  actionB: FollowActionType;
+  chanceA: number;
+  chanceB: number;
+  bars: number;
+  jumpIndexA: number;
+  jumpIndexB: number;
+  quantize: FollowQuantize;
+}
+export interface SceneCell { trackId: string; loop: boolean; clip: Clip; follow?: CellFollowAction }
+export interface Scene { id: string; name: string; color: string; stopEmpty: boolean; follow?: SceneFollowAction; cells: SceneCell[] }
 export interface ScenePlayback {
   overrides: string[];
   cells: Record<string, { queued: "play" | "stop" | null; playing: boolean; phaseBeat: number }>;
   capture: { state: "recording" | "ready" | "invalid"; startBeat: number; lengthBeats: number; clipCount: number; error: string } | null;
+  activeSceneId?: string | null;
 }
 
 export interface Transport {
