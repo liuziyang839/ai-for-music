@@ -323,7 +323,7 @@ var Session::writeSceneCapture(const var& p) {
     return object({{"startBeat", start}, {"clipIds", ids}});
 }
 
-var Session::executeScenes(const String& method, const var& p) {
+var Session::executeScenes(const String& method, const var& p, bool liveDrumPlacement) {
     if (method == "scene.get") return object({{"scenes", sceneLibrarySnapshot()}, {"playback", scenePlaybackSnapshot()}});
     if (method == "scene.capture_write") return writeSceneCapture(p);
     if (method == "scene.capture_discard") { sceneCapture.reset(); return true; }
@@ -391,7 +391,8 @@ var Session::executeScenes(const String& method, const var& p) {
         return object({{"beat", target.beat}, {"clipCount", launches}});
     }
 
-    require(!transport.isPlaying() && !transport.isRecording(), "Stop playback before editing the scene grid");
+    require(!transport.isRecording() && (!transport.isPlaying() || (liveDrumPlacement && method == "scene.cell_set")),
+        "Stop playback before editing the scene grid");
     auto& list = edit->getSceneList();
     auto* undo = &edit->getUndoManager();
     if (method == "scene.save") {
@@ -457,7 +458,7 @@ var Session::executeScenes(const String& method, const var& p) {
     require(existing != nullptr, "Add a clip to this scene cell first");
     if (name.isNotEmpty()) existing->setName(name);
     existing->state.setProperty(sceneLoop, loop, undo);
-    edit->restartPlayback();
+    if (!liveDrumPlacement) edit->restartPlayback();
     return object({{"clipId", existing->itemID.toString()}});
 }
 }

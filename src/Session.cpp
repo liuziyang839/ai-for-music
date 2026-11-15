@@ -913,6 +913,7 @@ var Session::request(const var& envelope, Source source) {
         if (!live) for (auto& job : jobs) updateJob(*job);
         const bool readOnly = readCommand || (method == "track.automation_mode"
             && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
+        if (!readOnly && method != "drum.pattern_save") drumSaveBurst = {};
         const bool startsTrackRender = method == "stems.separate" || method == "track.freeze" || method == "track.bounce"
             || (method == "audio.transient_apply" && envelope["params"]["mode"].toString() == "pads");
         const bool chainStop = method == "chain.stop" || (chainPlayback
@@ -946,7 +947,8 @@ var Session::request(const var& envelope, Source source) {
             if (midiTakePreview && !midiPreviewCommand && !midiPreviewStop && method != "midi.export") stopMidiTakePreview();
             if (!mixAuditionCommand && method != "project.save" && method != "midi.export") stopMixAudition();
             if (!live && aiPlayers && aiPlayers->finishGesture()) ++revision;
-            transaction = !live && !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload";
+            // Drum saves validate before opening or joining their 300 ms undo group.
+            transaction = !live && !method.startsWith("edit.") && !isAudition && !libraryOnly && method != "recovery.choose" && method != "midi.export" && method != "plugin.isolation.reload" && method != "drum.pattern_save";
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
@@ -968,7 +970,8 @@ var Session::request(const var& envelope, Source source) {
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
         }
         auto result = execute(method, args);
-        if (aiPlayers && !live && !readOnly && transaction && !startsTrackRender
+        const bool drumSaved = method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty();
+        if (aiPlayers && !live && !readOnly && (transaction || drumSaved) && !startsTrackRender
             && method != "project.save" && method != "project.save_as") aiPlayers->refresh(&edit->getUndoManager());
         if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate") refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
@@ -992,13 +995,19 @@ var Session::request(const var& envelope, Source source) {
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();
                 edit->getUndoManager().beginNewTransaction();
-            } else if (transaction) settleClipOrder(*edit);
+            } else if (transaction || drumSaved) settleClipOrder(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit, {}, refreshTarget.get());
             if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();
+        }
+        if (method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty()) {
+            drumSaveBurst.revision = revision;
+            Array<const UndoableAction*> actions;
+            edit->getUndoManager().getActionsInCurrentTransaction(actions);
+            drumSaveBurst.tail = actions.getLast();
         }
         if (live && result.isObject())
             result.getDynamicObject()->setProperty("elapsedMicros",

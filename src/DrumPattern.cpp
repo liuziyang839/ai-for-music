@@ -1,6 +1,7 @@
 #include "DrumPattern.h"
 #include "TrackVersions.h"
 #include "Timeline.h"
+#include <cmath>
 
 namespace afm {
 using namespace juce;
@@ -15,6 +16,7 @@ struct Step {
 };
 struct Lane {
     int note = 0, cycle = 0;
+    double grid = 0; // Zero inherits the pattern grid, including in legacy projects.
     std::vector<Step> steps;
     bool operator==(const Lane&) const = default;
 };
@@ -25,7 +27,28 @@ struct Pattern {
     uint32_t seed = 0;
     std::vector<Lane> lanes;
     double length() const { return grid * count; }
+    double rate(const Lane& lane) const { return lane.grid > 0 ? lane.grid : grid; }
+    int steps(const Lane& lane) const { return std::max(1, (int)std::lround(length() / rate(lane) + 1e-12)); }
 };
+
+double canonicalRate(double value) {
+    if (value <= 0) return 0;
+    for (const auto denominator : {1, 2, 3, 4, 6, 8, 12, 16})
+        if (std::abs(value - 1.0 / denominator) < 1e-9) return 1.0 / denominator;
+    return value;
+}
+
+double stepRate(const var& params, double legacy = 0, bool inheritLegacy = false) {
+    const auto value = numberField(params, "stepBeats", 1.0 / 16 - 1e-5, 1.0 + 1e-5);
+    if (!inheritLegacy && legacy > 0 && std::abs(value - legacy) < 1e-9) return legacy;
+    for (const auto denominator : {1, 2, 3, 4, 6, 8, 12, 16})
+        if (std::abs(value - 1.0 / denominator) < 1e-5) return 1.0 / denominator;
+    // Older versions accepted other pattern rates. A full editor round trip
+    // may echo that stored rate, including the effective rate of inherited rows.
+    if (legacy > 0 && std::abs(value - legacy) < 1e-9) return inheritLegacy ? 0 : legacy;
+    require(false, "stepBeats must be 1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12 or 1/16 beats");
+    return value;
+}
 
 ValueTree patternState(const te::Edit& edit, const String& id) {
     auto state = edit.state.getChildWithName(libraryType).getChildWithProperty("id", id);
@@ -34,13 +57,14 @@ ValueTree patternState(const te::Edit& edit, const String& id) {
 }
 
 Pattern readPattern(ValueTree state, bool full = true) {
-    Pattern p{state["id"].toString(), state["name"].toString(), (int)state["stepCount"], (double)state["stepBeats"], (double)state["swing"]};
+    Pattern p{state["id"].toString(), state["name"].toString(), (int)state["stepCount"], canonicalRate((double)state["stepBeats"]), (double)state["swing"]};
     p.seed = (uint32_t)(int)state.getProperty("seed", 0);
     if (!full) return p;
     for (const auto& row : state) {
-        Lane lane{(int)row["note"], (int)row["cycle"]};
+        Lane lane{(int)row["note"], (int)row["cycle"], canonicalRate((double)row.getProperty("stepBeats", 0.0))};
         for (const auto& hit : row)
             lane.steps.push_back({(int)hit["index"], (int)hit["velocity"], (int)hit["repeats"], (double)hit["offset"], (double)hit["gate"], (double)hit.getProperty("probability", 1.0)});
+        std::sort(lane.steps.begin(), lane.steps.end(), [](const auto& a, const auto& b) { return a.index < b.index; });
         p.lanes.push_back(std::move(lane));
     }
     return p;
@@ -50,6 +74,7 @@ ValueTree storePattern(const Pattern& p) {
     auto state = te::createValueTree(patternType, "id", p.id, "name", p.name, "stepCount", p.count, "stepBeats", p.grid, "swing", p.swing, "seed", (int)p.seed);
     for (const auto& row : p.lanes) {
         auto lane = te::createValueTree(laneType, "note", row.note, "cycle", row.cycle);
+        if (row.grid > 0) lane.setProperty("stepBeats", row.grid, nullptr);
         for (const auto& hit : row.steps)
             lane.appendChild(te::createValueTree(stepType, "index", hit.index, "velocity", hit.velocity,
                 "repeats", hit.repeats, "offset", hit.offset, "gate", hit.gate, "probability", hit.probability), nullptr);
@@ -65,9 +90,10 @@ String patternName(const var& p) {
 }
 
 Pattern draftPattern(const var& params, Pattern p) {
+    const auto legacyGrid = p.id.isNotEmpty() ? p.grid : 0;
     if (p.id.isEmpty() || params.hasProperty("name")) p.name = patternName(params);
     if (params.hasProperty("stepCount")) p.count = integerField(params, "stepCount", 1, maxSteps);
-    if (params.hasProperty("stepBeats")) p.grid = numberField(params, "stepBeats", 0.125, 1.0);
+    if (params.hasProperty("stepBeats")) p.grid = stepRate(params, legacyGrid);
     if (params.hasProperty("swing")) p.swing = numberField(params, "swing", 0, 0.4);
     if (params.hasProperty("seed")) p.seed = (uint32_t)integerField(params, "seed", 0, 2147483647);
     if (params.hasProperty("lanes")) {
@@ -78,14 +104,16 @@ Pattern draftPattern(const var& params, Pattern p) {
         for (const auto& row : *rows) {
             Lane lane;
             lane.note = integerField(row, "note", 0, 127);
-            lane.cycle = row.hasProperty("cycle") ? integerField(row, "cycle", 0, p.count) : 0;
+            if (row.hasProperty("stepBeats")) lane.grid = stepRate(row, legacyGrid, true);
+            const auto count = p.steps(lane);
+            lane.cycle = row.hasProperty("cycle") ? integerField(row, "cycle", 0, count) : 0;
             require(usedNotes.insert(lane.note).second, "Drum lane notes must be unique");
             const auto* hits = row["steps"].getArray();
-            require(hits && hits->size() <= p.count, "Invalid drum steps array");
+            require(hits && hits->size() <= count, "Invalid drum steps array");
             std::set<int> indices;
             for (const auto& item : *hits) {
                 Step hit;
-                hit.index = integerField(item, "index", 0, p.count - 1);
+                hit.index = integerField(item, "index", 0, count - 1);
                 require(indices.insert(hit.index).second, "Drum steps in a lane must be unique");
                 if (item.hasProperty("velocity")) hit.velocity = integerField(item, "velocity", 1, 127);
                 if (item.hasProperty("repeats")) hit.repeats = integerField(item, "repeats", 1, 8);
@@ -99,8 +127,9 @@ Pattern draftPattern(const var& params, Pattern p) {
         }
     }
     for (const auto& lane : p.lanes) {
-        const auto cycle = lane.cycle == 0 ? p.count : lane.cycle;
-        require(cycle <= p.count && (lane.steps.empty() || lane.steps.back().index < cycle),
+        const auto count = p.steps(lane);
+        const auto cycle = lane.cycle == 0 ? count : lane.cycle;
+        require(cycle <= count && (lane.steps.empty() || lane.steps.back().index < cycle),
             "Remove steps beyond the new lane length before shortening it");
     }
     return p;
@@ -115,7 +144,7 @@ var describe(const Pattern& p, bool full, int references = 0) {
             Array<var> hits;
             for (const auto& hit : row.steps)
                 hits.add(object({{"index", hit.index}, {"velocity", hit.velocity}, {"repeats", hit.repeats}, {"offset", hit.offset}, {"gate", hit.gate}, {"probability", hit.probability}}));
-            rows.add(object({{"note", row.note}, {"cycle", row.cycle}, {"steps", hits}}));
+            rows.add(object({{"note", row.note}, {"cycle", row.cycle}, {"stepBeats", p.rate(row)}, {"stepCount", p.steps(row)}, {"steps", hits}}));
         }
         data.getDynamicObject()->setProperty("lanes", rows);
     }
@@ -126,7 +155,6 @@ Array<var> compile(const Pattern& p) {
     struct Hit { int pitch, velocity; double at, length; };
     struct Cell { const Step* step; int index; double at; };
     std::vector<Hit> hits;
-    const auto beat = [&](int index) { return (index + (index % 2 == 1 ? p.swing : 0.0)) * p.grid; };
     const auto accepted = [&](const Step& step, int note, int index) {
         if (step.probability >= 1) return true;
         uint32_t hash = p.seed ^ ((uint32_t)note * 0x9e3779b9u) ^ ((uint32_t)index * 0x85ebca6bu);
@@ -135,11 +163,16 @@ Array<var> compile(const Pattern& p) {
     };
     for (const auto& lane : p.lanes) {
         std::vector<Cell> cells;
-        const auto cycle = lane.cycle == 0 ? p.count : lane.cycle;
+        const auto grid = p.rate(lane);
+        const auto count = p.steps(lane);
+        const auto beat = [&](int index) { return (index + (index % 2 == 1 ? p.swing : 0.0)) * grid; };
+        const auto cycle = lane.cycle == 0 ? count : lane.cycle;
         require(cycle > 0, "Invalid drum lane length");
-        for (int base = 0; base < p.count; base += cycle)
-            for (const auto& step : lane.steps) if (const auto index = base + step.index; index < p.count && accepted(step, lane.note, index))
-                cells.push_back({&step, index, std::max(0.0, beat(index) + step.offset * p.grid)});
+        for (int base = 0; base < count; base += cycle)
+            for (const auto& step : lane.steps) if (const auto index = base + step.index; index < count && accepted(step, lane.note, index)) {
+                const auto at = std::max(0.0, beat(index) + step.offset * grid);
+                if (at < p.length() - 1e-9) cells.push_back({&step, index, at});
+            }
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& [step, index, at] = cells[i];
             auto end = std::min(p.length(), beat(index + 1));
@@ -242,29 +275,66 @@ var Session::executeDrumPattern(const String& method, const var& p) {
         const auto next = draftPattern(p, saved);
         return object({{"pattern", describe(next, true)}, {"notes", compile(next)}});
     }
-    require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback before editing drum patterns");
+    require(!edit->getTransport().isRecording(), "Cannot edit drum patterns while recording");
+    if (method == "drum.pattern_remove")
+        require(!edit->getTransport().isPlaying(), "Stop playback before removing drum patterns");
     auto* undo = &edit->getUndoManager();
     if (method == "drum.pattern_save") {
         auto next = draftPattern(p, saved);
         const auto notes = compile(next);
         const auto updates = current.isValid() ? planUpdates(*edit, saved, next) : std::vector<Update>{};
-        auto library = edit->state.getOrCreateChildWithName(libraryType, undo);
+        auto library = edit->state.getChildWithName(libraryType);
         const int index = library.indexOf(current);
         if (!current.isValid()) {
             require(library.getNumChildren() < maxPatterns, "Drum pattern library is full");
             next.id = Uuid().toString();
         }
         auto state = storePattern(next);
+        int references = 0;
+        visitLinks(*edit, [&](const ValueTree& clip, te::MidiClip*, te::AudioTrack&) {
+            references += clip[drumPatternProperty].toString() == next.id;
+        });
+        const auto result = describe(next, true, references);
+        if (drumSaveBurst.id != next.id) drumSaveBurst = {};
         if (!current.isEquivalentTo(state)) {
-            if (current.isValid()) library.removeChild(current, undo);
-            library.addChild(state, index, undo);
-            for (const auto& update : updates) {
-                if (update.position) update.clip->setPosition(*update.position);
-                replaceMidiNotes(*update.clip, notes, false);
+            Array<const UndoableAction*> actions;
+            undo->getActionsInCurrentTransaction(actions);
+            const bool merge = current.isValid() && drumSaveBurst.id == next.id && drumSaveBurst.revision == revision
+                && Time::getMillisecondCounterHiRes() - drumSaveBurst.at <= 300
+                && !actions.isEmpty() && actions.getLast() == drumSaveBurst.tail && !undo->canRedo();
+            // A failed save must preserve earlier successful saves in this group.
+            std::vector<std::pair<ValueTree, ValueTree>> rollback;
+            if (merge) for (const auto& update : updates)
+                rollback.emplace_back(update.clip->state, update.clip->state.createCopy());
+            if (!merge) undo->beginNewTransaction(method);
+            try {
+                library = edit->state.getOrCreateChildWithName(libraryType, undo);
+                if (current.isValid()) library.removeChild(current, undo);
+                library.addChild(state, index, undo);
+                for (const auto& update : updates) {
+                    if (update.position) update.clip->setPosition(*update.position);
+                    // MidiList edits invalidate the clip's cached sequence and use
+                    // Tracktion's normal asynchronous clip/graph update path.
+                    replaceMidiNotes(*update.clip, notes, false);
+                }
+            } catch (...) {
+                if (merge) {
+                    library.removeChild(state, undo);
+                    if (current.getParent() != library) library.addChild(current, index, undo);
+                    for (auto& [target, before] : rollback) target.copyPropertiesAndChildrenFrom(before, undo);
+                } else {
+                    undo->undoCurrentTransactionOnly();
+                    undo->beginNewTransaction();
+                }
+                drumSaveBurst = {};
+                throw;
             }
-            if (!updates.empty()) edit->restartPlayback();
+            drumSaveBurst.id = next.id;
+            drumSaveBurst.at = Time::getMillisecondCounterHiRes();
+        } else if (drumSaveBurst.id.isNotEmpty()) {
+            drumSaveBurst.at = Time::getMillisecondCounterHiRes();
         }
-        return executeDrumPattern("drum.pattern_get", object({{"patternId", next.id}}));
+        return result;
     }
 
     if (method == "drum.pattern_detach" || (method == "drum.pattern_clone" && p.hasProperty("clipId"))) {
@@ -320,7 +390,7 @@ var Session::executeDrumPattern(const String& method, const var& p) {
         require(!p.hasProperty("startBeat"), "Choose a scene or a timeline position");
         auto result = executeScenes("scene.cell_set", object({{"sceneId", stringField(p, "sceneId")}, {"trackId", trackId},
             {"name", saved.name}, {"lengthBeats", saved.length()}, {"requireEmpty", true},
-            {"loop", !p.hasProperty("loop") || boolField(p, "loop")}}));
+            {"loop", !p.hasProperty("loop") || boolField(p, "loop")}}), true);
         clip = dynamic_cast<te::MidiClip*>(sceneClip(result["clipId"].toString()));
     } else {
         const auto start = numberField(p, "startBeat", 0, 1000000), end = start + saved.length();
