@@ -18,36 +18,48 @@
 /* ---------- pattern rack ---------- */
 .drum-pattern { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .drum-subbar { padding-top: 6px; padding-bottom: 4px; }
-.drum-rack-scroll { flex: 1 1 auto; min-height: 56px; overflow: auto; padding: 2px 10px 8px; }
-.drum-rack { display: grid; gap: 3px 2px; align-items: stretch; min-width: max-content; }
-.drum-rack .step-row { display: contents; }
-.drum-rack-corner { font-size: 10px; color: var(--text-3); align-self: end; padding: 0 0 2px 6px; }
-.drum-rack .step-number { font: 9.5px var(--mono); color: var(--text-3); text-align: center; align-self: end; padding-bottom: 2px; opacity: .6; }
-.drum-rack .step-number.beat { opacity: 1; color: var(--text-2); }
-.drum-chan { display: flex; align-items: stretch; height: 26px; border-radius: 4px; background: var(--panel-3); overflow: hidden; margin-right: 6px; box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
-.drum-chan.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px var(--dev-display-edge); }
-.drum-chan-play { flex: none; width: 22px; border: 0; padding: 0; display: grid; place-items: center; background: transparent; color: var(--text-3); cursor: pointer; border-right: 1px solid var(--seam); }
-.drum-chan-play:hover { color: var(--play); background: var(--hover); }
-.drum-chan-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; border: 0; background: transparent; color: var(--text); font: 500 11.5px var(--font); text-align: left; cursor: pointer; }
-.drum-chan-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drum-chan-name small { flex: none; font: 9.5px var(--mono); color: var(--text-3); }
-.drum-cell {
-  position: relative; height: 26px; min-width: 0; padding: 0; border: 0; border-radius: 3px; cursor: pointer; overflow: hidden;
-  background: color-mix(in srgb, var(--text) 9%, var(--panel)); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18);
+.drum-rack-scroll { flex: 1 1 auto; min-height: 56px; overflow: auto; padding: 0 10px 8px 0; scrollbar-gutter: stable; }
+.drum-rack2 { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 100%; }
+.drum-ruler { position: sticky; top: 0; z-index: 3; display: flex; height: 20px; background: var(--panel); }
+.drum-ruler-corner { position: sticky; left: 0; z-index: 2; flex: none; width: 176px; padding: 4px 0 0 12px; font-size: 10px; color: var(--text-3); background: var(--panel); white-space: nowrap; }
+.drum-ruler-beats { position: relative; flex: 1; }
+.drum-ruler-beats span { position: absolute; top: 5px; padding-left: 3px; font: 9.5px var(--mono); color: var(--text-3); opacity: .7; border-left: 1px solid var(--seam); height: 15px; }
+.drum-ruler-beats span.bar { color: var(--text); opacity: 1; font-weight: 600; border-left-color: var(--text-3); }
+.drum-row { display: flex; height: 24px; flex: none; }
+.drum-row-head { position: sticky; left: 0; z-index: 2; flex: none; width: 176px; display: flex; gap: 2px; padding: 0 6px 0 10px; background: var(--panel); }
+.drum-row-name {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 4px; cursor: pointer;
+  background: var(--panel-3); color: var(--text); font: 500 11.5px var(--font); text-align: left; box-shadow: inset 3px 0 0 var(--lane);
 }
-.drum-cell.alt { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
-.drum-cell:hover { background: color-mix(in srgb, var(--text) 18%, var(--panel)); }
-.drum-cell.alt:hover { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
-.drum-cell.on { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
-.drum-cell .drum-vel { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 2px 2px 0 0; pointer-events: none; }
-.drum-cell.chance .drum-vel { background: repeating-linear-gradient(135deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 45%, transparent) 4px 7px); }
-.drum-cell .drum-rep { position: absolute; top: 1px; right: 2px; font: 700 8.5px var(--mono); color: var(--accent-text); mix-blend-mode: normal; pointer-events: none; }
-.drum-cell.repeated { opacity: .5; }
-.drum-cell.selected { outline: 2px solid var(--text); outline-offset: -2px; }
-.drum-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.drum-cell:disabled { cursor: default; }
-.drum-add-lane { height: 24px; width: 100%; margin-right: 6px; font-size: 11px; color: var(--text-3); background: transparent; border: 1px dashed var(--panel-3); }
+.drum-row-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drum-row-name:hover { background: var(--raised); }
+.drum-row-name:active { background: color-mix(in srgb, var(--lane) 30%, var(--panel-3)); }
+.drum-row.active .drum-row-name { background: color-mix(in srgb, var(--lane) 18%, var(--panel-3)); }
+.drum-row-led { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--lane); box-shadow: 0 0 6px color-mix(in srgb, var(--lane) 70%, transparent); display: inline-block; }
+.drum-row-rate { flex: none; width: 50px; padding: 0 4px; border: 0; border-radius: 4px; background: var(--inset); color: var(--text-3); font: 9.5px var(--mono); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drum-row-rate:hover:not(:disabled) { color: var(--text); }
+.drum-row-rate.custom { color: var(--lane); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane) 50%, transparent); }
+.drum-row-rate:disabled { cursor: default; }
+.drum-row-steps { position: relative; flex: 1; }
+.drum-step {
+  position: absolute; top: 0; bottom: 0; padding: 0; border: 0; border-radius: 3px; cursor: pointer; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 8%, var(--panel)); box-shadow: inset 0 -2px 0 rgba(0,0,0,.16);
+}
+.drum-step.alt { background: color-mix(in srgb, var(--text) 15%, var(--panel)); }
+.drum-step:hover { background: color-mix(in srgb, var(--lane) 22%, var(--panel)); }
+.drum-step.on { background: color-mix(in srgb, var(--lane) 28%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane) 60%, transparent); }
+.drum-step .drum-vel { position: absolute; left: 0; right: 0; bottom: 0; background: var(--lane); pointer-events: none; }
+.drum-step.chance .drum-vel { background: repeating-linear-gradient(135deg, var(--lane) 0 3px, color-mix(in srgb, var(--lane) 40%, transparent) 3px 6px); }
+.drum-step .drum-rep { position: absolute; top: 0; right: 2px; font: 700 8.5px var(--mono); color: #111; pointer-events: none; }
+.drum-step.repeated { opacity: .45; }
+.drum-step.selected { outline: 2px solid var(--text); outline-offset: -2px; z-index: 1; }
+.drum-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.drum-step:disabled { cursor: default; }
+.drum-row-add .drum-add-lane { position: sticky; left: 10px; width: 160px; margin-left: 10px; }
+.drum-add-lane { height: 24px; font-size: 11px; color: var(--text-3); background: transparent; border: 1px dashed var(--panel-3); }
 .drum-add-lane:hover { color: var(--text); border-color: var(--text-3); }
+.drum-hint b { color: var(--text-2); font-weight: 600; }
+.drum-step-title strong { display: flex; align-items: center; gap: 6px; }
 
 /* ---------- inspector & placement ---------- */
 .drum-inspector { flex: none; display: flex; gap: 0; align-items: stretch; border-top: 1px solid var(--seam); background: var(--panel-2); min-height: 0; overflow-x: auto; }
@@ -85,9 +97,9 @@
 .drum-pad:hover { background: var(--raised); }
 .drum-pad strong { font: 600 11.5px var(--font); color: var(--text-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drum-pad span, .drum-pad small { font: 9.5px var(--mono); color: var(--text-3); white-space: nowrap; }
-.drum-pad.loaded { background: color-mix(in srgb, var(--accent) 16%, var(--panel-3)); }
+.drum-pad.loaded { background: color-mix(in srgb, var(--lane, var(--accent)) 18%, var(--panel-3)); }
 .drum-pad.loaded strong { color: var(--text); }
-.drum-pad.loaded::before { content: ""; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.drum-pad.loaded::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--lane, var(--accent)); }
 .drum-pad.muted { opacity: .55; } .drum-pad.missing small { color: var(--rec); }
 .drum-pad.selected { box-shadow: inset 0 0 0 2px var(--accent), inset 0 -3px 0 rgba(0,0,0,.2); }
 .drum-pad:active { transform: translateY(1px); }

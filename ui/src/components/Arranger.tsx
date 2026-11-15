@@ -2,7 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationParam, Clip, FadeCurve, Track, TrackKind } from "../bridge/types";
 import { AutomationMode } from "./AutomationMode";
 import { visibleFolderTracks, folderDropAction, TRACK_DRAG_TYPE } from "../lib/folders";
-import { FolderToggle, folderMenuItems, createFolder, trackDropProps } from "./FolderControls";
+import { FolderToggle, folderMenuItems, createFolder } from "./FolderControls";
+import { moveTracks, pointerSelect, type TrackDrop } from "../lib/trackDrag";
 import { beginWaveformFrame, getWaveform, waveformVersion } from "../lib/arrangerWaveforms";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
 import { rgba } from "../lib/color";
@@ -11,7 +12,7 @@ import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { automaticTrackColors } from "../lib/trackRoles";
-import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, type Snap } from "../store";
+import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, selectionFor, type Snap } from "../store";
 import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
 import { PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { EditableText } from "./Controls";
@@ -33,7 +34,8 @@ import { openPitch } from "./PitchEditor";
 import { openAra } from "./AraEditor";
 import { openMenu, type MenuItem } from "./Menu";
 import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rulerSongMapItems } from "./SongMap";
-import { harmonyBandHeight } from "./Harmony";
+import { harmonyBandHeight, openHarmony } from "./Harmony";
+import { TrackListHeader, type Band } from "./TrackListHeader";
 import { crossfadePair, openCrossfade } from "./Crossfade";
 import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
@@ -86,7 +88,7 @@ export function Arranger() {
   const tool = useStore((s) => s.tool);
   const follow = useStore((s) => s.follow);
   const lanes = useStore((s) => s.autoLanes);
-  const selectedTrackId = useStore((s) => s.selectedTrackId);
+  const selectedTrackIds = useStore((s) => s.selectedTrackIds);
   const selClips = useStore((s) => s.selectedClipIds);
   const set = useStore((s) => s.set);
   const [scrollX, setScrollX] = useState(0);
@@ -916,6 +918,61 @@ export function Arranger() {
     else setScrollY((v) => clampScrollY(v + e.deltaY));
   };
 
+  // ----- track list: drag headers to reorder / into folders, rubber-band selection -----
+  const listRef = useRef<HTMLDivElement>(null);
+  const [headerDrag, setHeaderDrag] = useState<{ line?: number; into?: string } | null>(null);
+  const [marquee, setMarquee] = useState<{ y0: number; y1: number } | null>(null);
+  const onListPointerDown = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input, select, textarea, .knob, .vmeter, [role=button]")) return;
+    const list = listRef.current; if (!list) return;
+    const yAt = (clientY: number) => clientY - list.getBoundingClientRect().top + view.current.scrollY;
+    const head = target.closest<HTMLElement>(".track-head");
+    const all = view.current.rows;
+    if (!head) {
+      // Empty space: draw a box to select several tracks (Ctrl adds to the selection).
+      const y0 = yAt(e.clientY), base = e.ctrlKey || e.metaKey ? useStore.getState().selectedTrackIds : [];
+      setMarquee({ y0, y1: y0 });
+      dragPointer(e, (_dx, _dy, ev) => {
+        const y1 = yAt(ev.clientY);
+        setMarquee({ y0, y1 });
+        const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+        const hit = all.filter((r) => r.y + r.h > lo && r.y < hi).map((r) => r.t.id);
+        useStore.getState().selectTracks([...base, ...hit], hit.at(-1) ?? base.at(-1) ?? null);
+      }, () => setMarquee(null), () => setMarquee(null));
+      return;
+    }
+    const id = head.dataset.trackId!;
+    const startY = e.clientY;
+    let drop: TrackDrop | null = null, moved = false;
+    const plainClick = !(e.ctrlKey || e.metaKey || e.shiftKey);
+    dragPointer(e, (_dx, _dy, ev) => {
+      if (!moved && Math.abs(ev.clientY - startY) < 5) return;
+      moved = true;
+      document.body.classList.add("dragging-tracks");
+      const y = yAt(ev.clientY);
+      const row = all.find((r) => y >= r.y && y < r.y + r.h);
+      if (!row) { drop = { before: null, folderId: null }; setHeaderDrag({ line: (all.at(-1)?.y ?? 0) + (all.at(-1)?.h ?? 0) }); return; }
+      const rel = (y - row.y) / row.h;
+      if (row.t.kind === "folder" && rel > .3 && rel < .7 && row.t.id !== id) { drop = { into: row.t.id }; setHeaderDrag({ into: row.t.id }); return; }
+      const after = rel >= .5;
+      const index = all.indexOf(row);
+      const next = after ? all[index + 1] : row;
+      // Below an expanded folder header means "first inside the folder".
+      const folderId = after && row.t.kind === "folder" && next?.t.folderId === row.t.id ? row.t.id : (next ?? row).t.folderId ?? null;
+      drop = { before: next ? next.t.id : null, folderId: next ? folderId : null };
+      setHeaderDrag({ line: after ? row.y + row.h : row.y });
+    }, () => {
+      document.body.classList.remove("dragging-tracks");
+      setHeaderDrag(null);
+      const st = useStore.getState();
+      if (!moved) { if (plainClick && st.selectedTrackIds.length > 1) st.selectTrack(id); return; }
+      const order = st.session?.tracks.map((t) => t.id) ?? [];
+      const ids = (st.selectedTrackIds.includes(id) ? st.selectedTrackIds : [id]).slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      if (drop) void moveTracks(ids, drop);
+    }, () => { document.body.classList.remove("dragging-tracks"); setHeaderDrag(null); });
+  };
+
   const onDragOver = (e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) { e.preventDefault(); return; }
     if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files")) return;
@@ -1006,12 +1063,25 @@ export function Arranger() {
       <div className="arr-body">
         <div className="headers">
           <div className="ruler-pad" style={{ height: rulerHeight }}>
-            <span className="label" style={{ flex: 1 }}>{tracks.length} 条轨道</span>
-            {session?.punch?.enabled && <span className="label" title="在时间标尺顶边拖动补录区间，Shift 可精确定位">补录区间</span>}
+            <TrackListHeader session={session} height={rulerHeight} trackHeight={th} setTrackHeight={zoomV}
+              reveal={(trackId) => { const row = rows.find((r) => r.t.id === trackId); if (row) setScrollY(clampScrollY(row.y - th)); }}
+              bands={(() => {
+                const bands: Band[] = []; let top = LOOP_BAND;
+                const add = (label: string, height: number, open?: () => void) => { if (height) { bands.push({ label, top, height, open }); top += height; } };
+                add("标记", markerHeight, () => openSongMap({ page: "markers" }));
+                add("拍号", signatureHeight, () => openSongMap({ page: "meter" }));
+                add("速度", tempoHeight, () => openSongMap({ page: "tempo" }));
+                add("和弦", session?.harmony?.chords.length ? 22 : 0, () => openHarmony());
+                add("调式", session?.harmony?.keys.length ? 18 : 0, () => openHarmony());
+                return bands;
+              })()} />
+            {session?.punch?.enabled && <span className="label tl-punch" title="在时间标尺顶边拖动补录区间，Shift 可精确定位">补录</span>}
           </div>
-          <div className="list" onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); }}>
+          <div className="list" ref={listRef} onWheel={onWheel} onPointerDown={(e) => { if (e.button === 1) startPan(e); else if (e.button === 0) onListPointerDown(e); }}>
+            {headerDrag?.line !== undefined && <div className="track-drop-line" style={{ top: headerDrag.line - scrollY }} />}
+            {marquee && <div className="track-marquee" style={{ top: Math.min(marquee.y0, marquee.y1) - scrollY, height: Math.abs(marquee.y1 - marquee.y0) }} />}
             {rows.map((r) => (
-              <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={th} lane={r.lane} selected={r.t.id === selectedTrackId} count={tracks.length} />
+              <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={th} lane={r.lane} selected={selectedTrackIds.includes(r.t.id)} count={tracks.length} dropInto={headerDrag?.into === r.t.id} />
             ))}
             <div className="add-track-row" style={{ top: totalH - scrollY }}>
               <button className="btn small" style={{ flex: 1 }} onClick={(e) => openMenu(e, trackCreationItems)}><I.Plus size={13} />添加轨道</button>
@@ -1091,7 +1161,7 @@ const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
   );
 });
 
-const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number }) {
+const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count, dropInto }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number; dropInto?: boolean }) {
   const meterRef = useCanvas((ctx, w, h) => {
     const v = getMeters().tracks[t.id] ?? [0, 0];
     const g = Math.max(v[0], v[1]);
@@ -1133,11 +1203,15 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
     { label: "下移", disabled: index === count - 1, action: () => cmd("track.move", { trackId: t.id, index: index + 1 }) },
     { sep: true },
-    ...(t.kind !== "folder" ? [{ label: "删除轨道", danger: true, icon: <I.Trash />, action: () => cmd("track.delete", { trackId: t.id }) }] : []),
+    ...(t.kind !== "folder" ? [(() => {
+      const ids = selectionFor(t.id).filter((id) => useStore.getState().session?.tracks.find((x) => x.id === id)?.kind !== "folder");
+      return { label: ids.length > 1 ? `删除所选 ${ids.length} 条轨道` : "删除轨道", danger: true, icon: <I.Trash />,
+        action: async () => { for (const id of ids) await cmd("track.delete", { trackId: id }); } };
+    })()] : []),
   ]);
   return (
-    <div {...trackDropProps(t)} className={"track-head" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
-      onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={menu}>
+    <div data-track-id={t.id} className={"track-head" + (selected ? " selected" : "") + (dropInto ? " drop-into" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
+      onPointerDown={(e) => { if (e.button === 0 || e.button === 2) pointerSelect(t, e, useStore.getState().session?.tracks.map((x) => x.id) ?? []); }} onContextMenu={menu}>
       <div className="main" style={{ height, flex: "none" }}>
         <div className="num">{index + 1}</div>
           <FolderToggle track={t} />
@@ -1151,9 +1225,9 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             {height < 48 && failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
               disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
               onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
-            <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); cmd("track.mute", { trackId: t.id, enabled: !t.muted }); }}>M</button>
-            {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); cmd("track.solo", { trackId: t.id, enabled: !t.solo }); }}>S</button>}
-            {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); cmd("track.arm", { trackId: t.id, enabled: !t.armed }); }}>R</button>}
+            <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>
+            {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>}
+            {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
             {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>

@@ -100,6 +100,7 @@ await loadSamplerSource({ mode: "slice", path: "private.wav" });
 assert.equal(previews, 2);
 const groups = readFileSync(new URL("../src/lib/pluginGroups.ts", import.meta.url), "utf8");
 for (const kind of ["afm_sampler", "afm_drum_machine", "drum_rack"]) assert.ok(groups.includes(kind));
-const drums = readFileSync(new URL("../src/components/Drums.tsx", import.meta.url), "utf8");
+const drums = readFileSync(new URL("../src/components/Drums.tsx", import.meta.url), "utf8")
+  + readFileSync(new URL("../src/components/DrumSteps.tsx", import.meta.url), "utf8");
 assert.ok(drums.includes("probability") && drums.includes("seed"));
 console.log("Sampler chunking, exact file bytes, cleanup, project switching, slice preparation and drum discovery passed");

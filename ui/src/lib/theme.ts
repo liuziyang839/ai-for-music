@@ -20,22 +20,43 @@ export interface Preset { id: string; name: string; note: string; base: ThemeBas
 const VIVID = ["#ff8a3d", "#f5c542", "#9bd14b", "#36c9a0", "#3fb2ef", "#5c7cfa", "#a275f5", "#ec6fb9", "#f2555a", "#a7afba"];
 const SOFT = ["#e0915a", "#d9bf5c", "#93bb63", "#55b79b", "#5aa6d6", "#6f86d9", "#9a82d4", "#cf7fae", "#d66a6a", "#9aa1ab"];
 
+const EARTH = ["#c97b4f", "#c9a24f", "#7fa35a", "#4f9c86", "#4f8fb8", "#6a78c2", "#8b72b8", "#b8708f", "#c45c5c", "#8a8f86"];
+
+// Defaults first, then palettes in the spirit of the major hosts, then eye-care ones.
 export const PRESETS: Preset[] = [
-  { id: "graphite", name: "石墨", note: "中性深灰 · 橙色强调（默认）", base: {
-    bg: "#17181a", panel: "#212225", text: "#e6e8eb", accent: "#ff7a2f", playhead: "#f1f3f5", cycle: "#e3b842",
-    mute: "#3b9eff", solo: "#f2c94c", record: "#ff4d4f", trackColors: VIVID } },
-  { id: "midnight", name: "午夜", note: "深蓝黑 · 青色强调", base: {
-    bg: "#0f131a", panel: "#171c25", text: "#e3e9f2", accent: "#2ec7ff", playhead: "#ffffff", cycle: "#2ec7ff",
-    mute: "#5a8cff", solo: "#ffd166", record: "#ff5470", trackColors: VIVID } },
-  { id: "moss", name: "苔原", note: "墨绿灰 · 青柠强调", base: {
-    bg: "#151815", panel: "#1e221e", text: "#e4eae2", accent: "#b5e04a", playhead: "#f4f7ef", cycle: "#b5e04a",
-    mute: "#4aa8ff", solo: "#f2c94c", record: "#ff5a4a", trackColors: SOFT } },
-  { id: "studio", name: "经典", note: "暖灰 · 琥珀显示屏", base: {
-    bg: "#1a1c1f", panel: "#26292d", text: "#dde1e6", accent: "#ff9a2e", playhead: "#ffffff", cycle: "#d9b440",
-    mute: "#4aa8ff", solo: "#f2c94c", record: "#ff4a4a", trackColors: SOFT } },
-  { id: "mist", name: "雾灰", note: "浅色 · 适合白天", base: {
-    bg: "#b9bcc1", panel: "#cfd2d6", text: "#1c1e21", accent: "#ff6a14", playhead: "#111214", cycle: "#c9971a",
+  { id: "graphite", name: "石墨", note: "中性深灰 · 蓝色强调（默认）", base: {
+    bg: "#17181a", panel: "#212225", text: "#e6e8eb", accent: "#4d8dff", playhead: "#f1f3f5", cycle: "#e3b842",
+    mute: "#5aa9e6", solo: "#f2c94c", record: "#ff4d4f", trackColors: VIVID } },
+  { id: "mist", name: "雾灰", note: "浅灰 · 适合白天", base: {
+    bg: "#b9bcc1", panel: "#cfd2d6", text: "#1c1e21", accent: "#2f74e0", playhead: "#111214", cycle: "#c9971a",
     mute: "#1f7ae0", solo: "#d9a400", record: "#e0282e", trackColors: VIVID } },
+  { id: "steel", name: "钢蓝", note: "冷灰蓝 · 亮蓝强调 · 灵感来自 Cubase", base: {
+    bg: "#1c2025", panel: "#292e35", text: "#d9dee5", accent: "#3fa2ff", playhead: "#ffffff", cycle: "#c9a64b",
+    mute: "#5d8fd8", solo: "#f2c94c", record: "#ff4f4f", trackColors: VIVID } },
+  { id: "slate", name: "石板", note: "灰绿蓝 · 杏色强调 · 灵感来自 FL Studio", base: {
+    bg: "#252c30", panel: "#343d42", text: "#dfe6e9", accent: "#f7a35b", playhead: "#ffffff", cycle: "#98d06a",
+    mute: "#5aa9e6", solo: "#f5d05c", record: "#ff5c5c", trackColors: SOFT } },
+  { id: "carbon", name: "碳黑", note: "深炭黑 · 天蓝强调 · 灵感来自 Logic Pro", base: {
+    bg: "#19191b", panel: "#29292c", text: "#e8e8ea", accent: "#2f95ff", playhead: "#ffffff", cycle: "#f2c94c",
+    mute: "#5aa9e6", solo: "#ffd84d", record: "#ff453a", trackColors: VIVID } },
+  { id: "sand", name: "沙岩", note: "中性浅灰 · 琥珀强调 · 灵感来自 Ableton Live", base: {
+    bg: "#a3a5a7", panel: "#bfc1c3", text: "#141516", accent: "#e8892c", playhead: "#111111", cycle: "#3f7fd0",
+    mute: "#2f6fbf", solo: "#c99400", record: "#d93232", trackColors: VIVID } },
+  { id: "dusk", name: "暮色", note: "黑灰 · 橙红强调 · 灵感来自 Bitwig Studio", base: {
+    bg: "#18181a", panel: "#232326", text: "#e3e3e6", accent: "#ff6b35", playhead: "#ffffff", cycle: "#f3c74b",
+    mute: "#5aa9e6", solo: "#f3c74b", record: "#ff4747", trackColors: VIVID } },
+  { id: "eyecare", name: "护眼绿", note: "豆沙绿底色 · 低亮度对比 · 长时间使用", base: {
+    bg: "#b5d3ba", panel: "#c9e4cd", text: "#1d2b22", accent: "#2b7a5e", playhead: "#14211a", cycle: "#a8822a",
+    mute: "#2d6fbf", solo: "#b88a00", record: "#c9363b", trackColors: EARTH } },
+  { id: "parchment", name: "羊皮纸", note: "暖米色 · 陶土强调 · 柔和不刺眼", base: {
+    bg: "#ded6c6", panel: "#eee7da", text: "#2d2822", accent: "#bf5f3a", playhead: "#231f1a", cycle: "#a77d2a",
+    mute: "#3a6ea5", solo: "#b88a00", record: "#c23b32", trackColors: EARTH } },
+  { id: "solarized", name: "夜读", note: "低对比深青 · 护眼深色 · 类似 Solarized Dark", base: {
+    bg: "#002b36", panel: "#073642", text: "#c3cfd0", accent: "#2aa198", playhead: "#eee8d5", cycle: "#b58900",
+    mute: "#268bd2", solo: "#b58900", record: "#dc322f", trackColors: SOFT } },
+  { id: "night", name: "深夜蓝", note: "柔和深灰 · 淡蓝强调 · 晚上用", base: {
+    bg: "#1b1c1e", panel: "#26272a", text: "#dcdde0", accent: "#8ab4f8", playhead: "#f1f3f4", cycle: "#fdd663",
+    mute: "#8ab4f8", solo: "#fdd663", record: "#f28b82", trackColors: SOFT } },
 ];
 
 /** Fully derived tokens used by CSS (as variables) and canvases. */

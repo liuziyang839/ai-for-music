@@ -45,6 +45,8 @@ interface State {
   toasts: Toast[];
 
   selectedTrackId: string | null;
+  /** All selected tracks (multi-select); always contains selectedTrackId when that is set. */
+  selectedTrackIds: string[];
   selectedClipIds: string[];
   editClipId: string | null;
 
@@ -97,6 +99,8 @@ interface State {
   set: (p: Partial<State>) => void;
   applySession: (s: Session) => void;
   selectTrack: (id: string | null) => void;
+  /** Select several tracks; primary becomes the focused (inspector) track. */
+  selectTracks: (ids: string[], primary?: string | null) => void;
   selectClips: (ids: string[], editId?: string | null) => void;
   toast: (text: string, kind?: Toast["kind"]) => void;
 }
@@ -109,6 +113,7 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
 
   selectedTrackId: null,
+  selectedTrackIds: [],
   selectedClipIds: [],
   editClipId: null,
 
@@ -174,6 +179,11 @@ export const useStore = create<State>((set, get) => ({
     set({
       session: s,
       selectedTrackId: st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id ?? null,
+      selectedTrackIds: (() => {
+        const kept = st.selectedTrackIds.filter((id) => ids.has(id));
+        const primary = st.selectedTrackId && ids.has(st.selectedTrackId) ? st.selectedTrackId : s.tracks[0]?.id;
+        return kept.length ? (primary && !kept.includes(primary) ? [...kept, primary] : kept) : primary ? [primary] : [];
+      })(),
       selectedClipIds: st.selectedClipIds.filter((id) => hasClip(id)),
       editClipId: st.editClipId && (hasClip(st.editClipId) || sceneClips.has(st.editClipId)) ? st.editClipId : null,
       midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
@@ -190,7 +200,12 @@ export const useStore = create<State>((set, get) => ({
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
     });
   },
-  selectTrack: (id) => set({ selectedTrackId: id }),
+  selectTrack: (id) => set({ selectedTrackId: id, selectedTrackIds: id ? [id] : [] }),
+  selectTracks: (ids, primary) => set((st) => {
+    const unique = [...new Set(ids)];
+    const focus = primary !== undefined ? primary : unique.includes(st.selectedTrackId ?? "") ? st.selectedTrackId : unique.at(-1) ?? null;
+    return { selectedTrackIds: focus && !unique.includes(focus) ? [...unique, focus] : unique, selectedTrackId: focus };
+  }),
   selectClips: (ids, editId) => set((st) => ({ selectedClipIds: ids, editClipId: editId === undefined ? st.editClipId : editId })),
   toast: (text, kind = "info") => {
     const id = Date.now() + Math.random();
@@ -548,3 +563,16 @@ void refreshSession(true).catch((e) => useStore.getState().toast(String(e), "err
 /** Imperative hooks the arranger registers (used by global shortcuts / menus). */
 export const arrangerApi: { zoomToFit?: () => void; zoomH?: (f: number) => void; zoomV?: (f: number) => void; revealBeat?: (beat: number) => void } = {};
 if (!backend.native) (window as any).__afm = { backend, useStore };
+
+// Code that focuses a track by setting selectedTrackId directly also collapses
+// the multi-selection to that track, so the two never disagree.
+useStore.subscribe((state, previous) => {
+  if (state.selectedTrackId !== previous.selectedTrackId && state.selectedTrackId
+    && !state.selectedTrackIds.includes(state.selectedTrackId)) useStore.setState({ selectedTrackIds: [state.selectedTrackId] });
+});
+
+/** Tracks a header/strip button should act on: the whole selection when the clicked track is part of it. */
+export function selectionFor(trackId: string) {
+  const ids = useStore.getState().selectedTrackIds;
+  return ids.length > 1 && ids.includes(trackId) ? ids : [trackId];
+}
