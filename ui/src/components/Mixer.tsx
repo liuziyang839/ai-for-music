@@ -6,7 +6,8 @@ import { FolderToggle, createFolder, folderMenuItems, trackDragHandleProps, trac
 import { VcaStrip, VcaMembership, EffectiveLevel, createVca } from "./VcaControls";
 import type { Plugin, Track } from "../bridge/types";
 import { formatDb, formatPan, isMixTrack, trackKindNames } from "../lib/music";
-import { cmd, useStore } from "../store";
+import { cmd, selectionFor, useStore } from "../store";
+import { pointerSelect } from "../lib/trackDrag";
 import { editorLabel, leafPlugins, openPluginEditor, showDeviceChain } from "../plugins";
 import { Fader, Knob, Meter, resetPeak, usePeak } from "./Controls";
 import { openMenu } from "./Menu";
@@ -61,15 +62,15 @@ function Peak({ id }: { id: string }) {
 
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   if (t.kind === "vca") return <VcaStrip track={t} selected={selected} />;
-  const mute = <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => cmd("track.mute", { trackId: t.id, enabled: !t.muted })}>M</button>;
-  const solo = t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => cmd("track.solo", { trackId: t.id, enabled: !t.solo })}>S</button>;
+  const mute = <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => { const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>;
+  const solo = t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => { const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>;
   const name = <div className="name" {...trackDragHandleProps(t)} title={`${t.name} · 拖动名称可调整顺序或放入文件夹`}>
     <div className="cb" style={{ background: t.kind === "folder" ? "var(--text-3)" : t.color }} />
     <span className="n">{t.name}</span>
     <span className="i">{index + 1}{isMixTrack(t.kind) ? ` · ${trackKindNames[t.kind]}` : ""}</span>
   </div>;
   if (t.kind === "folder" && t.folderType === "organizational") return <div {...trackDropTargetProps(t)} className={"strip folder-strip" + (selected ? " selected" : "")}
-    onPointerDown={() => useStore.getState().selectTrack(t.id)} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
+    onPointerDown={(e) => { if (e.button === 0) pointerSelect(t, e, useStore.getState().session?.tracks.map((x) => x.id) ?? []); }} onContextMenu={(e) => openMenu(e, folderMenuItems(t))}>
     <div className="strip-controls">
       <div className="strip-meta"><FolderToggle track={t} /><VcaMembership track={t} /></div>
       <small className="folder-note">纯组织型文件夹</small>
@@ -81,7 +82,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
     {name}
   </div>;
   return (
-    <div {...trackDropTargetProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={() => useStore.getState().selectTrack(t.id)}
+    <div {...trackDropTargetProps(t)} className={"strip" + (selected ? " selected" : "") + (t.automationWriting ? " automation-writing" : "")} onPointerDown={(e) => { if (e.button === 0) pointerSelect(t, e, useStore.getState().session?.tracks.map((x) => x.id) ?? []); }}
       onContextMenu={t.kind === "folder" ? (e) => openMenu(e, folderMenuItems(t)) : undefined}>
       <div className="strip-inserts"><Slots plugins={t.plugins} trackId={t.id} /></div>
       {showRouting && <div className="strip-routing">
@@ -101,7 +102,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         </div>
         <div className="btns">
           {mute}{solo}
-          {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>}
+          {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => { const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
           <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
         </div>
       </div>
@@ -161,7 +162,7 @@ function loadView(): MixerView {
 
 export function Mixer() {
   const s = useStore((st) => st.session);
-  const sel = useStore((st) => st.selectedTrackId);
+  const sel = useStore((st) => st.selectedTrackIds);
   const [view, setViewState] = useState(loadView);
   const setView = (patch: Partial<MixerView>) => {
     const next = { ...view, ...patch };
@@ -190,7 +191,7 @@ export function Mixer() {
       </div>
       <div className={"mixer" + (view.inserts ? "" : " hide-inserts") + (view.routing ? "" : " hide-routing") + (view.wide ? " wide" : "")}>
         <div className="mixer-strips">
-          {visibleFolderTracks(s.tracks).map((t, i) => <Strip key={t.id} t={t} index={i} selected={t.id === sel} showRouting />)}
+          {visibleFolderTracks(s.tracks).map((t, i) => <Strip key={t.id} t={t} index={i} selected={sel.includes(t.id)} showRouting />)}
           {s.tracks.length === 0 && <div className="empty mixer-empty">还没有轨道</div>}
         </div>
         <MasterStrip />

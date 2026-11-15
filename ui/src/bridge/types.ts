@@ -769,7 +769,7 @@ export interface DrumPad {
 
 export interface DrumRack { instanceId: string; pads: DrumPad[]; type?: string; version?: number; sourceFile?: string }
 export interface DrumStep { index: number; velocity: number; repeats: number; offset: number; gate: number; probability?: number }
-export interface DrumLane { note: number; cycle: number; steps: DrumStep[] }
+export interface DrumLane { note: number; cycle: number; steps: DrumStep[]; stepBeats?: number; stepCount?: number }
 export interface DrumPatternSummary {
   seed?: number;
   id: string;

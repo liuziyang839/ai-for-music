@@ -2,7 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { create } from "zustand";
 
 export type MenuItem =
-  | { label: string; icon?: ReactNode; kbd?: string; danger?: boolean; disabled?: boolean; action: () => void }
+  | { label: string; icon?: ReactNode; kbd?: string; danger?: boolean; disabled?: boolean; action: () => void;
+      /** Shows a check mark (radio-style choice). */ checked?: boolean;
+      /** Colour dot before the label. */ color?: string;
+      /** Second, dimmer line explaining the item. */ note?: string }
   | { sep: true }
   | { header: string };
 
@@ -53,9 +56,13 @@ export function MenuHost() {
       {items.map((it, i) =>
         "sep" in it ? <div key={i} className="sep" /> :
         "header" in it ? <div key={i} className="mh label">{it.header}</div> :
-        <div key={i} className={"mi" + (it.danger ? " danger" : "")} style={it.disabled ? { opacity: .4, pointerEvents: "none" } : undefined}
+        <div key={i} className={"mi" + (it.danger ? " danger" : "") + (it.checked ? " checked" : "") + (it.note ? " has-note" : "")}
+          style={it.disabled ? { opacity: .4, pointerEvents: "none" } : undefined} role="menuitem" aria-checked={it.checked}
           onClick={() => { useMenu.setState({ items: null }); it.action(); }}>
-          {it.icon}{it.label}{it.kbd && <span className="k">{it.kbd}</span>}
+          {it.checked !== undefined && <span className="mi-check">{it.checked ? "✓" : ""}</span>}
+          {it.color && <span className="mi-dot" style={{ background: it.color }} />}
+          {it.icon}{it.note ? <span className="mi-text"><span>{it.label}</span><small>{it.note}</small></span> : it.label}
+          {it.kbd && <span className="k">{it.kbd}</span>}
         </div>,
       )}
     </div>

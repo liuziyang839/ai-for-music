@@ -33,13 +33,21 @@ export function mockDrumHandlers(get: () => Session) {
   const playerClip = (clipId: string) => get().tracks.flatMap((t) => t.clips).find((c) => c.id === clipId) as Clip | undefined;
   return {
     read: {
-      "drum.pattern_get": () => JSON.parse(JSON.stringify(pattern)),
+      "drum.pattern_get": () => {
+        const copy: DrumPattern = JSON.parse(JSON.stringify(pattern));
+        copy.lanes = copy.lanes.map((lane) => {
+          const rate = lane.stepBeats ?? copy.stepBeats;
+          return { ...lane, stepBeats: rate, stepCount: Math.max(1, Math.round(copy.lengthBeats / rate)) };
+        });
+        return copy;
+      },
       "players.list": () => ({ players: get().tracks.flatMap((t) => t.clips).filter((c) => c.player)
         .map((c) => ({ clipId: c.id, harmonySource: "chord_track", generationMs: 3.2 })) }),
     },
     write: {
       "drum.pattern_save": (p: any) => {
         pattern = { ...pattern, ...p, id: pattern.id };
+        pattern.lengthBeats = pattern.stepCount * pattern.stepBeats;
         get().drumPatterns = [summary()];
         return JSON.parse(JSON.stringify(pattern));
       },
