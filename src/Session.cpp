@@ -23,6 +23,7 @@
 #include "VcaControls.h"
 #include "MidiTools.h"
 #include "Arpeggiator.h"
+#include "FollowActions.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -75,6 +76,12 @@ public:
         if (timeBase == te::MidiList::TimeBase::beatsRaw && hasArticulationMap(clip))
             return articulationPlayback(std::move(sequence), list, clip);
         return sequence;
+    }
+    void prepareLauncherBlock(te::Edit& edit, te::ProcessState& ps, juce::Range<int64_t> range, bool forRendering) override {
+        prepareFollowLauncherBlock(edit, ps, range, forRendering);
+    }
+    bool shouldRenderClipSlots(const te::Edit& edit) const override {
+        return shouldRenderSceneSlots(edit);
     }
 private:
     bool audio;
@@ -314,6 +321,7 @@ Session::~Session() {
     if (edit) {
         edit->getTransport().stop(false, false);
         edit->getTransport().removeListener(this);
+        unregisterFollowEdit(*edit);
     }
     recovery.reset();
     commandTransactions.reset();
@@ -399,6 +407,7 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
     pendingNativeRestores.clear();
     commandTransactions.reset();
     builtinContinuity.reset();
+    if (edit) unregisterFollowEdit(*edit);
     edit.reset();
     // Old processors must finish deletion before the replacement constructors
     // can pump messages or re-enter a shared native plugin module.
@@ -423,6 +432,7 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
     prepareEdit();
 }
 void Session::prepareEdit() {
+    registerFollowEdit(*edit);
     pendingDrumAudition.reset();
     sceneCapture.reset();
     returnSceneTracks();
@@ -448,6 +458,7 @@ void Session::prepareEdit() {
     restoreInputAssignments();
     undo->clearUndoHistory();
     attachStateListeners();
+    publishFollowActionPlan(*edit);
     if (midiControllers) midiControllers->refresh();
     else if (midiMapping) midiMapping->refresh();
 }
@@ -937,6 +948,7 @@ var Session::request(const var& envelope, Source source) {
             }
             if (sceneCapture && sceneCapture->active)
                 require(method == "scene.launch" || method == "scene.stop" || method == "scene.return"
+                    || method == "scene.follow_set" || method == "scene.follow_seed"
                     || method == "scene.capture_end" || method == "scene.capture_discard" || method == "transport.stop"
                     || method == "transport.toggle" || method == "project.save" || method == "plugin.editor" || method == "ara.editor",
                     "Finish scene capture before changing the project");
@@ -987,7 +999,8 @@ var Session::request(const var& envelope, Source source) {
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.
-            if (recovery && (liveCommit || editsMusicalState(method) || method == "edit.undo" || method == "edit.redo"
+            if (recovery && (liveCommit || editsMusicalState(method) || method == "scene.follow_set" || method == "scene.follow_seed"
+                || method == "edit.undo" || method == "edit.redo"
                 || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
                 recovery->edited = true;
             if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
@@ -995,7 +1008,8 @@ var Session::request(const var& envelope, Source source) {
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();
                 edit->getUndoManager().beginNewTransaction();
-            } else if (transaction || drumSaved) settleClipOrder(*edit);
+            } else if ((transaction || drumSaved) && method != "scene.follow_set" && method != "scene.follow_seed") settleClipOrder(*edit);
+            if (edit && !isAudition) publishFollowActionPlan(*edit);
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit, {}, refreshTarget.get());
             if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
@@ -1020,6 +1034,7 @@ var Session::request(const var& envelope, Source source) {
         if (transaction && edit) {
             edit->getUndoManager().undoCurrentTransactionOnly();
             edit->getUndoManager().beginNewTransaction();
+            publishFollowActionPlan(*edit);
         }
         return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String::fromUTF8(e.what())}}));
     }

@@ -2,6 +2,7 @@
 #include "ExportFormat.h"
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
+#include "FollowActions.h"
 
 namespace afm {
 using namespace juce;
@@ -235,9 +236,12 @@ var Session::startJob(const String& method, const var& p) {
     } else {
         require(!edit->getTransport().isRecording(), "Stop recording before exporting a mix");
         const auto format = audioExportFormat(p, 24);
+        const auto explicitSceneId = (p.hasProperty("sceneId") && !p["sceneId"].isVoid()) ? stringField(p, "sceneId") : String();
+        const auto explicitTrackId = (p.hasProperty("trackId") && !p["trackId"].isVoid()) ? stringField(p, "trackId") : String();
         double start = 0, seconds;
         var marker, chain;
         if (p.hasProperty("chainId")) {
+            require(explicitSceneId.isEmpty(), "Choose a playback order or a scene to render");
             require(!p.hasProperty("markerId") && !p.hasProperty("startBeat") && !p.hasProperty("endBeat")
                 && !p.hasProperty("seconds"), "Choose a playback order or a render range");
             chain = chainPlan(stringField(p, "chainId"));
@@ -248,13 +252,25 @@ var Session::startJob(const String& method, const var& p) {
         }
         if (!chain.isObject() && (marker.isObject() || p.hasProperty("startBeat") || p.hasProperty("endBeat"))) {
             const auto& range = marker.isObject() ? marker : p;
-            auto startBeat = numberField(range, "startBeat", 0, 1000000);
-            auto endBeat = numberField(range, "endBeat", 0, 1000000);
+            auto startBeat = range.hasProperty("startBeat") ? numberField(range, "startBeat", 0, 1000000) : 0.0;
+            auto endBeat = (range.hasProperty("endBeat") || explicitSceneId.isEmpty())
+                ? numberField(range, "endBeat", 0, 1000000)
+                : (p.hasProperty("seconds")
+                    ? timeBeat(*edit, te::TimePosition::fromSeconds(beatTime(*edit, startBeat).inSeconds() + numberField(p, "seconds", 0.1, 600)))
+                    : defaultSceneRenderEndBeat(*edit, startBeat, explicitSceneId));
             require(endBeat > startBeat, "Render end must be after start");
             start = beatTime(*edit, startBeat).inSeconds();
             seconds = beatTime(*edit, endBeat).inSeconds() - start;
             require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
-        } else if (!chain.isObject()) seconds = numberField(p, "seconds", 0.1, 600);
+        } else if (!chain.isObject()) {
+            if (explicitSceneId.isNotEmpty() && !p.hasProperty("seconds")) {
+                const double endBeat = defaultSceneRenderEndBeat(*edit, 0.0, explicitSceneId);
+                seconds = beatTime(*edit, endBeat).inSeconds();
+                require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+            } else {
+                seconds = numberField(p, "seconds", 0.1, 600);
+            }
+        }
         auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
         const auto label = File::createLegalFileName((chain.isObject() ? chain : marker)["name"].toString()).trim().substring(0, 60);
         auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + "." + format.name);
@@ -262,8 +278,10 @@ var Session::startJob(const String& method, const var& p) {
         try {
             if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
             else {
+                const auto sceneRender = buildSceneRenderState(*edit, timeBeat(*edit, te::TimePosition::fromSeconds(start)), explicitSceneId, explicitTrackId);
                 captureNativeParameterState(true);
                 require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save render snapshot");
+                writeSceneRenderMetadata(job->snapshotFile, sceneRender);
             }
             StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
                 "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),

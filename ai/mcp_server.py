@@ -25,12 +25,13 @@ from pydantic import Field
 if __package__:
     from .client import HostClient
     from .midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
-    from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                              Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal, MixTargetLoudnessLufs, MixTrackId, MixTrackRole,
-                              Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                              SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
-                              ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
-                              HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
+    from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin,
+                              FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
+                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal,
+                              MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
+                              PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
+                              TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
+                              HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
                               MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
                               PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
@@ -39,17 +40,18 @@ if __package__:
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
-    from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin, Gain, HostPath,
-                            Id, AnalysisSensitivity, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal, MixTargetLoudnessLufs, MixTrackId, MixTrackRole,
-                            Name, Notes, Pan, ParameterValue, PluginCommand, PluginStateProperties,
-                            SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind, TransportCommand, WarpCommand,
-                              ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput, HarmonySettings,
-                              HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
-                              DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
-                              PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
-                              PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
+    from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin,
+                             FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
+                             Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal,
+                             MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
+                             PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
+                             TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
+                             HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
+                             DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
+                             MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
+                             PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
+                             PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
+                             TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
 
 mcp = FastMCP(
     "AI for Music",
@@ -245,6 +247,8 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
     if clip["type"] == "midi":
         item["note_count"] = len(clip.get("notes", []))
         item["midi_channel"] = clip.get("midiChannel", 1)
+        if clip.get("seed", 0):
+            item["seed"] = clip["seed"]
         if part := clip.get("harmonyPart"):
             item["harmony_part"] = _harmony_part(part)
         if player := clip.get("player"):
@@ -374,6 +378,7 @@ def get_project() -> dict[str, Any]:
             "arrangement_chains": [_chain_summary(chain) for chain in state.get("chains", [])],
             "chain_playback": _chain_playback(state.get("chainPlayback")),
             "scenes": [_scene_summary(row) for row in state.get("scenes", [])],
+            **({"scene_follow_seed": state["sceneFollowSeed"]} if "sceneFollowSeed" in state else {}),
             "harmony": _harmony_map(state.get("harmony", {"chords": [], "keys": []})),
             "drum_patterns": [_drum_pattern(pattern) for pattern in state.get("drumPatterns", [])],
             "grooves": [_groove_template(groove) for groove in state.get("grooves", [])],
@@ -395,13 +400,17 @@ def get_project() -> dict[str, Any]:
 
 @_tool(annotations=READ_ONLY)
 def get_clip_notes(clip_id: Id) -> dict[str, Any]:
-    """Read one MIDI clip's notes. Pitches are MIDI numbers; note starts are relative quarter-note beats (C4 = 60)."""
+    """Read one MIDI clip's notes and PRNG seed. Pitches are MIDI numbers; note starts are relative quarter-note beats (C4 = 60)."""
     state, revision = _snapshot()
     clip = _clip(state, clip_id, midi=True)
-    notes = [{"pitch": note["pitch"], "start_beat": note["startBeat"],
-              "length_beats": note["lengthBeats"], "velocity": note["velocity"]} for note in clip.get("notes", [])]
+    notes = [{
+        "pitch": note["pitch"], "start_beat": note["startBeat"],
+        "length_beats": note["lengthBeats"], "velocity": note["velocity"],
+        **({"chance": note["chance"]} if "chance" in note else {}),
+        **({"velocity_range": note["velocityRange"]} if "velocityRange" in note else {}),
+    } for note in clip.get("notes", [])]
     return {"revision": revision, "clip_id": clip_id, "length_beats": clip["lengthBeats"],
-            "midi_channel": clip.get("midiChannel", 1), "notes": notes}
+            "midi_channel": clip.get("midiChannel", 1), "seed": clip.get("seed", 0), "notes": notes}
 
 
 @_tool()
@@ -552,10 +561,19 @@ def save_arrangement_project(chain_id: ChainId, path: HostPath | None = None) ->
     return _result(response, "Saved a separate arrangement project.", plan=_chain_plan(response["result"]["plan"]))
 
 
+def _follow_summary(follow: dict[str, Any]) -> dict[str, Any]:
+    names = {"actionA": "action_a", "actionB": "action_b", "chanceA": "chance_a", "chanceB": "chance_b",
+             "followBeats": "follow_beats", "jumpIndexA": "jump_index_a", "jumpIndexB": "jump_index_b"}
+    return {names.get(key, key): value for key, value in follow.items()}
+
+
 def _scene_summary(row: dict[str, Any]) -> dict[str, Any]:
+    cells = [{"track_id": cell["trackId"], "loop": cell["loop"], "clip": _clip_summary(cell["clip"]),
+              **({"follow": _follow_summary(cell["follow"])} if "follow" in cell else {})}
+             for cell in row["cells"]]
     return {"id": row["id"], "name": row["name"], "color": row["color"], "stop_empty": row["stopEmpty"],
-            "cells": [{"track_id": cell["trackId"], "loop": cell["loop"], "clip": _clip_summary(cell["clip"])}
-                      for cell in row["cells"]]}
+            **({"follow": _follow_summary(row["follow"])} if "follow" in row else {}),
+            "cells": cells}
 
 
 def _scene_capture(capture: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -565,11 +583,13 @@ def _scene_capture(capture: dict[str, Any] | None) -> dict[str, Any] | None:
 
 @_tool(annotations=READ_ONLY)
 def get_scene_grid() -> dict[str, Any]:
-    """Read scene and cell clip IDs, loop modes, live phase, queued launches/stops, and pending capture. Use get_clip_notes for cell MIDI."""
+    """Read scene and cell clip IDs, loop modes, follow actions, project follow seed, live phase, queued launches/stops, and pending capture. Use get_clip_notes for cell MIDI."""
     response = _check(_send("scene.get", {}), "scene.get")
     result = response["result"]
     playback = result["playback"]
     return {"revision": response["revision"], "scenes": [_scene_summary(row) for row in result["scenes"]],
+            "follow_seed": result.get("followSeed", 0),
+            "active_scene_id": playback.get("activeSceneId"),
             "overridden_track_ids": playback["overrides"], "capture": _scene_capture(playback["capture"]),
             "playing_cells": {clip_id: {"playing": state["playing"], "queued": state["queued"], "phase_beat": state["phaseBeat"]}
                               for clip_id, state in playback["cells"].items()}}
@@ -625,6 +645,90 @@ def capture_scene_performance(action: Literal["begin", "end", "write", "discard"
     if action == "write":
         details["start_beat"] = result["startBeat"]
     return _result(response, "Updated scene capture.", **details)
+
+
+@_tool(name="scene.follow_set")
+def set_scene_follow(
+    scene_id: SceneId,
+    track_id: Annotated[TrackId | None, Field(description="Track ID for cell follow actions, or omit to configure row-level scene follow actions.")] = None,
+    enabled: PlayerStrictBool | None = None,
+    action: Annotated[FollowActionType | None, Field(description="Shorthand for action_a.")] = None,
+    action_a: FollowActionType | None = None,
+    action_b: FollowActionType | None = None,
+    chance_a: Annotated[FollowChance | None, Field(description="Probability of action_a in 0..1; action_b receives 1 - chance_a.")] = None,
+    linked: Annotated[PlayerStrictBool | None, Field(description="Cell mode: true tracks the cell clip length; false uses custom follow_beats.")] = None,
+    follow_beats: Annotated[FollowBeats | None, Field(description="Cell mode: custom cycle duration in quarter-note beats, 0.0625..4096.")] = None,
+    loops: Annotated[FollowLoops | None, Field(description="Cell mode: number of follow cycles before evaluating A/B, 1..1024.")] = None,
+    bars: Annotated[FollowBars | None, Field(description="Scene mode: number of bars before evaluating scene follow actions, 1..1024.")] = None,
+    jump_index: Annotated[JumpIndex | None, Field(description="Shorthand zero-based scene row index for jump_index_a.")] = None,
+    jump_scene_id: Annotated[SceneId | None, Field(description="Shorthand target scene ID for jump_scene_id_a.")] = None,
+    jump_index_a: JumpIndex | None = None,
+    jump_scene_id_a: SceneId | None = None,
+    jump_index_b: JumpIndex | None = None,
+    jump_scene_id_b: SceneId | None = None,
+    quantize: Annotated[FollowQuantize | None, Field(description="Optional transition quantization: none/immediate (exact follow boundary), beat, half or bar.")] = None,
+    revision: Annotated[int | None, Field(strict=True, ge=0, description="Optional revision from get_scene_grid.")] = None,
+) -> dict[str, Any]:
+    """Configure Ableton-style A/B follow actions on one scene cell (with track_id) or an entire scene row (omit track_id). Safe during live playback; takes effect on the next transition."""
+    if action is not None and action_a is not None:
+        raise ValueError("Specify action or action_a, not both")
+    if sum(v is not None for v in (jump_index, jump_scene_id, jump_index_a, jump_scene_id_a)) > 1:
+        raise ValueError("Specify at most one jump target for action A")
+    if jump_index_b is not None and jump_scene_id_b is not None:
+        raise ValueError("Specify jump_index_b or jump_scene_id_b, not both")
+    if track_id is not None:
+        if bars is not None:
+            raise ValueError("Cell follow actions use follow_beats and loops, not bars")
+    elif any(v is not None for v in (linked, follow_beats, loops)):
+        raise ValueError("Scene follow actions use bars, not linked, follow_beats or loops")
+    primary_action = action_a if action_a is not None else action
+    if enabled is True and primary_action == "none" and (action_b is None or action_b == "none"):
+        raise ValueError("Choose a non-none action when enabling follow actions")
+    params: dict[str, Any] = {"sceneId": scene_id}
+    if track_id is not None:
+        params["trackId"] = track_id
+    for key, value in (
+        ("enabled", enabled), ("action", action), ("actionA", action_a), ("actionB", action_b),
+        ("chanceA", None if chance_a is None else float(chance_a)),
+        ("linked", linked), ("followBeats", None if follow_beats is None else float(follow_beats)),
+        ("loops", loops), ("bars", bars), ("jumpIndex", jump_index), ("jumpSceneId", jump_scene_id),
+        ("jumpIndexA", jump_index_a), ("jumpSceneIdA", jump_scene_id_a),
+        ("jumpIndexB", jump_index_b), ("jumpSceneIdB", jump_scene_id_b), ("quantize", quantize),
+    ):
+        if value is not None:
+            params[key] = value
+    non_target_keys = set(params) - {"sceneId", "trackId"}
+    if not non_target_keys:
+        raise ValueError("Supply at least one follow action setting")
+    response = _mutate_at_revision("scene.follow_set", params, revision)
+    native = response.get("result")
+    details: dict[str, Any] = {"scene_id": scene_id}
+    if track_id is not None:
+        details["track_id"] = track_id
+    if isinstance(native, dict):
+        details["follow"] = _follow_summary(native)
+    return _result(response, "Updated scene cell follow actions." if track_id is not None else "Updated scene follow actions.", **details)
+
+
+@_tool(name="scene.follow_seed")
+def set_scene_follow_seed(
+    seed: FollowSeed | None = None,
+    reroll: Annotated[PlayerStrictBool | None, Field(description="True generates a fresh non-zero uint32 seed. Omit both arguments to re-roll.")] = None,
+) -> dict[str, Any]:
+    """Set an explicit uint32 project follow-action PRNG seed or re-roll a new deterministic variation. Safe during live playback."""
+    if seed is not None and reroll is True:
+        raise ValueError("Specify an explicit seed or reroll=True, not both")
+    if seed is None and reroll is False:
+        raise ValueError("Supply a seed or reroll=True")
+    params: dict[str, Any] = {}
+    if seed is not None:
+        params["seed"] = seed
+    if reroll is not None:
+        params["reroll"] = reroll
+    response = _mutate("scene.follow_seed", params)
+    native = response.get("result")
+    out_seed = native["seed"] if isinstance(native, dict) and "seed" in native else seed
+    return _result(response, "Updated project follow-action seed.", seed=out_seed)
 
 
 HarmonyRevision = Annotated[int, Field(strict=True, ge=0, description="Revision from get_harmony or preview_harmony_part.")]
@@ -1287,9 +1391,20 @@ def freeze_track(
     track_id: TrackId,
     mode: Annotated[Literal["pre_fader", "instrument"], Field(description="pre_fader commits clips and inserts; instrument keeps downstream effects live.")] = "pre_fader",
     tail_seconds: TailSeconds = 0,
+    scene_id: Annotated[SceneId | None, Field(description="Optional starting scene row to freeze with deterministic follow actions.")] = None,
+    end_beat: Annotated[Beat | None, Field(description="Optional beat end when freezing a scene.")] = None,
 ) -> dict[str, Any]:
     """Freeze a disarmed track while stopped. Poll get_track_render; the completed job is one reversible edit."""
-    response = _mutate("track.freeze", {"trackId": track_id, "mode": mode, "tailSeconds": tail_seconds})
+    if end_beat is not None and scene_id is None:
+        raise ValueError("end_beat on freeze_track requires scene_id")
+    if end_beat is not None and end_beat <= 0:
+        raise ValueError("end_beat must be greater than 0")
+    params: dict[str, Any] = {"trackId": track_id, "mode": mode, "tailSeconds": tail_seconds}
+    if scene_id is not None:
+        params["sceneId"] = scene_id
+    if end_beat is not None:
+        params["endBeat"] = end_beat
+    response = _mutate("track.freeze", params)
     return _result(response, "Started track freeze.", track_id=track_id)
 
 
@@ -1306,10 +1421,21 @@ def bounce_track_to_audio(
     end_beat: Beat | None = None,
     tail_seconds: TailSeconds = 0,
     mute_source: Annotated[bool, Field(strict=True)] | None = None,
+    scene_id: Annotated[SceneId | None, Field(description="Optional starting scene row to bounce with deterministic follow actions.")] = None,
 ) -> dict[str, Any]:
-    """Create an editable audio track after inserts, before the fader. Supply both beat bounds for a range. By default only whole-track bounces mute their source."""
-    params = {"trackId": track_id, "tailSeconds": tail_seconds}
-    if start_beat is not None or end_beat is not None:
+    """Create an editable audio track after inserts, before the fader. Supply both beat bounds for an arrangement range, or scene_id for scene playback."""
+    params: dict[str, Any] = {"trackId": track_id, "tailSeconds": tail_seconds}
+    if scene_id is not None:
+        params["sceneId"] = scene_id
+        if start_beat is not None and end_beat is not None and start_beat >= end_beat:
+            raise ValueError("end_beat must be greater than start_beat")
+        if end_beat is not None and start_beat is None and end_beat <= 0:
+            raise ValueError("end_beat must be greater than 0")
+        if start_beat is not None:
+            params["startBeat"] = start_beat
+        if end_beat is not None:
+            params["endBeat"] = end_beat
+    elif start_beat is not None or end_beat is not None:
         if start_beat is None or end_beat is None or start_beat >= end_beat:
             raise ValueError("Provide both beats with end_beat greater than start_beat")
         params.update(startBeat=start_beat, endBeat=end_beat)
@@ -1614,14 +1740,17 @@ def export_midi(scope: Literal["project", "track", "clips"] = "project", path: H
 
 @_tool()
 def create_midi_clip(track_id: TrackId, start_beat: Beat, length_beats: ClipLength,
-                     notes: Notes, name: Name | None = None, midi_channel: MidiChannel | None = None) -> dict[str, Any]:
+                     notes: Notes, name: Name | None = None, midi_channel: MidiChannel | None = None,
+                     seed: FollowSeed | None = None) -> dict[str, Any]:
     """Create a MIDI clip. Clip position/duration and clip-relative notes use quarter-note beats. Return the new clip ID."""
     native_notes = [note.native() for note in notes]
     _validate_notes(native_notes, length_beats)
-    payload = {"trackId": track_id, "startBeat": start_beat, "lengthBeats": length_beats,
-               "notes": native_notes, "name": name or "MIDI"}
+    payload: dict[str, Any] = {"trackId": track_id, "startBeat": start_beat, "lengthBeats": length_beats,
+                               "notes": native_notes, "name": name or "MIDI"}
     if midi_channel is not None:
         payload["midiChannel"] = midi_channel
+    if seed is not None:
+        payload["seed"] = seed
     return _result(_mutate("midi.add", payload), f"Created MIDI clip with {len(notes)} notes.")
 
 
@@ -1634,7 +1763,8 @@ def set_midi_channel(clip_id: Id, midi_channel: MidiChannel) -> dict[str, Any]:
 
 @_tool()
 def write_notes(clip_id: Id, notes: Notes,
-                mode: Annotated[Literal["replace", "add"], Field(description="replace overwrites all notes (empty clears); add appends to current notes.")] = "replace") -> dict[str, Any]:
+                mode: Annotated[Literal["replace", "add"], Field(description="replace overwrites all notes (empty clears); add appends to current notes.")] = "replace",
+                seed: FollowSeed | None = None) -> dict[str, Any]:
     """Write notes in one native transaction, rebasing additions on conflict. Note starts are relative quarter-note beats."""
     new_notes = [note.native() for note in notes]
     count = 0
@@ -1645,7 +1775,10 @@ def write_notes(clip_id: Id, notes: Notes,
         merged = list(clip.get("notes", [])) + new_notes if mode == "add" else new_notes
         _validate_notes(merged, clip["lengthBeats"])
         count = len(merged)
-        return {"clipId": clip_id, "notes": merged}
+        payload: dict[str, Any] = {"clipId": clip_id, "notes": merged}
+        if seed is not None:
+            payload["seed"] = seed
+        return payload
 
     response = _mutate("midi.set_notes", prepare)
     return _result(response, f"Clip now contains {count} notes.", clip_id=clip_id, note_count=count)
@@ -1797,6 +1930,41 @@ def strum_midi(clip_id: Id, ticks: MidiSpread = 12, direction: Literal['up', 'do
                note_indices: NoteIndices | None = None) -> dict[str, Any]:
     """Offset simultaneous selected notes by ticks per neighbouring pitch, low-to-high or high-to-low, within clip and same-pitch bounds."""
     return _result(_mutate('midi.strum', {**_note_target(clip_id, note_indices), 'ticks': ticks, 'direction': direction}), 'Strummed MIDI notes.')
+
+
+@_tool(name='midi.note_chance_set')
+def set_midi_note_chance(
+    clip_id: Id,
+    chance: Annotated[NoteChance | None, Field(description='Playback probability 0..1 for selected or all notes (1.0 restores deterministic every-cycle playback).')] = None,
+    velocity_range: Annotated[NoteVelocityRange | None, Field(description='Signed uniform velocity deviation -127..127 around each note velocity (0 disables variation).')] = None,
+    note_indices: Annotated[NoteIndices | None, Field(description='Optional zero-based note indices in get_clip_notes order; omit to target every note in the clip.')] = None,
+    seed: Annotated[FollowSeed | None, Field(description='Optional explicit uint32 PRNG seed for this clip.')] = None,
+    reroll: Annotated[PlayerStrictBool | None, Field(description='True generates a fresh non-zero uint32 clip seed.')] = None,
+) -> dict[str, Any]:
+    """Set per-note playback probability (0..1), uniform velocity deviation (-127..127), or clip PRNG seed/reroll on an ordinary MIDI clip in one undo step."""
+    if seed is not None and reroll is True:
+        raise ValueError('Specify an explicit seed or reroll=True, not both')
+    if note_indices is not None and len(set(note_indices)) != len(note_indices):
+        raise ValueError('note_indices must not contain duplicates')
+    if chance is None and velocity_range is None and seed is None and not reroll:
+        raise ValueError('Supply chance, velocity_range, seed or reroll=True')
+    if note_indices is not None and chance is None and velocity_range is None:
+        raise ValueError('Supply chance or velocity_range when targeting note_indices')
+    params: dict[str, Any] = {'clipId': clip_id}
+    if chance is not None:
+        params['chance'] = float(chance)
+    if velocity_range is not None:
+        params['velocityRange'] = velocity_range
+    if note_indices is not None:
+        params['noteIndices'] = note_indices
+    if seed is not None:
+        params['seed'] = seed
+    if reroll is not None:
+        params['reroll'] = reroll
+    response = _mutate('midi.note_chance_set', params)
+    native = response.get('result') if isinstance(response.get('result'), dict) else {}
+    details = {target: native[src] for src, target in (('seed', 'seed'), ('changedNotes', 'changed_notes'), ('noteCount', 'note_count')) if src in native}
+    return _result(response, 'Updated MIDI note probability settings.', clip_id=clip_id, **details)
 
 
 @_tool(name='clip.merge')
@@ -2319,30 +2487,42 @@ def export_stems(
     include_mix: Annotated[bool, Field(strict=True)] = True,
     marker_id: Annotated[MarkerId | None, Field(description="Export the bounds of this range marker. Omit start_beat and end_beat.")] = None,
     chain_id: Annotated[ChainId | None, Field(description="Export this saved playback order. Omit marker and beat bounds.")] = None,
+    scene_id: Annotated[SceneId | None, Field(description="Optional starting scene row to render with deterministic follow actions.")] = None,
     format: Literal["wav", "flac"] = "wav",
 ) -> dict[str, Any]:
     """Start aligned WAV/FLAC stems. Defaults: WAV 32-bit float; FLAC 24-bit PCM. Returns a job ID; poll get_stem_export."""
     bits = bit_depth if bit_depth is not None else (24 if format == "flac" else 32)
     if format == "flac" and bits != 24:
         raise ValueError("FLAC supports 24-bit PCM")
-    if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
+    if chain_id is not None and any(value is not None for value in (marker_id, scene_id, start_beat, end_beat)):
         raise ValueError("Choose chain_id or a render range")
+    if scene_id is not None and marker_id is not None:
+        raise ValueError("Choose scene_id or marker_id, not both")
     if marker_id is not None and (start_beat is not None or end_beat is not None):
         raise ValueError("Choose a range marker_id or explicit beat bounds")
 
     def prepare(state: dict[str, Any]) -> dict[str, Any]:
-        fields = {"mode": mode, "sampleRate": sample_rate,
-                  "bitDepth": bits, "format": format, "tailSeconds": tail_seconds, "includeMix": include_mix}
+        fields: dict[str, Any] = {"mode": mode, "sampleRate": sample_rate,
+                                  "bitDepth": bits, "format": format, "tailSeconds": tail_seconds, "includeMix": include_mix}
         if chain_id is not None:
             fields["chainId"] = chain_id
-        elif marker_id is None:
+        elif marker_id is not None:
+            fields["markerId"] = marker_id
+        elif scene_id is not None:
+            fields["sceneId"] = scene_id
+            start = start_beat if start_beat is not None else 0
+            if end_beat is not None:
+                if end_beat <= start:
+                    raise ValueError("end_beat must be greater than start_beat")
+                fields.update(startBeat=start, endBeat=end_beat)
+            elif start_beat is not None:
+                fields["startBeat"] = start
+        else:
             start = start_beat if start_beat is not None else 0
             end = end_beat if end_beat is not None else max(1, state["lengthBeats"])
             if end <= start:
                 raise ValueError("end_beat must be greater than start_beat")
             fields.update(startBeat=start, endBeat=end)
-        else:
-            fields["markerId"] = marker_id
         if track_ids is not None:
             fields["trackIds"] = list(dict.fromkeys(track_ids))
         return fields
@@ -2369,19 +2549,24 @@ def cancel_stem_export(job_id: Id) -> dict[str, Any]:
 @_tool()
 async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | None = None,
                              marker_id: MarkerId | None = None, chain_id: ChainId | None = None,
+                             scene_id: SceneId | None = None, track_id: TrackId | None = None,
                              tail_seconds: TailSeconds = 0, format: Literal["wav", "flac"] = "wav",
                              sample_rate: Literal[44100, 48000, 96000] = 48000,
                              bit_depth: Literal[24, 32] = 24) -> dict[str, Any]:
-    """Render a beat range, marker or playback order to WAV (24 PCM/32 float) or FLAC (24 PCM), with peak/RMS dBFS. Tails apply to playback orders."""
+    """Render a beat range, marker, scene or playback order to WAV (24 PCM/32 float) or FLAC (24 PCM), with peak/RMS dBFS. Tails apply to playback orders."""
     if format == "flac" and bit_depth != 24:
         raise ValueError("FLAC supports 24-bit PCM")
-    if chain_id is not None and any(value is not None for value in (marker_id, start_beat, end_beat)):
+    if chain_id is not None and any(value is not None for value in (marker_id, scene_id, track_id, start_beat, end_beat)):
         raise ValueError("Choose chain_id or a render range")
+    if scene_id is not None and marker_id is not None:
+        raise ValueError("Choose scene_id or marker_id, not both")
+    if track_id is not None and scene_id is None:
+        raise ValueError("track_id on render_and_analyze requires scene_id")
     if chain_id is None and tail_seconds:
         raise ValueError("tail_seconds needs a playback order")
     if marker_id is not None and (start_beat is not None or end_beat is not None):
         raise ValueError("Choose a range marker_id or explicit beat bounds")
-    rendered_range: dict[str, float] = {}
+    rendered_range: dict[str, Any] = {}
 
     def prepare_range(state: dict[str, Any]) -> dict[str, Any]:
         if chain_id is not None:
@@ -2392,6 +2577,21 @@ async def render_and_analyze(start_beat: Beat | None = None, end_beat: Beat | No
                 raise ValueError("Choose a marker_id with a start and end")
             rendered_range.update(start_beat=marker["startBeat"], end_beat=marker["endBeat"])
             return {"markerId": marker_id}
+        if scene_id is not None:
+            fields: dict[str, Any] = {"sceneId": scene_id}
+            if track_id is not None:
+                fields["trackId"] = track_id
+            start = 0.0 if start_beat is None else start_beat
+            rendered_range["scene_id"] = scene_id
+            rendered_range["start_beat"] = start
+            if end_beat is not None:
+                if end_beat <= start:
+                    raise ValueError("Render end_beat must be greater than start_beat")
+                rendered_range["end_beat"] = end_beat
+                fields.update(startBeat=start, endBeat=end_beat)
+            elif start_beat is not None:
+                fields["startBeat"] = start
+            return fields
         start = 0.0 if start_beat is None else start_beat
         end = state["lengthBeats"] if end_beat is None else end_beat
         if end <= start:

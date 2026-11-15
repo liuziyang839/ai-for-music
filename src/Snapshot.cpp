@@ -21,6 +21,7 @@
 #include "MidiTools.h"
 #include "Arpeggiator.h"
 #include "AiPlayers.h"
+#include "FollowActions.h"
 
 namespace afm {
 using namespace juce;
@@ -103,15 +104,23 @@ var describeClip(te::Clip& c) {
         // Compatibility with pre-bridge clients.
         {"startSeconds", pos.getStart().inSeconds()}, {"lengthSeconds", pos.getLength().inSeconds()}});
     if (mc) {
+        item.getDynamicObject()->setProperty("seed", (int64)midiClipSeed(*mc));
         item.getDynamicObject()->setProperty("scale", clipScaleSettings(*mc));
         if (auto player = playerSnapshot(c); player.isObject()) item.getDynamicObject()->setProperty("player", player);
         item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
         item.getDynamicObject()->setProperty("looped", mc->isLooping());
         if (mc->isLooping()) {
             Array<var> sourceNotes;
-            for (const auto* note : mc->getSequence().getNotes()) sourceNotes.add(object({
-                {"pitch", note->getNoteNumber()}, {"startBeat", note->getStartBeat().inBeats()},
-                {"lengthBeats", note->getLengthBeats().inBeats()}, {"velocity", note->getVelocity()}, {"muted", note->isMute()}}));
+            for (const auto* note : mc->getSequence().getNotes()) {
+                auto sn = object({
+                    {"pitch", note->getNoteNumber()}, {"startBeat", note->getStartBeat().inBeats()},
+                    {"lengthBeats", note->getLengthBeats().inBeats()}, {"velocity", note->getVelocity()}, {"muted", note->isMute()}});
+                if (note->state.hasProperty("AFM_CHANCE") && std::abs((double)note->state["AFM_CHANCE"] - 1.0) > 1e-9)
+                    sn.getDynamicObject()->setProperty("chance", std::clamp((double)note->state["AFM_CHANCE"], 0.0, 1.0));
+                if (note->state.hasProperty("AFM_VELOCITY_RANGE") && (int)note->state["AFM_VELOCITY_RANGE"] != 0)
+                    sn.getDynamicObject()->setProperty("velocityRange", std::clamp((int)note->state["AFM_VELOCITY_RANGE"], -127, 127));
+                sourceNotes.add(sn);
+            }
             item.getDynamicObject()->setProperty("sourceNotes", sourceNotes);
             item.getDynamicObject()->setProperty("loopStartBeat", mc->getLoopStartBeats().inBeats());
             item.getDynamicObject()->setProperty("loopLengthBeats", mc->getLoopLengthBeats().inBeats());
@@ -239,7 +248,9 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
         {"punch", punchSnapshot()}, {"midiCycleMode", midiCycleMode()},
         {"chains", globals ? var(arrangementChains(*edit)) : syncHeader["chains"]}, {"chainPlayback", chainPlaybackSnapshot()},
-        {"scenes", globals ? var(sceneLibrarySnapshot()) : syncHeader["scenes"]}, {"scenePlayback", scenePlaybackSnapshot()},
+        {"scenes", globals ? var(sceneLibrarySnapshot()) : syncHeader["scenes"]},
+        {"sceneFollowSeed", (int64)projectFollowSeed(*edit)},
+        {"scenePlayback", scenePlaybackSnapshot()},
         {"midiEditor", globals ? midiEditorSettings(*edit) : syncHeader["midiEditor"]},
         {"harmony", globals ? var(harmonySnapshot(*edit)) : syncHeader["harmony"]},
         {"drumPatterns", globals ? var(drumPatternsSnapshot(*edit)) : syncHeader["drumPatterns"]},

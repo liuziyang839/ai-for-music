@@ -393,7 +393,9 @@ class ToolTests(unittest.TestCase):
             result = self.chain_plan
         elif method == "scene.get":
             result = {"scenes": self.state.get("scenes", []),
-                      "playback": {"overrides": ["t1"], "cells": {"scene-midi": {"playing": True, "queued": None, "phaseBeat": 0.25}},
+                      "followSeed": self.state.get("sceneFollowSeed", 0),
+                      "playback": {"overrides": ["t1"], "activeSceneId": self.state.get("activeSceneId"),
+                                   "cells": {"scene-midi": {"playing": True, "queued": None, "phaseBeat": 0.25}},
                                    "capture": None}}
         elif method == "harmony.get":
             result = {**self.harmony, "qualities": [{"id": "major7", "suffix": "maj7", "toneCount": 4}], "scales": ["major"]}
@@ -464,6 +466,16 @@ class ToolTests(unittest.TestCase):
                       "chain.save": {**self.chain, "steps": params.get("steps"), "name": params.get("name")},
                       "chain.play": self.chain_playback, "chain.flatten": {"path": "C:/Order/project.aimusic", "plan": self.chain_plan},
                       "scene.save": {"sceneId": "3" * 32}, "scene.cell_set": {"clipId": "scene-midi"},
+                      "scene.follow_set": {"enabled": True, "actionA": params.get("actionA", params.get("action", "next")),
+                                           "actionB": params.get("actionB", "none"), "chanceA": params.get("chanceA", 1.0),
+                                           "chanceB": 1.0 - params.get("chanceA", 1.0),
+                                           **({"linked": params.get("linked", True), "followBeats": params.get("followBeats", 4.0),
+                                               "loops": params.get("loops", 1)} if "trackId" in params else {"bars": params.get("bars", 1)}),
+                                           "jumpIndexA": params.get("jumpIndexA", params.get("jumpIndex", 0)),
+                                           "jumpIndexB": params.get("jumpIndexB", 0), "quantize": params.get("quantize", "none")},
+                      "scene.follow_seed": {"seed": params.get("seed", 123456789)},
+                      "midi.note_chance_set": {"clipId": params.get("clipId", "c1"), "seed": params.get("seed", 42),
+                                               "changedNotes": len(params.get("noteIndices") or [0]), "noteCount": 1},
                       "scene.launch": {"beat": 4, "clipCount": 1}, "scene.stop": {"beat": 5, "clipCount": 0},
                       "scene.capture_begin": {"state": "recording", "startBeat": 4, "lengthBeats": 0, "clipCount": 0, "error": ""},
                       "scene.capture_end": {"state": "ready", "startBeat": 4, "lengthBeats": 2, "clipCount": 1, "error": ""},
@@ -530,11 +542,12 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 211)
+        self.assertEqual(len(tools), 214)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
-                         'track.polarity', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply'} <= set(tools))
+                         'track.polarity', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply',
+                         'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set'} <= set(tools))
         self.assertTrue(tools['players.list'].annotations.readOnlyHint)
         self.assertTrue(tools['tempo.detect_curve'].annotations.readOnlyHint)
         self.assertTrue(tools['mix.analyze'].annotations.readOnlyHint)
@@ -822,7 +835,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 211)
+                self.assertEqual(len(tools), 214)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2197,6 +2210,143 @@ class ToolTests(unittest.TestCase):
                 self.tool(tool_name, **kwargs)
         self.assertEqual(len(self.mutations()), before)
 
+    def test_follow_actions_and_note_probability_commands_and_exports(self):
+        scene_id = "3" * 32
+        target_id = "4" * 32
+        self.state["sceneFollowSeed"] = 777
+        self.state["activeSceneId"] = scene_id
+        clip_with_prob = {
+            **self.state["tracks"][0]["clips"][0],
+            "id": "scene-midi", "startBeat": 0, "seed": 999,
+            "notes": [{"pitch": 60, "startBeat": 0, "lengthBeats": 1, "velocity": 90,
+                       "chance": 0.65, "velocityRange": -18}],
+        }
+        self.state["scenes"] = [{
+            "id": scene_id, "name": "Intro", "color": "#fedcba", "stopEmpty": True,
+            "follow": {"enabled": True, "actionA": "next", "actionB": "other", "chanceA": 0.7, "chanceB": 0.3,
+                       "bars": 2, "jumpIndexA": 0, "jumpIndexB": 0, "quantize": "none"},
+            "cells": [{"trackId": "t1", "loop": True, "clip": clip_with_prob,
+                       "follow": {"enabled": True, "actionA": "next", "actionB": "again", "chanceA": 0.8,
+                                  "chanceB": 0.2, "linked": False, "followBeats": 2.0, "loops": 3,
+                                  "jumpIndexA": 0, "jumpIndexB": 0, "quantize": "beat"}}],
+        }]
+        grid = self.tool("get_scene_grid")
+        self.assertEqual(grid["follow_seed"], 777)
+        self.assertEqual(grid["active_scene_id"], scene_id)
+        self.assertEqual(grid["scenes"][0]["follow"]["action_a"], "next")
+        self.assertEqual(grid["scenes"][0]["follow"]["bars"], 2)
+        self.assertEqual(grid["scenes"][0]["cells"][0]["follow"]["follow_beats"], 2.0)
+        self.assertEqual(grid["scenes"][0]["cells"][0]["clip"]["seed"], 999)
+
+        clip_notes = self.tool("get_clip_notes", clip_id="scene-midi")
+        self.assertEqual(clip_notes["seed"], 999)
+        self.assertEqual(clip_notes["notes"][0], {
+            "pitch": 60, "start_beat": 0, "length_beats": 1, "velocity": 90,
+            "chance": 0.65, "velocity_range": -18,
+        })
+
+        cell_follow = self.tool("scene.follow_set", scene_id=scene_id, track_id="t1",
+                                action_a="next", action_b="jump", chance_a=0.7,
+                                linked=False, follow_beats=2.5, loops=2,
+                                jump_scene_id_b=target_id, quantize="beat")
+        self.assertEqual(cell_follow["follow"]["action_a"], "next")
+        self.assert_request("scene.follow_set", {
+            "sceneId": scene_id, "trackId": "t1", "actionA": "next", "actionB": "jump",
+            "chanceA": 0.7, "linked": False, "followBeats": 2.5, "loops": 2,
+            "jumpSceneIdB": target_id, "quantize": "beat",
+        })
+
+        row_follow = self.tool("scene.follow_set", scene_id=scene_id, action="other", bars=4)
+        self.assertEqual(row_follow["follow"]["bars"], 4)
+        self.assert_request("scene.follow_set", {"sceneId": scene_id, "action": "other", "bars": 4})
+
+        seeded = self.tool("scene.follow_seed", seed=424242)
+        self.assertEqual(seeded["seed"], 424242)
+        self.assert_request("scene.follow_seed", {"seed": 424242})
+        rerolled = self.tool("scene.follow_seed", reroll=True)
+        self.assertEqual(rerolled["seed"], 123456789)
+        self.assert_request("scene.follow_seed", {"reroll": True})
+
+        self.tool("create_midi_clip", track_id="t1", start_beat=20, length_beats=4, seed=31415,
+                  notes=[{"pitch": "C4", "start_beat": 0, "length_beats": 1, "velocity": 80,
+                          "chance": 0.5, "velocity_range": 12},
+                         {"pitch": "E4", "start_beat": 1, "length_beats": 1, "velocity": 90,
+                          "chance": 1, "velocity_range": 0}])
+        self.assert_request("midi.add", {
+            "trackId": "t1", "startBeat": 20, "lengthBeats": 4, "name": "MIDI", "seed": 31415,
+            "notes": [{"pitch": 60, "startBeat": 0, "lengthBeats": 1, "velocity": 80,
+                       "chance": 0.5, "velocityRange": 12},
+                      {"pitch": 64, "startBeat": 1, "lengthBeats": 1, "velocity": 90}],
+        })
+
+        note_chance = self.tool("midi.note_chance_set", clip_id="c1", chance=0.25,
+                                velocity_range=-20, note_indices=[0], seed=8080)
+        self.assertEqual((note_chance["seed"], note_chance["changed_notes"]), (8080, 1))
+        self.assert_request("midi.note_chance_set", {
+            "clipId": "c1", "chance": 0.25, "velocityRange": -20, "noteIndices": [0], "seed": 8080,
+        })
+
+        self.tool("render_and_analyze", scene_id=scene_id, end_beat=8)
+        self.assert_request("render.start", {
+            "sceneId": scene_id, "startBeat": 0.0, "endBeat": 8,
+            "format": "wav", "sampleRate": 48000, "bitDepth": 24,
+        })
+        self.tool("export_stems", mode="tracks", scene_id=scene_id, end_beat=8)
+        self.assert_request("render.stems", {
+            "mode": "tracks", "sampleRate": 48000, "bitDepth": 32, "format": "wav",
+            "tailSeconds": 0, "includeMix": True, "sceneId": scene_id, "startBeat": 0, "endBeat": 8,
+        })
+        self.tool("freeze_track", track_id="t1", scene_id=scene_id, end_beat=8)
+        self.assert_request("track.freeze", {"trackId": "t1", "mode": "pre_fader", "tailSeconds": 0,
+                                             "sceneId": scene_id, "endBeat": 8})
+        self.tool("bounce_track_to_audio", track_id="t1", scene_id=scene_id, end_beat=8)
+        self.assert_request("track.bounce", {"trackId": "t1", "tailSeconds": 0, "sceneId": scene_id, "endBeat": 8})
+
+    def test_follow_actions_and_note_probability_reject_invalid_inputs(self):
+        scene_id = "3" * 32
+        before = len(self.calls())
+        for tool_name, kwargs in [
+            ("scene.follow_set", {"scene_id": scene_id}),
+            ("scene.follow_set", {"scene_id": "bad", "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "action": "invalid"}),
+            ("scene.follow_set", {"scene_id": scene_id, "action": "next", "action_a": "stop"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "bars": 2, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "follow_beats": 4, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "loops": 2, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "linked": True, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "chance_a": -0.1, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "chance_a": 1.1, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "chance_a": True, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "follow_beats": 0.01, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "track_id": "t1", "loops": 0, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "bars": 0, "action": "next"}),
+            ("scene.follow_set", {"scene_id": scene_id, "jump_index": 0, "jump_index_a": 1, "action": "jump"}),
+            ("scene.follow_set", {"scene_id": scene_id, "enabled": True, "action": "none"}),
+            ("scene.follow_seed", {"seed": -1}),
+            ("scene.follow_seed", {"seed": 4294967296}),
+            ("scene.follow_seed", {"seed": True}),
+            ("scene.follow_seed", {"seed": 12, "reroll": True}),
+            ("scene.follow_seed", {"reroll": False}),
+            ("midi.note_chance_set", {"clip_id": "c1"}),
+            ("midi.note_chance_set", {"clip_id": "c1", "chance": 1.5}),
+            ("midi.note_chance_set", {"clip_id": "c1", "chance": -0.1}),
+            ("midi.note_chance_set", {"clip_id": "c1", "chance": True}),
+            ("midi.note_chance_set", {"clip_id": "c1", "velocity_range": 128}),
+            ("midi.note_chance_set", {"clip_id": "c1", "velocity_range": -128}),
+            ("midi.note_chance_set", {"clip_id": "c1", "chance": 0.5, "note_indices": [1, 1]}),
+            ("midi.note_chance_set", {"clip_id": "c1", "seed": 10, "note_indices": [0]}),
+            ("midi.note_chance_set", {"clip_id": "c1", "seed": 10, "reroll": True}),
+            ("create_midi_clip", {"track_id": "t1", "start_beat": 0, "length_beats": 4,
+                                  "notes": [{"pitch": 60, "start_beat": 0, "length_beats": 1, "chance": 2.0}]}),
+            ("create_midi_clip", {"track_id": "t1", "start_beat": 0, "length_beats": 4,
+                                  "notes": [{"pitch": 60, "start_beat": 0, "length_beats": 1, "velocity_range": 200}]}),
+            ("freeze_track", {"track_id": "t1", "end_beat": 8}),
+            ("render_and_analyze", {"scene_id": scene_id, "marker_id": self.marker["id"]}),
+        ]:
+            with self.subTest(tool_name=tool_name, kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool(tool_name, **kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2206,11 +2356,12 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 211)
+                self.assertEqual(len(tools.tools), 214)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
-                                 "track.polarity", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply"):
+                                 "track.polarity", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply",
+                                 "scene.follow_set", "scene.follow_seed", "midi.note_chance_set"):
                     self.assertIn(expected, names)
                 self.assertNotIn("edit_project", names)
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})

@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "VcaControls.h"
+#include "FollowActions.h"
 #include "CrashDiagnostics.h"
 #include "RemotePluginInstance.h"
 #include "PluginIsolation.h"
@@ -323,6 +324,8 @@ private:
             for (auto* track : te::getAudioTracks(*worker->edit))
                 for (const auto& target : automationTargets(*track))
                     target.parameter->setAutomationReadEnabled(automationMode(*track) != "off");
+            registerFollowEdit(*worker->edit);
+            publishFollowActionPlan(*worker->edit);
             WavAudioFormat wav;
             FlacAudioFormat flac;
             te::Renderer::Parameters params(*worker->edit);
@@ -334,7 +337,7 @@ private:
             params.audioFormat = isFlac ? static_cast<AudioFormat*>(&flac) : static_cast<AudioFormat*>(&wav);
             params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
             params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
-            params.blockSizeForAudio = offlineRenderBlockSize;
+            params.blockSizeForAudio = shouldRenderSceneSlots(*worker->edit) ? 256 : offlineRenderBlockSize;
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
             params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
                 te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
@@ -343,6 +346,7 @@ private:
             params.useMasterPlugins = !stemInput && (args.size() != 11 || args[8] == "master");
             params.canRenderInMono = rendersSlicePads();
             if (args.size() == 11) params.channelConfig = te::ChannelConfiguration::stereo();
+            const te::Edit::ScopedRenderStatus renderStatus(*worker->edit, false);
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
             while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
             require(task.errorMessage.isEmpty() && params.destFile.existsAsFile(), "Render failed: " + task.errorMessage);

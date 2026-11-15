@@ -6,6 +6,7 @@
 #include "Warp.h"
 #include "Articulations.h"
 #include "MidiTools.h"
+#include "FollowActions.h"
 
 namespace afm {
 using namespace juce;
@@ -74,6 +75,10 @@ Array<var> visibleNotes(te::MidiClip& c, const te::MidiList* source) {
             if (n->state.hasProperty(originalStartProperty))
                 note.getDynamicObject()->setProperty("originalTiming", object({{"startBeat", (double)n->state[originalStartProperty] - offset},
                     {"lengthBeats", (double)n->state[originalLengthProperty]}}));
+            if (n->state.hasProperty("AFM_CHANCE") && std::abs((double)n->state["AFM_CHANCE"] - 1.0) > 1e-9)
+                note.getDynamicObject()->setProperty("chance", std::clamp((double)n->state["AFM_CHANCE"], 0.0, 1.0));
+            if (n->state.hasProperty("AFM_VELOCITY_RANGE") && (int)n->state["AFM_VELOCITY_RANGE"] != 0)
+                note.getDynamicObject()->setProperty("velocityRange", std::clamp((int)n->state["AFM_VELOCITY_RANGE"], -127, 127));
             result.add(note);
         }
     }
@@ -88,6 +93,14 @@ static const Array<var>& validatedNotes(const var& p, double length) {
         auto duration = numberField(n, "lengthBeats", 0.001, length);
         require(at + duration <= length + 1e-9, "Note extends beyond clip");
         integerField(n, "velocity", 1, 127);
+        if (n.hasProperty("chance") && !n["chance"].isVoid()) {
+            require(!n["chance"].isBool(), "chance must be a number");
+            numberField(n, "chance", 0.0, 1.0);
+        }
+        if (n.hasProperty("velocityRange") && !n["velocityRange"].isVoid()) {
+            require(!n["velocityRange"].isBool(), "velocityRange must be an integer");
+            integerField(n, "velocityRange", -127, 127);
+        }
     }
     return *notes;
 }
@@ -131,10 +144,22 @@ void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset
             copy.setProperty(te::IDs::p, n["pitch"], nullptr);
             copy.setProperty(te::IDs::v, n["velocity"], nullptr);
             if (n.hasProperty("muted")) copy.setProperty(te::IDs::m, boolField(n, "muted"), nullptr);
+            if (n.hasProperty("chance")) {
+                if (n["chance"].isVoid() || std::abs((double)n["chance"] - 1.0) <= 1e-9) copy.removeProperty("AFM_CHANCE", nullptr);
+                else copy.setProperty("AFM_CHANCE", (double)n["chance"], nullptr);
+            }
+            if (n.hasProperty("velocityRange")) {
+                if (n["velocityRange"].isVoid() || (int)n["velocityRange"] == 0) copy.removeProperty("AFM_VELOCITY_RANGE", nullptr);
+                else copy.setProperty("AFM_VELOCITY_RANGE", (int)n["velocityRange"], nullptr);
+            }
             sequence.addNote(te::MidiNote(copy), undo);
         } else {
             auto* note = sequence.addNote((int)n["pitch"], at, te::BeatDuration::fromBeats((double)n["lengthBeats"]), (int)n["velocity"], 0, undo);
             if (n.hasProperty("muted")) note->setMute(boolField(n, "muted"), undo);
+            if (n.hasProperty("chance") && !n["chance"].isVoid() && std::abs((double)n["chance"] - 1.0) > 1e-9)
+                note->state.setProperty("AFM_CHANCE", (double)n["chance"], undo);
+            if (n.hasProperty("velocityRange") && !n["velocityRange"].isVoid() && (int)n["velocityRange"] != 0)
+                note->state.setProperty("AFM_VELOCITY_RANGE", (int)n["velocityRange"], undo);
         }
     }
 }
@@ -185,11 +210,20 @@ var Session::executeClips(const String& method, const var& p) {
         auto start = numberField(p, "startBeat", 0, 1000000);
         auto length = numberField(p, "lengthBeats", 0.0625, 4096);
         const auto channel = p.hasProperty("midiChannel") ? integerField(p, "midiChannel", 1, 16) : 0;
+        const bool hasSeed = p.hasProperty("seed") && !p["seed"].isVoid();
+        uint32_t seedVal = 0;
+        if (hasSeed) {
+            require(!p["seed"].isBool(), "seed must be an integer");
+            const double s = numberField(p, "seed", 0.0, 4294967295.0);
+            require(s == std::floor(s), "seed must be an integer");
+            seedVal = static_cast<uint32_t>(static_cast<int64_t>(s));
+        }
         const auto& notes = validatedNotes(p, length);
         auto c = t->insertMIDIClip(p["name"].toString().isEmpty() ? "MIDI" : p["name"].toString(),
             {beatTime(*edit, start), beatTime(*edit, start + length)}, nullptr);
         require(c != nullptr, "Cannot create MIDI clip");
         if (channel != 0) c->setMidiChannel(te::MidiChannel(channel));
+        if (hasSeed) setMidiClipSeed(*c, seedVal, &edit->getUndoManager());
         replaceMidiNotes(*c, notes);
         return object({{"clipId", c->itemID.toString()}});
     }
@@ -365,7 +399,17 @@ var Session::executeClips(const String& method, const var& p) {
     require(!mc->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
     require(!mc->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
-    if (method == "midi.set_notes") { replaceMidiNotes(*mc, validatedNotes(p, length)); return true; }
+    if (method == "midi.set_notes") {
+        const auto& notes = validatedNotes(p, length);
+        if (p.hasProperty("seed") && !p["seed"].isVoid()) {
+            require(!p["seed"].isBool(), "seed must be an integer");
+            const double s = numberField(p, "seed", 0.0, 4294967295.0);
+            require(s == std::floor(s), "seed must be an integer");
+            setMidiClipSeed(*mc, static_cast<uint32_t>(static_cast<int64_t>(s)), &edit->getUndoManager());
+        }
+        replaceMidiNotes(*mc, notes);
+        return true;
+    }
     if (method == "midi.step_set") {
         require(!mc->isLooping(), "Edit a non-looped MIDI clip in the step grid");
         const int pitch = integerField(p, "pitch", 0, 127);

@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "ExportFormat.h"
 #include "TrackFolders.h"
+#include "FollowActions.h"
 #include <filesystem>
 
 namespace afm {
@@ -19,8 +20,10 @@ var Session::startStemExport(const var& p) {
     auto& batch = *job->stems;
     batch.mode = p.hasProperty("mode") ? stringField(p, "mode") : "mix_stems";
     require(batch.mode == "mix_stems" || batch.mode == "tracks", "Unknown stem export mode");
+    const auto explicitSceneId = (p.hasProperty("sceneId") && !p["sceneId"].isVoid()) ? stringField(p, "sceneId") : String();
     var chain;
     if (p.hasProperty("chainId")) {
+        require(explicitSceneId.isEmpty(), "Choose a playback order or a scene to export");
         require(!p.hasProperty("markerId") && !p.hasProperty("startBeat") && !p.hasProperty("endBeat"),
             "Choose a playback order or a render range");
         chain = chainPlan(stringField(p, "chainId"));
@@ -29,8 +32,11 @@ var Session::startStemExport(const var& p) {
     } else {
         batch.rangeMarker = exportMarkerRange(*edit, p);
         const auto& range = batch.rangeMarker.isObject() ? batch.rangeMarker : p;
-        batch.startBeat = numberField(range, "startBeat", 0, 1000000);
-        batch.endBeat = numberField(range, "endBeat", 0, 1000000);
+        batch.startBeat = (range.hasProperty("startBeat") || explicitSceneId.isEmpty())
+            ? numberField(range, "startBeat", 0, 1000000) : 0.0;
+        batch.endBeat = (range.hasProperty("endBeat") || explicitSceneId.isEmpty())
+            ? numberField(range, "endBeat", 0, 1000000)
+            : defaultSceneRenderEndBeat(*edit, batch.startBeat, explicitSceneId);
     }
     require(batch.endBeat > batch.startBeat, "Render end must be after start");
     if (p.hasProperty("tailSeconds")) batch.tailSeconds = numberField(p, "tailSeconds", 0, 30);
@@ -96,8 +102,10 @@ var Session::startStemExport(const var& p) {
     try {
         if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
         else {
+            const auto sceneRender = buildSceneRenderState(*edit, batch.startBeat, explicitSceneId);
             captureNativeParameterState(true);
             require(te::EditFileOperations(*edit).writeToFile(job->snapshotFile, false), "Could not save export snapshot");
+            writeSceneRenderMetadata(job->snapshotFile, sceneRender);
         }
         require(startStemWorker(*job), "Could not start stem worker");
     } catch (...) {
