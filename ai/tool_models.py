@@ -813,6 +813,18 @@ DrumPatternId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$", description="Pat
 DrumStepCount = Annotated[int, Field(strict=True, ge=1, le=128)]
 
 
+def _drum_step_beats(value: float, allow_legacy: bool = False) -> float:
+    for denominator in (1, 2, 3, 4, 6, 8, 12, 16):
+        if abs(value - 1 / denominator) < 1e-5:
+            return 1 / denominator
+    if allow_legacy:
+        return value  # The host verifies this matches an existing legacy rate.
+    raise ValueError("step_beats must be 1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12 or 1/16 quarter-note beats")
+
+
+DrumStepBeats = Annotated[float, Field(ge=1/16 - 1e-5, le=1 + 1e-5, allow_inf_nan=False)]
+
+
 class SetDrumPad(InputModel):
     action: Literal["set"]
     path: HostPath | None = None
@@ -865,7 +877,7 @@ class LoadSampler(InputModel):
 
 
 class DrumStepInput(InputModel):
-    index: Annotated[int, Field(strict=True, ge=0, le=127, description="Zero-based step within its lane.")]
+    index: Annotated[int, Field(strict=True, ge=0, le=2047, description="Zero-based step at this lane's own step rate.")]
     velocity: MidiVelocity = 100
     repeats: Annotated[int, Field(strict=True, ge=1, le=8)] = 1
     offset: Annotated[float, Field(ge=-0.25, le=0.25, allow_inf_nan=False, description="Advance or delay as a fraction of one step.")] = 0
@@ -875,8 +887,10 @@ class DrumStepInput(InputModel):
 
 class DrumLaneInput(InputModel):
     note: DrumNote
-    cycle: Annotated[int, Field(strict=True, ge=0, le=128, description="Number of steps in this lane's repeat, or zero to use the pattern length.")] = 0
-    steps: Annotated[list[DrumStepInput], Field(max_length=128)]
+    cycle: Annotated[int, Field(strict=True, ge=0, le=2048, description="Repeat length in this lane's own steps. Zero spans the pattern duration.")] = 0
+    step_beats: Annotated[DrumStepBeats | None, Field(serialization_alias="stepBeats",
+        description="Quarter-note beats per lane step. Omit to inherit the pattern rate. Allowed values are 1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12 and 1/16.")] = None
+    steps: Annotated[list[DrumStepInput], Field(max_length=2048)]
 
     @model_validator(mode="after")
     def unique_steps(self) -> DrumLaneInput:
@@ -892,7 +906,8 @@ class DrumPatternDraft(InputModel):
     pattern_id: Annotated[DrumPatternId | None, Field(serialization_alias="patternId")] = None
     name: DrumName | None = None
     step_count: Annotated[DrumStepCount | None, Field(serialization_alias="stepCount")] = None
-    step_beats: Annotated[float | None, Field(ge=0.125, le=1, allow_inf_nan=False, serialization_alias="stepBeats")] = None
+    step_beats: Annotated[DrumStepBeats | None, Field(serialization_alias="stepBeats",
+        description="Default quarter-note beats per step. Allowed values are 1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12 and 1/16.")] = None
     swing: Annotated[float | None, Field(ge=0, le=0.4, allow_inf_nan=False, description="Delay each odd-indexed step by this fraction of a step.")] = None
     lanes: Annotated[list[DrumLaneInput] | None, Field(max_length=32)] = None
 
@@ -900,13 +915,23 @@ class DrumPatternDraft(InputModel):
     def validate_draft(self) -> DrumPatternDraft:
         if self.pattern_id is None and self.name is None:
             raise ValueError("Provide a name for a new drum pattern")
+        if self.step_beats is not None:
+            self.step_beats = _drum_step_beats(self.step_beats, allow_legacy=self.pattern_id is not None)
         if self.lanes is not None:
             if len({lane.note for lane in self.lanes}) != len(self.lanes):
                 raise ValueError("Drum lane notes must be unique")
-            if self.step_count is not None and any(
-                lane.cycle > self.step_count or any(step.index >= self.step_count for step in lane.steps) for lane in self.lanes
-            ):
-                raise ValueError("Drum lanes and steps must fit the pattern")
+            pattern_count, pattern_rate = self.step_count, self.step_beats
+            if self.pattern_id is None:
+                pattern_count, pattern_rate = pattern_count or 16, pattern_rate or .25
+            for lane in self.lanes:
+                count = pattern_count
+                if lane.step_beats is not None:
+                    lane.step_beats = _drum_step_beats(lane.step_beats, allow_legacy=self.pattern_id is not None)
+                    if pattern_count is None or pattern_rate is None:
+                        continue
+                    count = max(1, int(pattern_count * pattern_rate / lane.step_beats + .5 + 1e-12))
+                if count is not None and (lane.cycle > count or any(step.index >= count for step in lane.steps)):
+                    raise ValueError("Drum lanes and steps must fit the pattern at the lane's step rate")
         return self
 
 

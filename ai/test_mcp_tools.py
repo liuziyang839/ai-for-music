@@ -1196,6 +1196,39 @@ class ToolTests(unittest.TestCase):
         self.tool("edit_drum_pattern", command={"action": "detach", "clip_id": "drum-clip"})
         self.assert_request("drum.pattern_detach", {"clipId": "drum-clip"})
 
+    def test_drum_lane_rates_and_expanded_lane_bounds(self):
+        draft = {"name": "Independent rates", "step_count": 16, "step_beats": .25, "lanes": [
+            {"note": 36, "step_beats": .25, "steps": [{"index": 15}]},
+            {"note": 38, "step_beats": .125, "cycle": 32, "steps": [{"index": 31}]},
+            {"note": 42, "step_beats": 1/3, "steps": [{"index": 11}]},
+        ]}
+        self.tool("preview_drum_pattern", pattern=draft)
+        wire = self.calls("drum.pattern_preview")[-1].args[1]
+        self.assertEqual([lane["stepBeats"] for lane in wire["lanes"]], [.25, .125, 1/3])
+        self.assertEqual(wire["lanes"][1]["steps"][0]["index"], 31)
+        self.drum_pattern["lanes"][0].update(stepBeats=.125, stepCount=32)
+        lane = self.tool("get_drum_patterns", pattern_id=self.drum_pattern["id"])["pattern"]["lanes"][0]
+        self.assertEqual((lane["step_beats"], lane["step_count"]), (.125, 32))
+        self.tool("preview_drum_pattern", pattern={"name": "Wide", "step_count": 128, "step_beats": 1,
+                  "lanes": [{"note": 36, "step_beats": 1/16, "cycle": 2048, "steps": [{"index": 2047}]}]})
+        for rate in (1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12, 1/16):
+            self.tool("preview_drum_pattern", pattern={"name": "Rate", "step_beats": rate,
+                      "lanes": [{"note": 36, "step_beats": rate, "steps": []}]})
+        for lane in ({"note": 38, "step_beats": .125, "cycle": 33, "steps": []},
+                     {"note": 38, "step_beats": .125, "steps": [{"index": 32}]},
+                     {"note": 42, "step_beats": .3, "steps": []}):
+            with self.assertRaises(ToolError):
+                self.tool("preview_drum_pattern", pattern={**draft, "lanes": [lane]})
+        for rate in (.3, 0, 1/32, float("nan"), float("inf")):
+            with self.assertRaises(ToolError):
+                self.tool("preview_drum_pattern", pattern={**draft, "step_beats": rate})
+        # An update can inherit a stored pattern rate unavailable to the MCP model.
+        self.tool("preview_drum_pattern", pattern={"pattern_id": self.drum_pattern["id"], "step_count": 16,
+                  "lanes": [{"note": 36, "step_beats": 1/16, "steps": [{"index": 255}]}]})
+        self.tool("preview_drum_pattern", pattern={"pattern_id": self.drum_pattern["id"], "step_beats": .3,
+                  "lanes": [{"note": 36, "step_beats": .3, "steps": [{"index": 0}]}]})
+        self.assertEqual(self.calls("drum.pattern_preview")[-1].args[1]["lanes"][0]["stepBeats"], .3)
+
     def test_playback_order_mix_and_stems_reject_conflicting_ranges(self):
         chain_id = self.chain["id"]
         for tool, kwargs in (("export_stems", {"mode": "mix_stems"}), ("render_and_analyze", {})):
