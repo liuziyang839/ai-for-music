@@ -243,6 +243,10 @@ class ToolTests(unittest.TestCase):
         self.drum_pattern = {"id": "45" * 16, "name": "Beat", "stepCount": 16, "stepBeats": 0.25, "lengthBeats": 4,
                              "swing": 0, "references": 1, "lanes": [{"note": 42, "cycle": 3, "steps": [
                                  {"index": 1, "velocity": 90, "repeats": 2, "offset": 0, "gate": 0.8}]}]}
+        self.multi_pattern = {
+            "id": "89" * 16, "name": "Hook", "color": "#6c83ca", "lengthBeats": 16.0, "instanceCount": 2,
+            "lanes": [{"trackId": "t1", "notes": [{"pitch": 60, "startBeat": 0.0, "lengthBeats": 1.0, "velocity": 100}]}],
+        }
         self.groove = {"id": "67" * 16, "name": "Pocket", "sourceType": "audio", "grid": .25, "stepCount": 8, "filled": 1,
                        "cells": [{"index": 5, "offset": .01, "velocity": 117}]}
         self.midi_takes = {"clipId": "c1", "editable": True,
@@ -410,6 +414,14 @@ class ToolTests(unittest.TestCase):
             result = {"status": "ready", "markers": [0.1, 0.5]}
         elif method == "drum.pattern_get":
             result = self.drum_pattern if params else [{k: v for k, v in self.drum_pattern.items() if k != "lanes"}]
+        elif method == "pattern.get":
+            if params and "patternId" in params:
+                result = self.multi_pattern
+            else:
+                result = [{
+                    **{k: v for k, v in self.multi_pattern.items() if k != "lanes"},
+                    "lanes": [{"trackId": l["trackId"], "noteCount": len(l["notes"])} for l in self.multi_pattern["lanes"]],
+                }]
         elif method == "drum.pattern_preview":
             result = {"pattern": self.drum_pattern, "notes": [{"pitch": 42, "startBeat": 0.25, "lengthBeats": 0.1, "velocity": 90}]}
         elif method == "preset.list":
@@ -493,6 +505,56 @@ class ToolTests(unittest.TestCase):
                       "drum.pattern_save": self.drum_pattern, "drum.pattern_clone": {**self.drum_pattern, "id": "67" * 16},
                       "drum.pattern_place": {"clipId": "drum-clip", "noteCount": 10, "linked": params.get("linked")},
                       "drum.pattern_detach": {"clipId": params.get("clipId")},
+                      "pattern.save": {
+                          **self.multi_pattern,
+                          "id": params.get("patternId", self.multi_pattern["id"]),
+                          "name": params.get("name", self.multi_pattern["name"]),
+                          "color": params.get("color", self.multi_pattern["color"]),
+                          "lengthBeats": params.get("lengthBeats", self.multi_pattern["lengthBeats"]),
+                      },
+                      "pattern.lane_set": self.multi_pattern,
+                      "pattern.lane_remove": {**self.multi_pattern, "lanes": []},
+                      "pattern.place": {
+                          "patternId": params.get("patternId", self.multi_pattern["id"]),
+                          "instanceId": "aa" * 16,
+                          "lengthBeats": 16.0,
+                          "clipIds": ["pc1"],
+                          **({"startBeat": params["startBeat"]} if "startBeat" in params else {"sceneId": params.get("sceneId", "3" * 32)}),
+                      },
+                      "pattern.move_instance": {
+                          "patternId": self.multi_pattern["id"], "instanceId": params.get("instanceId", "aa" * 16),
+                          "startBeat": params.get("startBeat", 8.0), "lengthBeats": 16.0, "clipIds": ["pc1"],
+                      },
+                      "pattern.duplicate_instance": {
+                          "patternId": self.multi_pattern["id"], "instanceId": "bb" * 16,
+                          "startBeat": params.get("startBeat", 16.0), "lengthBeats": 16.0, "clipIds": ["pc2"],
+                      },
+                      "pattern.trim_instance": {
+                          "patternId": self.multi_pattern["id"], "instanceId": params.get("instanceId", "aa" * 16),
+                          "startBeat": params.get("startBeat") if params.get("startBeat") is not None else 2.0,
+                          "endBeat": params.get("endBeat") if params.get("endBeat") is not None else 10.0,
+                          "lengthBeats": (params.get("endBeat") if params.get("endBeat") is not None else 10.0)
+                                         - (params.get("startBeat") if params.get("startBeat") is not None else 2.0),
+                          "offsetBeats": params.get("startBeat") if params.get("startBeat") is not None else 2.0,
+                          "clipIds": ["pc1"],
+                      },
+                      "pattern.remove_instance": {
+                          "patternId": self.multi_pattern["id"], "instanceId": params.get("instanceId", "aa" * 16),
+                          "removedClips": 2,
+                      },
+                      "pattern.make_unique": {
+                          "patternId": "cc" * 16, "instanceId": params.get("instanceId", "aa" * 16),
+                          "clipIds": ["pc1"],
+                          "pattern": {**self.multi_pattern, "id": "cc" * 16, "name": params.get("name", "Hook (Unique)"), "instanceCount": 1},
+                      },
+                      "pattern.detach": {"instanceId": params.get("instanceId", "aa" * 16), "clipIds": ["pc1"]},
+                      "pattern.remove": {"patternId": params.get("patternId", self.multi_pattern["id"])},
+                      "pattern.from_clips": {
+                          "patternId": "dd" * 16, "instanceId": "ee" * 16, "startBeat": 0.0, "lengthBeats": 4.0,
+                          "clipIds": ["pc1"],
+                          "pattern": {**self.multi_pattern, "id": "dd" * 16, "name": params.get("name", "Pattern 1"),
+                                      "lengthBeats": 4.0, "instanceCount": 1},
+                      },
                       "preset.save": self.sound, "preset.update": self.sound,
                       "preset.apply": {"trackId": "t1", "instanceIds": ["p1"], "versionDifferences": []},
                       "marker.set": self.marker, "marker.jump": self.marker, "marker.loop": self.marker,
@@ -542,12 +604,17 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 214)
+        self.assertEqual(len(tools), 227)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
                          'track.polarity', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply',
-                         'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set'} <= set(tools))
+                         'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set',
+                         'pattern.get', 'pattern.save', 'pattern.lane_set', 'pattern.lane_remove',
+                         'pattern.place', 'pattern.move_instance', 'pattern.duplicate_instance',
+                         'pattern.trim_instance', 'pattern.remove_instance', 'pattern.make_unique',
+                         'pattern.detach', 'pattern.remove', 'pattern.from_clips'} <= set(tools))
+        self.assertTrue(tools['pattern.get'].annotations.readOnlyHint)
         self.assertTrue(tools['players.list'].annotations.readOnlyHint)
         self.assertTrue(tools['tempo.detect_curve'].annotations.readOnlyHint)
         self.assertTrue(tools['mix.analyze'].annotations.readOnlyHint)
@@ -835,7 +902,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 214)
+                self.assertEqual(len(tools), 227)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2347,6 +2414,122 @@ class ToolTests(unittest.TestCase):
                 self.tool(tool_name, **kwargs)
         self.assertEqual(len(self.calls()), before)
 
+    def test_multi_pattern_tools_cover_lifecycle_and_project_summaries(self):
+        pat_id = self.multi_pattern["id"]
+        inst_id = "aa" * 16
+        scene_id = "3" * 32
+        self.state["patterns"] = [{
+            "id": pat_id, "name": "Hook", "color": "#6c83ca", "lengthBeats": 16.0, "instanceCount": 2,
+            "lanes": [{"trackId": "t1", "noteCount": 1}],
+        }]
+        self.state["tracks"][0]["clips"][0]["patternId"] = pat_id
+        self.state["tracks"][0]["clips"][0]["patternInstanceId"] = inst_id
+
+        project = self.tool("get_project")
+        self.assertEqual(project["patterns"], [{
+            "id": pat_id, "name": "Hook", "color": "#6c83ca", "length_beats": 16.0, "instance_count": 2,
+            "lanes": [{"track_id": "t1", "note_count": 1}],
+        }])
+        self.assertEqual(project["tracks"][0]["clips"][0]["pattern_id"], pat_id)
+        self.assertEqual(project["tracks"][0]["clips"][0]["pattern_instance_id"], inst_id)
+
+        clip_notes = self.tool("get_clip_notes", clip_id="c1")
+        self.assertEqual((clip_notes["pattern_id"], clip_notes["pattern_instance_id"]), (pat_id, inst_id))
+
+        listing = self.tool("pattern.get")
+        self.assertEqual(listing["patterns"][0]["lanes"][0]["note_count"], 1)
+        detail = self.tool("pattern.get", pattern_id=pat_id)
+        self.assertEqual(detail["pattern"]["lanes"][0]["notes"][0]["pitch"], 60)
+
+        saved = self.tool("pattern.save", name="Chorus", color="#ff8844", length_beats=8.0,
+                          lanes=[{"track_id": "t1", "notes": [{"pitch": "C4", "start_beat": 0, "length_beats": 1}]}])
+        self.assertEqual(saved["pattern_id"], pat_id)
+        self.assert_request("pattern.save", {
+            "name": "Chorus", "color": "#ff8844", "lengthBeats": 8.0,
+            "lanes": [{"trackId": "t1", "notes": [{"pitch": 60, "startBeat": 0.0, "lengthBeats": 1.0, "velocity": 100}]}],
+        })
+
+        lane_updated = self.tool("pattern.lane_set", pattern_id=pat_id, track_id="t1",
+                                 notes=[{"pitch": 64, "start_beat": 0.5, "length_beats": 0.5, "velocity": 95}], midi_channel=2)
+        self.assertEqual(lane_updated["track_id"], "t1")
+        self.assert_request("pattern.lane_set", {
+            "patternId": pat_id, "trackId": "t1", "midiChannel": 2,
+            "notes": [{"pitch": 64, "startBeat": 0.5, "lengthBeats": 0.5, "velocity": 95}],
+        })
+
+        lane_removed = self.tool("pattern.lane_remove", pattern_id=pat_id, track_id="t1")
+        self.assertEqual(lane_removed["pattern"]["lanes"], [])
+        self.assert_request("pattern.lane_remove", {"patternId": pat_id, "trackId": "t1"})
+
+        placed_tl = self.tool("pattern.place", pattern_id=pat_id, start_beat=16.0)
+        self.assertEqual((placed_tl["instance_id"], placed_tl["start_beat"]), (inst_id, 16.0))
+        self.assert_request("pattern.place", {"patternId": pat_id, "startBeat": 16.0})
+
+        placed_sc = self.tool("pattern.place", pattern_id=pat_id, scene_id=scene_id, loop=False)
+        self.assertEqual((placed_sc["instance_id"], placed_sc["scene_id"]), (inst_id, scene_id))
+        self.assert_request("pattern.place", {"patternId": pat_id, "sceneId": scene_id, "loop": False})
+
+        moved = self.tool("pattern.move_instance", instance_id=inst_id, start_beat=32.0)
+        self.assertEqual(moved["start_beat"], 32.0)
+        self.assert_request("pattern.move_instance", {"instanceId": inst_id, "startBeat": 32.0})
+
+        duped = self.tool("pattern.duplicate_instance", instance_id=inst_id, start_beat=48.0)
+        self.assertEqual((duped["instance_id"], duped["start_beat"]), ("bb" * 16, 48.0))
+        self.assert_request("pattern.duplicate_instance", {"instanceId": inst_id, "startBeat": 48.0})
+
+        trimmed = self.tool("pattern.trim_instance", instance_id=inst_id, start_beat=4.0, end_beat=12.0)
+        self.assertEqual((trimmed["length_beats"], trimmed["offset_beats"]), (8.0, 4.0))
+        self.assert_request("pattern.trim_instance", {"instanceId": inst_id, "startBeat": 4.0, "endBeat": 12.0})
+
+        unique = self.tool("pattern.make_unique", instance_id=inst_id, name="Bridge")
+        self.assertEqual((unique["pattern_id"], unique["pattern"]["name"]), ("cc" * 16, "Bridge"))
+        self.assert_request("pattern.make_unique", {"instanceId": inst_id, "name": "Bridge"})
+
+        detached = self.tool("pattern.detach", instance_id=inst_id)
+        self.assertEqual(detached["clip_ids"], ["pc1"])
+        self.assert_request("pattern.detach", {"instanceId": inst_id})
+
+        removed_inst = self.tool("pattern.remove_instance", instance_id=inst_id)
+        self.assertEqual(removed_inst["removed_clips"], 2)
+        self.assert_request("pattern.remove_instance", {"instanceId": inst_id})
+
+        removed_pat = self.tool("pattern.remove", pattern_id=pat_id)
+        self.assertEqual(removed_pat["pattern_id"], pat_id)
+        self.assert_request("pattern.remove", {"patternId": pat_id})
+
+        from_clips = self.tool("pattern.from_clips", clip_ids=["c1"], name="Synth Hook", color="#112233")
+        self.assertEqual((from_clips["pattern_id"], from_clips["instance_id"]), ("dd" * 16, "ee" * 16))
+        self.assert_request("pattern.from_clips", {"clipIds": ["c1"], "name": "Synth Hook", "color": "#112233"})
+
+    def test_multi_pattern_tools_reject_invalid_inputs(self):
+        pat_id = self.multi_pattern["id"]
+        inst_id = "aa" * 16
+        scene_id = "3" * 32
+        before = len(self.calls())
+        for tool_name, kwargs in [
+            ("pattern.get", {"pattern_id": "bad"}),
+            ("pattern.save", {"name": "   "}),
+            ("pattern.save", {"name": "x" * 81}),
+            ("pattern.save", {"length_beats": 0.01}),
+            ("pattern.save", {"length_beats": 5000}),
+            ("pattern.save", {"length_beats": True}),
+            ("pattern.save", {"lanes": [{"track_id": "t1", "notes": []}, {"track_id": "t1", "notes": []}]}),
+            ("pattern.save", {"length_beats": 4.0, "lanes": [{"track_id": "t1", "notes": [{"pitch": 60, "start_beat": 3.5, "length_beats": 1.0}]}]}),
+            ("pattern.lane_set", {"pattern_id": "bad", "track_id": "t1", "notes": []}),
+            ("pattern.place", {"pattern_id": pat_id}),
+            ("pattern.place", {"pattern_id": pat_id, "start_beat": 0.0, "scene_id": scene_id}),
+            ("pattern.place", {"pattern_id": pat_id, "start_beat": True}),
+            ("pattern.move_instance", {"instance_id": inst_id, "start_beat": -1}),
+            ("pattern.trim_instance", {"instance_id": inst_id}),
+            ("pattern.trim_instance", {"instance_id": inst_id, "start_beat": 8.0, "end_beat": 8.0}),
+            ("pattern.trim_instance", {"instance_id": inst_id, "start_beat": 8.0, "end_beat": 4.0}),
+            ("pattern.from_clips", {"clip_ids": []}),
+            ("pattern.from_clips", {"clip_ids": ["c1", "c1"]}),
+        ]:
+            with self.subTest(tool_name=tool_name, kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool(tool_name, **kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2356,12 +2539,16 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 214)
+                self.assertEqual(len(tools.tools), 227)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
                                  "track.polarity", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply",
-                                 "scene.follow_set", "scene.follow_seed", "midi.note_chance_set"):
+                                 "scene.follow_set", "scene.follow_seed", "midi.note_chance_set",
+                                 "pattern.get", "pattern.save", "pattern.lane_set", "pattern.lane_remove",
+                                 "pattern.place", "pattern.move_instance", "pattern.duplicate_instance",
+                                 "pattern.trim_instance", "pattern.remove_instance", "pattern.make_unique",
+                                 "pattern.detach", "pattern.remove", "pattern.from_clips"):
                     self.assertIn(expected, names)
                 self.assertNotIn("edit_project", names)
                 invalid = await client.call_tool("transport", {"command": {"action": "seek"}})

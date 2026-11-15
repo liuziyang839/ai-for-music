@@ -34,6 +34,8 @@ export interface Clip {
   version?: number;
   harmonyPart?: HarmonyPart;
   drumPatternId?: string;
+  patternId?: string;
+  patternInstanceId?: string;
   id: string;
   type: "midi" | "audio";
   name: string;
@@ -520,6 +522,7 @@ export interface Session {
   recovery?: { enabled: boolean; intervalSeconds: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
+  patterns?: PatternSummary[];
   grooves?: GrooveSummary[];
   scenes?: Scene[];
   sceneFollowSeed?: number;
@@ -785,6 +788,32 @@ export interface DrumPatternSummary {
   references: number;
 }
 export interface DrumPattern extends DrumPatternSummary { lanes: DrumLane[] }
+
+export interface PatternLaneSummary {
+  trackId: string;
+  noteCount: number;
+}
+export interface PatternSummary {
+  id: string;
+  name: string;
+  color: string;
+  lengthBeats: number;
+  lanes: PatternLaneSummary[];
+  instanceCount: number;
+}
+export interface PatternLane {
+  trackId: string;
+  notes: Note[];
+}
+export interface PatternDetail {
+  id: string;
+  name: string;
+  color: string;
+  lengthBeats: number;
+  lanes: PatternLane[];
+  instanceCount: number;
+}
+
 export interface HarmonyChordInput extends ChordVoicing { id?: string; startBeat: number; endBeat: number }
 export interface HarmonyChord extends HarmonyChordInput { id: string; symbol: string; pitchClasses: number[] }
 export interface HarmonyKey { beat: number; root: number; scale: string; pitchClasses: number[] }

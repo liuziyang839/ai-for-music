@@ -33,10 +33,12 @@ if __package__:
                               TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
                               HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                               DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                              MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
-                              PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
-                              PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                              TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
+                              MidiGroove, MidiTakeCommand, MultiPatternId, ParallelBranchTarget, PatternBeat, PatternEndBeat,
+                              PatternInstanceId, PatternLaneInput, PatternLengthBeats, PatternName, PlayerKind, PlayerLengthBeats,
+                              PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
+                              PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
+                              TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
+                              parse_note_pitch)
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
@@ -48,10 +50,12 @@ else:
                              TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
                              HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
                              DrumPatternDraft, DrumPatternId, DrumPlacement, GrooveCapture, GrooveCommand, GrooveId,
-                             MidiGroove, MidiTakeCommand, ParallelBranchTarget, PlayerKind, PlayerLengthBeats, PlayerPieces, PlayerPitch,
-                             PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool, PlayerStyle, PlayerSwing, PlayerTexture,
-                             PlayerUnit, RackMidiValue, RackPitch, SourceSeconds, TrackMacroCommand, TrackRackCommand,
-                             TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler, parse_note_pitch)
+                             MidiGroove, MidiTakeCommand, MultiPatternId, ParallelBranchTarget, PatternBeat, PatternEndBeat,
+                             PatternInstanceId, PatternLaneInput, PatternLengthBeats, PatternName, PlayerKind, PlayerLengthBeats,
+                             PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
+                             PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
+                             TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
+                             parse_note_pitch)
 
 mcp = FastMCP(
     "AI for Music",
@@ -59,7 +63,7 @@ mcp = FastMCP(
         "Musical positions and durations use quarter-note beats. Warp source positions are in audio-file seconds. "
         "Discover IDs with get_project, get_clip_notes, list_available_plugins and "
         "get_plugin_parameters. Use get_scene_grid for scenes, get_harmony for the chord track, get_drum_patterns for shared rhythm, "
-        "get_grooves for captured timing and accents, preview_midi_recall for recent unrecorded MIDI input, "
+        "pattern.get for cross-track multi-channel patterns, get_grooves for captured timing and accents, preview_midi_recall for recent unrecorded MIDI input, "
         "get_track_versions for alternate arrangements, get_track_macros for linked plugin controls, "
         "and get_track_articulations for named instrument switches. "
         "Revisions and request IDs are managed internally. "
@@ -256,6 +260,10 @@ def _clip_summary(clip: dict[str, Any]) -> dict[str, Any]:
                               "complexity": player["complexity"], "energy": player["energy"]}
         if pattern_id := clip.get("drumPatternId"):
             item["drum_pattern_id"] = pattern_id
+        if multi_pattern_id := clip.get("patternId"):
+            item["pattern_id"] = multi_pattern_id
+        if pattern_instance_id := clip.get("patternInstanceId"):
+            item["pattern_instance_id"] = pattern_instance_id
         if stack := clip.get("midiTakeStack"):
             item["midi_take_count"] = len(stack["takes"])
         if lane := clip.get("articulations"):
@@ -381,6 +389,7 @@ def get_project() -> dict[str, Any]:
             **({"scene_follow_seed": state["sceneFollowSeed"]} if "sceneFollowSeed" in state else {}),
             "harmony": _harmony_map(state.get("harmony", {"chords": [], "keys": []})),
             "drum_patterns": [_drum_pattern(pattern) for pattern in state.get("drumPatterns", [])],
+            "patterns": [_multi_pattern(pattern) for pattern in state.get("patterns", [])],
             "grooves": [_groove_template(groove) for groove in state.get("grooves", [])],
             "loop": {"enabled": loop["enabled"], "start_beat": loop["startBeat"], "end_beat": loop["endBeat"]},
             "midi_cycle_mode": state.get("midiCycleMode", "overdub"),
@@ -410,7 +419,10 @@ def get_clip_notes(clip_id: Id) -> dict[str, Any]:
         **({"velocity_range": note["velocityRange"]} if "velocityRange" in note else {}),
     } for note in clip.get("notes", [])]
     return {"revision": revision, "clip_id": clip_id, "length_beats": clip["lengthBeats"],
-            "midi_channel": clip.get("midiChannel", 1), "seed": clip.get("seed", 0), "notes": notes}
+            "midi_channel": clip.get("midiChannel", 1), "seed": clip.get("seed", 0),
+            **({"pattern_id": clip["patternId"]} if "patternId" in clip else {}),
+            **({"pattern_instance_id": clip["patternInstanceId"]} if "patternInstanceId" in clip else {}),
+            "notes": notes}
 
 
 @_tool()
@@ -3068,6 +3080,241 @@ def apply_mix_plan(job_id: Id | None = None,
     return _result(response, "Applied intelligent mix plan",
                    applied_changes=response["result"]["appliedChanges"],
                    inserted_devices=response["result"]["insertedDevices"])
+
+
+def _pattern_note(note: dict[str, Any]) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "pitch": note["pitch"],
+        "start_beat": note["startBeat"],
+        "length_beats": note["lengthBeats"],
+        "velocity": note["velocity"],
+    }
+    if "noteId" in note:
+        item["note_id"] = note["noteId"]
+    if note.get("muted"):
+        item["muted"] = True
+    if "chance" in note:
+        item["chance"] = note["chance"]
+    if "velocityRange" in note:
+        item["velocity_range"] = note["velocityRange"]
+    if "originalTiming" in note:
+        orig = note["originalTiming"]
+        item["original_timing"] = {
+            "start_beat": orig["startBeat"],
+            "length_beats": orig["lengthBeats"],
+        }
+    return item
+
+
+def _multi_pattern(pattern: dict[str, Any]) -> dict[str, Any]:
+    lanes = []
+    for lane in pattern.get("lanes", []):
+        entry: dict[str, Any] = {"track_id": lane["trackId"]}
+        if "notes" in lane:
+            entry["notes"] = [_pattern_note(note) for note in lane["notes"]]
+        else:
+            entry["note_count"] = lane["noteCount"]
+        lanes.append(entry)
+    return {
+        "id": pattern["id"],
+        "name": pattern["name"],
+        "color": pattern["color"],
+        "length_beats": pattern["lengthBeats"],
+        "lanes": lanes,
+        "instance_count": pattern["instanceCount"],
+    }
+
+
+@_tool(name="pattern.get", annotations=READ_ONLY)
+def get_multi_patterns(pattern_id: MultiPatternId | None = None) -> dict[str, Any]:
+    """List cross-track patterns with lane note counts and placement counts, or pass pattern_id to read every lane's relative quarter-note MIDI notes."""
+    params = {"patternId": pattern_id} if pattern_id is not None else {}
+    response = _check(_send("pattern.get", params), "pattern.get")
+    result = response["result"]
+    if pattern_id is not None:
+        return {"revision": response["revision"], "pattern": _multi_pattern(result)}
+    return {"revision": response["revision"], "patterns": [_multi_pattern(item) for item in result]}
+
+
+@_tool(name="pattern.save")
+def save_multi_pattern(
+    pattern_id: MultiPatternId | None = None,
+    name: PatternName | None = None,
+    color: Color | None = None,
+    length_beats: PatternLengthBeats | None = None,
+    lanes: Annotated[list[PatternLaneInput] | None, Field(max_length=128)] = None,
+) -> dict[str, Any]:
+    """Create or update a cross-track pattern in one undo step. Supplying lanes replaces the pattern's lane set and atomically adds/updates/removes linked clips across all timeline and scene placements."""
+    params: dict[str, Any] = {}
+    if pattern_id is not None:
+        params["patternId"] = pattern_id
+    if name is not None:
+        params["name"] = name
+    if color is not None:
+        params["color"] = color
+    if length_beats is not None:
+        params["lengthBeats"] = length_beats
+    if lanes is not None:
+        if len({lane.track_id for lane in lanes}) != len(lanes):
+            raise ValueError("Pattern cannot contain duplicate lanes for the same track")
+        native_lanes = [lane.native() for lane in lanes]
+        if length_beats is not None or pattern_id is None:
+            limit = length_beats if length_beats is not None else 16.0
+            for lane_payload in native_lanes:
+                _validate_notes(lane_payload["notes"], limit)
+        params["lanes"] = native_lanes
+    response = _mutate("pattern.save", params)
+    result = response["result"]
+    return _result(response, "Saved pattern.", pattern_id=result["id"], pattern=_multi_pattern(result))
+
+
+@_tool(name="pattern.lane_set")
+def set_multi_pattern_lane(
+    pattern_id: MultiPatternId,
+    track_id: TrackId,
+    notes: Notes,
+    midi_channel: MidiChannel | None = None,
+) -> dict[str, Any]:
+    """Add or replace one instrument track's lane in a cross-track pattern and synchronize all existing timeline and scene placements in one undo step."""
+    native_notes = [note.native() for note in notes]
+    params: dict[str, Any] = {"patternId": pattern_id, "trackId": track_id, "notes": native_notes}
+    if midi_channel is not None:
+        params["midiChannel"] = midi_channel
+    response = _mutate("pattern.lane_set", params)
+    result = response["result"]
+    return _result(response, "Updated pattern lane.", pattern_id=result["id"], track_id=track_id, pattern=_multi_pattern(result))
+
+
+@_tool(name="pattern.lane_remove")
+def remove_multi_pattern_lane(pattern_id: MultiPatternId, track_id: TrackId) -> dict[str, Any]:
+    """Remove an instrument track's lane from a cross-track pattern and delete that track's linked clips across all placements in one undo step."""
+    response = _mutate("pattern.lane_remove", {"patternId": pattern_id, "trackId": track_id})
+    result = response["result"]
+    return _result(response, "Removed pattern lane.", pattern_id=result["id"], track_id=track_id, pattern=_multi_pattern(result))
+
+
+@_tool(name="pattern.place")
+def place_multi_pattern(
+    pattern_id: MultiPatternId,
+    start_beat: PatternBeat | None = None,
+    scene_id: SceneId | None = None,
+    loop: PlayerStrictBool = True,
+) -> dict[str, Any]:
+    """Place a cross-track pattern at a timeline start_beat or into a scene_id row, creating one linked MIDI clip per lane sharing a new instance_id in one undo step."""
+    if (start_beat is None) == (scene_id is None):
+        raise ValueError("Choose either start_beat or scene_id to place the pattern")
+    params: dict[str, Any] = {"patternId": pattern_id}
+    if start_beat is not None:
+        params["startBeat"] = start_beat
+    else:
+        params["sceneId"] = scene_id
+        params["loop"] = loop
+    response = _mutate("pattern.place", params)
+    result = response["result"]
+    details: dict[str, Any] = {"pattern_id": result["patternId"], "length_beats": result["lengthBeats"]}
+    if "startBeat" in result:
+        details["start_beat"] = result["startBeat"]
+    if "sceneId" in result:
+        details["scene_id"] = result["sceneId"]
+    return _result(response, "Placed pattern.", **details)
+
+
+@_tool(name="pattern.move_instance")
+def move_multi_pattern_instance(instance_id: PatternInstanceId, start_beat: PatternBeat) -> dict[str, Any]:
+    """Move all lane clips of a timeline pattern placement together to start_beat in one undo step, preserving trimmed length and source offset."""
+    response = _mutate("pattern.move_instance", {"instanceId": instance_id, "startBeat": start_beat})
+    result = response["result"]
+    return _result(response, "Moved pattern instance.", pattern_id=result["patternId"],
+                   start_beat=result["startBeat"], length_beats=result["lengthBeats"])
+
+
+@_tool(name="pattern.duplicate_instance")
+def duplicate_multi_pattern_instance(instance_id: PatternInstanceId, start_beat: PatternBeat) -> dict[str, Any]:
+    """Duplicate a pattern placement onto the timeline at start_beat under a new instance_id, linked to the same pattern, in one undo step."""
+    response = _mutate("pattern.duplicate_instance", {"instanceId": instance_id, "startBeat": start_beat})
+    result = response["result"]
+    return _result(response, "Duplicated pattern instance.", pattern_id=result["patternId"],
+                   start_beat=result["startBeat"], length_beats=result["lengthBeats"])
+
+
+@_tool(name="pattern.trim_instance")
+def trim_multi_pattern_instance(
+    instance_id: PatternInstanceId,
+    start_beat: PatternBeat | None = None,
+    end_beat: PatternEndBeat | None = None,
+) -> dict[str, Any]:
+    """Trim the left and/or right timeline edges of a pattern placement as a group while preserving pattern-relative source offset."""
+    if start_beat is None and end_beat is None:
+        raise ValueError("Supply start_beat, end_beat, or both")
+    if start_beat is not None and end_beat is not None and end_beat < start_beat + 0.001:
+        raise ValueError("end_beat must be greater than start_beat")
+    params: dict[str, Any] = {"instanceId": instance_id}
+    if start_beat is not None:
+        params["startBeat"] = start_beat
+    if end_beat is not None:
+        params["endBeat"] = end_beat
+    response = _mutate("pattern.trim_instance", params)
+    result = response["result"]
+    return _result(response, "Trimmed pattern instance.", pattern_id=result["patternId"],
+                   start_beat=result["startBeat"], end_beat=result["endBeat"],
+                   length_beats=result["lengthBeats"], offset_beats=result["offsetBeats"])
+
+
+@_tool(name="pattern.remove_instance")
+def remove_multi_pattern_instance(instance_id: PatternInstanceId) -> dict[str, Any]:
+    """Delete all linked lane clips of a timeline or scene pattern placement in one undo step."""
+    response = _mutate("pattern.remove_instance", {"instanceId": instance_id})
+    result = response["result"]
+    return _result(response, "Removed pattern instance.", pattern_id=result["patternId"],
+                   removed_clips=result["removedClips"])
+
+
+@_tool(name="pattern.make_unique")
+def make_multi_pattern_unique(instance_id: PatternInstanceId, name: PatternName | None = None) -> dict[str, Any]:
+    """Clone the pattern referenced by instance_id into a new independent pattern and relink only this placement to the clone in one undo step."""
+    params: dict[str, Any] = {"instanceId": instance_id}
+    if name is not None:
+        params["name"] = name
+    response = _mutate("pattern.make_unique", params)
+    result = response["result"]
+    return _result(response, "Made pattern instance unique.", pattern_id=result["patternId"],
+                   pattern=_multi_pattern(result["pattern"]))
+
+
+@_tool(name="pattern.detach")
+def detach_multi_pattern_instance(instance_id: PatternInstanceId) -> dict[str, Any]:
+    """Convert a pattern placement into independent ordinary MIDI clips while keeping its exact notes, timing and trim window in one undo step."""
+    response = _mutate("pattern.detach", {"instanceId": instance_id})
+    return _result(response, "Detached pattern instance.")
+
+
+@_tool(name="pattern.remove")
+def remove_multi_pattern(pattern_id: MultiPatternId) -> dict[str, Any]:
+    """Remove an unplaced pattern from the project library in one undo step. Rejects if any timeline, scene, frozen, or track-version placement still references it."""
+    response = _mutate("pattern.remove", {"patternId": pattern_id})
+    result = response["result"]
+    return _result(response, "Removed pattern.", pattern_id=result["patternId"])
+
+
+@_tool(name="pattern.from_clips")
+def create_multi_pattern_from_clips(
+    clip_ids: Annotated[list[Id], Field(min_length=1, max_length=128)],
+    name: PatternName | None = None,
+    color: Color | None = None,
+) -> dict[str, Any]:
+    """Synthesize a cross-track pattern from selected ordinary timeline MIDI clips and replace them in-place with one linked placement in one undo step."""
+    if len(set(clip_ids)) != len(clip_ids):
+        raise ValueError("Choose distinct clip IDs")
+    params: dict[str, Any] = {"clipIds": clip_ids}
+    if name is not None:
+        params["name"] = name
+    if color is not None:
+        params["color"] = color
+    response = _mutate("pattern.from_clips", params)
+    result = response["result"]
+    return _result(response, "Created pattern from clips.", pattern_id=result["patternId"],
+                   start_beat=result["startBeat"], length_beats=result["lengthBeats"],
+                   pattern=_multi_pattern(result["pattern"]))
 
 
 if __name__ == "__main__":

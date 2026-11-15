@@ -532,6 +532,7 @@ interface Session {
   lengthBeats: number;            // end of last clip in beats (0 if empty)
   audioDevice: string; sampleRate: number; bufferSize: number;
   aiEndpoint: boolean;            // ControlServer listening
+  patterns: { id: string; name: string; color: string; lengthBeats: number; lanes: { trackId: string; noteCount: number }[]; instanceCount: number }[];
   master: { gainDb: number; pan: number; plugins: Plugin[] };
   tracks: Track[];
   jobs: Job[];                    // running / recently finished scan+render jobs (last 10)
@@ -567,6 +568,8 @@ interface Clip {
   muted: boolean;
   notes?: Note[];                 // midi only, startBeat relative to clip start
   midiChannel?: number;           // MIDI clip's channel, 1..16
+  patternId?: string;             // read-only cross-track Pattern ID when linked
+  patternInstanceId?: string;     // read-only shared placement instance ID across lanes
   file?: string;                  // audio source path, empty for composite clips
   gainDb?: number;                // audio only
   fadeInMs?: number; fadeOutMs?: number;
@@ -683,6 +686,20 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `drum.pattern_save`, `drum.pattern_clone`, `drum.pattern_place` and `drum.pattern_detach` accept edits during playback and reject edits during recording. Saves compile MIDI on the message thread and update linked clips through `replaceMidiNotes` / Tracktion `MidiList`, using the same clip-change notifications as `midi.set_notes`. Tracktion processes its normal asynchronous graph update while transport advances. Consecutive successful saves to one pattern with gaps up to 300 ms share one undo step. Other mutations, undo/redo and project changes end the group. Request IDs and expectedRevision retain their normal semantics. A rejected save preserves the last successful state and history.
 - A previously stored legacy pattern rate can be echoed unchanged in a save or preview. Echoing that effective legacy rate on inherited lanes preserves their inheritance. The host checks these echoes against the stored pattern.
 - `drum.pattern_clone` {patternId, name?, clipId?} makes an independent pattern, optionally moving a selected linked clip to it. `drum.pattern_detach` {clipId} leaves ordinary MIDI. `drum.pattern_remove` {patternId} removes an unused pattern while stopped. A scene performance written to the arranger uses independent MIDI. Pad editing and audition require stopped transport.
+
+### Cross-track patterns (`pattern.*`)
+
+- Project snapshots expose `session.get.patterns: PatternSummary[]`, where each summary is `{id, name, color, lengthBeats, lanes: {trackId, noteCount}[], instanceCount}`. Linked timeline and scene MIDI clips expose read-only `patternId` and `patternInstanceId` (mutually exclusive with `drumPatternId`).
+- Read-only `pattern.get` `{}` returns `PatternSummary[]`; `pattern.get` `{patternId}` returns `{id, name, color, lengthBeats, lanes: {trackId, notes: Note[]}[], instanceCount}` with pattern-relative quarter-note positions.
+- Each lane binds one instrument track (`!isMixerTrack && isInstrumentTrack`, including drum-rack and `afm_drum_machine` tracks storing ordinary MIDI notes). Up to 256 patterns per project, up to 128 unique-track lanes per pattern, up to 10,000 notes per lane, and `lengthBeats` in `0.0625..4096` (default `16.0` = 4 bars in 4/4).
+- All mutating `pattern.*` commands run in one undo transaction, validate atomically before modifying the project, work during live playback without stopping transport, and reject while `transport.isRecording()`.
+- `pattern.save` `{patternId?, name?, color?, lengthBeats?, lanes?}` creates or updates a pattern and returns its full detail. When `lanes` (`{trackId, notes, midiChannel?}[]`) is provided, it replaces the lane set as a whole and synchronizes all existing timeline and scene placements (adding clips for new lanes, updating kept lanes, deleting clips for removed lanes, or rejecting atomically if any target timeline window or scene cell is occupied). Changing `lengthBeats` resizes full-length placements and keeps trimmed timeline placements at their trimmed window.
+- `pattern.lane_set` `{patternId, trackId, notes, midiChannel?}` adds or replaces one lane and synchronizes all placements; `pattern.lane_remove` `{patternId, trackId}` removes one lane and deletes its clips across all placements. Deleting a track via `track.delete` removes its lane and clips in the same undo step.
+- Editing MIDI notes or channel in place on any linked timeline or scene clip (`midi.set_notes`, `midi.step_set`, `midi.toggle_note`, `midi.channel_set`, `midi.note_chance_set`, `midi.quantize`, `midi.restore_timing`, `midi.scale_quantize`, `midi.humanize`, `midi.legato`, `midi.velocity`, `midi.strum`, `groove.midi_apply`, `harmony.stamp`) directly updates that lane in the Pattern and refreshes every other timeline and scene placement in one undo transaction.
+- `pattern.place` `{patternId, startBeat | sceneId, loop?}` creates one linked MIDI clip per lane sharing a new `instanceId` and returns `{patternId, instanceId, startBeat? | sceneId?, lengthBeats, clipIds}`.
+- `pattern.move_instance` `{instanceId, startBeat}`, `pattern.duplicate_instance` `{instanceId, startBeat}`, `pattern.trim_instance` `{instanceId, startBeat?, endBeat?}` (retaining source `offsetBeats` within `[0, pattern.lengthBeats]`), and `pattern.remove_instance` `{instanceId}` operate on the entire instance group. Calling `clip.move`, `clip.duplicate`, `clip.resize`, or `clip.delete` on any member clip operates synchronously on the whole `patternInstanceId` group on their assigned lane tracks; `clip.split` and `clip.merge` reject linked clips until detached.
+- `pattern.make_unique` `{instanceId, name?}` clones the pattern and relinks only that placement (`{patternId, instanceId, clipIds, pattern}`). `pattern.detach` `{instanceId}` strips `patternId` and `patternInstanceId` so the clips become ordinary independent MIDI clips (`{instanceId, clipIds}`). `pattern.remove` `{patternId}` deletes an unplaced pattern.
+- `pattern.from_clips` `{clipIds, name?, color?}` synthesizes a new Pattern from 1–128 ordinary non-looped timeline MIDI clips on instrument tracks and replaces them in-place with one linked placement (`{patternId, instanceId, startBeat, lengthBeats, clipIds, pattern}`).
 
 ### Tracks
 - `track.add` {name, ★kind?: "instrument"|"audio", ★index?, ★color?} → {trackId}. `kind:"instrument"` also inserts the built-in 4OSC synth unless `instrument:false`.

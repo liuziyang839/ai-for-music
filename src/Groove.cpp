@@ -1,6 +1,7 @@
 #include "Groove.h"
 #include "Commands.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include "Timeline.h"
 #include "TransientEdits.h"
@@ -351,6 +352,7 @@ var Session::executeGroove(const String& method, const var& p) {
     require(targets && targets->size() >= 1 && targets->size() <= maxTargets, "Choose 1 to 32 MIDI clips for groove editing");
     std::set<String> seen;
     std::vector<MidiPlan> plans;
+    std::vector<te::MidiClip*> targetClips;
     Array<var> results;
     int changed = 0, count = 0;
     for (const auto& target : *targets) {
@@ -358,6 +360,7 @@ var Session::executeGroove(const String& method, const var& p) {
         require(seen.insert(clipId).second, "Use each groove target once");
         auto* midi = dynamic_cast<te::MidiClip*>(findClip(clipId));
         require(midi, "Choose MIDI clips for this groove operation");
+        targetClips.push_back(midi);
         auto& plan = plans.emplace_back(planMidi(*midi, target, groove, settings));
         count += plan.result["positions"].getArray()->size();
         require(count <= maxNotes, "Choose up to 10000 MIDI notes for one groove edit");
@@ -366,12 +369,16 @@ var Session::executeGroove(const String& method, const var& p) {
     }
     if (apply) {
         require(changed > 0, "No MIDI notes would change with this groove");
-        for (const auto& plan : plans) for (const auto& move : plan.moves) if (move.selected) {
-            auto& note = *move.source.note;
-            if (move.status == "moved")
-                note.setStartAndLength(note.getStartBeat() + te::BeatDuration::fromBeats(move.target - move.source.start),
-                    note.getLengthBeats(), undo);
-            if (note.getVelocity() != move.velocity) note.setVelocity(move.velocity, undo);
+        for (size_t i = 0; i < plans.size(); ++i) {
+            const auto& plan = plans[i];
+            for (const auto& move : plan.moves) if (move.selected) {
+                auto& note = *move.source.note;
+                if (move.status == "moved")
+                    note.setStartAndLength(note.getStartBeat() + te::BeatDuration::fromBeats(move.target - move.source.start),
+                        note.getLengthBeats(), undo);
+                if (note.getVelocity() != move.velocity) note.setVelocity(move.velocity, undo);
+            }
+            if (targetClips[i]->state.hasProperty(patternProperty)) syncPatternClipEdits(*targetClips[i]);
         }
     }
     return object({{"grooveId", id}, {"clips", results}, {"changed", changed}, {"canApply", changed > 0}});

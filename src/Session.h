@@ -67,6 +67,8 @@ public:
     te::Clip* sceneClip(const String&) const;
     te::Plugin* plugin(const String& id) const;
     var jobStatus(const String& id);
+    var executePattern(const String&, const var&);
+    var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     te::Engine engine;
     std::unique_ptr<te::Edit> edit;
     juce::File root, projectFolder;
@@ -209,7 +211,6 @@ private:
         double expires;
     };
     std::optional<DrumAudition> pendingDrumAudition;
-    var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     var sceneLibrarySnapshot() const;
     var scenePlaybackSnapshot() const;
     void returnSceneTracks(te::AudioTrack* only = nullptr);

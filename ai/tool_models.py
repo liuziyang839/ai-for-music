@@ -1103,3 +1103,47 @@ MixCeilingDbTp = Annotated[float, Field(strict=True, ge=-6.0, le=-0.1, allow_inf
                                         description="True-peak limiter ceiling in dBTP, -6.0..-0.1.")]
 MixTargetLoudnessLufs = Annotated[float, Field(strict=True, ge=-30.0, le=-5.0, allow_inf_nan=False,
                                                description="Optional target integrated loudness in LUFS, -30.0..-5.0.")]
+
+
+def _non_blank_pattern_name(value: str) -> str:
+    trimmed = value.strip()
+    if not trimmed:
+        raise ValueError("Use a single-line pattern name of 1 to 80 characters")
+    return trimmed
+
+
+MultiPatternId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$",
+                                      description="Multi-track pattern ID from get_project or pattern.get.")]
+PatternInstanceId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$",
+                                         description="Pattern placement instance ID from Clip.pattern_instance_id or pattern.place.")]
+PatternName = Annotated[str, Field(strict=True, min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$",
+                                   description="One-line pattern name, 1..80 characters."),
+                        AfterValidator(_non_blank_pattern_name)]
+PatternLengthBeats = Annotated[float, Field(strict=True, ge=0.0625, le=4096, allow_inf_nan=False,
+                                            description="Pattern duration in quarter-note beats, 0.0625..4096 (default 16 = 4 bars in 4/4).")]
+PatternBeat = Annotated[float, Field(strict=True, ge=0, le=1_000_000, allow_inf_nan=False,
+                                     description="Timeline position in quarter-note beats, 0..1000000.")]
+PatternEndBeat = Annotated[float, Field(strict=True, ge=0.001, le=1_004_096, allow_inf_nan=False,
+                                        description="Timeline end position in quarter-note beats.")]
+
+
+class PatternLaneInput(InputModel):
+    """One instrument-track lane inside a multi-track pattern."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"), serialization_alias="trackId")]
+    notes: Notes = Field(default_factory=list)
+    midi_channel: Annotated[int | None, Field(
+        strict=True, ge=1, le=16,
+        validation_alias=AliasChoices("midi_channel", "midiChannel"), serialization_alias="midiChannel")] = None
+
+    def native(self) -> dict:
+        payload: dict = {
+            "trackId": self.track_id,
+            "notes": [note.native() for note in self.notes],
+        }
+        if self.midi_channel is not None:
+            payload["midiChannel"] = self.midi_channel
+        return payload

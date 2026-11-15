@@ -1,5 +1,6 @@
 #include "Timeline.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include "Warp.h"
 #include "FollowActions.h"
@@ -75,6 +76,7 @@ ValueTree makeCellState(te::Clip& source, bool loop) {
     auto state = source.state.createCopy();
     state.removeChild(state.getChildWithName(harmonyPartType), nullptr);
     state.removeChild(state.getChildWithName("AFM_PLAYER"), nullptr);
+    stripPatternLinkState(state);
     const auto length = clipLength(source);
     require(length >= 0.0625 - timelineEpsilon && length <= 4096, "Scene clips must be between 1/16 and 4096 beats long");
     auto offset = source.getOffsetInBeats().inBeats();
@@ -314,6 +316,7 @@ var Session::writeSceneCapture(const var& p) {
             auto state = cell.state.createCopy();
             state.removeProperty(sceneLoop, nullptr);
             state.removeProperty(drumPatternProperty, nullptr);
+            stripPatternLinkState(state);
             stripFollowActionState(state);
             if (state.getChildWithName(te::IDs::AFM_WARP).isValid()) {
                 trimFade(state, fadeIn, true, sourceTime(cycle) - sourceTime(first), range.getLength().inSeconds());
@@ -444,7 +447,10 @@ var Session::executeScenes(const String& method, const var& p, bool liveDrumPlac
     const bool hasSource = p.hasProperty("clipId"), createMidi = p.hasProperty("lengthBeats");
     require(!(hasSource && createMidi), "Choose a source clip or an empty MIDI cell");
     if (hasSource && p["clipId"].isVoid()) {
-        if (existing) existing->removeFromParent();
+        if (existing) {
+            clearPatternSceneCell(*this, *existing);
+            existing->removeFromParent();
+        }
         return true;
     }
     if (!existing && (hasSource || createMidi)) {
@@ -457,11 +463,17 @@ var Session::executeScenes(const String& method, const var& p, bool liveDrumPlac
         auto* source = sceneClip(id);
         if (!source) source = clip(id);
         auto state = makeCellState(*source, loop);
-        if (existing) existing->removeFromParent();
+        if (existing) {
+            clearPatternSceneCell(*this, *existing);
+            existing->removeFromParent();
+        }
         existing = insertCellCopy(*slot, state);
     } else if (createMidi) {
         const auto length = numberField(p, "lengthBeats", 0.0625, 4096);
-        if (existing) existing->removeFromParent();
+        if (existing) {
+            clearPatternSceneCell(*this, *existing);
+            existing->removeFromParent();
+        }
         existing = te::insertMIDIClip(*slot, "MIDI", te::TimeRange{{}, beatTime(*edit, length)}).get();
         require(existing != nullptr, "Could not create MIDI scene cell");
         auto* midi = static_cast<te::MidiClip*>(existing);

@@ -630,6 +630,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "pattern.get") return true;
     if (method == "players.list") return true;
     if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;
     if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.settings") return true;
@@ -863,6 +864,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method.startsWith("pattern.") && method != "pattern.get") return true;
     if (method == "mix.apply") return true;
     if (method.startsWith("players.") && method != "players.list") return true;
     if (method == "ara.enable" || method == "ara.disable") return true;

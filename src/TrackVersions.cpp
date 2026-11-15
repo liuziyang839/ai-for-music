@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include "TrackVersions.h"
 
@@ -135,6 +136,7 @@ te::Clip& attach(te::AudioTrack& track, ValueTree state, UndoManager& undo, bool
         if (auto* midi = dynamic_cast<te::MidiClip*>(clip)) {
             refreshVersionHarmony(*midi);
             refreshVersionDrumPattern(*midi);
+            refreshVersionPattern(*midi);
         }
     return *clip;
 }
@@ -161,6 +163,7 @@ ValueTree independentCopies(const std::vector<ValueTree>& states, te::Edit& edit
         // refer to material outside the copied selection.
         copy.removeProperty(te::IDs::linkID, nullptr);
         copy.removeProperty(te::IDs::groupID, nullptr);
+        stripPatternLinkState(copy);
         copies.addChild(copy, -1, nullptr);
     }
     te::EditItemID::remapIDs(copies, nullptr, edit);

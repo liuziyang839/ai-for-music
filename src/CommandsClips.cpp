@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "ClipFades.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include "Timeline.h"
 #include "Warp.h"
@@ -110,8 +111,8 @@ void replaceMidiNotes(te::MidiClip& c, const Array<var>& notes, bool resetOffset
     std::map<String, ValueTree> retained;
     for (auto* note : sequence.getNotes()) if (note->state.hasProperty(noteIdProperty)) retained[note->state[noteIdProperty].toString()] = note->state.createCopy();
     const auto oldOffset = c.getOffsetInBeats().inBeats();
-    const bool preserveSource = c.state.getChildWithName(midiTakeCompType).isValid() || hasArticulationMarkers(sequence)
-        || sequence.getNumControllerEvents() > 0 || sequence.getNumSysExEvents() > 0;
+    const bool preserveSource = c.state.hasProperty(patternProperty) || c.state.getChildWithName(midiTakeCompType).isValid()
+        || hasArticulationMarkers(sequence) || sequence.getNumControllerEvents() > 0 || sequence.getNumSysExEvents() > 0;
     const auto offset = preserveSource ? c.getOffsetInBeats() : te::BeatDuration{};
     if (preserveSource) {
         const auto first = te::BeatPosition{} + offset;
@@ -182,6 +183,8 @@ var Session::executeClips(const String& method, const var& p) {
         for (const auto& id : ids) {
             require(id.isString() && seen.insert(id.toString()).second, "Use each clip ID once");
             auto* source = clip(id.toString());
+            require(!source->state.hasProperty(patternProperty) && !source->state.hasProperty(patternInstanceProperty),
+                "Detach the pattern instance before splitting its clips");
             if (auto* owner = dynamic_cast<te::AudioTrack*>(source->getTrack())) requireEditableClips(*owner);
         }
         Array<var> result;
@@ -251,15 +254,18 @@ var Session::executeClips(const String& method, const var& p) {
         for (const auto& id : *ids) {
             require(id.isString(), "clipIds must contain strings");
             auto* item = clip(id.toString());
-            if (auto* owner = dynamic_cast<te::AudioTrack*>(item->getTrack())) requireEditableClips(*owner);
             clips.addIfNotAlreadyThere(item);
         }
+        expandPatternDeleteGroup(*edit, clips);
+        for (auto c : clips)
+            if (auto* owner = dynamic_cast<te::AudioTrack*>(c->getTrack())) requireEditableClips(*owner);
         for (auto c : clips) c->removeFromParent();
         return true;
     }
     const auto id = stringField(p, "clipId");
     auto* cell = (method.startsWith("midi.") || method == "clip.audio_set") ? sceneClip(id) : nullptr;
-    if (cell) require(!edit->getTransport().isPlaying(), "Stop playback before editing a scene cell");
+    if (cell && !cell->state.hasProperty(patternProperty))
+        require(!edit->getTransport().isPlaying(), "Stop playback before editing a scene cell");
     auto* c = cell ? cell : clip(id);
     if (auto* owner = dynamic_cast<te::AudioTrack*>(c->getTrack())) requireEditableClips(*owner);
     const auto start = timeBeat(*edit, c->getPosition().getStart());
@@ -271,6 +277,9 @@ var Session::executeClips(const String& method, const var& p) {
         require(target != nullptr, "Target track unavailable");
         require(!isMixerTrack(*target), "Mixer channels do not contain clips");
         requireEditableClips(*target);
+        if (c->state.hasProperty(patternInstanceProperty))
+            return method == "clip.move" ? movePatternClipGroup(*this, *c, newStart, target)
+                                         : duplicatePatternClipGroup(*this, *c, newStart, target);
         const auto harmony = planLinkedHarmony(*c, newStart, newStart + length);
         auto* moved = c;
         if (method == "clip.duplicate") {
@@ -303,6 +312,8 @@ var Session::executeClips(const String& method, const var& p) {
     if (method == "clip.resize") {
         auto newStart = numberField(p, "startBeat", 0, 1000000);
         auto newLength = numberField(p, "lengthBeats", 0.001, 1000000);
+        if (c->state.hasProperty(patternInstanceProperty))
+            return resizePatternClipGroup(*this, *c, newStart, newLength);
         if (c->state.hasProperty(drumPatternProperty)) {
             const auto offset = c->getOffsetInBeats().inBeats() + newStart - start;
             require(offset >= -timelineEpsilon, "Cannot extend a linked pattern before its source begins");
@@ -339,6 +350,8 @@ var Session::executeClips(const String& method, const var& p) {
         return true;
     }
     if (method == "clip.split") {
+        require(!c->state.hasProperty(patternProperty) && !c->state.hasProperty(patternInstanceProperty),
+            "Detach the pattern instance before splitting its clips");
         auto beat = numberField(p, "beat", 0, 1000000);
         require(beat > start && beat < start + length, "Split must be inside clip");
         const auto leftHarmony = planLinkedHarmony(*c, start, beat);
@@ -393,14 +406,22 @@ var Session::executeClips(const String& method, const var& p) {
         } else {
             mc->setMidiChannel(channel);
             for (auto event : mc->getSequence().state) event.removeProperty("AFM_CHANNEL", &edit->getUndoManager());
+            if (mc->state.hasProperty(patternProperty)) syncPatternClipEdits(*mc);
         }
         return true;
     }
     require(!mc->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再编辑演奏员音符");
     require(!mc->state.getChildWithName(harmonyPartType).isValid(), "Detach the harmony part before editing its notes");
     require(!mc->state.hasProperty(drumPatternProperty), "Detach the drum pattern before editing its MIDI notes");
+    const bool isPattern = mc->state.hasProperty(patternProperty);
+    const double patMaxBeat = isPattern ? patternLengthForClip(*mc) - mc->getOffsetInBeats().inBeats() : length;
     if (method == "midi.set_notes") {
         const auto& notes = validatedNotes(p, length);
+        if (isPattern) {
+            for (const auto& n : notes)
+                require((double)n["startBeat"] + (double)n["lengthBeats"] <= patMaxBeat + 1e-9,
+                    "Note extends beyond pattern length");
+        }
         if (p.hasProperty("seed") && !p["seed"].isVoid()) {
             require(!p["seed"].isBool(), "seed must be an integer");
             const double s = numberField(p, "seed", 0.0, 4294967295.0);
@@ -408,6 +429,7 @@ var Session::executeClips(const String& method, const var& p) {
             setMidiClipSeed(*mc, static_cast<uint32_t>(static_cast<int64_t>(s)), &edit->getUndoManager());
         }
         replaceMidiNotes(*mc, notes);
+        if (isPattern) syncPatternClipEdits(*mc);
         return true;
     }
     if (method == "midi.step_set") {
@@ -418,6 +440,8 @@ var Session::executeClips(const String& method, const var& p) {
         require(at < length, "Step must start inside the clip");
         const auto duration = enabled ? numberField(p, "lengthBeats", 0.001, 16) : 0.0;
         require(at + duration <= length + 1e-9, "Step extends beyond the clip");
+        if (isPattern && enabled)
+            require(at + duration <= patMaxBeat + 1e-9, "Step extends beyond pattern length");
         const int velocity = p.hasProperty("velocity") ? integerField(p, "velocity", 1, 127) : 96;
         const auto sourceBeat = at + mc->getOffsetInBeats().inBeats();
         auto& sequence = mc->getSequence();
@@ -434,6 +458,7 @@ var Session::executeClips(const String& method, const var& p) {
         } else if (p.hasProperty("velocity")) {
             for (auto* note : matching) note->setVelocity(velocity, undo);
         }
+        if (isPattern) syncPatternClipEdits(*mc);
         return true;
     }
     if (method == "midi.toggle_note") {
@@ -441,14 +466,20 @@ var Session::executeClips(const String& method, const var& p) {
         auto at = numberField(p, "startBeat", 0, 4096);
         auto duration = numberField(p, "lengthBeats", 0.0625, 16);
         require(at + duration <= length + 1e-9, "Note exceeds clip");
+        if (isPattern) require(at + duration <= patMaxBeat + 1e-9, "Note extends beyond pattern length");
         auto notes = visibleNotes(*mc);
         for (int i = 0; i < notes.size(); ++i) {
             if ((int)notes[i]["pitch"] == pitch && std::abs((double)notes[i]["startBeat"] - at) < 0.001) {
-                notes.remove(i); replaceMidiNotes(*mc, notes); return true;
+                notes.remove(i);
+                replaceMidiNotes(*mc, notes);
+                if (isPattern) syncPatternClipEdits(*mc);
+                return true;
             }
         }
         notes.add(object({{"pitch", pitch}, {"startBeat", at}, {"lengthBeats", duration}, {"velocity", 96}}));
-        replaceMidiNotes(*mc, notes); return true;
+        replaceMidiNotes(*mc, notes);
+        if (isPattern) syncPatternClipEdits(*mc);
+        return true;
     }
     throw std::runtime_error("Unknown clip method: " + method.toStdString());
 }

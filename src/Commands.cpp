@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "MultiPattern.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
@@ -97,6 +98,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("harmony.")) return executeHarmony(method, p);
     if (method.startsWith("groove.")) return executeGroove(method, p);
     if (method.startsWith("drum.pattern_")) return executeDrumPattern(method, p);
+    if (method.startsWith("pattern.")) return executePattern(method, p);
     if (method.startsWith("sampler.")) return executeDrumRack(method, p);
     if (method.startsWith("drum.")) return executeDrumRack(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
@@ -314,6 +316,7 @@ var Session::execute(const String& method, const var& p) {
             require(duplicate != nullptr, "Could not duplicate track");
             duplicate->setName(t->getName() + " 2");
             unlinkDuplicatedTrackVersions(*duplicate);
+            unlinkDuplicatedTrackPatterns(*duplicate);
             if (bus >= 0) {
                 auto* receiver = duplicate->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>();
                 require(receiver != nullptr, "Return track has no return input");
@@ -342,6 +345,7 @@ var Session::execute(const String& method, const var& p) {
             removeTrackParallelRacks(*t);
             removeVcaReferences(*t);
             removeTrackRoutes(*t);
+            removeTrackFromPatterns(*edit, *t);
             edit->deleteTrack(t);
             syncTrackOutputs(*edit);
             return true;

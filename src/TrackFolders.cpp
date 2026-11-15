@@ -1,5 +1,6 @@
 #include "TrackFolders.h"
 #include "Commands.h"
+#include "MultiPattern.h"
 #include "ParallelRacks.h"
 #include "TrackVersions.h"
 #include "VcaControls.h"
@@ -224,7 +225,7 @@ var Session::executeFolders(const String& method, const var& p) {
                 const int bus=nextReturnBus(*edit);
                 if (auto* receiver=duplicate->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>()) receiver->busNumber=bus;
             }
-            unlinkDuplicatedTrackVersions(*duplicate); duplicateInstrumentRacks(*source,*duplicate); duplicateParallelRacks(*source,*duplicate);
+            unlinkDuplicatedTrackVersions(*duplicate); unlinkDuplicatedTrackPatterns(*duplicate); duplicateInstrumentRacks(*source,*duplicate); duplicateParallelRacks(*source,*duplicate);
             for (auto* device:soundDevices(*duplicate)) queueNativeParameterRestore(*device);
             const auto input=duplicate->state["AFM_INPUT"].toString();
             for (auto* device:availableInputs()) if (device->getDeviceID()==input) { assignInput(*duplicate,input); break; }
