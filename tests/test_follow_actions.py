@@ -748,6 +748,11 @@ def gate7_persistence_and_live_safety(exe: Path) -> dict:
         )
         # First captured clip is s0 (~2.0 beats), second captured clip is s1 (~1.4+ beats) triggered on the next transition!
         assert len(runs) >= 2 and abs(runs[0]["lengthBeats"] - 2.0) < 0.05, runs
+        # The live edit must take effect on the very next boundary: the second run starts
+        # exactly where the first ends and plays the other scene's file (s1), not s0 again.
+        assert abs(runs[1]["startBeat"] - runs[0]["startBeat"] - 2.0) < 0.05, runs
+        origin = lambda c: next((c[k] for k in ("source", "file", "sourcePath", "path", "name") if c.get(k)), None)
+        assert origin(runs[0]) and origin(runs[1]) and origin(runs[0]) != origin(runs[1]), runs
 
         return {
             "undoRedoSaveReopenBitIdentical": True,
