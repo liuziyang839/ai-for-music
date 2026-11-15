@@ -53,6 +53,7 @@ void Session::detachStateListeners() {
     for (auto& [id, gestures] : liveGestures)
         for (auto& gesture : gestures) gesture.parameter->setLiveParameter(gesture.before, false);
     liveGestures.clear();
+    drumSaveBurst = {};
     remotePlugin::setRecording(false);
     recoveryExportPins.clear();
     pendingIsolationReloads.clear();

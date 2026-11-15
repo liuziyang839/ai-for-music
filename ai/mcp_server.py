@@ -755,7 +755,10 @@ def _drum_rack(rack: dict[str, Any]) -> dict[str, Any]:
 
 def _drum_pattern(pattern: dict[str, Any]) -> dict[str, Any]:
     keys = {"stepCount": "step_count", "stepBeats": "step_beats", "lengthBeats": "length_beats"}
-    return {keys.get(key, key): value for key, value in pattern.items()}
+    result = {keys.get(key, key): value for key, value in pattern.items()}
+    if "lanes" in result:
+        result["lanes"] = [{keys.get(key, key): value for key, value in lane.items()} for lane in result["lanes"]]
+    return result
 
 
 @_tool(annotations=READ_ONLY)
@@ -842,7 +845,7 @@ def audition_drum_pad(track_id: TrackId, note: DrumNote, velocity: MidiVelocity 
 
 @_tool(annotations=READ_ONLY)
 def get_drum_patterns(pattern_id: DrumPatternId | None = None) -> dict[str, Any]:
-    """List shared patterns and placement counts. Pass an ID to read its lanes and individual steps."""
+    """List shared patterns and placement counts. Pass an ID for lanes, their actual step_beats and step_count, and individual steps. Lane cycle and indices use that lane's own steps."""
     params = {"patternId": pattern_id} if pattern_id is not None else {}
     response = _check(_send("drum.pattern_get", params), "drum.pattern_get")
     result = response["result"]
@@ -852,7 +855,7 @@ def get_drum_patterns(pattern_id: DrumPatternId | None = None) -> dict[str, Any]
 
 @_tool(annotations=READ_ONLY)
 def preview_drum_pattern(pattern: DrumPatternDraft) -> dict[str, Any]:
-    """Compile a proposed pattern without editing it. Notes are relative quarter-note beats, after swing, lane cycles, offsets and repeats."""
+    """Compile a proposed pattern without editing it. Each lane may override step_beats. Its step_count is max(1, round(length_beats / step_beats)), with halves rounded up. Swing, offsets, cycles and repeats use each lane's own steps. Notes use relative quarter-note beats."""
     response = _check(_send("drum.pattern_preview", pattern.model_dump(by_alias=True, exclude_none=True)), "drum.pattern_preview")
     result = response["result"]
     return {"revision": response["revision"], "pattern": _drum_pattern(result["pattern"]), "notes": [
@@ -862,7 +865,7 @@ def preview_drum_pattern(pattern: DrumPatternDraft) -> dict[str, Any]:
 
 @_tool()
 def edit_drum_pattern(command: DrumPatternCommand, revision: DrumRevision | None = None) -> dict[str, Any]:
-    """Save a draft and update its placements, clone it, detach one clip, or remove an unused pattern. A clone can replace one placement."""
+    """Save a draft and update linked MIDI, clone it, detach one clip, or remove an unused pattern. Save, clone and detach work during playback and are rejected during recording. Consecutive saves to one pattern with gaps up to 300 ms form one undo step. Other mutations end the group. A clone can replace one placement. Removal requires stopped transport."""
     method = "drum.pattern_" + command.action
     params = command.model_dump(by_alias=True, exclude={"action"}, exclude_none=True)
     response = _mutate_at_revision(method, params, revision)
@@ -873,7 +876,7 @@ def edit_drum_pattern(command: DrumPatternCommand, revision: DrumRevision | None
 @_tool()
 def place_drum_pattern(pattern_id: DrumPatternId, track_id: TrackId, destination: DrumPlacement,
                        linked: bool = True, midi_channel: MidiChannel = 1, revision: DrumRevision | None = None) -> dict[str, Any]:
-    """Place a shared or independent MIDI pattern in a vacant timeline interval or scene cell on an instrument track."""
+    """Place a shared or independent MIDI pattern in a vacant timeline interval or scene cell on an instrument track, including during playback. Recording must be stopped."""
     params = {"patternId": pattern_id, "trackId": track_id, "linked": linked, "midiChannel": midi_channel,
               **destination.model_dump(by_alias=True, exclude={"kind"})}
     response = _mutate_at_revision("drum.pattern_place", params, revision)

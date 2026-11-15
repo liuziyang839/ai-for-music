@@ -91,6 +91,12 @@ private:
         float before = 0, finalValue = 0;
     };
     std::map<String, std::vector<LiveGesture>> liveGestures;
+    struct DrumSaveBurst {
+        String id;
+        juce::int64 revision = -1;
+        double at = 0;
+        const juce::UndoableAction* tail = nullptr;
+    } drumSaveBurst;
     struct SampleUpload { juce::File file; juce::int64 bytes = 0, received = 0; };
     std::map<String, SampleUpload> sampleUploads;
     std::unique_ptr<AutomationModes> automationModes;
@@ -203,7 +209,7 @@ private:
         double expires;
     };
     std::optional<DrumAudition> pendingDrumAudition;
-    var executeScenes(const String&, const var&);
+    var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     var sceneLibrarySnapshot() const;
     var scenePlaybackSnapshot() const;
     void returnSceneTracks(te::AudioTrack* only = nullptr);
