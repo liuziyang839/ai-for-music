@@ -3,7 +3,7 @@ import { applyPatch, reconcile, type StatePatch, type SyncReply } from "./bridge
 import { createMockBackend } from "./bridge/mock";
 import { createNativeBackend, hasNativeBackend } from "./bridge/native";
 import { loadSizes, type PanelSizes } from "./lib/layout";
-import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Response, SceneQuantize, Session, Transport } from "./bridge/types";
+import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Note, Response, SceneQuantize, Session, Transport } from "./bridge/types";
 import { usePreferences } from "./lib/preferences";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
@@ -77,7 +77,11 @@ interface State {
   songMapView: SongMapView | null;
   grooveView: GrooveView | null;
   midiToolsView: { clipId: string; noteIndices?: number[]; page?: string; revision?: number } | null;
-  midiNoteSelection: { clipId: string; noteIds: string[] } | null;
+  midiNoteSelection: { clipId: string; noteIds: string[]; indices?: number[] } | null;
+  /** Logical Editor dialog: the clips it works on and the piano-roll note selection it was opened with. */
+  logicalView: { clipIds: string[]; focusClipId: string; noteIndices?: number[]; revision?: number } | null;
+  /** Live Logical Editor preview drawn over the piano roll, per clip. */
+  logicalPreview: Record<string, { matched: number[]; notes?: Note[]; mode: string }> | null;
   midiRecallTrackId: string | null;
   trackVersionsId: string | null;
   macroView: { trackId: string; macroId?: string; seed?: {
@@ -146,6 +150,8 @@ export const useStore = create<State>((set, get) => ({
   grooveView: null,
   midiToolsView: null,
   midiNoteSelection: null,
+  logicalView: null,
+  logicalPreview: null,
   midiRecallTrackId: null,
   trackVersionsId: null,
   macroView: null,
@@ -196,7 +202,7 @@ export const useStore = create<State>((set, get) => ({
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
+        songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, logicalView: null, logicalPreview: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
         drumPatternId: null, patternEditId: null, drumTab: "patterns", warpPage: "anchors",
         midiImport: null, showMidiExport: false, mixExport: null,
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),

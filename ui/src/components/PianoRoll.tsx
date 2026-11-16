@@ -15,6 +15,7 @@ import { openHarmony } from "./Harmony";
 import { openGroove } from "./Groove";
 import { ArticulationLane } from "./Articulations";
 import { applyMidiTool, MidiScaleControls, MidiToolsButton, midiToolItems, openMidiTools } from "./MidiTools";
+import { openLogicalEditor } from "./LogicalEditor";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -85,7 +86,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   useEffect(() => {
     if (toolSelection?.clipId !== clip.id) return;
     const ids = new Set(toolSelection.noteIds);
-    setSelected(new Set(notes.filter(n => n.noteId && ids.has(n.noteId)).map(key)));
+    const at = new Set(toolSelection.indices ?? []);
+    setSelected(new Set(notes.filter((n, i) => (n.noteId && ids.has(n.noteId)) || at.has(i)).map(key)));
     useStore.setState({ midiNoteSelection: null });
   }, [toolSelection, clip.id, notes]);
   const linked = !!clip.harmonyPart || !!clip.drumPatternId || !!clip.player;
@@ -260,6 +262,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
     // notes — FL-style beveled bars with names
     const { list, sel, ghosts } = preview();
+    let dim = 1;
     const drawNote = (n: Note, isSel: boolean, ghost: boolean, referenceColor?: string) => {
       const x = Math.round(b2x(n.startBeat)) + 0.5, y = Math.round(p2y(n.pitch)) + 0.5, nw = Math.max(3, Math.round(n.lengthBeats * p) - 1);
       if (x > w || x + nw < 0 || y > h || y + rh < 0) return;
@@ -273,9 +276,9 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       grad.addColorStop(1, mix(base, "#000000", 0.12 + 0.2 * (1 - vel)));
       ctx.fillStyle = grad;
       // Notes that may not play are drawn fainter with a dashed outline.
-      ctx.globalAlpha = chance < 1 ? 0.4 + 0.5 * chance : 1;
+      ctx.globalAlpha = dim * (chance < 1 ? 0.4 + 0.5 * chance : 1);
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = dim;
       ctx.strokeStyle = isSel ? T.text : chance < 1 ? mix(base, "#ffffff", 0.35) : "rgba(0,0,0,.55)";
       ctx.lineWidth = 1;
       if (chance < 1) ctx.setLineDash([3, 2]);
@@ -296,7 +299,23 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     };
     references.forEach(n => drawNote(n, false, true, n.color));
     ghosts.forEach((n) => drawNote(n, false, true));
-    list.forEach((n, i) => drawNote(n, sel.has(i), false));
+    // Logical Editor preview: matched notes outlined, the rest dimmed, results drawn as dashed outlines.
+    const lp = !gesture.current ? useStore.getState().logicalPreview?.[clip.id] : undefined;
+    if (lp && list === v.current.notes) {
+      const hit = new Set(lp.matched);
+      list.forEach((n, i) => { dim = hit.has(i) ? 1 : 0.3; ctx.globalAlpha = dim; drawNote(n, sel.has(i), false); });
+      dim = 1; ctx.globalAlpha = 1;
+      const outline = (n: Note, colour: string, dash: number[]) => {
+        const x = Math.round(b2x(n.startBeat)) + 0.5, y = Math.round(p2y(n.pitch)) + 0.5, nw = Math.max(3, Math.round(n.lengthBeats * p) - 1);
+        if (x > w || x + nw < 0 || y > h || y + rh < 0) return;
+        roundRect(ctx, x - 1, y - 0.5, nw + 2, rh, 3);
+        ctx.strokeStyle = colour; ctx.lineWidth = 1.5; ctx.setLineDash(dash); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+      };
+      const moved = (a: Note, b: Note) => a.pitch !== b.pitch || Math.abs(a.startBeat - b.startBeat) > 1e-6 || Math.abs(a.lengthBeats - b.lengthBeats) > 1e-6;
+      for (const i of lp.matched) if (list[i]) outline(list[i], lp.mode === "delete" ? T.record : T.cycle, []);
+      if (lp.mode === "transform" && lp.notes) for (const i of lp.matched) { const r = lp.notes[i]; if (r && list[i] && moved(list[i], r)) outline(r, T.cycle, [3, 2]); }
+      if (lp.mode === "copy" && lp.notes) lp.notes.slice(list.length).forEach((r) => outline(r, T.cycle, [3, 2]));
+    } else list.forEach((n, i) => drawNote(n, sel.has(i), false));
     // rubber band
     const gst = gesture.current;
     if (gst?.kind === "rubber") {
@@ -655,6 +674,11 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       if (e.ctrlKey && e.altKey) {
         const k = e.key.toLowerCase();
         const pages: Record<string, string> = { q: "quantize", k: "scale", h: "humanize", l: "legato", v: "velocity", u: "strum", a: "arp", x: "split" };
+        if (k === "e" && !linked) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          openLogicalEditor(clip.id, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices());
+          return;
+        }
         if (pages[k] || ["r", "f", "n", "g", "j"].includes(k)) {
           e.preventDefault(); e.stopImmediatePropagation();
           if (pages[k]) openMidiTools(clip.id, pages[k], selectedIndices());
@@ -741,6 +765,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
       <span className="clip-tag"><i style={{ background: color }} />{track.name} · {clip.name}</span>
       <MidiToolsButton clip={clip} noteIndices={selectedIndices()} />
+      {!scene && <button className="btn small" disabled={linked} onClick={() => openLogicalEditor(clip.id, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices())}
+        title="逻辑编辑器：按条件查找音符并批量修改 (Ctrl+Alt+E)">逻辑</button>}
       {!scene && <button className="btn small" onClick={() => openMidiTools(clip.id, "scale")} title="选择只读参考轨道 (Ctrl+Alt+G)">参考 {references.length}</button>}
       {openedClipIds.length > 1 && <select className="input" aria-label="当前可编辑片段" value={clip.id} onChange={e => {
         const owner = session?.tracks.find(t => t.clips.some(c => c.id === e.target.value));

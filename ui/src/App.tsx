@@ -22,6 +22,7 @@ import { Cues } from "./components/Cues";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
 import { MidiToolsDialog, openMidiTools } from "./components/MidiTools";
+import { LogicalEditorDialog } from "./components/LogicalEditor";
 import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { TrackVersionsDialog } from "./components/TrackVersions";
 import { TrackMacrosDialog } from "./components/TrackMacros";
@@ -417,6 +418,7 @@ export function App() {
       <CrossfadeDialog />
       <GrooveDialog />
       <MidiToolsDialog />
+      <LogicalEditorDialog />
       <MidiRecallDialog />
       <TrackVersionsDialog />
       <TrackMacrosDialog />

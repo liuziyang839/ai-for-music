@@ -1,0 +1,120 @@
+/* Logical Editor: floating panel above the piano roll. Presets on the left, rule rows on the right,
+   plain-language summary and live match count at the bottom. Built on styles.css tokens. */
+.lg {
+  position: fixed; z-index: 140; top: 52px; left: 50%; transform: translateX(-50%);
+  width: min(920px, calc(100vw - 24px)); height: min(500px, calc(100vh - 300px)); min-height: 340px;
+  display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; overflow: hidden;
+  box-shadow: var(--shadow), 0 0 0 1px var(--seam);
+}
+
+/* ---------- head ---------- */
+.lg-head { flex: none; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px 0 14px; background: var(--panel-2); border-bottom: 1px solid var(--seam); }
+.lg-title { font-size: 12.5px; font-weight: 600; }
+.lg-target { font-size: 11.5px; color: var(--text-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-scope { font-size: 11px; color: var(--text-3); }
+.lg-warn { font-size: 11px; color: var(--cycle); }
+.lg-fill { flex: 1; }
+
+.lg-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px 1fr; }
+
+/* ---------- preset rail ---------- */
+.lg-rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--seam); background: var(--panel-2); }
+.lg-search { margin: 8px 8px 4px; height: 24px; }
+.lg-presets { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 6px; scrollbar-width: thin; }
+.lg-group { padding: 10px 8px 4px; font-size: 10px; letter-spacing: .08em; color: var(--text-3); }
+.lg-none { padding: 2px 8px 8px; font-size: 10.5px; line-height: 1.5; color: var(--text-3); }
+.lg-preset { position: relative; display: flex; align-items: stretch; border-radius: 5px; }
+.lg-preset:hover { background: var(--hover); }
+.lg-preset.on { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.lg-preset-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; border: 0; background: transparent; text-align: left; cursor: pointer; color: var(--text); }
+.lg-preset-name { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-preset-desc { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-preset .lg-x { align-self: center; visibility: hidden; }
+.lg-preset:hover .lg-x, .lg-preset .lg-x.confirm, .lg-preset .lg-x:focus-visible { visibility: visible; }
+.lg-save { flex: none; padding: 8px; border-top: 1px solid var(--seam); }
+.lg-save > .btn { width: 100%; }
+.lg-save-form { display: flex; gap: 4px; }
+.lg-save-form .input { flex: 1; min-width: 0; height: 22px; }
+
+/* ---------- editor ---------- */
+.lg-editor { min-height: 0; overflow: auto; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 12px; scrollbar-gutter: stable; }
+.lg-modes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lg-modes .seg .btn { height: 22px; padding: 0 11px; font-size: 11.5px; }
+.lg-hint { font-size: 11px; color: var(--text-3); }
+.lg-loaded { margin-left: auto; font-size: 10.5px; color: var(--text-3); padding: 2px 7px; border-radius: 10px; background: var(--inset); }
+
+.lg-section { display: flex; flex-direction: column; gap: 4px; }
+.lg-section-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
+.lg-section-head small { font-weight: 400; font-size: 10.5px; color: var(--text-3); }
+.lg-step { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: #fff; font: 600 10px var(--font); }
+
+.lg-row {
+  display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 4px 3px 6px; border-radius: 5px;
+  background: var(--inset); flex-wrap: wrap;
+}
+.lg-row:hover { background: color-mix(in srgb, var(--inset) 70%, var(--raised)); }
+.lg-row.not { box-shadow: inset 2px 0 0 var(--cycle); }
+.lg-row.error { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rec) 70%, transparent); }
+.lg-idx { flex: none; width: 14px; text-align: center; font: 10px var(--mono); color: var(--text-3); }
+.lg-sel { height: 22px; font-size: 11.5px; }
+.lg-prop { width: 116px; }
+.lg-op { width: 104px; }
+.lg-row:not(.act) .lg-op { width: 70px; }
+.lg-val { flex: 1; min-width: 160px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lg-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); }
+.lg-to { font-size: 11px; color: var(--text-3); }
+.lg-quiet { font-size: 11px; color: var(--text-3); }
+.lg-err { flex-basis: 100%; padding-left: 20px; font-size: 10.5px; color: var(--rec); }
+
+.lg-num { position: relative; display: inline-flex; align-items: center; }
+.lg-num .input { width: 100%; height: 22px; font: 11.5px var(--mono); padding-right: 6px; }
+.lg-num:has(.lg-unit:not(:empty)) .input { padding-right: 28px; }
+.lg-unit { position: absolute; right: 6px; font-size: 10px; color: var(--text-3); pointer-events: none; }
+.lg-pitch .input { font-family: var(--font); }
+.lg-pitch.bad .input { box-shadow: inset 0 0 0 1px var(--rec); }
+
+.lg-not, .lg-x {
+  flex: none; height: 20px; min-width: 20px; padding: 0 5px; border: 0; border-radius: 4px; cursor: pointer;
+  background: transparent; color: var(--text-3); font: 600 11px var(--font);
+}
+.lg-not:hover, .lg-x:hover { background: var(--hover-2); color: var(--text); }
+.lg-not.on { background: color-mix(in srgb, var(--cycle) 22%, transparent); color: var(--cycle); }
+.lg-x.confirm { color: var(--rec); background: color-mix(in srgb, var(--rec) 14%, transparent); }
+.lg-not-spacer { flex: none; width: 20px; }
+.lg-not:focus-visible, .lg-x:focus-visible, .lg-key:focus-visible, .lg-add:focus-visible, .lg-preset-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.lg-add {
+  align-self: flex-start; height: 24px; padding: 0 10px; border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); border-radius: 5px;
+  background: transparent; color: var(--text-2); font: 11px var(--font); cursor: pointer;
+}
+.lg-add:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.lg-add:disabled { opacity: .4; cursor: default; }
+.lg-seed { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-2); margin-top: 2px; }
+.lg-seed small { color: var(--text-3); font-size: 10.5px; }
+
+/* pitch-class chips laid out like one octave of keys */
+.lg-keys { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.lg-key {
+  width: 28px; height: 22px; padding: 0; border: 0; border-radius: 3px; cursor: pointer; font: 10.5px var(--font);
+  background: color-mix(in srgb, var(--text) 10%, var(--panel)); color: var(--text-2);
+}
+.lg-key.black { background: color-mix(in srgb, #000 35%, var(--panel)); color: var(--text-3); }
+.lg-key:hover { color: var(--text); }
+.lg-key.on { background: var(--accent); color: #fff; }
+.lg-key-preset { height: 22px; margin-left: 4px; padding: 0 7px; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); font: 10.5px var(--font); cursor: pointer; }
+.lg-key-preset:hover { color: var(--text); background: var(--hover); }
+
+/* ---------- foot ---------- */
+.lg-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 14px; border-top: 1px solid var(--seam); background: var(--panel-2); }
+.lg-summary { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lg-sentence { font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-stats { font-size: 11px; color: var(--text-3); }
+.lg-stats b { color: var(--cycle); font-weight: 600; font-family: var(--mono); }
+.lg-stats.bad { color: var(--rec); }
+.lg-clamp { color: var(--cycle); }
+.lg-foot .btn.primary.danger { background: var(--rec); }
+
+@media (max-width: 700px) {
+  .lg-main { grid-template-columns: 1fr; }
+  .lg-rail { display: none; }
+}

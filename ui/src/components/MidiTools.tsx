@@ -3,6 +3,7 @@ import type { ArpeggiatorSettings, Clip, MidiScale, Track } from "../bridge/type
 import { effectiveScale, ROOTS, SCALES } from "../lib/midiTools";
 import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { openGroove } from "./Groove";
+import { openLogicalEditor } from "./LogicalEditor";
 import { openMenu, type MenuItem } from "./Menu";
 
 export function openMidiTools(clipId: string, page = "quantize", noteIndices?: number[]) {
@@ -29,6 +30,7 @@ export function midiToolItems(clip: Clip, selectedIds = [clip.id], noteIndices?:
     { label: "力度工具…", kbd: "Ctrl+Alt+V", disabled: linked, action: () => openMidiTools(clip.id, "velocity", noteIndices) },
     { label: "扫弦…", kbd: "Ctrl+Alt+U", disabled: linked, action: () => openMidiTools(clip.id, "strum", noteIndices) },
     { label: "琶音器…", kbd: "Ctrl+Alt+A", action: () => openMidiTools(clip.id, "arp") },
+    { label: "逻辑编辑器…", kbd: "Ctrl+Alt+E", disabled: linked || !!clip.player, action: () => openLogicalEditor(clip.id, selectedIds, noteIndices) },
     { sep: true },
     { label: "合并所选 MIDI 片段", kbd: "Ctrl+Alt+J", disabled: selectedIds.length < 2, action: async () => {
       const result = await cmd<{ clipId: string }>("clip.merge", { clipIds: selectedIds });

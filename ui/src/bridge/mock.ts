@@ -9,6 +9,7 @@ import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./m
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
 import { mockPatternHandlers } from "./mockPatterns";
 import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
+import { mockLogicalHandlers } from "./mockLogical";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -847,12 +848,16 @@ export function createMockBackend(): Backend {
     if (kit) cues.write["cue.send_set"]({ cueId: booth.id, trackId: kit.id, db: -6, pan: -0.2 });
     cues.write["cue.set"]({ cueId: booth.id, output: { channels: [3, 4] }, clickDb: -12 });
   }
-  const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
+  const logical = mockLogicalHandlers(() => s, barAt);
+  Object.assign(read, { "logical.presets": logical.read["logical.presets"] });
+  Object.assign(write, logical.write);
+  const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();
     try {
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
+      if (logical.readOnly(method, params)) return { id, ok: true, revision: s.revision, result: logical.read["midi.logical:readonly"](params) };
       if (expectedRevision !== undefined && expectedRevision !== s.revision) throw new Error("Project changed; read state again");
       if (method === "edit.undo" || method === "edit.redo") {
         const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];

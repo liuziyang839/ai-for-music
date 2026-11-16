@@ -68,7 +68,7 @@ const fixture = { name: "midi-editor-fixture", setup(b) {
   b.onResolve({ filter: /\/store$/ }, () => ({ path: "store", namespace: "fixture" }));
   b.onResolve({ filter: /\/lib\/canvas$/ }, () => ({ path: "canvas", namespace: "fixture" }));
   b.onResolve({ filter: /^\.\/Menu$/ }, () => ({ path: "menu", namespace: "fixture" }));
-  b.onResolve({ filter: /^\.\/(Groove|Harmony|Articulations)$/ }, () => ({ path: "aux", namespace: "fixture" }));
+  b.onResolve({ filter: /^\.\/(Groove|Harmony|Articulations|LogicalEditor)$/ }, () => ({ path: "aux", namespace: "fixture" }));
   b.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: {
     react: `const f=globalThis.midiFixture; export const useState=f.hook, useRef=f.ref; export const useMemo=fn=>fn(); export const memo=fn=>fn; export const useEffect=fn=>{fn()}; export default {};`,
     portal: `export const createPortal=children=>children;`,
@@ -79,7 +79,7 @@ const fixture = { name: "midi-editor-fixture", setup(b) {
       export const roundRect=(ctx,...args)=>ctx.rect(...args); export const dragPointer=(_e,move,end)=>{
         if(f.pointerMove)move(f.pointerMove.dx,f.pointerMove.dy,{shiftKey:false,altKey:false}); end?.(f.pointerMove?.dx??0,f.pointerMove?.dy??0)};`,
     menu: `export const openMenu=(_e,items)=>globalThis.midiFixture.calls.push(['menu',items]);`,
-    aux: `export const openGroove=()=>{}, openHarmony=()=>{}, ArticulationLane=()=>null;`,
+    aux: `export const openGroove=()=>{}, openHarmony=()=>{}, ArticulationLane=()=>null, openLogicalEditor=()=>{};`,
   }[path] }));
 } };
 const roll = await compile("../src/components/PianoRoll.tsx", [fixture]);
