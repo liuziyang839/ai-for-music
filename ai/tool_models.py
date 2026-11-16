@@ -1536,3 +1536,209 @@ class LogicalPresetBody(InputModel):
         if self.description is not None and self.description.strip():
             out["description"] = self.description.strip()
         return out
+
+
+ModulatorType = Literal["lfo", "envelope", "step"]
+LfoShape = Literal["sine", "triangle", "saw_up", "saw_down", "square", "sample_hold", "smooth_random"]
+LfoSyncMode = Literal["tempo", "free"]
+LfoRetriggerMode = Literal["transport", "note"]
+ModulatorName = Annotated[str, Field(strict=True, min_length=1, max_length=80, pattern=r"^[^\r\n\t]+$")]
+ModulatorUnit = (
+    Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=0, le=1)]
+)
+ModulatorDepth = (
+    Annotated[float, Field(strict=True, ge=-1, le=1, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=-1, le=1)]
+)
+ModulatorRate = (
+    Annotated[float, Field(strict=True, ge=0.01, le=64, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=1, le=64)]
+)
+ModulatorAttackMs = (
+    Annotated[float, Field(strict=True, ge=0.1, le=500, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=1, le=500)]
+)
+ModulatorReleaseMs = (
+    Annotated[float, Field(strict=True, ge=5, le=5000, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=5, le=5000)]
+)
+ModulatorGainDb = (
+    Annotated[float, Field(strict=True, ge=-24, le=24, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=-24, le=24)]
+)
+ModulatorStepBeats = (
+    Annotated[float, Field(strict=True, ge=0.0625, le=4, allow_inf_nan=False)]
+    | Annotated[int, Field(strict=True, ge=1, le=4)]
+)
+
+
+class ModulatorTarget(InputModel):
+    """One modulation assignment targeting either a device parameter or a track macro on the same track."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    instance_id: Annotated[Id | None, Field(
+        validation_alias=AliasChoices("instance_id", "instanceId"),
+        serialization_alias="instanceId",
+        description="Device instance ID on this track (provide with parameter_id; mutually exclusive with macro_id).",
+    )] = None
+    parameter_id: Annotated[Id | None, Field(
+        validation_alias=AliasChoices("parameter_id", "parameterId"),
+        serialization_alias="parameterId",
+        description="Automatable parameter ID from get_plugin_parameters (provide with instance_id).",
+    )] = None
+    macro_id: Annotated[Id | None, Field(
+        validation_alias=AliasChoices("macro_id", "macroId"),
+        serialization_alias="macroId",
+        description="Track macro ID from get_track_macros (mutually exclusive with instance_id/parameter_id).",
+    )] = None
+    depth: Annotated[ModulatorDepth, Field(
+        description="Signed modulation depth in -1..1 (negative inverts modulation).",
+    )]
+
+    @model_validator(mode="after")
+    def validate_target_kind(self) -> ModulatorTarget:
+        has_device = self.instance_id is not None or self.parameter_id is not None
+        has_macro = self.macro_id is not None
+        if has_device == has_macro:
+            raise ValueError("Each modulator target must specify either {instance_id, parameter_id, depth} or {macro_id, depth}")
+        if has_device and (self.instance_id is None or self.parameter_id is None):
+            raise ValueError("Both instance_id and parameter_id are required when targeting a device parameter")
+        return self
+
+    def key(self) -> str:
+        if self.macro_id is not None:
+            return f"macro:{self.macro_id}"
+        return f"dev:{self.instance_id}:{self.parameter_id}"
+
+    def native(self) -> dict:
+        if self.macro_id is not None:
+            return {"macroId": self.macro_id, "depth": float(self.depth)}
+        return {"instanceId": self.instance_id, "parameterId": self.parameter_id, "depth": float(self.depth)}
+
+
+class ModulatorSettings(InputModel):
+    """Partial type-specific settings patch for modulator_configure."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    bipolar: Annotated[PlayerStrictBool | None, Field(
+        description="True outputs -1..1 around base value; False outputs 0..1 unipolar.",
+    )] = None
+    # LFO settings
+    shape: Annotated[LfoShape | None, Field(
+        description="LFO waveform: sine, triangle, saw_up, saw_down, square, sample_hold, or smooth_random.",
+    )] = None
+    sync: Annotated[LfoSyncMode | None, Field(
+        description="LFO rate mode: 'tempo' (quarter-note beats per cycle, locked to song beat) or 'free' (Hz).",
+    )] = None
+    rate: Annotated[ModulatorRate | None, Field(
+        description="LFO rate: 0.0625..64 beats/cycle when sync='tempo'; 0.01..40 Hz when sync='free'.",
+    )] = None
+    phase: Annotated[ModulatorUnit | None, Field(
+        description="LFO phase offset in 0..1.",
+    )] = None
+    retrigger: Annotated[LfoRetriggerMode | None, Field(
+        description="LFO phase reset mode: 'transport' or 'note' (reset to phase on each track MIDI note-on).",
+    )] = None
+    smooth: Annotated[ModulatorUnit | None, Field(
+        description="LFO smoothing in 0..1 (used by sample_hold and smooth_random).",
+    )] = None
+    # Envelope follower settings
+    source: Annotated[str | None, Field(
+        strict=True, max_length=128,
+        description="Envelope audio source: '' for current track (post-device, pre-fader), or another audio trackId for sidechain.",
+    )] = None
+    attack_ms: Annotated[ModulatorAttackMs | None, Field(
+        validation_alias=AliasChoices("attack_ms", "attackMs"),
+        serialization_alias="attackMs",
+        description="Envelope attack time in milliseconds, 0.1..500 (default 10).",
+    )] = None
+    release_ms: Annotated[ModulatorReleaseMs | None, Field(
+        validation_alias=AliasChoices("release_ms", "releaseMs"),
+        serialization_alias="releaseMs",
+        description="Envelope release time in milliseconds, 5..5000 (default 150).",
+    )] = None
+    gain_db: Annotated[ModulatorGainDb | None, Field(
+        validation_alias=AliasChoices("gain_db", "gainDb"),
+        serialization_alias="gainDb",
+        description="Envelope input detector gain in dB, -24..24 (default 0).",
+    )] = None
+    # Step sequencer settings
+    steps: Annotated[list[ModulatorUnit] | None, Field(
+        min_length=1, max_length=32,
+        description="Step values array of 1..32 numbers each in 0..1.",
+    )] = None
+    step_beats: Annotated[ModulatorStepBeats | None, Field(
+        validation_alias=AliasChoices("step_beats", "stepBeats"),
+        serialization_alias="stepBeats",
+        description="Duration of one step in quarter-note beats, 0.0625..4 (default 0.25).",
+    )] = None
+    glide: Annotated[ModulatorUnit | None, Field(
+        description="Step linear glide fraction at the end of each step, 0..1 (default 0).",
+    )] = None
+
+    @model_validator(mode="after")
+    def validate_sync_rate(self) -> ModulatorSettings:
+        if self.rate is not None and self.sync == "tempo" and not (0.0625 <= float(self.rate) <= 64.0):
+            raise ValueError("LFO tempo rate must be between 0.0625 and 64 beats")
+        if self.rate is not None and self.sync == "free" and not (0.01 <= float(self.rate) <= 40.0):
+            raise ValueError("LFO free rate must be between 0.01 and 40 Hz")
+        return self
+
+    def validate_for_type(self, mod_type: ModulatorType | None, *, creating: bool) -> None:
+        if mod_type is None:
+            return
+        lfo_fields = ("shape", "sync", "rate", "phase", "retrigger", "smooth")
+        env_fields = ("source", "attack_ms", "release_ms", "gain_db")
+        step_fields = ("steps", "step_beats", "glide")
+        if mod_type == "lfo":
+            for f in (*env_fields, *step_fields):
+                if getattr(self, f) is not None:
+                    raise ValueError(f"Setting '{f}' is not valid for lfo modulator")
+            effective_sync = self.sync or ("tempo" if creating else None)
+            if self.rate is not None and effective_sync == "tempo" and not (0.0625 <= float(self.rate) <= 64.0):
+                raise ValueError("LFO tempo rate must be between 0.0625 and 64 beats")
+            if self.rate is not None and effective_sync == "free" and not (0.01 <= float(self.rate) <= 40.0):
+                raise ValueError("LFO free rate must be between 0.01 and 40 Hz")
+        elif mod_type == "envelope":
+            for f in (*lfo_fields, *step_fields):
+                if getattr(self, f) is not None:
+                    raise ValueError(f"Setting '{f}' is not valid for envelope modulator")
+        elif mod_type == "step":
+            for f in (*lfo_fields, *env_fields):
+                if getattr(self, f) is not None:
+                    raise ValueError(f"Setting '{f}' is not valid for step modulator")
+
+    def native(self) -> dict:
+        out: dict = {}
+        if self.bipolar is not None:
+            out["bipolar"] = self.bipolar
+        if self.shape is not None:
+            out["shape"] = self.shape
+        if self.sync is not None:
+            out["sync"] = self.sync
+        if self.rate is not None:
+            out["rate"] = float(self.rate)
+        if self.phase is not None:
+            out["phase"] = float(self.phase)
+        if self.retrigger is not None:
+            out["retrigger"] = self.retrigger
+        if self.smooth is not None:
+            out["smooth"] = float(self.smooth)
+        if self.source is not None:
+            out["source"] = self.source
+        if self.attack_ms is not None:
+            out["attackMs"] = float(self.attack_ms)
+        if self.release_ms is not None:
+            out["releaseMs"] = float(self.release_ms)
+        if self.gain_db is not None:
+            out["gainDb"] = float(self.gain_db)
+        if self.steps is not None:
+            out["steps"] = [float(v) for v in self.steps]
+        if self.step_beats is not None:
+            out["stepBeats"] = float(self.step_beats)
+        if self.glide is not None:
+            out["glide"] = float(self.glide)
+        return out

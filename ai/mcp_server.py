@@ -41,6 +41,7 @@ if __package__:
                               PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
                               PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                               TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
+                              ModulatorName, ModulatorSettings, ModulatorTarget, ModulatorType,
                               parse_note_pitch, validate_logical_rule)
 else:
     from client import HostClient
@@ -61,6 +62,7 @@ else:
                              PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
                              PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                              TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
+                             ModulatorName, ModulatorSettings, ModulatorTarget, ModulatorType,
                              parse_note_pitch, validate_logical_rule)
 
 mcp = FastMCP(
@@ -1290,6 +1292,7 @@ def get_track_macros(track_id: TrackId) -> dict[str, Any]:
     data = _read("macro.get", {"trackId": track_id})
     macros = [{"id": m["id"], "name": m["name"], "value": m["value"], "base": m["base"], "default": m["default"],
                "automated": m["automated"], "automation_param": m["automationParam"],
+               **({"modulator_ids": m["modulatorIds"]} if "modulatorIds" in m else {}),
                "mappings": [{"instance_id": t["instanceId"], "parameter_id": t["parameterId"], "device": t["device"],
                              "name": t["name"], "from_value": t["from"], "to_value": t["to"], "curve": t["curve"],
                              "available": t["available"], "value_text": t["valueText"]} for t in m["mappings"]]}
@@ -2306,8 +2309,9 @@ def load_sound_preset(preset_id: PresetId, track_id: MixTrackId | None = None, i
         params["instanceId"] = instance_id
     response = _mutate("preset.apply", params)
     result = response["result"]
+    extra = {"warnings": result["warnings"]} if result.get("warnings") else {}
     return _result(response, "Loaded the sound preset.", preset_id=preset_id, instance_ids=result["instanceIds"],
-                   version_differences=result["versionDifferences"])
+                   version_differences=result["versionDifferences"], **extra)
 
 
 @_tool()
@@ -2418,6 +2422,8 @@ def get_plugin_parameters(instance_id: Id,
                     ("name", "label", "text", "normalized", "minimum", "maximum", "defaultValue", "step", "unit", "choices") if key in parameter}}
             if "macroId" in parameter:
                 item["macro_id"] = parameter["macroId"]
+            if "modulatorIds" in parameter:
+                item["modulator_ids"] = parameter["modulatorIds"]
             parameters.append(item)
     return {"instance_id": instance_id, "count": len(parameters), "parameters": parameters}
 
@@ -3638,6 +3644,127 @@ def midi_logical_preset_delete(name: LogicalPresetName) -> dict[str, Any]:
     response = _check(_send("logical.preset_delete", {"name": name}), "logical.preset_delete")
     res = response["result"]
     return {"deleted": bool(res.get("deleted", True)), "name": res["name"], "summary": f"Deleted logical preset '{res['name']}'."}
+
+
+_MODULATOR_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+_MODULATOR_DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+
+
+@_tool(annotations=READ_ONLY)
+def modulator_get(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Track ID from get_project.",
+    )],
+) -> dict[str, Any]:
+    """Read all track modulators (up to 8 per track: 'lfo', 'envelope', or 'step'), their settings, assigned targets, current output value (-1..1 when bipolar else 0..1), and revision."""
+    data = _read("modulator.get", {"trackId": track_id})
+    return {
+        "track_id": data["trackId"],
+        "modulators": data["modulators"],
+        "revision": data["revision"],
+    }
+
+
+@_tool(annotations=_MODULATOR_WRITE)
+def modulator_configure(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Track ID from get_project (up to 8 modulators per track).",
+    )],
+    modulator_id: Annotated[Id | None, Field(
+        validation_alias=AliasChoices("modulator_id", "modulatorId"),
+        description="Existing modulator ID from modulator_get to update; omit along with type to create a new modulator.",
+    )] = None,
+    type: Annotated[ModulatorType | None, Field(
+        description="Modulator type: 'lfo' (default bipolar=True), 'envelope' (default bipolar=False), or 'step' (default bipolar=False). Required when creating; cannot change on an existing modulator.",
+    )] = None,
+    name: Annotated[ModulatorName | None, Field(
+        description="Single-line name (1..80 chars). Defaults on creation to 'LFO 1' / '包络 1' / '步进 1'.",
+    )] = None,
+    enabled: Annotated[PlayerStrictBool | None, Field(
+        description="Enable or bypass this modulator (default True).",
+    )] = None,
+    bipolar: Annotated[PlayerStrictBool | None, Field(
+        description="Output polarity: True outputs -1..1 around base value; False outputs 0..1 unipolar.",
+    )] = None,
+    settings: Annotated[ModulatorSettings | None, Field(
+        description=(
+            "Partial settings patch. "
+            "LFO: shape ('sine'|'triangle'|'saw_up'|'saw_down'|'square'|'sample_hold'|'smooth_random', default 'sine'), "
+            "sync ('tempo'|'free', default 'tempo'), rate (tempo: 0.0625..64 beats/cycle, default 1; free: 0.01..40 Hz, default 1), "
+            "phase (0..1, default 0), retrigger ('transport'|'note', default 'transport'), smooth (0..1 for random shapes, default 0), bipolar (bool). "
+            "Envelope: source ('' for current track post-device/pre-fader, or another audio trackId for sidechain, default ''), "
+            "attack_ms/attackMs (0.1..500, default 10), release_ms/releaseMs (5..5000, default 150), gain_db/gainDb (-24..24, default 0), bipolar (bool). "
+            "Step: steps (1..32 numbers in 0..1, default [1,0.5,0.75,0.25,1,0,0.5,0.25]), step_beats/stepBeats (0.0625..4, default 0.25), glide (0..1, default 0), bipolar (bool)."
+        ),
+    )] = None,
+    targets: Annotated[list[ModulatorTarget] | None, Field(
+        max_length=32,
+        description=(
+            "Complete replacement list of 0..32 targets on this track: "
+            "{instance_id/instanceId, parameter_id/parameterId, depth} or {macro_id/macroId, depth} with depth in -1..1. "
+            "Modulation adds onto manual or automation base values clamped to 0..1 without overwriting stored parameter values. "
+            "Parameters controlled by a track macro cannot be targeted directly—target that macro instead."
+        ),
+    )] = None,
+) -> dict[str, Any]:
+    """Create or update a track-level modulator ('lfo', 'envelope', or 'step'), its settings, and up to 32 device-parameter or macro targets in one atomic undo step."""
+    creating = modulator_id is None
+    if creating and type is None:
+        raise ValueError("Modulator type is required when creating a modulator")
+    if settings is not None:
+        if bipolar is not None and settings.bipolar is not None and bipolar != settings.bipolar:
+            raise ValueError("Conflicting bipolar values supplied")
+        settings.validate_for_type(type, creating=creating)
+    if targets is not None:
+        keys = [t.key() for t in targets]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Duplicate modulator target in the same modulator")
+
+    params: dict[str, Any] = {"trackId": track_id}
+    if modulator_id is not None:
+        params["modulatorId"] = modulator_id
+    if type is not None:
+        params["type"] = type
+    if name is not None:
+        params["name"] = name
+    if enabled is not None:
+        params["enabled"] = enabled
+    if bipolar is not None:
+        params["bipolar"] = bipolar
+    if settings is not None:
+        native_settings = settings.native()
+        if native_settings:
+            params["settings"] = native_settings
+    if targets is not None:
+        params["targets"] = [t.native() for t in targets]
+
+    response = _mutate("modulator.configure", params)
+    res = response["result"]
+    return _result(
+        response,
+        "Configured track modulator.",
+        track_id=track_id,
+        modulator_id=res["modulatorId"],
+        modulator=res["modulator"],
+    )
+
+
+@_tool(annotations=_MODULATOR_DELETE)
+def modulator_remove(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Track ID from get_project.",
+    )],
+    modulator_id: Annotated[Id, Field(
+        validation_alias=AliasChoices("modulator_id", "modulatorId"),
+        description="Modulator ID from modulator_get.",
+    )],
+) -> dict[str, Any]:
+    """Remove a track modulator and restore all targeted parameters and macros to their unmodulated base values in one undo step."""
+    response = _mutate("modulator.remove", {"trackId": track_id, "modulatorId": modulator_id})
+    return _result(response, "Removed track modulator.", track_id=track_id, modulator_id=modulator_id)
 
 
 if __name__ == "__main__":

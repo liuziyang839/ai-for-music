@@ -415,6 +415,7 @@ export interface Track {
   drumRack?: DrumRack;
   trackVersions?: { id: string; name: string; count: number };
   macroCount?: number;
+  modulatorCount?: number;
   articulationMap?: ArticulationSlot[];
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;
@@ -443,6 +444,98 @@ export interface AutomationParam {
   param: string; name: string; value: number; valueText?: string;
   mode?: "off" | "read" | "touch" | "latch" | "write";
   writing?: boolean; writable?: boolean; restriction?: string;
+}
+
+export type ModulatorType = "lfo" | "envelope" | "step";
+export type LfoShape = "sine" | "triangle" | "saw_up" | "saw_down" | "square" | "sample_hold" | "smooth_random";
+export type LfoSyncMode = "tempo" | "free";
+export type LfoRetriggerMode = "transport" | "note";
+
+export interface ModulatorPluginTarget {
+  instanceId: string;
+  parameterId: string;
+  depth: number;
+}
+
+export interface ModulatorMacroTarget {
+  macroId: string;
+  depth: number;
+}
+
+export type ModulatorTarget = ModulatorPluginTarget | ModulatorMacroTarget;
+
+export interface ModulatorBase {
+  id: string;
+  name: string;
+  enabled: boolean;
+  bipolar: boolean;
+  targets: ModulatorTarget[];
+  value: number;
+}
+
+export interface LfoModulator extends ModulatorBase {
+  type: "lfo";
+  shape: LfoShape;
+  sync: LfoSyncMode;
+  rate: number;
+  phase: number;
+  retrigger: LfoRetriggerMode;
+  smooth: number;
+}
+
+export interface EnvelopeModulator extends ModulatorBase {
+  type: "envelope";
+  source: string;
+  attackMs: number;
+  releaseMs: number;
+  gainDb: number;
+}
+
+export interface StepModulator extends ModulatorBase {
+  type: "step";
+  steps: number[];
+  stepBeats: number;
+  glide: number;
+}
+
+export type Modulator = LfoModulator | EnvelopeModulator | StepModulator;
+
+export interface ModulatorSettings {
+  bipolar?: boolean;
+  shape?: LfoShape;
+  sync?: LfoSyncMode;
+  rate?: number;
+  phase?: number;
+  retrigger?: LfoRetriggerMode;
+  smooth?: number;
+  source?: string;
+  attackMs?: number;
+  releaseMs?: number;
+  gainDb?: number;
+  steps?: number[];
+  stepBeats?: number;
+  glide?: number;
+}
+
+export interface ModulatorGetResponse {
+  trackId: string;
+  modulators: Modulator[];
+  revision: number;
+}
+
+export interface ModulatorConfigureResponse {
+  modulatorId: string;
+  modulator: Modulator;
+  revision: number;
+}
+
+export type ModulatorValuesTarget =
+  | { instanceId: string; parameterId: string; base: number; modulated: number }
+  | { macroId: string; base: number; modulated: number };
+
+export interface ModulatorValuesResponse {
+  values: Record<string, number>;
+  targets: ModulatorValuesTarget[];
 }
 
 export type StemMode = "tracks" | "mix_stems";

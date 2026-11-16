@@ -471,6 +471,13 @@ class ToolTests(unittest.TestCase):
                       "matchedCount": len(params.get("targets", [])),
                       "clamped": 0,
                       "revision": self.state["revision"]}
+        elif method == "modulator.get":
+            self.assertIsNone(expected_revision)
+            result = {
+                "trackId": params["trackId"],
+                "modulators": getattr(self, "mock_modulators", []),
+                "revision": self.state["revision"],
+            }
         else:
             if method == "warp.set" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -627,6 +634,21 @@ class ToolTests(unittest.TestCase):
                       "mix.apply": {"jobId": params.get("jobId", "mix-job-1"),
                                     "appliedChanges": len(params.get("changeIds") or ["gain:t1", "pan:t1"]),
                                     "insertedDevices": 1},
+                      "modulator.configure": {
+                          "modulatorId": params.get("modulatorId", "mod1"),
+                          "modulator": {
+                              "id": params.get("modulatorId", "mod1"),
+                              "type": params.get("type", "lfo"),
+                              "name": params.get("name", "LFO 1"),
+                              "enabled": params.get("enabled", True),
+                              "bipolar": params.get("bipolar", params.get("settings", {}).get("bipolar", params.get("type", "lfo") == "lfo")),
+                              "targets": params.get("targets", []),
+                              "value": 0.0,
+                              **params.get("settings", {}),
+                          },
+                          "revision": self.state["revision"] + 1,
+                      },
+                      "modulator.remove": {"trackId": params.get("trackId", "t1"), "modulatorId": params.get("modulatorId", "mod1")},
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -661,7 +683,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 241)
+        self.assertEqual(len(tools), 244)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -670,10 +692,14 @@ class ToolTests(unittest.TestCase):
                          'cue.listen', 'transport.metronome_target', 'render.cue',
                          'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set',
                          'midi_logical', 'midi_logical_presets', 'midi_logical_preset_save', 'midi_logical_preset_delete',
+                         'modulator_get', 'modulator_configure', 'modulator_remove',
                          'pattern.get', 'pattern.save', 'pattern.lane_set', 'pattern.lane_remove',
                          'pattern.place', 'pattern.move_instance', 'pattern.duplicate_instance',
                          'pattern.trim_instance', 'pattern.remove_instance', 'pattern.make_unique',
                          'pattern.detach', 'pattern.remove', 'pattern.from_clips'} <= set(tools))
+        self.assertTrue(tools['modulator_get'].annotations.readOnlyHint)
+        self.assertFalse(tools['modulator_configure'].annotations.readOnlyHint)
+        self.assertFalse(tools['modulator_remove'].annotations.readOnlyHint)
         self.assertTrue(tools['midi_logical_presets'].annotations.readOnlyHint)
         self.assertFalse(tools['midi_logical'].annotations.readOnlyHint)
         self.assertFalse(tools['midi_logical_preset_save'].annotations.readOnlyHint)
@@ -970,7 +996,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 241)
+                self.assertEqual(len(tools), 244)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2723,6 +2749,90 @@ class ToolTests(unittest.TestCase):
                     self.tool(bad_tool, **bad_kwargs)
         self.assertEqual(len(self.calls()), before)
 
+    def test_modulator_tools_and_validation(self):
+        self.mock_modulators = [{
+            "id": "mod1", "type": "lfo", "name": "LFO 1", "enabled": True, "bipolar": True,
+            "shape": "sine", "sync": "tempo", "rate": 1.0, "phase": 0.0, "retrigger": "transport", "smooth": 0.0,
+            "targets": [{"instanceId": "p1", "parameterId": "cutoff", "depth": 0.5}], "value": 0.0,
+        }]
+        got = self.tool("modulator_get", track_id="t1")
+        self.assertEqual(got["track_id"], "t1")
+        self.assertEqual(len(got["modulators"]), 1)
+        self.assertEqual(self.mutations(), [])
+
+        created = self.tool(
+            "modulator_configure",
+            track_id="t1",
+            type="lfo",
+            name="Wobble",
+            settings={"shape": "triangle", "sync": "tempo", "rate": 0.5, "phase": 0.25, "retrigger": "note"},
+            targets=[
+                {"instance_id": "p1", "parameter_id": "cutoff", "depth": 0.4},
+                {"macro_id": "mc1", "depth": -0.5},
+            ],
+        )
+        self.assertEqual(created["modulator_id"], "mod1")
+        self.assert_request("modulator.configure", {
+            "trackId": "t1",
+            "type": "lfo",
+            "name": "Wobble",
+            "settings": {"shape": "triangle", "sync": "tempo", "rate": 0.5, "phase": 0.25, "retrigger": "note"},
+            "targets": [
+                {"instanceId": "p1", "parameterId": "cutoff", "depth": 0.4},
+                {"macroId": "mc1", "depth": -0.5},
+            ],
+        })
+
+        env = self.tool(
+            "modulator_configure",
+            track_id="t1",
+            type="envelope",
+            settings={"source": "", "attack_ms": 15, "release_ms": 200, "gain_db": 3.5},
+        )
+        self.assertEqual(env["modulator"]["type"], "envelope")
+        self.assert_request("modulator.configure", {
+            "trackId": "t1",
+            "type": "envelope",
+            "settings": {"source": "", "attackMs": 15.0, "releaseMs": 200.0, "gainDb": 3.5},
+        })
+
+        step = self.tool(
+            "modulator_configure",
+            track_id="t1",
+            type="step",
+            settings={"steps": [1, 0.5, 0.25, 0], "step_beats": 0.5, "glide": 0.25},
+        )
+        self.assertEqual(step["modulator"]["type"], "step")
+        self.assert_request("modulator.configure", {
+            "trackId": "t1",
+            "type": "step",
+            "settings": {"steps": [1.0, 0.5, 0.25, 0.0], "stepBeats": 0.5, "glide": 0.25},
+        })
+
+        removed = self.tool("modulator_remove", track_id="t1", modulator_id="mod1")
+        self.assertEqual(removed["modulator_id"], "mod1")
+        self.assert_request("modulator.remove", {"trackId": "t1", "modulatorId": "mod1"})
+
+        before = len(self.calls())
+        for bad_tool, bad_kwargs in [
+            ("modulator_configure", {"track_id": "t1"}),
+            ("modulator_configure", {"track_id": "t1", "type": "adsr"}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "settings": {"rate": 0.02}}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "settings": {"sync": "free", "rate": 50}}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "settings": {"attack_ms": 10}}),
+            ("modulator_configure", {"track_id": "t1", "type": "envelope", "settings": {"attack_ms": 0.05}}),
+            ("modulator_configure", {"track_id": "t1", "type": "step", "settings": {"steps": []}}),
+            ("modulator_configure", {"track_id": "t1", "type": "step", "settings": {"steps": [1.5]}}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "targets": [{"instance_id": "p1", "depth": 0.5}]}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "targets": [{"instance_id": "p1", "parameter_id": "cutoff", "macro_id": "mc1", "depth": 0.5}]}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "targets": [{"macro_id": "mc1", "depth": 1.5}]}),
+            ("modulator_configure", {"track_id": "t1", "type": "lfo", "targets": [{"macro_id": "mc1", "depth": 0.5}, {"macro_id": "mc1", "depth": -0.2}]}),
+        ]:
+            with self.subTest(bad_tool=bad_tool, bad_kwargs=bad_kwargs):
+                with self.assertRaises(Exception):
+                    self.tool(bad_tool, **bad_kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2732,7 +2842,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 241)
+                self.assertEqual(len(tools.tools), 244)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
@@ -2741,6 +2851,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                                  "cue.listen", "transport.metronome_target", "render.cue",
                                  "scene.follow_set", "scene.follow_seed", "midi.note_chance_set",
                                  "midi_logical", "midi_logical_presets", "midi_logical_preset_save", "midi_logical_preset_delete",
+                                 "modulator_get", "modulator_configure", "modulator_remove",
                                  "pattern.get", "pattern.save", "pattern.lane_set", "pattern.lane_remove",
                                  "pattern.place", "pattern.move_instance", "pattern.duplicate_instance",
                                  "pattern.trim_instance", "pattern.remove_instance", "pattern.make_unique",
