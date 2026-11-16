@@ -10,7 +10,7 @@
 
 ## FL Studio
 
-- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成可以点亮的格子，Playlist 可以反复摆放同一个 Pattern。本项目的鼓组编辑器也支持共享节奏、连打、逐格力度与偏移，并提供独立变奏与普通 MIDI 两种复制方式。一个节奏实例使用一条乐器轨，跨多个通道同时编写的 Pattern 仍待实现。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成可以点亮的格子，Playlist 可以反复摆放同一个 Pattern。本项目的鼓组编辑器支持单轨共享节奏、连打、逐格力度与偏移；同时工程级跨轨 Pattern（`pattern.*`）支持把多条乐器轨（含鼓组采样器轨）的声部收进同一个 Pattern，在时间线或场景行一键整组摆放、移动、复制、裁剪、另存唯一变奏（`make_unique`）或解除为普通 MIDI，并在任一引用片段上编辑音符时同步刷新所有摆放处，而混音、插件和自动化仍保留在各自轨道上。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
 - **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度、量化、和弦印章、随时间线变化的调内音提示，以及带预览的律动调整。多轨参考音符、把选定音符转成琶音和逐音符切分待接入。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
 - **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，鼓垫可试听采样，全局可视化路由仍待实现。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
 

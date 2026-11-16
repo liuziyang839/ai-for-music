@@ -1,6 +1,7 @@
 #include "Timeline.h"
 #include "ClipFades.h"
 #include "Harmony.h"
+#include "MultiPattern.h"
 #include "Warp.h"
 #include <limits>
 #include <set>
@@ -407,6 +408,17 @@ void placeContent(te::Edit& edit, const std::vector<ClipEdit>& clipEdits, const 
                 : te::insertClipCopy(*owner, te::ClipCopy::fromClip(*change.original).withNewItemID(edit));
             require(clip != nullptr, "Could not create a section clip");
             placements.push_back({clip, part, change});
+        }
+    }
+    std::map<std::pair<const Piece*, String>, String> copiedPatternInstances;
+    for (const auto& [clip, part, change] : placements) {
+        if (!clip->state.hasProperty(patternInstanceProperty)) continue;
+        if (part.trimmed) clip->state.setProperty(patternTrimmedProperty, true, undo);
+        if (clip != change.original.get()) {
+            const auto oldInstId = change.original->state[patternInstanceProperty].toString();
+            auto& mapped = copiedPatternInstances[{part.piece, oldInstId}];
+            if (mapped.isEmpty()) mapped = Uuid().toString();
+            clip->state.setProperty(patternInstanceProperty, mapped, undo);
         }
     }
     if (tempos != readTempoPoints(edit.tempoSequence)) replaceTempoPoints(edit, tempos);

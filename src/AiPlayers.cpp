@@ -2,6 +2,7 @@
 #include "AiPlayerContext.h"
 #include "Commands.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include "Timeline.h"
 #include <chrono>
@@ -420,7 +421,7 @@ var AiPlayers::command(const String& method, const var& p) {
             require(owner && isInstrumentTrack(*owner), "Choose an instrument MIDI clip");
             requireEditableClips(*owner);
             require(!clip->state.getChildWithName(playerType).isValid() && !clip->state.getChildWithName(harmonyPartType).isValid()
-                && !clip->state.hasProperty(drumPatternProperty) && !clip->isLooping(), "Choose an ordinary non-looped MIDI clip");
+                && !clip->state.hasProperty(drumPatternProperty) && !clip->state.hasProperty(patternProperty) && !clip->isLooping(), "Choose an ordinary non-looped MIDI clip");
         } else {
             const auto start = p.hasProperty("startBeat") ? numberField(p, "startBeat", 0, 1000000) : 0.;
             const auto length = p.hasProperty("lengthBeats") ? numberField(p, "lengthBeats", .0625, 4096) : 32.;

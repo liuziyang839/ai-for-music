@@ -15,6 +15,7 @@
 #include "BuiltinDynamics.h"
 #include "BuiltinAnalysis.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Groove.h"
 #include "Warp.h"
 #include "Articulations.h"
@@ -132,6 +133,10 @@ var describeClip(te::Clip& c) {
             item.getDynamicObject()->setProperty("harmonyPart", part);
         if (c.state.hasProperty(drumPatternProperty))
             item.getDynamicObject()->setProperty("drumPatternId", c.state[drumPatternProperty]);
+        if (c.state.hasProperty(patternProperty))
+            item.getDynamicObject()->setProperty("patternId", c.state[patternProperty]);
+        if (c.state.hasProperty(patternInstanceProperty))
+            item.getDynamicObject()->setProperty("patternInstanceId", c.state[patternInstanceProperty]);
         if (auto takes = midiTakeStackSnapshot(*mc); takes.isObject())
             item.getDynamicObject()->setProperty("midiTakeStack", takes);
     } else {
@@ -254,6 +259,7 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"midiEditor", globals ? midiEditorSettings(*edit) : syncHeader["midiEditor"]},
         {"harmony", globals ? var(harmonySnapshot(*edit)) : syncHeader["harmony"]},
         {"drumPatterns", globals ? var(drumPatternsSnapshot(*edit)) : syncHeader["drumPatterns"]},
+        {"patterns", globals ? var(patternsSnapshot(*edit)) : syncHeader["patterns"]},
         {"grooves", globals ? var(grooveSummaries(*edit)) : syncHeader["grooves"]},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
         {"recordingNotice", recordingNotice},

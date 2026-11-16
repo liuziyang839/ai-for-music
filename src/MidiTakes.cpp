@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 
 namespace afm {
@@ -141,7 +142,8 @@ bool canCompMidiPunch(te::MidiClip& clip, const te::MidiClip& captured) {
     const auto comp = clip.state.getChildWithName(midiTakeCompType);
     const int takes = clip.getNumTakes(true);
     return !clip.isLooping() && clip.getMPEMode() == captured.getMPEMode()
-        && !clip.state.hasProperty(drumPatternProperty) && !clip.state.getChildWithName(harmonyPartType).isValid()
+        && !clip.state.hasProperty(drumPatternProperty) && !clip.state.hasProperty(patternProperty)
+        && !clip.state.getChildWithName(harmonyPartType).isValid()
         && (comp.isValid() ? takes > 1 && (int)comp["takes"] == takes - 1 : takes == 1);
 }
 

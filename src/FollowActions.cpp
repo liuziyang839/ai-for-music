@@ -1,5 +1,6 @@
 #include "FollowActions.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Harmony.h"
 #include <tracktion_graph/tracktion_graph.h>
 #include <3rd_party/crill/seqlock_object.h>
@@ -1560,7 +1561,7 @@ var executeMidiNoteChanceSet(Session& session, const var& p) {
 
     const auto id = stringField(p, "clipId");
     auto* cell = session.sceneClip(id);
-    if (cell)
+    if (cell && !cell->state.hasProperty(patternProperty))
         require(!edit.getTransport().isPlaying(), "Stop playback before editing a scene cell");
     auto* c = cell ? cell : session.clip(id);
     if (auto* owner = dynamic_cast<te::AudioTrack*>(c->getTrack()))
@@ -1645,6 +1646,7 @@ var executeMidiNoteChanceSet(Session& session, const var& p) {
         setMidiClipSeed(*mc, currentSeed, um);
     }
 
+    if (mc->state.hasProperty(patternProperty)) syncPatternClipEdits(*mc);
     mc->changed();
     edit.restartPlayback();
 

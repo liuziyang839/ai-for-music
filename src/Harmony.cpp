@@ -1,5 +1,6 @@
 #include "Harmony.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include <string_view>
 
 namespace afm {
@@ -475,6 +476,7 @@ var Session::executeHarmony(const String& method, const var& p) {
     require(sequence.getNumNotes() + pitches.size() <= maxNotes, "Chord stamp would exceed the MIDI note limit");
     for (const auto note : pitches) sequence.addNote(note, te::BeatPosition::fromBeats(start),
         te::BeatDuration::fromBeats(duration), velocity, 0, clip->getUndoManager());
+    if (clip->state.hasProperty(patternProperty)) syncPatternClipEdits(*clip);
     return object({{"clipId", id}, {"noteCount", pitches.size()}});
 }
 }

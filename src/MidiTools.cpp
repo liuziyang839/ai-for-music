@@ -1,6 +1,7 @@
 #include "MidiTools.h"
 #include "Commands.h"
 #include "DrumPattern.h"
+#include "MultiPattern.h"
 #include "Groove.h"
 #include "Harmony.h"
 #include <array>
@@ -391,6 +392,7 @@ var executeMidiTools(Session& session, const String& method, const var& p) {
         if (n.velocity != n.note->getVelocity()) n.note->setVelocity(n.velocity, undo);
         changed += timing || n.pitch != originals[i].pitch || n.velocity != originals[i].velocity;
     }
+    if (clip->state.hasProperty(patternProperty)) syncPatternClipEdits(*clip);
     if (method == "midi.quantize" && !p.hasProperty("noteIndices")) return true;
     return object({{"clipId", clip->itemID.toString()}, {"changed", changed}, {"noteIds", noteIds}});
 }
@@ -408,6 +410,8 @@ var mergeMidiClips(Session& session, const var& p) {
         auto* clip = dynamic_cast<te::MidiClip*>(session.clip(id.toString()));
         require(clip, "MIDI clips required for merge");
         require(!clip->state.getChildWithName("AFM_PLAYER").isValid(), "请先转为 MIDI，再合并演奏员片段");
+        require(!clip->state.hasProperty(patternProperty) && !clip->state.hasProperty(patternInstanceProperty),
+            "Detach the pattern instance before merging clips");
         if (!track) track = clip->getAudioTrack();
         require(track && track == clip->getAudioTrack(), "Merge clips on the same track");
         requireEditableClips(*track);

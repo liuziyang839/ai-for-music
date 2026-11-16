@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "MultiPattern.h"
 #include "AiPlayers.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
@@ -183,7 +184,8 @@ void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& prope
     // Engine bookkeeping and live playhead are telemetry, not project state.
     if (state == observedState && (property == te::IDs::lastSignificantChange || property == te::IDs::modifiedBy)) return;
     if (state.hasType(te::IDs::TRANSPORT) && property == te::IDs::position) return;
-    if (property == Identifier("AFM_DRUM_PATTERN_ID")) syncGlobalsDirty = syncHeaderDirty = true;
+    if (property == Identifier("AFM_DRUM_PATTERN_ID") || property == patternProperty || property == patternInstanceProperty)
+        syncGlobalsDirty = syncHeaderDirty = true;
     if (state.hasType(te::IDs::TRACK) && property == Identifier("AFM_ARTICULATIONS")) {
         if (auto track = syncTracks.find(state[te::IDs::id].toString()); track != syncTracks.end())
             for (const auto& clipId : track->second.clipOrder) dirtyClips.insert(clipId.toString());
