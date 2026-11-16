@@ -1227,6 +1227,8 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     }] : []),
     ...(canBounce ? [{ label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(t.id, "bounce") }] : []),
     { label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) },
+    ...(t.kind !== "vca" ? [{ label: t.enabled === false ? "启用轨道" : "禁用轨道", icon: <I.Power />,
+      note: t.enabled === false ? undefined : "停止处理这条轨，主输出和耳返里都没有它", action: () => cmd("track.enable", { trackId: t.id, enabled: t.enabled === false }) }] : []),
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
     { sep: true },
     { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
@@ -1239,7 +1241,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     })()] : []),
   ]);
   return (
-    <div data-track-id={t.id} className={"track-head" + (selected ? " selected" : "") + (dropInto ? " drop-into" : "") + (t.automationWriting ? " automation-writing" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
+    <div data-track-id={t.id} className={"track-head" + (selected ? " selected" : "") + (dropInto ? " drop-into" : "") + (t.automationWriting ? " automation-writing" : "") + (t.enabled === false ? " track-disabled" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
       onPointerDown={(e) => { if (e.button === 0 || e.button === 2) pointerSelect(t, e, useStore.getState().session?.tracks.map((x) => x.id) ?? []); }} onContextMenu={menu}>
       <div className="main" style={{ height, flex: "none" }}>
         <div className="num">{index + 1}</div>

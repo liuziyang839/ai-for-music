@@ -27,6 +27,12 @@ export function openMixExport(bounds?: Record<string, unknown>) {
     endBeat: loop ? session.loop.endBeat : Math.max(4, session.lengthBeats + 4),
   } });
 }
+/** Export what one cue's headphones hear (render.cue), over the loop or the whole song. */
+export function openCueExport(cueId: string) {
+  openMixExport();
+  const bounds = useStore.getState().mixExport;
+  if (bounds) useStore.getState().set({ mixExport: { ...bounds, cueId } });
+}
 
 function Shell({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   return <div className="modal-back" onPointerDown={close}><div className="modal" role="dialog" aria-modal="true" aria-label={title}
@@ -117,16 +123,17 @@ function MixExportDialog() {
   const bounds = useStore(s => s.mixExport)!;
   const [format, setFormat] = useState("wav"), [rate, setRate] = useState(48000), [bits, setBits] = useState(24);
   const [busy, setBusy] = useState(false);
+  const cue = useStore(s => s.session?.cues?.find((c) => c.id === bounds.cueId));
   const close = () => { if (!busy) useStore.getState().set({ mixExport: null }); };
   const apply = async () => {
     setBusy(true);
-    const result = await cmd("render.start", { ...bounds, format, sampleRate: rate, bitDepth: bits });
+    const result = await cmd(cue ? "render.cue" : "render.start", { ...bounds, format, sampleRate: rate, bitDepth: bits });
     setBusy(false);
-    if (result) { useStore.getState().set({ mixExport: null }); useStore.getState().toast("正在导出混音…"); }
+    if (result) { useStore.getState().set({ mixExport: null }); useStore.getState().toast(cue ? `正在导出耳返「${cue.name}」…` : "正在导出混音…"); }
   };
-  return <Shell title="导出混音" close={close}>
+  return <Shell title={cue ? `导出耳返混音 · ${cue.name}` : "导出混音"} close={close}>
     <AudioFormatOptions {...{ format, setFormat, rate, setRate, bits, setBits }} />
-    <p>导出到工程 Exports 文件夹。{bounds.markerId ? "范围：所选段落。" : bounds.chainId ? "范围：所选播放顺序。" : `范围：第 ${Number(bounds.startBeat).toFixed(2)} 至 ${Number(bounds.endBeat).toFixed(2)} 拍。`}</p>
+    <p>导出到工程 Exports 文件夹。{cue ? "只含这个耳返听到的声音（发送电平、耳返总量和耳返节拍器），主混音不变。" : ""}{bounds.markerId ? "范围：所选段落。" : bounds.chainId ? "范围：所选播放顺序。" : `范围：第 ${Number(bounds.startBeat).toFixed(2)} 至 ${Number(bounds.endBeat).toFixed(2)} 拍。`}</p>
     <button className="btn primary" disabled={busy} onClick={apply}>导出</button>
   </Shell>;
 }

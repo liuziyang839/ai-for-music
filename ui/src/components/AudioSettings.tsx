@@ -8,7 +8,7 @@ import * as I from "./Icons";
 export interface AudioCurrent {
   type: string; output: string; input: string; sampleRate: number; bufferSize: number;
   availableSampleRates?: number[]; availableBufferSizes?: number[];
-  outputLatencyMs?: number; inputLatencyMs?: number; systemDefaultOutput?: string; isVirtual?: boolean;
+  outputLatencyMs?: number; inputLatencyMs?: number; systemDefaultOutput?: string; isVirtual?: boolean; outputChannelNames?: string[];
 }
 export interface AudioDevices { types: { name: string; outputs: string[]; inputs: string[] }[]; current: AudioCurrent; error?: string }
 

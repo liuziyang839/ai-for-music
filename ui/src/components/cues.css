@@ -1,0 +1,121 @@
+/* Cue (headphone) mix dock: tracks down the side, one column per cue, send cells in between.
+   --c is the cue colour, --lane the track colour. Built on styles.css tokens. */
+.cue { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+
+/* ---------- toolbar ---------- */
+.cue-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam); overflow-x: auto; scrollbar-width: none; }
+.cue-bar::-webkit-scrollbar { display: none; }
+.cue-bar > * { flex: none; }
+.cue-count { font: 10.5px var(--mono); color: var(--text-3); }
+.cue-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 4px; }
+.cue-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-2); }
+.cue-hint { border: 0; background: transparent; color: var(--cycle); font-size: 11px; cursor: pointer; padding: 0 4px; }
+.cue-hint:hover { text-decoration: underline; }
+.cue-fill { flex: 1 1 0 !important; min-width: 4px; }
+.cue-listening {
+  display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 3px 0 9px; border-radius: 12px; font-size: 11.5px; color: var(--text);
+  background: color-mix(in srgb, var(--c) 22%, var(--panel-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent);
+  animation: cue-pulse 2.4s ease-in-out infinite;
+}
+.cue-listening svg { color: var(--c); }
+.cue-listening .btn { height: 18px; border-radius: 9px; }
+@keyframes cue-pulse { 50% { box-shadow: inset 0 0 0 1px var(--c), 0 0 10px color-mix(in srgb, var(--c) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .cue-listening { animation: none; } }
+
+/* ---------- empty state ---------- */
+.cue-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--text-3); font-size: 12px; }
+.cue-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+.cue-empty span { max-width: 520px; line-height: 1.6; }
+.cue-empty-actions { display: flex; gap: 6px; margin-top: 4px; }
+
+/* ---------- matrix ---------- */
+.cue-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.cue-grid {
+  display: grid; grid-template-columns: 188px repeat(var(--n), minmax(236px, 300px)); column-gap: 1px; row-gap: 1px;
+  width: max-content; background: var(--seam); border-right: 1px solid var(--seam);
+}
+.cue-grid > * { background: var(--panel); }
+.cue-corner, .cue-track { position: sticky; left: 0; z-index: 2; }
+.cue-corner { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 12px; background: var(--panel-2); font-size: 11px; font-weight: 600; color: var(--text-2); }
+.cue-corner small { font-size: 10px; font-weight: 400; color: var(--text-3); line-height: 1.35; }
+.cue-corner-head, .cue-col-head { position: sticky; top: 0; z-index: 3; }
+.cue-corner-head { z-index: 4; }
+.cue-corner-foot, .cue-col-foot { position: sticky; bottom: 0; z-index: 3; }
+.cue-corner-foot { z-index: 4; }
+
+/* cue column header */
+.cue-col-head { background: var(--panel-2); box-shadow: inset 0 3px 0 var(--c); }
+.cue-head { display: flex; flex-direction: column; gap: 5px; padding: 8px 8px 6px 10px; }
+.cue-head-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.cue-swatch { width: 14px; height: 14px; flex: none; border-radius: 4px; background: var(--c); position: relative; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+.cue-swatch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; border: 0; padding: 0; cursor: pointer; }
+.cue-name { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
+.cue-more { flex: none; width: 22px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; font-size: 14px; line-height: 1; }
+.cue-more:hover { background: var(--hover-2); color: var(--text); }
+.cue-head-row { display: flex; align-items: center; gap: 4px; }
+.cue-listen {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 0; border-radius: 4px; cursor: pointer;
+  background: var(--inset); color: var(--text-2); font: 500 11px var(--font);
+}
+.cue-listen:hover { color: var(--text); background: var(--raised); }
+.cue-listen.on { background: var(--c); color: #0b1220; }
+.cue-out { flex: 1; min-width: 0; height: 22px; font-size: 11px; }
+.cue-head .toggle { flex: none; }
+.cue-head-sub { display: flex; justify-content: space-between; gap: 6px; font-size: 10px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.cue-head-sub span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+/* track rows */
+.cue-track { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 12px; box-shadow: inset 3px 0 0 var(--lane); font-size: 11.5px; min-width: 0; }
+.cue-track-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.cue-track em { flex: none; font-style: normal; font-size: 9.5px; color: var(--text-3); padding: 1px 5px; border-radius: 3px; background: var(--inset); }
+.cue-track.disabled .cue-track-name { color: var(--text-3); text-decoration: line-through; }
+.cue-slot.disabled { opacity: .4; }
+.cue-none { grid-column: 1 / -1; padding: 16px 12px; font-size: 11px; color: var(--text-3); }
+
+/* send cell */
+.cue-cell { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; }
+.cue-on {
+  flex: none; width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--inset); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+}
+.cue-on.on { background: var(--c); box-shadow: 0 0 6px color-mix(in srgb, var(--c) 70%, transparent); }
+.cue-on:focus-visible, .cue-pf:focus-visible, .cue-listen:focus-visible, .cue-click:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cue-cell .knob { flex: none; }
+.cue-pf {
+  flex: none; width: 22px; height: 18px; padding: 0; border: 0; border-radius: 3px; cursor: pointer;
+  background: var(--inset); color: var(--text-3); font: 600 10px var(--font);
+}
+.cue-pf:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+.cue-pf.post { color: var(--cycle); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cycle) 50%, transparent); }
+.cue-pf:disabled { opacity: .35; cursor: default; }
+.cue-cell.off .cue-level, .cue-cell.off .knob { opacity: .45; }
+.cue-cell.empty .knob { opacity: .25; }
+
+/* horizontal level bar shared by sends, cue gain and click */
+.cue-level {
+  position: relative; flex: 1; min-width: 60px; height: 20px; border-radius: 4px; overflow: hidden; cursor: ew-resize; touch-action: none;
+  background: var(--inset);
+}
+.cue-level-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--pos) * 100%); background: color-mix(in srgb, var(--c, var(--accent)) 42%, var(--panel-3)); }
+.cue-level-fill::after { content: ""; position: absolute; right: 0; top: 2px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--c, var(--accent)); }
+.cue-level-unity { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--text) 30%, transparent); pointer-events: none; }
+.cue-level-db { position: absolute; right: 6px; top: 0; bottom: 0; display: flex; align-items: center; font: 10px var(--mono); color: var(--text); pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.cue-level:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 50%, transparent); }
+.cue-level.ghost .cue-level-fill, .cue-level.ghost .cue-level-unity { display: none; }
+.cue-level.ghost .cue-level-db { right: auto; left: 8px; color: var(--text-3); font-family: var(--font); }
+.cue-level.ghost:hover .cue-level-db { color: var(--text); }
+.cue-level[aria-disabled="true"] { cursor: default; opacity: .4; }
+
+/* cue footer */
+.cue-col-foot { background: var(--panel-2); }
+.cue-foot { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; }
+.cue-foot-row { display: flex; align-items: center; gap: 6px; }
+.cue-foot-label { flex: none; width: 24px; font-size: 10.5px; color: var(--text-3); }
+.cue-meter { height: 7px; margin-left: 30px; }
+.cue-meter canvas { width: 100%; height: 100%; display: block; }
+.cue-click {
+  flex: none; width: 24px; height: 20px; padding: 0; border: 0; border-radius: 4px; cursor: pointer; display: grid; place-items: center;
+  background: var(--inset); color: var(--text-3);
+}
+.cue-click:hover { color: var(--text); background: var(--raised); }
+.cue-click.on { color: var(--c); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); }

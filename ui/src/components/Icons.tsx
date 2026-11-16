@@ -56,3 +56,4 @@ export const Palette = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path 
 export const Chain = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="1.8" y="4.5" width="4.5" height="7" rx="1" /><rect x="9.7" y="4.5" width="4.5" height="7" rx="1" /><path d="M6.3 8h3.4" /></svg>;
 export const Flag = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4 13.5V2.5m0 .8h8.5l-2 2.8 2 2.7H4" /></svg>;
 export const Grid = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="2.5" y="3" width="11" height="10" rx="1.3" /><path d="M2.5 8h11M8 3v10" /></svg>;
+export const Headphones = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M2.5 11V8.5a5.5 5.5 0 0 1 11 0V11" /><rect x="2" y="9.5" width="3" height="4" rx="1" /><rect x="11" y="9.5" width="3" height="4" rx="1" /></svg>;

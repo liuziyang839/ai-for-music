@@ -8,6 +8,7 @@ import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
 import { mockPatternHandlers } from "./mockPatterns";
+import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -388,7 +389,7 @@ export function createMockBackend(): Backend {
       types: AUDIO_TYPES,
       current: { ...audio, availableSampleRates: [44100, 48000, 96000], availableBufferSizes: [128, 256, 480, 512, 1024],
         outputLatencyMs: audio.bufferSize / audio.sampleRate * 1000 + 3, inputLatencyMs: audio.bufferSize / audio.sampleRate * 1000 + 2,
-        systemDefaultOutput: "扬声器 (UU远程虚拟音频设备)", isVirtual: /虚拟|virtual/i.test(audio.output) },
+        systemDefaultOutput: "扬声器 (UU远程虚拟音频设备)", outputChannelNames: MOCK_OUTPUT_CHANNELS, isVirtual: /虚拟|virtual/i.test(audio.output) },
     }),
     "section.preview": (p) => arrangeSection(p, false),
     "clip.crossfade_preview": (p) => crossfade(p, false),
@@ -836,7 +837,17 @@ export function createMockBackend(): Backend {
       patterns.write["pattern.place"]({ patternId: made.id, startBeat: 80 });
     }
   }
-  const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
+  const cues = mockCueHandlers(() => s, { ...write });
+  Object.assign(read, cues.read);
+  Object.assign(write, cues.write);
+  { // Demo: the singer's headphones hear vocal and drums, louder vocal.
+    const vox = s.tracks.find((t) => t.name === "Vocal"), kit = s.tracks.find((t) => t.drumRack);
+    const booth = cues.write["cue.add"]({ name: "人声棚" }) as { id: string };
+    if (vox) cues.write["cue.send_set"]({ cueId: booth.id, trackId: vox.id, db: 3 });
+    if (kit) cues.write["cue.send_set"]({ cueId: booth.id, trackId: kit.id, db: -6, pan: -0.2 });
+    cues.write["cue.set"]({ cueId: booth.id, output: { channels: [3, 4] }, clickDb: -12 });
+  }
+  const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();
@@ -901,6 +912,7 @@ export function createMockBackend(): Backend {
       ml = Math.max(ml, v[0], v[1]);
     }
     m.master = [ml * 1.1, ml * 1.05];
+    m.cues = mockCueMeters(s, m.tracks);
     emit("afm_meters", m);
   }, 33);
 

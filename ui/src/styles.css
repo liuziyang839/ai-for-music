@@ -203,6 +203,8 @@ select.input { padding: 0 4px; }
 .track-head .main { display: flex; flex: 1; min-height: 0; }
 .track-head .num { width: 22px; flex: none; display: flex; justify-content: center; padding-top: 8px; font: 600 10px var(--mono); color: var(--text-3); }
 .track-head.selected .num { color: var(--accent); }
+.track-head.track-disabled > *:not(.autolane) { opacity: .45; }
+.track-head.track-disabled .name { text-decoration: line-through; }
 .track-head .color { width: 3px; flex: none; margin: 4px 0; border-radius: 2px; }
 .track-head .body { flex: 1; min-width: 0; padding: 6px 6px 5px 8px; display: flex; flex-direction: column; gap: 5px; }
 .track-head .row { display: flex; align-items: center; gap: 3px; min-width: 0; }

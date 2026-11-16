@@ -18,6 +18,7 @@ import { PianoRoll } from "./components/PianoRoll";
 import { Devices, FloatingBuiltinDevices } from "./components/Devices";
 import { Drums } from "./components/Drums";
 import { Patterns } from "./components/Patterns";
+import { Cues } from "./components/Cues";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
 import { MidiToolsDialog, openMidiTools } from "./components/MidiTools";
@@ -97,13 +98,14 @@ function Dock() {
           <button className={"btn" + (dock === "scenes" ? " on" : "")} onClick={() => set({ dock: "scenes" })} title="场景网格 (F10)"><I.Grid size={13} />场景</button>
           <button className={"btn" + (dock === "drums" ? " on" : "")} onClick={() => set({ dock: "drums" })} title="鼓垫、采样和共享节奏"><I.Midi size={13} />鼓组</button>
           <button className={"btn" + (dock === "patterns" ? " on" : "")} onClick={() => set({ dock: "patterns" })} title="跨轨 Pattern：一块驱动几条轨"><I.Grid size={13} />Pattern</button>
+          <button className={"btn" + (dock === "cues" ? " on" : "")} onClick={() => set({ dock: "cues" })} title="耳返混音：给录音的人单独一份耳机混音"><I.Headphones size={13} />耳返</button>
           <button className={"btn" + (dock === "players" ? " on" : "")} onClick={() => set({ dock: "players" })}>演奏员</button>
         </div>
         <div ref={setToolbar} className="dock-toolbar" />
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "patterns" ? <Patterns /> :
+        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
           dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
     </div>
   );

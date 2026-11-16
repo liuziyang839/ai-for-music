@@ -19,7 +19,7 @@ function clipIdsFor(track: Session["tracks"][number]) {
 let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "players";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -280,6 +280,20 @@ export async function togglePlayback() {
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Stop recording before adding or removing cues/i, "录音中不能新建或删除耳返"],
+    [/Project cue limit reached/i, "最多 4 个耳返"],
+    [/Stop recording before changing cue output routing/i, "录音中不能改耳返的输出声道"],
+    [/Stop recording before removing cue sends/i, "录音中不能移除耳返发送"],
+    [/Stop recording before copying main mix to cue/i, "录音中不能从主混音复制"],
+    [/Stop recording before enabling or disabling tracks/i, "录音中不能禁用或启用轨道"],
+    [/Cue output cannot use main output channels/i, "1/2 是主输出，耳返请选 3/4 或更后面的声道"],
+    [/Selected cue output channels are not available/i, "当前声卡没有这对输出声道"],
+    [/Cue output channels conflict with another cue/i, "这对声道已经被另一个耳返占用"],
+    [/Cue name must be 1 to 100 characters/i, "耳返名称须为 1–100 个字符且不换行"],
+    [/VCA tracks cannot send to cues/i, "VCA 轨没有声音，请在成员轨上设置耳返发送"],
+    [/Organizational folders have no audio to send to cues/i, "纯组织型文件夹没有声音，不能送进耳返"],
+    [/VCA tracks cannot be disabled/i, "VCA 轨不能禁用"],
+    [/^Cue not found/i, "耳返已不存在，请刷新"],
     [/Select a scanned ARA2-capable VST3 plugin/i, "请先扫描支持 ARA 2 的 VST3 插件"],
     [/ARA plugin could not bind/i, "ARA 插件未能绑定，请检查插件可用性、授权和 ARA 模式"],
     [/Finish and bounce cached vocal pitch edits before enabling ARA/i, "请先完成并固化人声音高编辑，再启用 ARA"],
