@@ -19,8 +19,8 @@ let counter = 0;
 const id = () => `mod-${Date.now().toString(36)}-${(counter++).toString(36)}`;
 const SHAPES = ["sine", "triangle", "saw_up", "saw_down", "square", "sample_hold", "smooth_random"];
 
-function range(name: string, v: unknown, [lo, hi]: readonly [number, number]) {
-  if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`${name} must be between ${lo} and ${hi}`);
+function range(name: string, v: unknown, [lo, hi]: readonly [number, number], unit = "") {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`${name} must be between ${lo} and ${hi}${unit}`);
 }
 
 export function mockModulatorHandlers(ctx: Ctx) {
@@ -32,59 +32,58 @@ export function mockModulatorHandlers(ctx: Ctx) {
   const bank = (t: any): Modulator[] => (t.modulators ??= []);
   const find = (t: any, modulatorId: string) => {
     const m = bank(t).find((x) => x.id === modulatorId);
-    if (!m) throw new Error(`Modulator not found: ${modulatorId}`);
+    if (!m) throw new Error("Track modulator not found");
     return m;
   };
   const sync = (t: any) => { t.modulatorCount = bank(t).length || undefined; };
 
   function validateSettings(type: ModulatorType, s: Record<string, unknown>, trackId: string) {
     for (const [k, v] of Object.entries(s)) {
-      if (k === "bipolar") { if (typeof v !== "boolean") throw new Error("bipolar must be a boolean"); continue; }
+      if (k === "bipolar") { if (typeof v !== "boolean") throw new Error("bipolar must be true or false"); continue; }
       if (type === "lfo") {
-        if (k === "shape") { if (!SHAPES.includes(v as string)) throw new Error(`Unknown LFO shape "${v}"`); }
-        else if (k === "sync") { if (v !== "tempo" && v !== "free") throw new Error('sync must be "tempo" or "free"'); }
-        else if (k === "retrigger") { if (v !== "transport" && v !== "note") throw new Error('retrigger must be "transport" or "note"'); }
-        else if (k === "rate") range("rate", v, (s.sync ?? "tempo") === "free" ? RANGES.rateHz : RANGES.rateBeats);
-        else if (k === "phase") range("phase", v, RANGES.phase);
-        else if (k === "smooth") range("smooth", v, RANGES.smooth);
-        else throw new Error(`Setting "${k}" is not valid for lfo modulators`);
+        if (k === "shape") { if (!SHAPES.includes(v as string)) throw new Error("Invalid LFO shape; expected sine, triangle, saw_up, saw_down, square, sample_hold or smooth_random"); }
+        else if (k === "sync") { if (v !== "tempo" && v !== "free") throw new Error("Invalid LFO sync mode; expected tempo or free"); }
+        else if (k === "retrigger") { if (v !== "transport" && v !== "note") throw new Error("Invalid LFO retrigger mode; expected transport or note"); }
+        else if (k === "rate") (s.sync ?? "tempo") === "free" ? range("LFO free rate", v, RANGES.rateHz, " Hz") : range("LFO tempo rate", v, RANGES.rateBeats, " beats");
+        else if (k === "phase") range("LFO phase", v, RANGES.phase);
+        else if (k === "smooth") range("LFO smooth", v, RANGES.smooth);
+        else throw new Error(`Unknown setting '${k}' for lfo modulator`);
       } else if (type === "envelope") {
         if (k === "source") {
-          if (typeof v !== "string") throw new Error("source must be a track id or empty");
-          if (v === trackId) throw new Error("Use an empty source for this track");
+          if (typeof v !== "string") throw new Error("Envelope source must be a track ID string or empty string");
+          if (v === trackId) throw new Error("Use an empty source string for the current track; sidechain source cannot be the track itself");
           if (v) track(v);
-        } else if (k === "attackMs") range("attackMs", v, RANGES.attackMs);
-        else if (k === "releaseMs") range("releaseMs", v, RANGES.releaseMs);
-        else if (k === "gainDb") range("gainDb", v, RANGES.gainDb);
-        else throw new Error(`Setting "${k}" is not valid for envelope modulators`);
+        } else if (k === "attackMs") range("Envelope attackMs", v, RANGES.attackMs, " ms");
+        else if (k === "releaseMs") range("Envelope releaseMs", v, RANGES.releaseMs, " ms");
+        else if (k === "gainDb") range("Envelope gainDb", v, RANGES.gainDb, " dB");
+        else throw new Error(`Unknown setting '${k}' for envelope modulator`);
       } else {
         if (k === "steps") {
-          if (!Array.isArray(v) || !v.length || v.length > MAX_STEPS) throw new Error(`steps must list 1..${MAX_STEPS} values`);
+          if (!Array.isArray(v) || !v.length || v.length > MAX_STEPS) throw new Error("Step modulator steps must be an array of 1 to 32 values");
           v.forEach((x, i) => range(`steps[${i}]`, x, [0, 1]));
-        } else if (k === "stepBeats") range("stepBeats", v, RANGES.stepBeats);
-        else if (k === "glide") range("glide", v, RANGES.glide);
-        else throw new Error(`Setting "${k}" is not valid for step modulators`);
+        } else if (k === "stepBeats") range("Step modulator stepBeats", v, RANGES.stepBeats, " beats");
+        else if (k === "glide") range("Step modulator glide", v, RANGES.glide);
+        else throw new Error(`Unknown setting '${k}' for step modulator`);
       }
     }
   }
 
   function validateTargets(t: any, m: Modulator, targets: ModulatorTarget[]) {
-    if (!Array.isArray(targets)) throw new Error("targets must be an array");
-    if (targets.length > MAX_TARGETS) throw new Error(`A modulator can have at most ${MAX_TARGETS} targets`);
+    if (!Array.isArray(targets) || targets.length > MAX_TARGETS) throw new Error("Use an array of up to 32 modulator targets");
     const seen = new Set<string>();
     for (const target of targets) {
-      range("depth", target.depth, RANGES.depth);
+      range("Target depth", target.depth, RANGES.depth);
       let key: string;
       if (target.macroId) key = `macro:${target.macroId}`;
       else {
-        if (!target.instanceId || !target.parameterId) throw new Error("Each target needs instanceId and parameterId, or macroId");
-        if (ctx.trackOf(target.instanceId) !== t.id) throw new Error(`Device not found on this track: ${target.instanceId}`);
+        if (!target.instanceId || !target.parameterId) throw new Error("Each modulator target must specify either {instanceId, parameterId, depth} or {macroId, depth}");
+        if (ctx.trackOf(target.instanceId) !== t.id) throw new Error("Target device not found on this track");
         const p = ctx.param(target.instanceId, target.parameterId);
-        if (!p) throw new Error(`Parameter not found: ${target.parameterId}`);
-        if (p.macroId) throw new Error("This parameter is controlled by a macro; modulate the macro instead");
+        if (!p) throw new Error("Target plugin parameter not found");
+        if (p.macroId) throw new Error("Target parameter is controlled by a track macro; modulate that macro instead");
         key = `${target.instanceId}:${target.parameterId}`;
       }
-      if (seen.has(key)) throw new Error("Duplicate modulation target");
+      if (seen.has(key)) throw new Error("Duplicate modulator target in the same modulator");
       seen.add(key);
     }
     void m;
@@ -135,16 +134,16 @@ export function mockModulatorHandlers(ctx: Ctx) {
       if (t.frozen) throw new Error("Unfreeze the track before editing modulators");
       let m: Modulator;
       if (!p.modulatorId) {
-        if (!["lfo", "envelope", "step"].includes(p.type)) throw new Error(`Unknown modulator type "${p.type}"`);
-        if (bank(t).length >= MAX_MODULATORS) throw new Error(`A track can have at most ${MAX_MODULATORS} modulators`);
+        if (!["lfo", "envelope", "step"].includes(p.type)) throw new Error("Unknown modulator type; expected lfo, envelope or step");
+        if (bank(t).length >= MAX_MODULATORS) throw new Error(`This track already has ${MAX_MODULATORS} modulators`);
         m = { id: id(), type: p.type, name: nextName(p.type, bank(t)), enabled: true, targets: [], ...structuredClone(DEFAULTS[p.type as ModulatorType]) };
       } else {
         m = structuredClone(find(t, p.modulatorId));
-        if (p.type && p.type !== m.type) throw new Error("A modulator's type cannot be changed");
+        if (p.type && p.type !== m.type) throw new Error("Cannot change the type of an existing modulator");
       }
       if (p.name !== undefined) {
         const name = String(p.name).trim();
-        if (!name || name.length > 60 || /[\r\n]/.test(name)) throw new Error("Modulator name must be 1..60 characters on one line");
+        if (!name || name.length > 80 || /[\r\n\t]/.test(name)) throw new Error("Modulator name must be 1 to 80 single-line characters");
         m.name = name;
       }
       if (p.enabled !== undefined) m.enabled = !!p.enabled;

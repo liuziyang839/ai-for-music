@@ -8,8 +8,9 @@ import {
   clamp, depthLabel, describe, hzLabel, msLabel, previewBeats, previewPoints, targetKey, withDefaults,
   type LfoShape, type Modulator, type ModulatorBank, type ModulatorSettings, type ModulatorTarget, type ModulatorType, type ModulatorValues,
 } from "../lib/modulators";
+import { LiveParameterGesture } from "../lib/liveParameter";
 import { leafPlugins } from "../plugins";
-import { backend, cmd, useStore } from "../store";
+import { backend, cmd, refreshSession, useStore } from "../store";
 import { ValueKnob } from "./device/kit";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
@@ -221,7 +222,7 @@ function Editor({ m, track, live, editable, configure, remove }: {
   return <div className="mod-editor">
     <div className="mod-row mod-top">
       <span className="mod-badge big">{TYPE_LABEL[m.type]}</span>
-      <input className="input mod-name" aria-label="调制器名称" value={name} maxLength={60} disabled={!editable}
+      <input className="input mod-name" aria-label="调制器名称" value={name} maxLength={80} disabled={!editable}
         onChange={(e) => setName(e.target.value)} onBlur={() => { const n = name.trim(); if (n && n !== m.name) void configure({ name: n }); else setName(m.name); }}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       <Seg label="输出极性" value={s.bipolar ? "bi" : "uni"} disabled={!editable}
@@ -365,7 +366,7 @@ function LfoControls({ s, set, editable }: { s: ModulatorSettings; set: (v: Part
     </div>
     <div className="mod-field"><span className="mod-label">速度</span>
       <Seg label="速度模式" value={s.sync} disabled={!editable} options={[["tempo", "跟随节拍"], ["free", "Hz"]]}
-        onChange={(v) => set(v === "tempo" ? { sync: v, rate: 1 } : { sync: v, rate: 1 })}
+        onChange={(v) => set({ sync: v })}
         title="跟随节拍时导出与播放完全一致，改速度也保持同步" />
       {s.sync === "tempo"
         ? <select className="input mod-rate" aria-label="一圈的长度" value={closest.beats} disabled={!editable}
@@ -501,7 +502,8 @@ function Targets({ m, track, live, editable, save }: { m: Modulator; track: Trac
         return <div className={"mod-target" + (row.missing ? " missing" : "")} key={targetKey(row)}>
           <span className="mod-target-name" title={`${row.device} · ${row.label}`}><small>{row.device}</small>{row.label}</span>
           <TargetMeter base={v?.base} modulated={v?.modulated} depth={row.depth} bipolar={!!withDefaults(m).bipolar} />
-          <DepthSlider value={row.depth} disabled={!editable} onCommit={(d) => setDepth(i, d)} label={`${row.label} 深度`} />
+          <DepthSlider value={row.depth} disabled={!editable} onCommit={(d) => setDepth(i, d)} label={`${row.label} 深度`}
+            live={{ trackId: track.id, modulatorId: m.id, target: row.macroId ? { macroId: row.macroId } : { instanceId: row.instanceId, parameterId: row.parameterId } }} />
           <button className="btn icon flat" title="断开这个目标" disabled={!editable}
             onClick={() => void save(m.targets.filter((_, j) => j !== i))}><I.X size={12} /></button>
         </div>;
@@ -524,7 +526,10 @@ function TargetMeter({ base, modulated, depth, bipolar }: { base?: number; modul
   </span>;
 }
 
-function DepthSlider({ value, onCommit, disabled, label }: { value: number; onCommit: (v: number) => void; disabled: boolean; label: string }) {
+/** Depth drag: streamed through parameter.live in the host (hear it while dragging, one undo step); committed on release otherwise. */
+function DepthSlider({ value, onCommit, disabled, label, live }: {
+  value: number; onCommit: (v: number) => void; disabled: boolean; label: string; live?: Record<string, unknown>;
+}) {
   const [drag, setDrag] = useState<number | null>(null);
   const v = drag ?? value;
   const ref = useRef<HTMLDivElement>(null);
@@ -538,10 +543,17 @@ function DepthSlider({ value, onCommit, disabled, label }: { value: number; onCo
     e.preventDefault();
     let last = at(e.clientX, e.shiftKey);
     setDrag(last);
-    const move = (ev: PointerEvent) => { last = at(ev.clientX, ev.shiftKey); setDrag(last); };
+    const gesture = backend.native && live ? new LiveParameterGesture({ method: "modulator.configure", params: live }, {
+      send: async (payload) => { const r = await backend.request("parameter.live", payload); if (!r.ok) throw new Error(r.error ?? "调制深度调节失败"); },
+      refresh: async () => { await refreshSession(); },
+      frame: (cb) => requestAnimationFrame(cb), cancelFrame: (id) => cancelAnimationFrame(id),
+    }) : undefined;
+    gesture?.update(last);
+    const move = (ev: PointerEvent) => { last = at(ev.clientX, ev.shiftKey); setDrag(last); gesture?.update(last); };
     const up = () => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
-      if (last !== value) onCommit(last);
+      if (gesture) void gesture.finish(last).catch((err) => useStore.getState().toast(err instanceof Error ? err.message : String(err), "error"));
+      else if (last !== value) onCommit(last);
       setTimeout(() => setDrag(null), 300);
     };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);

@@ -61,23 +61,23 @@ assert.equal(created.modulator.name, "LFO 1"); assert.equal(created.modulator.sh
 const values = H.read["modulator.values"]({ trackId: "t1" });
 near(values.values[created.modulatorId], 1, "LFO top at beat 0.5");
 near(values.targets[0].modulated, 0.65, "base 0.4 + 1 x 0.25");
-assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, targets: [{ instanceId: "p1", parameterId: "res", depth: 0.5 }] }), /controlled by a macro/);
+assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, targets: [{ instanceId: "p1", parameterId: "res", depth: 0.5 }] }), /controlled by a track macro/);
 assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId,
   targets: [{ instanceId: "p1", parameterId: "cutoff", depth: 0.5 }, { instanceId: "p1", parameterId: "cutoff", depth: 0.1 }] }), /Duplicate/);
-assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, settings: { rate: 100 } }), /rate must be between/);
-assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, settings: { attackMs: 5 } }), /not valid for lfo/);
+assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, settings: { rate: 100 } }), /LFO tempo rate must be between/);
+assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, settings: { attackMs: 5 } }), /Unknown setting 'attackMs' for lfo/);
 assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", type: "wobble" }), /Unknown modulator type/);
 const env = H.write["modulator.configure"]({ trackId: "t1", type: "envelope", settings: { source: "t2" } });
 assert.equal(env.modulator.source, "t2");
 assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", modulatorId: env.modulatorId, settings: { source: "t1" } }), /empty source/);
 assert.deepEqual(H.modulatorIds("t1", "p1", "cutoff"), [created.modulatorId]);
 for (let i = 0; i < 6; i++) H.write["modulator.configure"]({ trackId: "t1", type: "step" });
-assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", type: "step" }), /at most 8 modulators/);
+assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", type: "step" }), /already has 8 modulators/);
 H.write["modulator.configure"]({ trackId: "t1", modulatorId: created.modulatorId, enabled: false });
 assert.equal(H.read["modulator.values"]({ trackId: "t1" }).targets.length, 0, "disabled modulators do not move targets");
 H.write["modulator.remove"]({ trackId: "t1", modulatorId: created.modulatorId });
 assert.equal(H.modulatorIds("t1", "p1", "cutoff"), undefined);
-assert.throws(() => H.write["modulator.remove"]({ trackId: "t1", modulatorId: created.modulatorId }), /Modulator not found/);
+assert.throws(() => H.write["modulator.remove"]({ trackId: "t1", modulatorId: created.modulatorId }), /Track modulator not found/);
 state.tracks[0].frozen = true;
 assert.throws(() => H.write["modulator.configure"]({ trackId: "t1", type: "lfo" }), /Unfreeze/);
 console.log("modulators ok");
