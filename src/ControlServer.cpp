@@ -1,8 +1,98 @@
 #include "ControlServer.h"
 #include "MessageThreadDiagnostics.h"
+#include <charconv>
+#include <cmath>
+#include <cstring>
 
 namespace afm {
 using namespace juce;
+namespace {
+void writeJsonString(MemoryOutputStream& out, const char* utf8) {
+    out.writeByte('"');
+    if (utf8 != nullptr) {
+        const char* runStart = utf8;
+        const char* p = utf8;
+        while (*p != '\0') {
+            const auto ch = static_cast<unsigned char>(*p);
+            if (ch >= 0x20 && ch != '"' && ch != '\\') {
+                ++p;
+                continue;
+            }
+            if (p > runStart)
+                out.write(runStart, static_cast<size_t>(p - runStart));
+            switch (ch) {
+                case '"':  out.write("\\\"", 2); break;
+                case '\\': out.write("\\\\", 2); break;
+                case '\b': out.write("\\b", 2);  break;
+                case '\f': out.write("\\f", 2);  break;
+                case '\n': out.write("\\n", 2);  break;
+                case '\r': out.write("\\r", 2);  break;
+                case '\t': out.write("\\t", 2);  break;
+                default: {
+                    static constexpr char hex[] = "0123456789abcdef";
+                    const char esc[6] = {'\\', 'u', '0', '0', hex[(ch >> 4) & 0x0f], hex[ch & 0x0f]};
+                    out.write(esc, 6);
+                    break;
+                }
+            }
+            ++p;
+            runStart = p;
+        }
+        if (p > runStart)
+            out.write(runStart, static_cast<size_t>(p - runStart));
+    }
+    out.writeByte('"');
+}
+
+void writeJsonCompact(MemoryOutputStream& out, const var& v) {
+    if (v.isVoid() || v.isUndefined()) {
+        out.write("null", 4);
+    } else if (v.isBool()) {
+        if (static_cast<bool>(v)) out.write("true", 4);
+        else out.write("false", 5);
+    } else if (v.isInt()) {
+        char buf[32];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), static_cast<int>(v));
+        if (ec == std::errc{}) out.write(buf, static_cast<size_t>(ptr - buf));
+        else JSON::writeToStream(out, v, JSON::FormatOptions().withSpacing(JSON::Spacing::none));
+    } else if (v.isInt64()) {
+        char buf[32];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), static_cast<int64>(v));
+        if (ec == std::errc{}) out.write(buf, static_cast<size_t>(ptr - buf));
+        else JSON::writeToStream(out, v, JSON::FormatOptions().withSpacing(JSON::Spacing::none));
+    } else if (v.isDouble()) {
+        JSON::writeToStream(out, v, JSON::FormatOptions().withSpacing(JSON::Spacing::none));
+    } else if (v.isString()) {
+        writeJsonString(out, v.toString().toRawUTF8());
+    } else if (v.isArray()) {
+        out.writeByte('[');
+        const auto& arr = *v.getArray();
+        const int n = arr.size();
+        for (int i = 0; i < n; ++i) {
+            if (i > 0) out.writeByte(',');
+            writeJsonCompact(out, arr.getReference(i));
+        }
+        out.writeByte(']');
+    } else if (v.isObject()) {
+        if (const auto* obj = v.getDynamicObject()) {
+            out.writeByte('{');
+            const auto& props = obj->getProperties();
+            const int n = props.size();
+            for (int i = 0; i < n; ++i) {
+                if (i > 0) out.writeByte(',');
+                writeJsonString(out, props.getName(i).getCharPointer().getAddress());
+                out.writeByte(':');
+                writeJsonCompact(out, props.getValueAt(i));
+            }
+            out.writeByte('}');
+        } else {
+            out.write("null", 4);
+        }
+    } else {
+        JSON::writeToStream(out, v, JSON::FormatOptions().withSpacing(JSON::Spacing::none));
+    }
+}
+} // namespace
 ControlServer::ControlServer(Session& s) : Thread("AI local control"), session(s),
     endpoint(s.root.getChildFile(".runtime/session.json")), token(Uuid().toString() + Uuid().toString()) {
     listening = listener.createListener(0, "127.0.0.1");
@@ -109,9 +199,11 @@ void ControlServer::run() {
                 {"replyReadyTicks", Time::getHighResolutionTicks()},
                 {"previousCloseBeginTicks", previousCloseBegin}, {"previousCloseEndTicks", previousCloseEnd}}));
         }
-        auto output = JSON::toString(response, true) + "\n";
-        const auto* data = output.toRawUTF8();
-        int offset = 0, size = (int)output.getNumBytesAsUTF8();
+        MemoryOutputStream output(4096);
+        writeJsonCompact(output, response);
+        output.writeByte('\n');
+        const auto* data = static_cast<const char*>(output.getData());
+        int offset = 0, size = static_cast<int>(output.getDataSize());
         while (offset < size && !threadShouldExit()) {
             if (client->waitUntilReady(false, 500) <= 0) break;
             int n = client->write(data + offset, size - offset);

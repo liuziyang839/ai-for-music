@@ -22,6 +22,7 @@
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "MidiTools.h"
+#include "LogicalEditor.h"
 #include "Arpeggiator.h"
 #include "FollowActions.h"
 #include <cmath>
@@ -637,6 +638,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "logical.presets") return true;
     if (method == "cue.get") return true;
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
@@ -924,7 +926,8 @@ var Session::request(const var& envelope, Source source) {
         && !envelope["params"].hasProperty("referenceMode") && !envelope["params"].hasProperty("referenceTrackIds");
     const bool arpQuery = method == "arp.set" && envelope["params"].getDynamicObject()
         && envelope["params"].getDynamicObject()->getProperties().size() == 1;
-    const bool readCommand = isReadOnly(method) || keyQuery || arpQuery;
+    const bool logicalRead = method == "midi.logical" && isLogicalReadOnly(*this, envelope["params"]);
+    const bool readCommand = isReadOnly(method) || keyQuery || arpQuery || logicalRead;
     bool transaction = false;
     auto report = [&](var response) {
         if (!readCommand && (!live || liveCommit)) syncHeaderDirty = true;
@@ -965,8 +968,8 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop || mixAuditionCommand;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
-        if (method == "cue.listen" && envelope.hasProperty("expectedRevision")) {
+        const bool engineOnly = method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
             require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
         }
@@ -1014,6 +1017,10 @@ var Session::request(const var& envelope, Source source) {
             refreshTarget = findCueSendPlugin(*track(stringField(args, "trackId")), stringField(args, "cueId"));
         }
         auto result = execute(method, args);
+        if (method == "logical.preset_save" || method == "logical.preset_delete") {
+            ++presetLibraryRevision;
+            syncGlobalsDirty = true;
+        }
         const bool drumSaved = method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty();
         if (aiPlayers && !live && !readOnly && (transaction || drumSaved) && !startsTrackRender
             && method != "project.save" && method != "project.save_as") aiPlayers->refresh(&edit->getUndoManager());
@@ -1045,6 +1052,8 @@ var Session::request(const var& envelope, Source source) {
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit, {}, refreshTarget.get());
             if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
+            if (method == "midi.logical" && result.isObject())
+                result.getDynamicObject()->setProperty("revision", revision);
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.open") result = snapshot();

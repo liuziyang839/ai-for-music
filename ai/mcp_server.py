@@ -20,7 +20,7 @@ if local_dependencies.is_dir():
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 if __package__:
     from .client import HostClient
@@ -28,7 +28,8 @@ if __package__:
     from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color,
                               CueGainDb, CueId, CueName, CueOutputChannels, EnablePlugin,
                               FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
-                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MetronomeTargetMode,
+                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, LogicalAction, LogicalCondition, LogicalMode,
+                              LogicalPresetBody, LogicalPresetName, LogicalTarget, MarkerCommand, MarkerId, MetronomeTargetMode,
                               MixAuditionMode, MixCeilingDbTp, MixGoal,
                               MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
                               PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
@@ -40,14 +41,15 @@ if __package__:
                               PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
                               PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                               TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
-                              parse_note_pitch)
+                              parse_note_pitch, validate_logical_rule)
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
     from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color,
                              CueGainDb, CueId, CueName, CueOutputChannels, EnablePlugin,
                              FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
-                             Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MetronomeTargetMode,
+                             Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, LogicalAction, LogicalCondition, LogicalMode,
+                             LogicalPresetBody, LogicalPresetName, LogicalTarget, MarkerCommand, MarkerId, MetronomeTargetMode,
                              MixAuditionMode, MixCeilingDbTp, MixGoal,
                              MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
                              PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
@@ -59,7 +61,7 @@ else:
                              PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
                              PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                              TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
-                             parse_note_pitch)
+                             parse_note_pitch, validate_logical_rule)
 
 mcp = FastMCP(
     "AI for Music",
@@ -3555,6 +3557,87 @@ async def render_cue_mix(
                    format=rendered["audioFormat"], sample_rate=rendered["sampleRate"], bit_depth=rendered["bitDepth"],
                    peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]),
                    **({"chain_id": chain_id} if chain_id is not None else rendered_range))
+
+
+_LOGICAL_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+_LOGICAL_DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+
+
+@_tool(annotations=_LOGICAL_WRITE)
+def midi_logical(
+    targets: Annotated[list[LogicalTarget], Field(min_length=1, max_length=128, description="1..128 target MIDI clips with optional 0-based visible noteIndices.")],
+    mode: Annotated[LogicalMode | None, Field(description="Operation mode: select, transform, delete, or copy. Optional when preset_name is supplied.")] = None,
+    conditions: Annotated[list[LogicalCondition] | None, Field(max_length=12, description="0..12 AND-combined filter conditions; mutually exclusive with preset_name.")] = None,
+    actions: Annotated[list[LogicalAction] | None, Field(max_length=16, description="Transformation actions (1..16 for transform/copy; empty for select/delete); mutually exclusive with preset_name.")] = None,
+    preset_name: Annotated[LogicalPresetName | None, Field(
+        validation_alias=AliasChoices("preset_name", "presetName"),
+        description="Optional factory or user preset name (mutually exclusive with conditions/actions).")] = None,
+    preview: Annotated[PlayerStrictBool, Field(description="True returns matched indices, transformed visible notes, and clamped count without mutating project or undo.")] = False,
+    seed: Annotated[MidiSeed, Field(description="Deterministic uint32 PRNG seed for random actions (0..4294967295).")] = 0,
+) -> dict[str, Any]:
+    """Run Logical Editor filtering and transformations (select, transform, delete, copy) across 1..128 MIDI clips in one undo step, or preview without mutating."""
+    if len({t.clip_id for t in targets}) != len(targets):
+        raise ValueError("Use each clip ID once")
+    params: dict[str, Any] = {
+        "targets": [t.native() for t in targets],
+        "preview": preview,
+        "seed": seed,
+    }
+    if preset_name is not None:
+        if conditions is not None or actions is not None:
+            raise ValueError("presetName cannot be combined with conditions or actions")
+        params["presetName"] = preset_name
+        if mode is not None:
+            params["mode"] = mode
+    else:
+        if mode is None:
+            raise ValueError("Provide mode or presetName")
+        cond_list = conditions or []
+        act_list = actions or []
+        validate_logical_rule(mode, cond_list, act_list)
+        params["mode"] = mode
+        params["conditions"] = [c.native() for c in cond_list]
+        params["actions"] = [a.native() for a in act_list]
+
+    if preview or mode == "select":
+        response = _check(_send("midi.logical", params), "midi.logical")
+    else:
+        response = _mutate("midi.logical", params)
+    res = response["result"]
+    return {
+        "revision": response["revision"],
+        "summary": "Previewed MIDI logical rule." if preview else "Executed MIDI logical rule.",
+        "changed": res["changed"],
+        "clips": res["clips"],
+        "matchedCount": res["matchedCount"],
+        "clamped": res["clamped"],
+    }
+
+
+@_tool(annotations=READ_ONLY)
+def midi_logical_presets() -> dict[str, Any]:
+    """List built-in Chinese factory presets and cross-project user presets for the MIDI Logical Editor."""
+    res = _read("logical.presets", {})
+    return {"factory": res["factory"], "user": res["user"]}
+
+
+@_tool(annotations=_LOGICAL_WRITE)
+def midi_logical_preset_save(
+    name: LogicalPresetName,
+    preset: LogicalPresetBody,
+) -> dict[str, Any]:
+    """Save or overwrite a cross-project user preset (up to 200 presets; factory preset names cannot be overwritten)."""
+    response = _check(_send("logical.preset_save", {"name": name, "preset": preset.native()}), "logical.preset_save")
+    saved = response["result"]
+    return {"preset": saved, "summary": f"Saved logical preset '{saved['name']}'."}
+
+
+@_tool(annotations=_LOGICAL_DELETE)
+def midi_logical_preset_delete(name: LogicalPresetName) -> dict[str, Any]:
+    """Delete a cross-project user preset by name (factory presets cannot be deleted)."""
+    response = _check(_send("logical.preset_delete", {"name": name}), "logical.preset_delete")
+    res = response["result"]
+    return {"deleted": bool(res.get("deleted", True)), "name": res["name"], "summary": f"Deleted logical preset '{res['name']}'."}
 
 
 if __name__ == "__main__":

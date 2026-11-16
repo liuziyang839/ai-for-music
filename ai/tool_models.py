@@ -1178,3 +1178,361 @@ CueOutputChannels = Annotated[
     AfterValidator(_valid_cue_output_channels),
 ]
 MetronomeTargetMode = Literal["main", "cues", "both"]
+
+
+LogicalMode = Literal["select", "transform", "delete", "copy"]
+LogicalConditionProperty = Literal[
+    "pitch", "pitchClass", "velocity", "length", "position", "beatPosition",
+    "barBeat", "chance", "muted", "inScale", "chordRank", "chordSize", "index",
+]
+LogicalConditionOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "inside", "outside", "in", "every"]
+LogicalActionProperty = Literal["pitch", "velocity", "length", "position", "chance", "muted"]
+LogicalActionOp = Literal["set", "add", "mirror", "random", "toScale", "multiply", "compress", "limit", "toggle"]
+
+
+def _non_blank_logical_preset_name(value: str) -> str:
+    trimmed = value.strip()
+    if not trimmed or len(trimmed) > 60:
+        raise ValueError("Preset name must be 1 to 60 characters on one line")
+    return trimmed
+
+
+LogicalPresetName = Annotated[
+    str,
+    Field(strict=True, min_length=1, max_length=60, pattern=r"^[^\r\n\t]+$",
+          description="One-line logical editor preset name, 1..60 characters."),
+    AfterValidator(_non_blank_logical_preset_name),
+]
+
+
+class LogicalTarget(InputModel):
+    """One MIDI clip target (and optional 0-based visible noteIndices) for midi_logical."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    clip_id: Annotated[Id, Field(
+        validation_alias=AliasChoices("clip_id", "clipId"), serialization_alias="clipId")]
+    note_indices: Annotated[
+        list[Annotated[int, Field(strict=True, ge=0, le=199999)]] | None,
+        Field(min_length=1, max_length=200000,
+              validation_alias=AliasChoices("note_indices", "noteIndices"), serialization_alias="noteIndices"),
+    ] = None
+
+    @model_validator(mode="after")
+    def unique_indices(self) -> LogicalTarget:
+        if self.note_indices is not None and len(set(self.note_indices)) != len(self.note_indices):
+            raise ValueError("Use each note index once")
+        return self
+
+    def native(self) -> dict:
+        payload: dict = {"clipId": self.clip_id}
+        if self.note_indices is not None:
+            payload["noteIndices"] = self.note_indices
+        return payload
+
+
+class LogicalCondition(InputModel):
+    """One structured filter condition in midi_logical (combined via AND)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    property: LogicalConditionProperty
+    op: LogicalConditionOp
+    value: Annotated[bool | int | float | None, Field(allow_inf_nan=False)] = None
+    value2: Annotated[int | float | None, Field(allow_inf_nan=False)] = None
+    values: Annotated[list[Annotated[int, Field(strict=True, ge=0, le=127)]] | None, Field(min_length=1, max_length=128)] = None
+    not_: Annotated[PlayerStrictBool | None, Field(
+        validation_alias=AliasChoices("not", "not_"), serialization_alias="not")] = None
+    grid: Annotated[float | None, Field(ge=0.001, le=4096.0, allow_inf_nan=False)] = None
+    tolerance: Annotated[float | None, Field(ge=0.0, le=4.0, allow_inf_nan=False)] = None
+
+    def native(self) -> dict:
+        out: dict = {"property": self.property, "op": self.op}
+        if self.value is not None:
+            out["value"] = self.value
+        if self.value2 is not None:
+            out["value2"] = self.value2
+        if self.values is not None:
+            out["values"] = self.values
+        if self.not_ is not None:
+            out["not"] = self.not_
+        if self.grid is not None:
+            out["grid"] = float(self.grid)
+        if self.tolerance is not None:
+            out["tolerance"] = float(self.tolerance)
+        return out
+
+
+class LogicalAction(InputModel):
+    """One structured note transformation action in midi_logical."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    property: LogicalActionProperty
+    op: LogicalActionOp
+    value: Annotated[bool | int | float | None, Field(allow_inf_nan=False)] = None
+    value2: Annotated[int | float | None, Field(allow_inf_nan=False)] = None
+
+    def native(self) -> dict:
+        out: dict = {"property": self.property, "op": self.op}
+        if self.value is not None:
+            out["value"] = self.value
+        if self.value2 is not None:
+            out["value2"] = self.value2
+        return out
+
+
+def _require_strict_int(val: object, low: int, high: int, label: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or float(val) != int(val):
+        raise ValueError(f'{label} must be an integer')
+    iv = int(val)
+    if iv < low or iv > high:
+        raise ValueError(f'{label} out of range ({low}..{high})')
+    return iv
+
+
+def _require_strict_num(val: object, low: float, high: float, label: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f'{label} must be a number')
+    fv = float(val)
+    if fv < low or fv > high:
+        raise ValueError(f'{label} out of range ({low}..{high})')
+    return fv
+
+
+def validate_logical_rule(
+    mode: LogicalMode,
+    conditions: list[LogicalCondition],
+    actions: list[LogicalAction],
+) -> None:
+    if len(conditions) > 12:
+        raise ValueError("Supply at most 12 conditions")
+    for idx, c in enumerate(conditions, start=1):
+        prefix = f"Condition {idx}: "
+        prop, op = c.property, c.op
+        is_bool = prop in ("muted", "inScale")
+        is_set = prop in ("pitch", "pitchClass")
+        is_idx = prop == "index"
+        if is_bool and op != "eq":
+            raise ValueError(f'{prefix}op "{op}" is not valid for {prop}')
+        if op == "in" and not is_set:
+            raise ValueError(f'{prefix}op "in" is not valid for {prop}')
+        if op == "every" and not is_idx:
+            raise ValueError(f'{prefix}op "every" is not valid for {prop}')
+        if prop == "beatPosition":
+            if c.grid is None:
+                raise ValueError(f'{prefix}missing number "grid"')
+        elif c.grid is not None:
+            raise ValueError(f'{prefix}"grid" is only valid for beatPosition')
+        if prop not in ("chordRank", "chordSize") and c.tolerance is not None:
+            raise ValueError(f'{prefix}"tolerance" is only valid for chordRank and chordSize')
+        if op == "in":
+            if c.value is not None or c.value2 is not None:
+                raise ValueError(f'{prefix}op "in" uses "values", not "value" or "value2"')
+            if not c.values:
+                raise ValueError(f'{prefix}op "in" requires a "values" array')
+            if prop == "pitchClass":
+                if len(c.values) > 12 or any(v < 0 or v > 11 for v in c.values):
+                    raise ValueError(f'{prefix}pitchClass values must be in 0..11')
+            continue
+        if c.values is not None:
+            raise ValueError(f'{prefix}"values" is only valid for op "in"')
+        if op == "every":
+            n = _require_strict_int(c.value, 1, 1024, f'{prefix}"value"')
+            if c.value2 is not None:
+                _require_strict_int(c.value2, 0, n - 1, f'{prefix}"value2"')
+            continue
+        if is_bool:
+            if c.value2 is not None:
+                raise ValueError(f'{prefix}"value2" is not valid for {prop}')
+            if not isinstance(c.value, bool):
+                raise ValueError(f'{prefix}"value" must be boolean')
+            continue
+        two = op in ("inside", "outside")
+        if not two and c.value2 is not None:
+            raise ValueError(f'{prefix}"value2" is only valid for inside, outside, or every')
+
+        def _scalar(v: object, key_name: str) -> float:
+            if prop == "pitch":
+                return float(_require_strict_int(v, 0, 127, f'{prefix}"{key_name}"'))
+            if prop == "pitchClass":
+                return float(_require_strict_int(v, 0, 11, f'{prefix}"{key_name}"'))
+            if prop == "velocity":
+                return float(_require_strict_int(v, 0, 127, f'{prefix}"{key_name}"'))
+            if prop == "chordRank":
+                return float(_require_strict_int(v, -128, 127, f'{prefix}"{key_name}"'))
+            if prop == "chordSize":
+                return float(_require_strict_int(v, 1, 128, f'{prefix}"{key_name}"'))
+            if prop == "index":
+                return float(_require_strict_int(v, 0, 200000, f'{prefix}"{key_name}"'))
+            if prop == "length":
+                return _require_strict_num(v, 0.0, 4096.0, f'{prefix}"{key_name}"')
+            if prop == "position":
+                return _require_strict_num(v, 0.0, 1000000.0, f'{prefix}"{key_name}"')
+            if prop == "beatPosition":
+                assert c.grid is not None
+                return _require_strict_num(v, 0.0, c.grid, f'{prefix}"{key_name}"')
+            if prop == "barBeat":
+                return _require_strict_num(v, 0.0, 128.0, f'{prefix}"{key_name}"')
+            return _require_strict_num(v, 0.0, 1.0, f'{prefix}"{key_name}"')
+
+        v1 = _scalar(c.value, "value")
+        if two:
+            v2 = _scalar(c.value2, "value2")
+            if prop == "chordRank":
+                if (v1 >= 0) == (v2 >= 0):
+                    if v1 > v2:
+                        raise ValueError(f"{prefix}value must be <= value2")
+                elif not (v1 >= 0 and v2 < 0):
+                    raise ValueError(f"{prefix}value must be <= value2")
+            elif v1 > v2:
+                raise ValueError(f"{prefix}value must be <= value2")
+
+    if mode in ("select", "delete"):
+        if actions:
+            raise ValueError("actions must be empty in select or delete mode")
+        return
+    if not actions or len(actions) > 16:
+        raise ValueError("transform and copy modes require 1..16 actions")
+
+    for idx, a in enumerate(actions, start=1):
+        prefix = f"Action {idx}: "
+        prop, op = a.property, a.op
+        if prop == "pitch":
+            if op == "set":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for pitch set')
+                _require_strict_int(a.value, 0, 127, f'{prefix}"value"')
+            elif op == "add":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for pitch add')
+                _require_strict_int(a.value, -127, 127, f'{prefix}"value"')
+            elif op == "mirror":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for pitch mirror')
+                _require_strict_num(a.value, 0.0, 127.0, f'{prefix}"value"')
+            elif op == "random":
+                v1 = _require_strict_int(a.value, -127, 127, f'{prefix}"value"')
+                v2 = _require_strict_int(a.value2, -127, 127, f'{prefix}"value2"')
+                if v1 > v2:
+                    raise ValueError(f"{prefix}value must be <= value2")
+            elif op == "toScale":
+                if a.value is not None or a.value2 is not None:
+                    raise ValueError(f"{prefix}pitch toScale does not accept value or value2")
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for pitch')
+        elif prop == "velocity":
+            if op == "set":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for velocity set')
+                _require_strict_int(a.value, 1, 127, f'{prefix}"value"')
+            elif op == "add":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for velocity add')
+                _require_strict_num(a.value, -127.0, 127.0, f'{prefix}"value"')
+            elif op == "multiply":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for velocity multiply')
+                _require_strict_num(a.value, 0.0, 1000.0, f'{prefix}"value"')
+            elif op == "compress":
+                _require_strict_num(a.value, 1.0, 127.0, f'{prefix}"value"')
+                _require_strict_num(a.value2, 0.0, 10.0, f'{prefix}"value2"')
+            elif op == "limit":
+                v1 = _require_strict_int(a.value, 1, 127, f'{prefix}"value"')
+                v2 = _require_strict_int(a.value2, 1, 127, f'{prefix}"value2"')
+                if v1 > v2:
+                    raise ValueError(f"{prefix}value must be <= value2")
+            elif op == "random":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for velocity random')
+                _require_strict_num(a.value, 0.0, 127.0, f'{prefix}"value"')
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for velocity')
+        elif prop == "length":
+            if op == "set":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for length set')
+                _require_strict_num(a.value, 0.001, 4096.0, f'{prefix}"value"')
+            elif op == "add":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for length add')
+                _require_strict_num(a.value, -4096.0, 4096.0, f'{prefix}"value"')
+            elif op == "multiply":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for length multiply')
+                _require_strict_num(a.value, 0.1, 1000.0, f'{prefix}"{op}"')
+            elif op == "limit":
+                v1 = _require_strict_num(a.value, 0.001, 4096.0, f'{prefix}"value"')
+                v2 = _require_strict_num(a.value2, 0.001, 4096.0, f'{prefix}"value2"')
+                if v1 > v2:
+                    raise ValueError(f"{prefix}value must be <= value2")
+            elif op == "random":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for length random')
+                _require_strict_num(a.value, 0.0, 3840.0, f'{prefix}"value"')
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for length')
+        elif prop == "position":
+            if op == "add":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for position add')
+                _require_strict_num(a.value, -4096.0, 4096.0, f'{prefix}"value"')
+            elif op == "random":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for position random')
+                _require_strict_num(a.value, 0.0, 3840.0, f'{prefix}"value"')
+            elif op == "multiply":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for position multiply')
+                _require_strict_num(a.value, 0.0, 1000.0, f'{prefix}"value"')
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for position')
+        elif prop == "chance":
+            if op == "set":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for chance set')
+                _require_strict_num(a.value, 0.0, 1.0, f'{prefix}"value"')
+            elif op == "add":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for chance add')
+                _require_strict_num(a.value, -1.0, 1.0, f'{prefix}"value"')
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for chance')
+        elif prop == "muted":
+            if op == "set":
+                if a.value2 is not None:
+                    raise ValueError(f'{prefix}"value2" is not valid for muted set')
+                if not isinstance(a.value, bool):
+                    raise ValueError(f'{prefix}"value" must be boolean')
+            elif op == "toggle":
+                if a.value is not None or a.value2 is not None:
+                    raise ValueError(f"{prefix}muted toggle does not accept value or value2")
+            else:
+                raise ValueError(f'{prefix}op "{op}" is not valid for muted')
+
+
+class LogicalPresetBody(InputModel):
+    """Preset definition for midi_logical_preset_save."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: LogicalPresetName | None = None
+    mode: LogicalMode
+    conditions: Annotated[list[LogicalCondition], Field(max_length=12)] = Field(default_factory=list)
+    actions: Annotated[list[LogicalAction], Field(max_length=16)] = Field(default_factory=list)
+    description: Annotated[str | None, Field(strict=True, max_length=200, pattern=r"^[^\r\n\t]*$")] = None
+
+    @model_validator(mode="after")
+    def check_rule(self) -> LogicalPresetBody:
+        validate_logical_rule(self.mode, self.conditions, self.actions)
+        return self
+
+    def native(self) -> dict:
+        out: dict = {
+            "mode": self.mode,
+            "conditions": [c.native() for c in self.conditions],
+            "actions": [a.native() for a in self.actions],
+        }
+        if self.description is not None and self.description.strip():
+            out["description"] = self.description.strip()
+        return out
