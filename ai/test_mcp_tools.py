@@ -435,6 +435,20 @@ class ToolTests(unittest.TestCase):
         elif method == "mix.get_plan":
             result = {"hasPlan": True, "jobId": params.get("jobId", "mix-job-1"), "revision": self.state["revision"],
                       "stale": False, "applied": False, "plan": {"goal": "balanced", "changes": [{"id": "gain:t1"}]}}
+        elif method == "cue.get":
+            cue_obj = {
+                "id": "cue-1", "name": "Cue 1", "color": "#38bdf8", "gainDb": 0.0, "muted": False,
+                "output": {"channels": [3, 4]}, "clickDb": -6.0,
+                "sends": [{"id": "cs1", "trackId": "t1", "db": -3.0, "pan": 0.25, "preFader": True, "enabled": True, "automated": False}],
+            }
+            if params and "cueId" in params:
+                result = cue_obj
+            else:
+                result = {"cues": [cue_obj], "cueListen": None, "metronomeTarget": "both",
+                          "outputChannelNames": ["Out 1", "Out 2", "Out 3", "Out 4"]}
+        elif method == "cue.listen":
+            self.assertIsNone(expected_revision)
+            result = {"cueListen": params.get("cueId")}
         else:
             if method == "warp.set" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -458,6 +472,7 @@ class ToolTests(unittest.TestCase):
                       "plugin.builtin": {"instanceId": "p2"}, "plugins.scan": {"jobId": "j1"},
                       "routing.send_set": {"sendId": "s1"},
                       "plugins.scan_folder": {"jobId": "j1"}, "render.start": {"jobId": "j1"},
+                      "render.cue": {"jobId": "j1"},
                       "render.stems": {"jobId": "s1", "total": 3},
                       "track.freeze": {"jobId": "f1"}, "track.bounce": {"jobId": "f1"},
                       "takes.import": {"clipId": "a2", "takeId": 2}, "takes.choose": self.take_stack,
@@ -562,6 +577,21 @@ class ToolTests(unittest.TestCase):
                                         "splitClips": 2, "automationLanes": 1, "addedMarkers": 0,
                                         "marker": {**self.marker, "startBeat": 0, "endBeat": 3.5}},
                       "track.polarity": {"trackId": params.get("trackId"), "polarityInverted": params.get("inverted")},
+                      "track.enable": {"trackId": params.get("trackId"), "enabled": params.get("enabled", True)},
+                      "cue.add": {"id": "cue-1", "name": params.get("name", "Cue 1"), "color": params.get("color", "#38bdf8"),
+                                  "gainDb": 0.0, "muted": False, "output": None, "clickDb": None, "sends": []},
+                      "cue.set": {"id": params.get("cueId", "cue-1"), "name": params.get("name", "Cue 1"),
+                                  "color": params.get("color", "#38bdf8"), "gainDb": params.get("gainDb", 0.0),
+                                  "muted": params.get("muted", False), "output": params.get("output"),
+                                  "clickDb": params.get("clickDb"), "sends": []},
+                      "cue.remove": {"removed": params.get("cueId", "cue-1")},
+                      "cue.send_set": {"id": "cs1", "cueId": params.get("cueId", "cue-1"), "trackId": params.get("trackId", "t1"),
+                                       "db": params.get("db", 0.0), "pan": params.get("pan", 0.0),
+                                       "preFader": params.get("preFader", True), "enabled": params.get("enabled", True), "automated": False},
+                      "cue.copy_main": {"id": params.get("cueId", "cue-1"), "name": "Cue 1", "color": "#38bdf8",
+                                        "gainDb": 0.0, "muted": False, "output": None, "clickDb": None,
+                                        "sends": [{"id": "cs1", "trackId": "t1", "db": -3.0, "pan": 0.0, "preFader": True, "enabled": True, "automated": False}]},
+                      "transport.metronome_target": {"metronomeTarget": params.get("target", "both")},
                       "mix.audition": {"active": True, "jobId": params.get("jobId", "mix-job-1"),
                                        "mode": params.get("mode", "after"), "loudnessMatch": params.get("loudnessMatch", True),
                                        "compensationDb": -1.4},
@@ -604,16 +634,22 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 227)
+        self.assertEqual(len(tools), 237)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
-                         'track.polarity', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply',
+                         'track.polarity', 'track.enable', 'mix.analyze', 'mix.get_plan', 'mix.audition', 'mix.apply',
+                         'cue.get', 'cue.add', 'cue.set', 'cue.remove', 'cue.send_set', 'cue.copy_main',
+                         'cue.listen', 'transport.metronome_target', 'render.cue',
                          'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set',
                          'pattern.get', 'pattern.save', 'pattern.lane_set', 'pattern.lane_remove',
                          'pattern.place', 'pattern.move_instance', 'pattern.duplicate_instance',
                          'pattern.trim_instance', 'pattern.remove_instance', 'pattern.make_unique',
                          'pattern.detach', 'pattern.remove', 'pattern.from_clips'} <= set(tools))
+        self.assertTrue(tools['cue.get'].annotations.readOnlyHint)
+        self.assertFalse(tools['cue.listen'].annotations.readOnlyHint)
+        self.assertFalse(tools['cue.add'].annotations.readOnlyHint)
+        self.assertFalse(tools['render.cue'].annotations.readOnlyHint)
         self.assertTrue(tools['pattern.get'].annotations.readOnlyHint)
         self.assertTrue(tools['players.list'].annotations.readOnlyHint)
         self.assertTrue(tools['tempo.detect_curve'].annotations.readOnlyHint)
@@ -902,7 +938,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 227)
+                self.assertEqual(len(tools), 237)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2530,6 +2566,81 @@ class ToolTests(unittest.TestCase):
                 self.tool(tool_name, **kwargs)
         self.assertEqual(len(self.calls()), before)
 
+    def test_cue_mix_tools_and_validation(self):
+        listed = self.tool("cue.get")
+        self.assertEqual(listed["metronome_target"], "both")
+        self.assertEqual(listed["output_channel_names"], ["Out 1", "Out 2", "Out 3", "Out 4"])
+        self.assertEqual(listed["cues"][0]["id"], "cue-1")
+        self.assertEqual(listed["cues"][0]["sends"][0]["track_id"], "t1")
+
+        single = self.tool("cue.get", cue_id="cue-1")
+        self.assertEqual(single["cue"]["id"], "cue-1")
+
+        added = self.tool("cue.add", name="Vocal Cue", color="#34d399")
+        self.assert_request("cue.add", {"name": "Vocal Cue", "color": "#34d399"})
+        self.assertEqual(added["cue"]["name"], "Vocal Cue")
+
+        updated = self.tool("cue.set", cue_id="cue-1", gain_db=-3.5, muted=False, output_channels=[3, 4], click_db=-9.0)
+        self.assert_request("cue.set", {"cueId": "cue-1", "gainDb": -3.5, "muted": False,
+                                        "output": {"channels": [3, 4]}, "clickDb": -9.0})
+        self.assertEqual(updated["cue"]["output"], {"channels": [3, 4]})
+
+        cleared = self.tool("cue.set", cue_id="cue-1", clear_output=True, clear_click=True)
+        self.assert_request("cue.set", {"cueId": "cue-1", "output": None, "clickDb": None})
+        self.assertIsNone(cleared["cue"]["output"])
+
+        send = self.tool("cue.send_set", cue_id="cue-1", track_id="t1", db=-6.0, pan=-0.5, pre_fader=True, enabled=True)
+        self.assert_request("cue.send_set", {"cueId": "cue-1", "trackId": "t1", "db": -6.0, "pan": -0.5, "preFader": True, "enabled": True})
+        self.assertEqual(send["send"]["db"], -6.0)
+
+        copied = self.tool("cue.copy_main", cue_id="cue-1")
+        self.assert_request("cue.copy_main", {"cueId": "cue-1"})
+        self.assertEqual(len(copied["cue"]["sends"]), 1)
+
+        rev_before = self.state["revision"]
+        listened = self.tool("cue.listen", cue_id="cue-1")
+        self.assertEqual(listened, {"cue_listen": "cue-1"})
+        self.assertEqual(self.state["revision"], rev_before)
+        unlistened = self.tool("cue.listen")
+        self.assertEqual(unlistened, {"cue_listen": None})
+
+        mt = self.tool("transport.metronome_target", target="cues")
+        self.assert_request("transport.metronome_target", {"target": "cues"})
+        self.assertEqual(mt["metronome_target"], "cues")
+
+        en = self.tool("track.enable", track_id="t1", enabled=False)
+        self.assert_request("track.enable", {"trackId": "t1", "enabled": False})
+        self.assertFalse(en["enabled"])
+
+        self.jobs = [{"jobId": "j1", "kind": "render", "running": False,
+                      "result": {"ok": True, "path": "C:/Exports/Cue-1.wav", "audioFormat": "wav",
+                                 "sampleRate": 48000, "bitDepth": 24, "peak": 0.5, "rms": 0.25}}]
+        rendered = self.tool("render.cue", cue_id="cue-1", start_beat=0.0, end_beat=4.0)
+        self.assertEqual(rendered["path"], "C:/Exports/Cue-1.wav")
+        self.assertEqual(rendered["cue_id"], "cue-1")
+
+        self.tool("cue.remove", cue_id="cue-1")
+        self.assert_request("cue.remove", {"cueId": "cue-1"})
+
+        before = len(self.calls())
+        for bad_tool, bad_kwargs in [
+            ("cue.add", {"name": "   "}),
+            ("cue.add", {"color": "red"}),
+            ("cue.set", {"cue_id": "cue-1"}),
+            ("cue.set", {"cue_id": "cue-1", "output_channels": [1, 2]}),
+            ("cue.set", {"cue_id": "cue-1", "output_channels": [3, 3]}),
+            ("cue.set", {"cue_id": "cue-1", "output_channels": [3, 4], "clear_output": True}),
+            ("cue.set", {"cue_id": "cue-1", "click_db": -6.0, "clear_click": True}),
+            ("cue.set", {"cue_id": "cue-1", "gain_db": 20.0}),
+            ("cue.send_set", {"cue_id": "cue-1", "track_id": "t1", "pan": 2.0}),
+            ("transport.metronome_target", {"target": "headphones"}),
+            ("render.cue", {"cue_id": "cue-1", "format": "flac", "bit_depth": 32}),
+        ]:
+            with self.subTest(bad_tool=bad_tool, bad_kwargs=bad_kwargs):
+                with self.assertRaises(Exception):
+                    self.tool(bad_tool, **bad_kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2539,11 +2650,13 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 227)
+                self.assertEqual(len(tools.tools), 237)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
-                                 "track.polarity", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply",
+                                 "track.polarity", "track.enable", "mix.analyze", "mix.get_plan", "mix.audition", "mix.apply",
+                                 "cue.get", "cue.add", "cue.set", "cue.remove", "cue.send_set", "cue.copy_main",
+                                 "cue.listen", "transport.metronome_target", "render.cue",
                                  "scene.follow_set", "scene.follow_seed", "midi.note_chance_set",
                                  "pattern.get", "pattern.save", "pattern.lane_set", "pattern.lane_remove",
                                  "pattern.place", "pattern.move_instance", "pattern.duplicate_instance",

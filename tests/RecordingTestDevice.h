@@ -55,9 +55,16 @@ private:
         int latency = 0, playing = 0;
         std::array<float, 960> samples{};
     };
+    struct MultiAudioBlock {
+        juce::int64 frame = 0, timelineSample = 0;
+        int latency = 0, playing = 0, channels = 0, reserved = 0;
+        std::array<float, 480 * 16> samples{};
+    };
     std::vector<AudioBlock> audioBlocks;
+    std::vector<MultiAudioBlock> multiAudioBlocks;
     juce::AbstractFifo audioQueue{1024};
-    std::unique_ptr<std::ofstream> audioCapture;
+    std::unique_ptr<std::ofstream> audioCapture, multiAudioCapture;
+    int configuredOutputChannels = 2;
     std::atomic<int> captureOverflows{0};
     std::atomic<int> callbackOverruns{0};
     std::atomic<double> maxProcessingMicros{0};

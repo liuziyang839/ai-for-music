@@ -25,9 +25,11 @@ from pydantic import Field
 if __package__:
     from .client import HostClient
     from .midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
-    from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin,
+    from .tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color,
+                              CueGainDb, CueId, CueName, CueOutputChannels, EnablePlugin,
                               FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
-                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal,
+                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MetronomeTargetMode,
+                              MixAuditionMode, MixCeilingDbTp, MixGoal,
                               MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
                               PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
                               TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
@@ -42,9 +44,11 @@ if __package__:
 else:
     from client import HostClient
     from midi_models import MidiMappingInput, MidiMappingPatch, MidiTarget, MidiOptions
-    from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color, EnablePlugin,
+    from tool_models import (ArticulationMap, AutomationPoints, Beat, BuiltinType, ChainCommand, ChainId, ClipLength, Color,
+                             CueGainDb, CueId, CueName, CueOutputChannels, EnablePlugin,
                              FollowActionType, FollowBars, FollowBeats, FollowChance, FollowLoops, FollowQuantize, FollowSeed,
-                             Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MixAuditionMode, MixCeilingDbTp, MixGoal,
+                             Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, MarkerCommand, MarkerId, MetronomeTargetMode,
+                             MixAuditionMode, MixCeilingDbTp, MixGoal,
                              MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
                              PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
                              TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
@@ -368,6 +372,7 @@ def get_project() -> dict[str, Any]:
                        **({"macro_count": track["macroCount"]} if "macroCount" in track else {}),
                        **({"articulation_count": len(track["articulationMap"])} if "articulationMap" in track else {}),
                        **({"polarity_inverted": True} if track.get("polarityInverted") else {}),
+                       **({"enabled": False} if track.get("enabled") is False else {}),
                        "plugins": [_plugin_summary(plugin) for plugin in track.get("plugins", [])]})
     master = state.get("master", {})
     loop = state["loop"]
@@ -397,6 +402,9 @@ def get_project() -> dict[str, Any]:
                       "pre_roll_bars": punch["preRollBars"], "post_roll_bars": punch["postRollBars"],
                       "count_in": punch["countIn"], "midi_mode": punch.get("midiMode", "replace"), "phase": punch["phase"]} if punch else None,
             "metronome": state["metronome"], "metronome_accent": state.get("metronomeAccent", False),
+            **({"metronome_target": state["metronomeTarget"]} if state.get("metronomeTarget") not in (None, "both") else {}),
+            **({"cues": [_cue_summary(cue) for cue in state["cues"]]} if state.get("cues") else {}),
+            **({"cue_listen": state["cueListen"]} if state.get("cueListen") else {}),
             "playing": state["playing"], "recording": state.get("recording", False),
             "inputs": state.get("inputs", []), "position_beat": state["positionBeats"], "position_seconds": state.get("positionSeconds", 0),
             "length_beats": state["lengthBeats"], "can_undo": state["canUndo"], "can_redo": state["canRedo"],
@@ -3315,6 +3323,238 @@ def create_multi_pattern_from_clips(
     return _result(response, "Created pattern from clips.", pattern_id=result["patternId"],
                    start_beat=result["startBeat"], length_beats=result["lengthBeats"],
                    pattern=_multi_pattern(result["pattern"]))
+
+
+def _cue_send_summary(send: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": send["id"],
+        "track_id": send["trackId"],
+        "db": send["db"],
+        "pan": send["pan"],
+        "pre_fader": send["preFader"],
+        "enabled": send["enabled"],
+        "automated": send.get("automated", False),
+    }
+
+
+def _cue_summary(cue: dict[str, Any]) -> dict[str, Any]:
+    output = cue.get("output")
+    return {
+        "id": cue["id"],
+        "name": cue["name"],
+        "color": cue["color"],
+        "gain_db": cue["gainDb"],
+        "muted": cue["muted"],
+        "output": {"channels": list(output["channels"])} if isinstance(output, dict) and "channels" in output else None,
+        "click_db": cue.get("clickDb"),
+        "sends": [_cue_send_summary(send) for send in cue.get("sends", [])],
+    }
+
+
+@_tool(name="cue.get", annotations=READ_ONLY)
+def get_cues(cue_id: CueId | None = None) -> dict[str, Any]:
+    """Read independent cue mixes, per-track cue sends, active cue.listen state, metronome target, and available audio output channel names."""
+    params: dict[str, Any] = {"cueId": cue_id} if cue_id is not None else {}
+    response = _check(_send("cue.get", params), "cue.get")
+    result = response["result"]
+    if cue_id is not None:
+        return {"revision": response["revision"], "cue": _cue_summary(result)}
+    return {
+        "revision": response["revision"],
+        "cues": [_cue_summary(cue) for cue in result["cues"]],
+        "cue_listen": result.get("cueListen"),
+        "metronome_target": result.get("metronomeTarget", "both"),
+        "output_channel_names": list(result.get("outputChannelNames", [])),
+    }
+
+
+_CUE_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+
+@_tool(name="cue.add", annotations=_CUE_WRITE)
+def add_cue(name: CueName | None = None, color: Color | None = None) -> dict[str, Any]:
+    """Create a new independent headphone cue mix (up to 4 per project). Cue mixes stay isolated from the main mix, stem exports, and track freeze."""
+    params: dict[str, Any] = {}
+    if name is not None:
+        params["name"] = name
+    if color is not None:
+        params["color"] = color
+    response = _mutate("cue.add", params)
+    cue = _cue_summary(response["result"])
+    return _result(response, "Added cue mix.", cue_id=cue["id"], cue=cue)
+
+
+@_tool(name="cue.set", annotations=_CUE_WRITE)
+def set_cue(
+    cue_id: CueId,
+    name: CueName | None = None,
+    color: Color | None = None,
+    gain_db: CueGainDb | None = None,
+    muted: PlayerStrictBool | None = None,
+    output_channels: CueOutputChannels | None = None,
+    clear_output: PlayerStrictBool = False,
+    click_db: CueGainDb | None = None,
+    clear_click: PlayerStrictBool = False,
+) -> dict[str, Any]:
+    """Configure a cue mix's name, color, master gain_db, mute, hardware stereo output pair (e.g. [3, 4], never 1/2), or metronome click_db."""
+    if output_channels is not None and clear_output:
+        raise ValueError("Choose either output_channels or clear_output, not both")
+    if click_db is not None and clear_click:
+        raise ValueError("Choose either click_db or clear_click, not both")
+    params: dict[str, Any] = {"cueId": cue_id}
+    if name is not None:
+        params["name"] = name
+    if color is not None:
+        params["color"] = color
+    if gain_db is not None:
+        params["gainDb"] = gain_db
+    if muted is not None:
+        params["muted"] = muted
+    if clear_output:
+        params["output"] = None
+    elif output_channels is not None:
+        params["output"] = {"channels": output_channels}
+    if clear_click:
+        params["clickDb"] = None
+    elif click_db is not None:
+        params["clickDb"] = click_db
+    if len(params) == 1:
+        raise ValueError("Provide at least one cue setting to update")
+    response = _mutate("cue.set", params)
+    cue = _cue_summary(response["result"])
+    return _result(response, "Updated cue mix.", cue_id=cue["id"], cue=cue)
+
+
+@_tool(name="cue.remove", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
+def remove_cue(cue_id: CueId) -> dict[str, Any]:
+    """Delete a cue mix and all of its per-track cue sends in one undo step."""
+    response = _mutate("cue.remove", {"cueId": cue_id})
+    return _result(response, "Removed cue mix.", cue_id=cue_id)
+
+
+@_tool(name="cue.send_set", annotations=_CUE_WRITE)
+def set_cue_send(
+    cue_id: CueId,
+    track_id: TrackId,
+    db: CueGainDb | None = None,
+    pan: Pan | None = None,
+    pre_fader: PlayerStrictBool | None = None,
+    enabled: PlayerStrictBool | None = None,
+) -> dict[str, Any]:
+    """Create or update a track's send into a cue mix. Defaults to pre-fader, 0 dB, center pan, enabled; unaffected by main track mute/solo."""
+    params: dict[str, Any] = {"cueId": cue_id, "trackId": track_id}
+    if db is not None:
+        params["db"] = db
+    if pan is not None:
+        params["pan"] = pan
+    if pre_fader is not None:
+        params["preFader"] = pre_fader
+    if enabled is not None:
+        params["enabled"] = enabled
+    response = _mutate("cue.send_set", params)
+    send = response["result"]
+    return _result(response, "Updated cue send.", cue_id=cue_id, track_id=track_id, send=_cue_send_summary(send))
+
+
+@_tool(name="cue.copy_main", annotations=_CUE_WRITE)
+def copy_main_to_cue(cue_id: CueId) -> dict[str, Any]:
+    """Copy each direct material track's current static fader gain and pan into pre-fader sends of a cue mix in one undo step."""
+    response = _mutate("cue.copy_main", {"cueId": cue_id})
+    cue = _cue_summary(response["result"])
+    return _result(response, "Copied main mix levels to cue.", cue_id=cue["id"], cue=cue)
+
+
+@_tool(name="cue.listen", annotations=_CUE_WRITE)
+def listen_cue(cue_id: CueId | None = None) -> dict[str, Any]:
+    """Temporarily monitor a cue mix on the main output 1/2 (or pass null/omit cue_id to restore the main mix). Runtime-only: does not change revision, undo history, recording, or exports."""
+    result = _read("cue.listen", {"cueId": cue_id})
+    return {"cue_listen": result.get("cueListen")}
+
+
+@_tool(name="transport.metronome_target", annotations=_CUE_WRITE)
+def set_metronome_target(target: MetronomeTargetMode) -> dict[str, Any]:
+    """Set where the metronome click routes when enabled: 'main' (main output only), 'cues' (only cues with click_db set), or 'both'."""
+    response = _mutate("transport.metronome_target", {"target": target})
+    return _result(response, f"Set metronome target to {target}.", metronome_target=response["result"]["metronomeTarget"])
+
+
+@_tool(name="track.enable", annotations=_CUE_WRITE)
+def set_track_processing_enabled(track_id: TrackId, enabled: PlayerStrictBool) -> dict[str, Any]:
+    """Enable or disable processing on a track. Disabled tracks stop processing clips, plugins, main output, and cue sends."""
+    response = _mutate("track.enable", {"trackId": track_id, "enabled": enabled})
+    return _result(response, "Enabled track." if enabled else "Disabled track.", track_id=track_id, enabled=response["result"]["enabled"])
+
+
+@_tool(name="render.cue", annotations=_CUE_WRITE)
+async def render_cue_mix(
+    cue_id: CueId,
+    start_beat: Beat | None = None,
+    end_beat: Beat | None = None,
+    marker_id: MarkerId | None = None,
+    scene_id: SceneId | None = None,
+    track_id: TrackId | None = None,
+    chain_id: ChainId | None = None,
+    tail_seconds: TailSeconds = 0,
+    format: Literal["wav", "flac"] = "wav",
+    sample_rate: Literal[44100, 48000, 96000] = 48000,
+    bit_depth: Literal[24, 32] = 24,
+) -> dict[str, Any]:
+    """Offline render a specific cue mix to WAV (24 PCM/32 float) or FLAC (24 PCM) using the same range/marker/scene/chain options as render_and_analyze."""
+    if format == "flac" and bit_depth != 24:
+        raise ValueError("FLAC supports 24-bit PCM")
+    if chain_id is not None and any(value is not None for value in (marker_id, scene_id, track_id, start_beat, end_beat)):
+        raise ValueError("Choose chain_id or a render range")
+    if scene_id is not None and marker_id is not None:
+        raise ValueError("Choose scene_id or marker_id, not both")
+    if track_id is not None and scene_id is None:
+        raise ValueError("track_id on render.cue requires scene_id")
+    if chain_id is None and tail_seconds:
+        raise ValueError("tail_seconds needs a playback order")
+    if marker_id is not None and (start_beat is not None or end_beat is not None):
+        raise ValueError("Choose a range marker_id or explicit beat bounds")
+    rendered_range: dict[str, Any] = {}
+
+    def prepare_range(state: dict[str, Any]) -> dict[str, Any]:
+        if chain_id is not None:
+            return {"chainId": chain_id, "tailSeconds": tail_seconds}
+        if marker_id is not None:
+            marker = next((m for m in state.get("markers", []) if m["id"] == marker_id), None)
+            if marker is None or marker["endBeat"] is None:
+                raise ValueError("Choose a marker_id with a start and end")
+            rendered_range.update(start_beat=marker["startBeat"], end_beat=marker["endBeat"])
+            return {"markerId": marker_id}
+        if scene_id is not None:
+            fields: dict[str, Any] = {"sceneId": scene_id}
+            if track_id is not None:
+                fields["trackId"] = track_id
+            start = 0.0 if start_beat is None else start_beat
+            rendered_range["scene_id"] = scene_id
+            rendered_range["start_beat"] = start
+            if end_beat is not None:
+                if end_beat <= start:
+                    raise ValueError("Render end_beat must be greater than start_beat")
+                rendered_range["end_beat"] = end_beat
+                fields.update(startBeat=start, endBeat=end_beat)
+            elif start_beat is not None:
+                fields["startBeat"] = start
+            return fields
+        start = 0.0 if start_beat is None else start_beat
+        end = state["lengthBeats"] if end_beat is None else end_beat
+        if end <= start:
+            raise ValueError("Render end_beat must be greater than start_beat; specify an end for an empty project")
+        rendered_range.update({"start_beat": start, "end_beat": end})
+        return {"startBeat": start, "endBeat": end}
+
+    def prepare(state: dict[str, Any]) -> dict[str, Any]:
+        return {"cueId": cue_id, **prepare_range(state), "format": format, "sampleRate": sample_rate, "bitDepth": bit_depth}
+
+    response = await asyncio.to_thread(_mutate, "render.cue", prepare)
+    job_id = response["result"]["jobId"]
+    rendered = await _wait_job(job_id)
+    return _result(response, "Rendered cue mix.", cue_id=cue_id, job_id=job_id, path=rendered["path"],
+                   format=rendered["audioFormat"], sample_rate=rendered["sampleRate"], bit_depth=rendered["bitDepth"],
+                   peak_dbfs=_dbfs(rendered["peak"]), rms_dbfs=_dbfs(rendered["rms"]),
+                   **({"chain_id": chain_id} if chain_id is not None else rendered_range))
 
 
 if __name__ == "__main__":

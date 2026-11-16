@@ -355,6 +355,33 @@ export interface Send {
   enabled: boolean;
 }
 
+export type MetronomeTarget = "main" | "cues" | "both";
+
+export interface CueOutput {
+  channels: [number, number];
+}
+
+export interface CueSend {
+  id: string;
+  trackId: string;
+  db: number;
+  pan: number;
+  preFader: boolean;
+  enabled: boolean;
+  automated?: boolean;
+}
+
+export interface Cue {
+  id: string;
+  name: string;
+  color: string;
+  gainDb: number;
+  muted: boolean;
+  output: CueOutput | null;
+  clickDb: number | null;
+  sends: CueSend[];
+}
+
 export interface Track {
   arpeggiator?: ArpeggiatorSettings;
   automationMode?: "off" | "read" | "touch" | "latch" | "write";
@@ -376,6 +403,7 @@ export interface Track {
   folderCollapsed?: boolean;
   folderChildren?: string[];
   folderOverview?: { trackId: string; name: string; startBeat: number; lengthBeats: number }[];
+  enabled?: boolean;
   muted: boolean;
   solo: boolean;
   armed: boolean;
@@ -543,6 +571,9 @@ export interface Session {
   punch: PunchSettings;
   metronome: boolean;
   metronomeAccent?: boolean;
+  metronomeTarget?: MetronomeTarget;
+  cues?: Cue[];
+  cueListen?: string | null;
   undo: string;
   redo: string;
   canUndo: boolean;
@@ -884,6 +915,7 @@ export interface Transport {
 export interface Meters {
   master: [number, number];
   tracks: Record<string, [number, number]>;
+  cues?: Record<string, [number, number]>;
   plugins?: Record<string, BuiltinTelemetry>;
   masterLoudness?: BuiltinTelemetry;
 }

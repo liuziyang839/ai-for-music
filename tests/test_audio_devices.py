@@ -15,7 +15,7 @@ from unittest.mock import patch
 from test_v3 import ROOT, native_host, stable, wait_until
 
 CURRENT_KEYS = {"type", "output", "input", "sampleRate", "bufferSize", "availableSampleRates",
-                "availableBufferSizes", "outputLatencyMs", "inputLatencyMs", "systemDefaultOutput", "isVirtual"}
+                "availableBufferSizes", "outputChannelNames", "outputLatencyMs", "inputLatencyMs", "systemDefaultOutput", "isVirtual"}
 
 
 def user_settings_fingerprint():

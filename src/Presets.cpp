@@ -579,7 +579,9 @@ var Session::executePresets(const String& method, const var& p) {
             "Choose an empty instrument track or load this preset on a new track");
         const auto limits = engine.getEngineBehaviour().getEditLimits();
         const int slots = layout ? layout->size() : devices.size();
-        require(list->size() - replaced.size() + slots <= (owner ? limits.maxPluginsOnTrack : limits.maxNumMasterPlugins),
+        int cueSendCount = 0;
+        for (auto* p : *list) if (p->state[te::IDs::type].toString() == cueSendPluginType) ++cueSendCount;
+        require(list->size() - cueSendCount - replaced.size() + slots <= (owner ? limits.maxPluginsOnTrack : limits.maxNumMasterPlugins),
             "The channel's plugin and send slots are full");
     }
 
