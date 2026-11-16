@@ -4,6 +4,7 @@
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "AutomationModes.h"
+#include "Modulators.h"
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "MidiMapping.h"
@@ -52,7 +53,10 @@ void Session::detachStateListeners() {
     sampleUploads.clear();
     automationModes.reset();
     for (auto& [id, gestures] : liveGestures)
-        for (auto& gesture : gestures) gesture.parameter->setLiveParameter(gesture.before, false);
+        for (auto& gesture : gestures) {
+            if (gesture.assignment) applyModulatorDepthAssignment(*gesture.assignment, gesture.parameter.get(), gesture.before);
+            else gesture.parameter->setLiveParameter(gesture.before, false);
+        }
     liveGestures.clear();
     drumSaveBurst = {};
     remotePlugin::setRecording(false);

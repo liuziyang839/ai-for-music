@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include <charconv>
 
@@ -57,6 +58,8 @@ te::MacroParameter& addMacro(te::AudioTrack& track, const String& name, float va
 void setValue(te::MacroParameter& macro, float value, te::AudioTrack& track) {
     macro.value = value;
     macro.updateFromAttachedValue();
+    if (!track.edit.getTransport().isPlaying() && macro.hasActiveModifierAssignments())
+        macro.updateToFollowCurve(track.edit.getTransport().getPosition());
     // Preserve synchronous stopped control without refreshing unrelated plugins.
     for (auto* device : soundDevices(track)) refreshMappedParameters(*device);
 }
@@ -168,7 +171,8 @@ var describe(te::AudioTrack& track) {
         }
         rows.add(object({{"id", macro->paramID}, {"name", macro->getParameterName()}, {"value", macro->getCurrentNormalisedValue()},
             {"base", (float)macro->value}, {"default", (float)macro->defaultValue}, {"automated", macro->hasAutomationPoints()},
-            {"automationParam", "macro:" + macro->paramID}, {"mappings", maps}}));
+            {"automationParam", "macro:" + macro->paramID}, {"modulatorIds", modulatingModulatorIdsForMacro(track, macro->paramID)},
+            {"mappings", maps}}));
     }
     for (const auto& row : track.state.getChildWithName(variationsType)) {
         int matched = 0;
@@ -255,6 +259,7 @@ var Session::executeTrackMacros(const String& method, const var& p) {
             require(macro != nullptr, "Track macro not found");
             auto refresh = refreshUnmappedCurves(*t, id);
             beginParameterEdit(*edit, refresh);
+            removeMacroModulatorAssignments(*t, id);
             removeMappings(*t, *macro);
             t->getVolumePlugin()->getMacroParameterList()->removeMacroParameter(*macro);
             endParameterEdit(*edit, std::move(refresh));

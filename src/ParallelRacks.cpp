@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "ParallelRacks.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "DrumRack.h"
 #include <algorithm>
 
@@ -321,6 +322,7 @@ void duplicateParallelRacks(te::AudioTrack& original, te::AudioTrack& duplicate)
         auto type = duplicate.edit.getRackList().duplicateRack(*rack->type);
         require(type != nullptr, "Could not duplicate the parallel rack");
         remapRackMacroSources(original, duplicate, type->getPlugins());
+        remapRackModulatorSources(original, duplicate, type->getPlugins());
         state.removeProperty(te::IDs::id, nullptr);
         state.setProperty(te::IDs::rackType, type->itemID.toString(), nullptr);
         const int position = duplicate.pluginList.indexOf(rack);

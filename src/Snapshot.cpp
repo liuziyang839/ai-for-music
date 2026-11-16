@@ -8,6 +8,7 @@
 #include "AudioDevices.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include "ClipFades.h"
 #include "Harmony.h"
@@ -186,6 +187,8 @@ var describeTrack(te::AudioTrack& track, int index) {
         trackState.getDynamicObject()->setProperty("trackVersions", versions);
     if (const auto count = trackMacros(*t).size(); count > 0)
         trackState.getDynamicObject()->setProperty("macroCount", count);
+    if (const auto modCount = trackModulators(*t).size(); modCount > 0)
+        trackState.getDynamicObject()->setProperty("modulatorCount", modCount);
     if (auto map = articulationMap(*t); !map.isEmpty())
         trackState.getDynamicObject()->setProperty("articulationMap", map);
     return trackState;

@@ -87,9 +87,12 @@ private:
     void collectIsolationReloads();
     struct LiveGesture {
         te::Plugin::Ptr owner;
+        te::Modifier::Ptr modulator;
         te::Track::Ptr track;
         te::AutomatableParameter::Ptr parameter;
-        String method, field, staticProperty;
+        te::AutomatableParameter::ModifierAssignment::Ptr assignment;
+        String method, field, staticProperty, settingName;
+        double minValue = 0, maxValue = 1;
         float before = 0, finalValue = 0;
     };
     std::map<String, std::vector<LiveGesture>> liveGestures;
@@ -154,6 +157,7 @@ private:
     std::shared_ptr<MidiRecall> midiRecall;
     var executeTrackVersions(const String&, const var&);
     var executeTrackMacros(const String&, const var&);
+    var executeModulators(const String&, const var&);
     var executeParallelRacks(const String&, const var&);
     var executeArticulations(const String&, const var&);
     void stopMidiTakePreview();

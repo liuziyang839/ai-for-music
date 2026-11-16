@@ -113,6 +113,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "midi.recall_preview" || method == "midi.recall_apply") return executeMidiRecall(method, p);
     if (method.startsWith("track_versions.")) return executeTrackVersions(method, p);
     if (method.startsWith("macro.")) return executeTrackMacros(method, p);
+    if (method.startsWith("modulator.")) return executeModulators(method, p);
     if (method.startsWith("rack.")) return executeParallelRacks(method, p);
     if (method.startsWith("articulation.")) return executeArticulations(method, p);
     if (method.startsWith("cue.") || method == "transport.metronome_target") return executeCueMix(method, p);

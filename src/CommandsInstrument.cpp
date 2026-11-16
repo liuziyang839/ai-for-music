@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "PluginIsolation.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include "DrumRack.h"
 #include <algorithm>
@@ -131,6 +132,7 @@ void duplicateInstrumentRacks(te::AudioTrack& original, te::AudioTrack& duplicat
         auto copy = duplicate.edit.getRackList().duplicateRack(*existing->type);
         require(copy != nullptr, "Could not duplicate the instrument instance");
         remapRackMacroSources(original, duplicate, copy->getPlugins());
+        remapRackModulatorSources(original, duplicate, copy->getPlugins());
         auto state = te::RackInstance::create(*copy);
         const int index = duplicate.pluginList.indexOf(existing);
         const int inputs = existing->getNumInputChannels();

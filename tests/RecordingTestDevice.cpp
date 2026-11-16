@@ -127,6 +127,9 @@ void RecordingTestDevice::hiResTimerCallback() {
     device.processBlock(buffer, midi);
     const auto micros = (juce::Time::getMillisecondCounterHiRes() - processingStarted) * 1000.0;
     maxProcessingMicros.store(juce::jmax(maxProcessingMicros.load(), micros));
+    double curTotal = totalProcessingMicros.load(std::memory_order_relaxed);
+    while (!totalProcessingMicros.compare_exchange_weak(curTotal, curTotal + micros, std::memory_order_relaxed)) {}
+    processingCallbacks.fetch_add(1, std::memory_order_relaxed);
     if (micros > 10000.0) ++callbackOverruns;
     if (audioCapture) {
         if (audioQueue.getFreeSpace() == 0) ++captureOverflows;
@@ -234,6 +237,10 @@ void RecordingTestDevice::timerCallback() {
     data.getDynamicObject()->setProperty("audioClockFrame", observedFrame);
     data.getDynamicObject()->setProperty("audioClockTicks", observedTicks);
     data.getDynamicObject()->setProperty("audioClockFrequency", juce::Time::getHighResolutionTicksPerSecond());
+    data.getDynamicObject()->setProperty("callbackOverruns", callbackOverruns.load());
+    data.getDynamicObject()->setProperty("maxProcessingMicros", maxProcessingMicros.load());
+    data.getDynamicObject()->setProperty("totalProcessingMicros", totalProcessingMicros.load());
+    data.getDynamicObject()->setProperty("processingCallbacks", processingCallbacks.load());
     if (audioCapture) {
         auto* fields = data.getDynamicObject();
         fields->setProperty("captureOverflows", captureOverflows.load());

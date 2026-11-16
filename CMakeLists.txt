@@ -44,7 +44,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hardware-midi-policy.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-hosted-midi-classification.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-follow-actions.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-cue-mix.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-cue-mix.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-modulators.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -118,7 +119,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Mess
     src/CommandsInstrument.cpp src/Jobs.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/FollowActions.cpp src/Harmony.cpp
     src/DrumRack.cpp src/DrumPattern.cpp src/MultiPattern.cpp src/SamplerDSP.cpp src/SyntheticDrums.cpp src/BuiltinDynamics.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinContinuity.cpp
-    src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/ParallelRacks.cpp src/RackZones.cpp
+    src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/Modulators.cpp src/ParallelRacks.cpp src/RackZones.cpp
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp src/MidiTools.cpp src/LogicalEditor.cpp src/Arpeggiator.cpp
     tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
 set_source_files_properties(src/MidiMapping.cpp PROPERTIES COMPILE_DEFINITIONS "AFM_ENABLE_MIDI_TESTS=$<BOOL:${AFM_ENABLE_MIDI_TESTS}>")

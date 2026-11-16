@@ -1,0 +1,702 @@
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+index e266e23..ef6b70d 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -116,6 +116,14 @@ struct AutomationSource  : public juce::ReferenceCountedObject
+         modValue += currentModValue;
+     }
+ 
++    virtual void setPositionAndProcess (TimePosition t, float& baseValue, float& modValue)
++    {
++        setPosition (t);
++
++        if (isEnabled())
++            processValue (baseValue, modValue);
++    }
++
+     juce::ValueTree state;
+ };
+ 
+@@ -138,7 +146,8 @@ struct ModifierAutomationSource : public AutomationModifierSource
+ {
+     ModifierAutomationSource (Modifier::Ptr mod, const juce::ValueTree& assignmentState)
+         : AutomationModifierSource (mod->createAssignment (assignmentState)),
+-          modifier (std::move (mod))
++          modifier (std::move (mod)),
++          usesFifo (modifier->usesValueFifo())
+     {
+         jassert (state.hasProperty (IDs::source));
+     }
+@@ -149,8 +158,15 @@ struct ModifierAutomationSource : public AutomationModifierSource
+     }
+ 
+     // Modifiers will be updated at the start of each block so can't be repositioned
+-    float getValueAt (TimePosition) override          { return getCurrentValue(); }
+-    bool isEnabledAt (TimePosition) override          { return true; }
++    float getValueAt (TimePosition t) override
++    {
++        if (! usesFifo)
++            return AutomationScaleHelpers::mapValue (modifier->getValueForEditTime (t, false),
++                                                     assignment->offset, assignment->value, assignment->curve);
++
++        return getCurrentValue();
++    }
++    bool isEnabledAt (TimePosition) override          { return isEnabled(); }
+ 
+     void setPosition (TimePosition newEditTime) override
+     {
+@@ -159,11 +175,43 @@ struct ModifierAutomationSource : public AutomationModifierSource
+ 
+     bool isEnabled() override
+     {
+-        return getBoolParamValue (*modifier->enabledParam);
++        return modifier->isModulatorEnabled();
++    }
++
++    void setPositionAndProcess (TimePosition t, float&, float& modValue) override
++    {
++        if (! usesFifo)
++        {
++            if (! modifier->isModulatorEnabled())
++                return;
++
++            const float modVal = modifier->getValueForEditTime (t, true);
++            const float curveVal = assignment->curve.get();
++            const float offVal = assignment->offset.get();
++            modValue += (curveVal == 0.0f && offVal == 0.0f)
++                ? (modVal * assignment->value.get())
++                : AutomationScaleHelpers::mapValue (modVal, offVal, assignment->value, curveVal);
++            return;
++        }
++
++        editTimeToReturn = t;
++
++        if (modifier->isModulatorEnabled())
++            modValue += getCurrentValue();
+     }
+ 
+     float getCurrentValue() override
+     {
++        if (! usesFifo)
++        {
++            const float modVal = modifier->getValueForEditTime (editTimeToReturn, true);
++            const float curveVal = assignment->curve.get();
++            const float offVal = assignment->offset.get();
++            if (curveVal == 0.0f && offVal == 0.0f)
++                return modVal * assignment->value.get();
++            return AutomationScaleHelpers::mapValue (modVal, offVal, assignment->value, curveVal);
++        }
++
+         float baseValue = modifier->getCurrentValue();
+ 
+         const auto currentTime = modifier->getCurrentTime();
+@@ -176,6 +224,7 @@ struct ModifierAutomationSource : public AutomationModifierSource
+     }
+ 
+     const Modifier::Ptr modifier;
++    const bool usesFifo;
+     TimePosition editTimeToReturn;
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ModifierAutomationSource)
+@@ -371,10 +420,19 @@ struct MacroSource : public AutomationModifierSource
+     float getValueAt (TimePosition time) override
+     {
+         TRACKTION_ASSERT_MESSAGE_THREAD
+-        auto macroValue = macro->getCurve().getValueAt (time, macro->getCurrentBaseValue());
+-        if (absolute && (! macro->getEdit().getAutomationRecordManager().isReadingAutomation()
+-                         || macro->getCurve().bypass.get() || ! macro->hasAutomationPoints()))
+-            macroValue = macro->getCurrentExplicitValue();
++        float macroValue = 0.0f;
++        if (macro->hasActiveModifierAssignments())
++        {
++            macro->updateToFollowCurve (time);
++            macroValue = macro->getCurrentValue();
++        }
++        else
++        {
++            macroValue = macro->getCurve().getValueAt (time, macro->getCurrentBaseValue());
++            if (absolute && (! macro->getEdit().getAutomationRecordManager().isReadingAutomation()
++                             || macro->getCurve().bypass.get() || ! macro->hasAutomationPoints()))
++                macroValue = macro->getCurrentExplicitValue();
++        }
+         const auto range = juce::Range<float>::between (assignment->inputStart.get(), assignment->inputEnd.get());
+         return AutomationScaleHelpers::mapValue (AutomationScaleHelpers::remapInputValue (macroValue, range),
+                                                  assignment->offset, assignment->value, assignment->curve);
+@@ -723,6 +781,34 @@ struct AutomatableParameter::AutomationSourceList  : private ValueTreeObjectList
+                 f (*as);
+     }
+ 
++    void evaluateRealtimeSources (TimePosition time, float& baseValue, float& modValue)
++    {
++        if (auto cs = cachedSources)
++        {
++            if (cs->allFastLinearMods)
++            {
++                const double tSec = time.inSeconds();
++                const auto* entries = cs->fastMods.data();
++                const size_t n = cs->fastMods.size();
++                for (size_t i = 0; i < n; ++i)
++                {
++                    auto* mod = entries[i].modifier;
++                    if (! mod->fastEnabled.load (std::memory_order_relaxed))
++                        continue;
++
++                    const float mv = (mod->fastEvalTimeSec == tSec)
++                        ? mod->fastEvalValue
++                        : mod->getValueForEditTime (time, true);
++                    modValue += mv * entries[i].depth->get();
++                }
++                return;
++            }
++
++            for (auto* as : cs->sources)
++                as->setPositionAndProcess (time, baseValue, modValue);
++        }
++    }
++
+     juce::ReferenceCountedObjectPtr<AutomationModifierSource> getSourceFor (ModifierAssignment& ass)
+     {
+         TRACKTION_ASSERT_MESSAGE_THREAD
+@@ -764,17 +850,26 @@ private:
+     std::atomic<int> numSources { 0 };
+     std::stack<AutomatableParameter::ScopedActiveParameter> activeParameters;
+ 
++    struct FastModEntry
++    {
++        Modifier* modifier;
++        const juce::CachedValue<float>* depth;
++    };
++
+     // This caching mechanism is to avoid locking on the audio thread and keeps a reference
+     // counted copy of the objects for the visit method to use in a lock free way
+     struct CachedSources : public ReferenceCountedObject
+     {
+         juce::ReferenceCountedArray<AutomationModifierSource> sources;
++        std::vector<FastModEntry> fastMods;
++        bool allFastLinearMods = false;
+     };
+ 
+     juce::ReferenceCountedObjectPtr<CachedSources> cachedSources;
+ 
+     void updateCachedSources()
+     {
++        bool additive = false;
+         if (objects.isEmpty())
+         {
+             cachedSources.reset();
+@@ -782,19 +877,45 @@ private:
+         else
+         {
+             auto cs = new CachedSources();
++            bool hasAbsolute = false;
++            bool allFast = true;
++            cs->fastMods.reserve ((size_t) objects.size());
+ 
+             for (auto o : objects)
++            {
+                 cs->sources.add (o);
++                if (o->state.hasType (IDs::MACRO) && (bool) o->state["AFM_ABSOLUTE"])
++                    hasAbsolute = true;
++                else if (o->state.hasType ("AFM_MODULATOR"))
++                    additive = true;
++
++                if (auto* mas = dynamic_cast<ModifierAutomationSource*> (o);
++                    mas != nullptr && ! mas->usesFifo && o->state.hasType ("AFM_MODULATOR")
++                    && mas->assignment->offset.get() == 0.0f && mas->assignment->curve.get() == 0.0f)
++                {
++                    cs->fastMods.push_back ({ mas->modifier.get(), &mas->assignment->value });
++                }
++                else
++                {
++                    allFast = false;
++                }
++            }
++
++            if (hasAbsolute)
++                additive = false;
+ 
++            cs->allFastLinearMods = allFast && ! cs->fastMods.empty();
+             cachedSources = cs;
+         }
++        parameter.hasAdditiveModulator.store (additive, std::memory_order_release);
+     }
+ 
+     static bool isAutomationSourceType (const juce::ValueTree& v)
+     {
+         return v.hasType (IDs::LFO) || v.hasType (IDs::BREAKPOINTOSCILLATOR) || v.hasType (IDs::MACRO)
+             || v.hasType (IDs::STEP) || v.hasType (IDs::ENVELOPEFOLLOWER) || v.hasType (IDs::RANDOM)
+-            || v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE);
++            || v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE)
++            || v.hasType ("AFM_MODULATOR");
+     }
+ 
+     bool isSuitableType (const juce::ValueTree& v) const override
+@@ -934,6 +1055,8 @@ struct AutomatableParameter::AttachedFloatValue : public AutomatableParameter::A
+     {
+         if (auto* macro = dynamic_cast<MacroParameter*> (&parameter); macro && (bool) macro->state["AFM_TRACK_MACRO"])
+             value.setValue (parameter.currentParameterValue.load(), nullptr);
++        else if (parameter.hasAdditiveModulator.load (std::memory_order_relaxed))
++            value.setValue (parameter.hasAutomationPoints() ? parameter.currentBaseValue.load() : parameter.currentParameterValue.load(), nullptr);
+         else
+             value.setValue (parameter.currentValue, nullptr);
+     }
+@@ -968,7 +1091,13 @@ struct AutomatableParameter::AttachedIntValue : public AutomatableParameter::Att
+         parameter.setParameter ((float) value.get(), juce::dontSendNotification);
+     }
+ 
+-    void handleAsyncUpdate() override               { value.setValue (juce::roundToInt (parameter.getCurrentValue()), nullptr); }
++    void handleAsyncUpdate() override
++    {
++        const float target = parameter.hasAdditiveModulator.load (std::memory_order_relaxed)
++            ? (parameter.hasAutomationPoints() ? parameter.currentBaseValue.load() : parameter.currentParameterValue.load())
++            : parameter.getCurrentValue();
++        value.setValue (juce::roundToInt (target), nullptr);
++    }
+     float getValue() override                       { return (float) value.get(); }
+     void setValue (float v) override                { value = juce::roundToInt (v); }
+     float getDefault() override                     { return (float) value.getDefault(); }
+@@ -1000,7 +1129,13 @@ struct AutomatableParameter::AttachedBoolValue : public AutomatableParameter::At
+         parameter.setParameter (value.get() ? 1.0f : 0.0f, juce::dontSendNotification);
+     }
+ 
+-    void handleAsyncUpdate() override                     { value.setValue (parameter.currentValue != 0.0f, nullptr); }
++    void handleAsyncUpdate() override
++    {
++        const float target = parameter.hasAdditiveModulator.load (std::memory_order_relaxed)
++            ? (parameter.hasAutomationPoints() ? parameter.currentBaseValue.load() : parameter.currentParameterValue.load())
++            : parameter.currentValue.load();
++        value.setValue (target != 0.0f, nullptr);
++    }
+     float getValue() override                             { return value; }
+     void setValue (float v) override                      { value = v != 0 ? true : false; }
+     float getDefault() override                           { return value.getDefault() ? 1.0f : 0.0f; }
+@@ -1238,12 +1373,7 @@ float AutomatableParameter::getControlValueAt (TimePosition time, bool honourRea
+     float base = ((honourReadMode && ! automationReadEnabled.load()) || isCurrentlyRecording())
+         ? fallback : curveSource->getControlValueAt (time, fallback);
+     float modifier = 0.0f;
+-    getAutomationSourceList().visitSources ([&] (AutomationSource& source)
+-    {
+-        source.setPosition (time);
+-        if (source.isEnabled())
+-            source.processValue (base, modifier);
+-    });
++    getAutomationSourceList().evaluateRealtimeSources (time, base, modifier);
+     if (modifier != 0.0f)
+         return valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, valueRange.convertTo0to1 (base) + modifier));
+     return base;
+@@ -1277,18 +1407,16 @@ void AutomatableParameter::updateFromAutomationSources (TimePosition time)
+                              return currentParameterValue.load();
+                          }();
+ 
+-    getAutomationSourceList()
+-        .visitSources ([&newBaseValue, &newModifierValue, time] (AutomationSource& m) mutable
+-                       {
+-                           m.setPosition (time);
+-
+-                           if (m.isEnabled())
+-                               m.processValue (newBaseValue, newModifierValue);
+-                       });
++    getAutomationSourceList().evaluateRealtimeSources (time, newBaseValue, newModifierValue);
+ 
+     if (newModifierValue != 0.0f)
+     {
+-        auto normalisedBase = valueRange.convertTo0to1 (newBaseValue);
++        float normalisedBase = cachedNormBaseOutput;
++        if (newBaseValue != cachedNormBaseInput)
++        {
++            cachedNormBaseInput = newBaseValue;
++            normalisedBase = cachedNormBaseOutput = valueRange.convertTo0to1 (newBaseValue);
++        }
+         currentModifierValue = valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, normalisedBase + newModifierValue)) - newBaseValue;
+     }
+     else
+@@ -1469,11 +1597,12 @@ juce::String AutomatableParameter::getFullName() const
+ void AutomatableParameter::setParameterValue (float value, bool isFollowingCurve)
+ {
+     auto& curve = getCurve();
+-    value = snapToState (getValueRange().clipValue (value));
++    const auto rangeBounds = valueRange.getRange();
++    value = snapToState (rangeBounds.clipValue (value));
+     currentBaseValue = value;
+ 
+     if (currentModifierValue != 0.0f)
+-        value = snapToState (getValueRange().clipValue (value + currentModifierValue));
++        value = snapToState (rangeBounds.clipValue (value + currentModifierValue));
+ 
+     auto oldValue = currentValue.load();
+ 
+@@ -1489,7 +1618,8 @@ void AutomatableParameter::setParameterValue (float value, bool isFollowingCurve
+         {
+             ed.getParameterChangeHandler().parameterChanged (*this, true);
+ 
+-            if (attachedValue != nullptr && ! liveTouch.load() && ! realtimeTouch.load())
++            if (attachedValue != nullptr && ! liveTouch.load() && ! realtimeTouch.load()
++                && (! hasAdditiveModulator.load (std::memory_order_relaxed) || curve.getNumPoints() > 0))
+                 attachedValue->triggerAsyncUpdate();
+         }
+         else
+@@ -1530,10 +1660,11 @@ void AutomatableParameter::setParameterValue (float value, bool isFollowingCurve
+             if (attachedValue != nullptr)
+             {
+                 attachedValue->cancelPendingUpdate();
+-                attachedValue->setValue (value);
++                attachedValue->setValue (hasAdditiveModulator.load (std::memory_order_relaxed) ? currentBaseValue.load() : value);
+             }
+         }
+ 
++        if (asyncValueListenerCount.load (std::memory_order_relaxed) > 0)
+         {
+             SCOPED_REALTIME_CHECK
+             parameterChangedCaller.triggerAsyncUpdate();
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+index d7ea66c..4202937 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -240,10 +240,27 @@ public:
+ 
+         /** Called when this parameter starts or stops recording. */
+         virtual void recordingStatusChanged (AutomatableParameter&) {}
++        virtual bool wantsAsyncValueNotification() const noexcept { return true; }
+     };
+ 
+-    void addListener (Listener* l)              { listeners.add (l); }
+-    void removeListener (Listener* l)           { listeners.remove (l); }
++    void addListener (Listener* l)
++    {
++        if (l != nullptr && ! listeners.contains (l))
++        {
++            if (l->wantsAsyncValueNotification())
++                ++asyncValueListenerCount;
++            listeners.add (l);
++        }
++    }
++    void removeListener (Listener* l)
++    {
++        if (l != nullptr && listeners.contains (l))
++        {
++            listeners.remove (l);
++            if (l->wantsAsyncValueNotification())
++                --asyncValueListenerCount;
++        }
++    }
+ 
+     /** @internal */
+     struct ScopedActiveParameter
+@@ -288,6 +305,10 @@ protected:
+     std::atomic<float> liveValue { 0.0f };
+     std::atomic<bool> realtimeTouch { false };
+     std::atomic<float> realtimeValue { 0.0f };
++    mutable std::atomic<bool> hasAdditiveModulator { false };
++    std::atomic<int> asyncValueListenerCount { 0 };
++    float cachedNormBaseInput = std::numeric_limits<float>::quiet_NaN();
++    float cachedNormBaseOutput = 0.0f;
+     int gestureCount = 0;
+ 
+     juce::ValueTree modifiersState;
+diff --git a/modules/tracktion_engine/model/automation/tracktion_Modifier.cpp b/modules/tracktion_engine/model/automation/tracktion_Modifier.cpp
+index 3c3b761..15703e2 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_Modifier.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_Modifier.cpp
+@@ -134,13 +134,16 @@ void Modifier::baseClassInitialise (double newSampleRate, int blockSizeSamples)
+         CRASH_TRACER
+         initialise (sampleRate, blockSizeSamples);
+ 
+-        const auto numSecondsToStore = maxHistoryTime;
+-        valueFifo = std::make_unique<ValueFifo> (sampleRate, numSecondsToStore);
+-        messageThreadValueFifo = std::make_unique<ValueFifo> (sampleRate, numSecondsToStore);
++        if (usesValueFifo())
++        {
++            const auto numSecondsToStore = maxHistoryTime;
++            valueFifo = std::make_unique<ValueFifo> (sampleRate, numSecondsToStore);
++            messageThreadValueFifo = std::make_unique<ValueFifo> (sampleRate, numSecondsToStore);
+ 
+-        const int numSamples = (int) tracktion::toSamples (numSecondsToStore, sampleRate);
+-        const int numBlocks = (numSamples / blockSizeSamples) * 2;
+-        valueFifoQueue.reset ((size_t) numBlocks);
++            const int numSamples = (int) tracktion::toSamples (numSecondsToStore, sampleRate);
++            const int numBlocks = (numSamples / blockSizeSamples) * 2;
++            valueFifoQueue.reset ((size_t) numBlocks);
++        }
+ 
+         updateStreamIterators();
+     }
+@@ -167,9 +170,12 @@ void Modifier::baseClassApplyToBuffer (const PluginRenderContext& prc)
+ {
+     applyToBuffer (prc);
+ 
++    if (! usesValueFifo())
++        return;
++
+     jassert (valueFifo);
+     const float v = getCurrentValue();
+-    valueFifo->addValue (prc.bufferNumSamples, getCurrentValue());
++    valueFifo->addValue (prc.bufferNumSamples, v);
+ 
+     // Queue a value change up to be dispatched on the message thread
+     const auto newV = std::make_pair (prc.bufferNumSamples, v);
+@@ -183,6 +189,11 @@ void Modifier::baseClassApplyToBuffer (const PluginRenderContext& prc)
+     valueFifoQueue.push (newV);
+ }
+ 
++bool Modifier::isModulatorEnabled() const
++{
++    return getBoolParamValue (*enabledParam);
++}
++
+ //==============================================================================
+ TimePosition Modifier::getCurrentTime() const
+ {
+@@ -240,11 +251,14 @@ ModifierList::~ModifierList()
+     freeObjects();
+ }
+ 
++std::function<Modifier* (Edit&, const juce::ValueTree&)> ModifierList::createCustomModifier;
++
+ bool ModifierList::isModifier (const juce::Identifier& i)
+ {
+     return i == IDs::LFO || i == IDs::BREAKPOINTOSCILLATOR
+         || i == IDs::STEP || i == IDs::ENVELOPEFOLLOWER
+-        || i == IDs::RANDOM || i == IDs::MIDITRACKER;
++        || i == IDs::RANDOM || i == IDs::MIDITRACKER
++        || i == juce::Identifier ("AFM_MODULATOR");
+ }
+ 
+ juce::ReferenceCountedArray<Modifier> ModifierList::getModifiers() const
+@@ -314,6 +328,8 @@ Modifier* ModifierList::createNewObject (const juce::ValueTree& v)
+         else if (v.hasType (IDs::ENVELOPEFOLLOWER))       m = new EnvelopeFollowerModifier (edit, v);
+         else if (v.hasType (IDs::RANDOM))                 m = new RandomModifier (edit, v);
+         else if (v.hasType (IDs::MIDITRACKER))            m = new MIDITrackerModifier (edit, v);
++        else if (v.hasType ("AFM_MODULATOR") && createCustomModifier)
++            m = createCustomModifier (edit, v);
+         else                                              jassertfalse;
+ 
+         m->initialise();
+diff --git a/modules/tracktion_engine/model/automation/tracktion_Modifier.h b/modules/tracktion_engine/model/automation/tracktion_Modifier.h
+index 2a101a6..814b642 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_Modifier.h
++++ b/modules/tracktion_engine/model/automation/tracktion_Modifier.h
+@@ -75,6 +75,19 @@ struct Modifier : public AutomatableEditItem,
+     /** Should return the position in the plugin chain that this Modifier should be processed. */
+     virtual ProcessingPosition getProcessingPosition()          { return ProcessingPosition::none; }
+ 
++    /** Host modulators can evaluate directly by Edit time and skip the 3-second ValueFifo. */
++    virtual bool usesValueFifo() const noexcept                 { return true; }
++    virtual bool isModulatorEnabled() const;
++    virtual float getValueForEditTime (TimePosition editTime, bool realtime)
++    {
++        juce::ignoreUnused (editTime, realtime);
++        return getCurrentValue();
++    }
++
++    double fastEvalTimeSec = -1.0e30;
++    float fastEvalValue = 0.0f;
++    std::atomic<bool> fastEnabled { true };
++
+     //==============================================================================
+     /** Sub classes should implement this to initialise the Modifier. */
+     virtual void initialise (double /*sampleRate*/, int /*blockSizeSamples*/) {}
+@@ -158,6 +171,7 @@ public:
+ 
+     /** Tests whether the Identifier is of a known Modifier type. */
+     static bool isModifier (const juce::Identifier&);
++    static std::function<Modifier* (Edit&, const juce::ValueTree&)> createCustomModifier;
+ 
+     /** Returns all the Modifiers in the list. */
+     juce::ReferenceCountedArray<Modifier> getModifiers() const;
+diff --git a/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.cpp b/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.cpp
+index 2e7bada..158860f 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.cpp
+@@ -20,6 +20,7 @@ void ParameterChangeHandler::addListener (Listener& l)
+ 
+     if (std::find (listeners.begin(), listeners.end(), std::addressof (l)) == listeners.end())
+         listeners.push_back (std::addressof (l));
++    hasAnyListeners.store (! listeners.empty(), std::memory_order_release);
+ }
+ 
+ void ParameterChangeHandler::removeListener (Listener& l)
+@@ -28,6 +29,7 @@ void ParameterChangeHandler::removeListener (Listener& l)
+ 
+     if (auto i = std::find (listeners.begin(), listeners.end(), std::addressof (l)); i != listeners.end())
+         listeners.erase (i);
++    hasAnyListeners.store (! listeners.empty(), std::memory_order_release);
+ }
+ 
+ bool ParameterChangeHandler::isEventPending() const noexcept
+@@ -38,6 +40,10 @@ bool ParameterChangeHandler::isEventPending() const noexcept
+ //==============================================================================
+ void ParameterChangeHandler::parameterChanged (AutomatableParameter& parameter, bool fromAutomation)
+ {
++    if (fromAutomation && ! hasAnyListeners.load (std::memory_order_relaxed))
++        return;
++
++    if (hasAnyListeners.load (std::memory_order_acquire))
+     {
+         std::shared_lock sl (listenerListLock);
+ 
+diff --git a/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.h b/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.h
+index 1a7b7aa..e026b25 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.h
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterChangeHandler.h
+@@ -92,6 +92,7 @@ private:
+     mutable std::mutex eventLock;
+     std::shared_mutex listenerListLock;
+     std::vector<Listener*> listeners;
++    std::atomic<bool> hasAnyListeners { false };
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParameterChangeHandler)
+ };
+diff --git a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+index 663d190..8e45f26 100644
+--- a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+@@ -330,6 +330,7 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
+              || c.hasType (IDs::ENVELOPEFOLLOWER)
+              || c.hasType (IDs::RANDOM)
+              || c.hasType (IDs::MIDITRACKER)
++             || c.hasType ("AFM_MODULATOR")
+              || p.hasType (IDs::LOOPINFO)
+              || p.hasType (IDs::PATTERN))
+         {
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 2b073ce..4e7e749 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -1266,6 +1266,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForFrozenAudioTrack (AudioTrac
+ 
+     node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+ 
++    if (EditNodeBuilder::createPostMuteTrackModulatorSendNode)
++        node = EditNodeBuilder::createPostMuteTrackModulatorSendNode (track, std::move (node), params);
++
+     return node;
+ }
+ 
+@@ -1609,11 +1612,21 @@ std::unique_ptr<tracktion::graph::Node> createNodeForRackInstance (RackInstance&
+ std::unique_ptr<tracktion::graph::Node> createPluginNodeForList (PluginList& list, const TrackMuteState* trackMuteState, std::unique_ptr<Node> node,
+                                                                  tracktion::graph::PlayHeadState& playHeadState, const CreateNodeParams& params)
+ {
++    bool preFaderInserted = false;
+     for (auto p : list)
+     {
+         if (! params.forRendering && p->isFrozen())
+             continue;
+ 
++        if (! preFaderInserted && EditNodeBuilder::createPreFaderTrackModulatorNode)
++        {
++            if (auto* at = dynamic_cast<AudioTrack*> (p->getOwnerTrack()); at != nullptr && p == at->getVolumePlugin())
++            {
++                node = EditNodeBuilder::createPreFaderTrackModulatorNode (*at, std::move (node), playHeadState, params);
++                preFaderInserted = true;
++            }
++        }
++
+         if (auto meterPlugin = dynamic_cast<LevelMeterPlugin*> (p))
+         {
+             node = makeNode<LevelMeasurerProcessingNode> (std::move (node), *meterPlugin);
+@@ -1656,6 +1669,13 @@ std::unique_ptr<tracktion::graph::Node> createPluginNodeForList (PluginList& lis
+         }
+     }
+ 
++    if (! preFaderInserted && EditNodeBuilder::createPreFaderTrackModulatorNode)
++    {
++        if (auto* first = list[0])
++            if (auto* at = dynamic_cast<AudioTrack*> (first->getOwnerTrack()))
++                node = EditNodeBuilder::createPreFaderTrackModulatorNode (*at, std::move (node), playHeadState, params);
++    }
++
+     return node;
+ }
+ 
+@@ -1688,6 +1708,9 @@ std::unique_ptr<tracktion::graph::Node> createPluginNodeForTrack (Track& t,
+                                                                   tracktion::graph::PlayHeadState& playHeadState,
+                                                                   const CreateNodeParams& params)
+ {
++    if (EditNodeBuilder::createPrePluginTrackModulatorNode)
++        node = EditNodeBuilder::createPrePluginTrackModulatorNode (t, std::move (node), playHeadState, params);
++
+     node = createModifierNodeForList (t.getModifierList(), Modifier::ProcessingPosition::preFX,
+                                       &trackMuteState, std::move (node), playHeadState, params);
+ 
+@@ -1809,6 +1832,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioTrack (AudioTrack& at,
+             }
+         }
+ 
++        if (! node && at.getModifierList() != nullptr && ! at.getModifierList()->getModifiers().isEmpty())
++            node = makeNode<SilentNode> (2);
++
+         if (! node)
+             return {};
+     }
+@@ -1849,6 +1875,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioTrack (AudioTrack& at,
+ 
+     node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+ 
++    if (EditNodeBuilder::createPostMuteTrackModulatorSendNode)
++        node = EditNodeBuilder::createPostMuteTrackModulatorSendNode (at, std::move (node), params);
++
+     if (! params.forRendering)
+     {
+         if (at.getWaveInputDevice().isEnabled())
+@@ -2448,4 +2477,8 @@ std::function<void (EditPlaybackContext&, const CreateNodeParams&, std::unique_p
+                     std::vector<std::unique_ptr<tracktion::graph::Node>>&)> EditNodeBuilder::augmentLiveCueGraph;
+ std::function<std::unique_ptr<tracktion::graph::Node> (Edit&, std::vector<std::unique_ptr<tracktion::graph::Node>>&, const CreateNodeParams&)> EditNodeBuilder::createCueRenderNode;
+ 
++std::function<std::unique_ptr<tracktion::graph::Node> (Track&, std::unique_ptr<tracktion::graph::Node>, tracktion::graph::PlayHeadState&, const CreateNodeParams&)> EditNodeBuilder::createPrePluginTrackModulatorNode;
++std::function<std::unique_ptr<tracktion::graph::Node> (AudioTrack&, std::unique_ptr<tracktion::graph::Node>, tracktion::graph::PlayHeadState&, const CreateNodeParams&)> EditNodeBuilder::createPreFaderTrackModulatorNode;
++std::function<std::unique_ptr<tracktion::graph::Node> (AudioTrack&, std::unique_ptr<tracktion::graph::Node>, const CreateNodeParams&)> EditNodeBuilder::createPostMuteTrackModulatorSendNode;
++
+ } // namespace tracktion::inline engine
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+index 45c6444..c3844ec 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+@@ -62,6 +62,11 @@ struct EditNodeBuilder
+     static std::function<void (EditPlaybackContext&, const CreateNodeParams&, std::unique_ptr<graph::Node>&,
+                                std::vector<std::unique_ptr<graph::Node>>&)> augmentLiveCueGraph;
+     static std::function<std::unique_ptr<graph::Node> (Edit&, std::vector<std::unique_ptr<graph::Node>>&, const CreateNodeParams&)> createCueRenderNode;
++
++    /** Track modulator hooks installed by the host application. */
++    static std::function<std::unique_ptr<graph::Node> (Track&, std::unique_ptr<graph::Node>, graph::PlayHeadState&, const CreateNodeParams&)> createPrePluginTrackModulatorNode;
++    static std::function<std::unique_ptr<graph::Node> (AudioTrack&, std::unique_ptr<graph::Node>, graph::PlayHeadState&, const CreateNodeParams&)> createPreFaderTrackModulatorNode;
++    static std::function<std::unique_ptr<graph::Node> (AudioTrack&, std::unique_ptr<graph::Node>, const CreateNodeParams&)> createPostMuteTrackModulatorSendNode;
+ };
+ 
+ //==============================================================================
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+index 588ccf4..a8a539d 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -118,7 +118,9 @@ void PluginNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationIn
+         automationAdjustmentTime = TimeDuration::fromSamples (-props.latencyNumSamples, sampleRate);
+ 
+     if (shouldUseFineGrainAutomation (*plugin))
+-        subBlockSizeToUse = std::max (128, 128 * juce::roundToInt (info.sampleRate / 44100.0));
++        subBlockSizeToUse = isRendering
++            ? std::max (64, 64 * juce::roundToInt (info.sampleRate / 44100.0))
++            : std::max (256, 256 * juce::roundToInt (info.sampleRate / 44100.0));
+ 
+     canProcessBypassed = balanceLatency
+                             && (dynamic_cast<ExternalPlugin*> (plugin.get()) != nullptr
+diff --git a/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h b/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h
+index 6e05c7a..8692536 100644
+--- a/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h
++++ b/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h
+@@ -25,9 +25,14 @@ public:
+ 
+     void process (int n)
+     {
+-        if (targetValue != currentValue)
+-            for (int i = 0; i < n; i++)
+-                getNextValue();
++        if (n <= 0 || targetValue == currentValue)
++            return;
++
++        const T step = delta * T (n);
++        if (currentValue < targetValue)
++            currentValue = juce::jmin (targetValue, currentValue + step);
++        else
++            currentValue = juce::jmax (targetValue, currentValue - step);
+     }
+ 
+     T getNextValue()

@@ -68,6 +68,8 @@ private:
     std::atomic<int> captureOverflows{0};
     std::atomic<int> callbackOverruns{0};
     std::atomic<double> maxProcessingMicros{0};
+    std::atomic<double> totalProcessingMicros{0};
+    std::atomic<juce::int64> processingCallbacks{0};
     juce::int64 capturedFrames = 0;
     bool loopbackAudio = false;
     int inputLatency = 0, outputLatency = 0;

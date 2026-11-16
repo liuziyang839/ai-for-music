@@ -49,6 +49,7 @@ private:
     void closeSegment(Recording&, double, bool returnToCurve);
     void timerCallback() override;
     void curveHasChanged(te::AutomatableParameter&) override {}
+    bool wantsAsyncValueNotification() const noexcept override { return false; }
     void parameterChangeGestureBegin(te::AutomatableParameter&) override;
     void parameterChangeGestureEnd(te::AutomatableParameter&) override;
 };

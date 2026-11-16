@@ -1,6 +1,7 @@
 #include "AutomationModes.h"
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "RemotePluginInstance.h"
 #include <cmath>
 #include <algorithm>
@@ -106,7 +107,8 @@ bool AutomationModes::writable(const Binding& binding) const {
     if (!track) return false;
     // Freeze renders a pre-fader prefix. Its surviving mixer/sends remain editable;
     // the macro bank still controls archived devices and stays locked.
-    if (isFrozenTrack(*track) && dynamic_cast<te::MacroParameter*>(binding.parameter.get())) return false;
+    if (isFrozenTrack(*track) && (dynamic_cast<te::MacroParameter*>(binding.parameter.get())
+        || isModulatorAutomationParam(*binding.parameter))) return false;
     if (binding.owner && controllingMacro(*binding.owner, binding.parameter->paramID).isNotEmpty()) return false;
     return true;
 }
