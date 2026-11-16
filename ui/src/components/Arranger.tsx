@@ -12,12 +12,13 @@ import { fadeBoundary, fadeGain, type FadeSide } from "../lib/fades";
 import { barAt, barsBetween, isMixTrack, snapBeat, trackColors, trackKindNames } from "../lib/music";
 import { T } from "../lib/theme";
 import { automaticTrackColors } from "../lib/trackRoles";
-import { arrangerApi, backend, cmd, getMeters, openDrums, transportRef, useStore, selectionFor, type Snap } from "../store";
+import { arrangerApi, backend, cmd, getMeters, openDrums, openPattern, transportRef, useStore, selectionFor, type Snap } from "../store";
 import { addPlugin, editorLabel, leafPlugins, openPluginEditor, showDeviceChain, type PluginChoice } from "../plugins";
 import { PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
+import { expandGroups, onePerGroup, synthesizeBlocker } from "../lib/patterns";
 import { openGroove } from "./Groove";
 import { midiToolItems } from "./MidiTools";
 import { openMidiRecall } from "./MidiRecall";
@@ -351,13 +352,21 @@ export function Arranger() {
       ctx.fillStyle = T.regionHead(base, selected);
       ctx.fillRect(x, y, cw, 15);
       if (c.player) drawPlayerClip(ctx, x, y, cw, ch, c.player.kind, T.regionInk);
+      const linked = !!c.patternId && !c.player;
+      if (linked) {
+        // Cross-track pattern: 2×2 block glyph in the header and a pattern-colour rail along the bottom.
+        ctx.fillStyle = "rgba(10,11,12,.78)";
+        for (const [gx, gy] of [[0, 0], [4, 0], [0, 4], [4, 4]]) ctx.fillRect(x + 6 + gx, y + 4 + gy, 3, 3);
+        ctx.fillStyle = c.color ?? base;
+        ctx.fillRect(x, y + ch - 3, cw, 3);
+      }
       if (cw > 22) {
         ctx.fillStyle = "rgba(10,11,12,.88)";
         ctx.font = "600 10.5px 'Inter Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif";
         ctx.textBaseline = "middle";
         const takes = c.takeStack ?? c.midiTakeStack;
         ctx.fillText(c.player ? `${PLAYER_NAMES[c.player.kind]} · ${c.name}` : takes ? `${c.name} · ${takes.takes.length} 遍` : c.warp ? `${c.name} · Warp` : c.name,
-          x + (c.player ? 22 : 6), y + 8, cw - (c.player ? 26 : 10));
+          x + (c.player ? 22 : linked ? 18 : 6), y + 8, cw - (c.player ? 26 : linked ? 22 : 10));
       }
       const cy = y + 17, chh = ch - 19;
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
@@ -735,6 +744,8 @@ export function Arranger() {
     let ids = st.selectedClipIds;
     if (e.ctrlKey) ids = ids.includes(clip.id) ? ids.filter((i) => i !== clip.id) : [...ids, clip.id];
     else if (!ids.includes(clip.id)) ids = [clip.id];
+    if (clip.patternInstanceId) ids = e.ctrlKey && !ids.includes(clip.id)
+      ? ids.filter((i) => !expandGroups(session, [clip.id]).includes(i)) : expandGroups(session, ids);
     st.selectClips(ids, clip.type === "midi" ? clip.id : st.editClipId);
 
     if (edge) {
@@ -775,7 +786,12 @@ export function Arranger() {
     }, async () => {
       const d = drag.current;
       if (!moved || d?.kind !== "move" || (d.dBeat === 0 && d.dTrack === 0 && !d.copy)) { drag.current = null; return; }
-      const destinations = clipsSel.map((c) => {
+      if (d.dTrack !== 0 && clipsSel.some((c) => c.patternInstanceId)) {
+        useStore.getState().toast("Pattern 片段固定在各自的轨道上，只能左右移动", "error");
+        drag.current = null;
+        return;
+      }
+      const destinations = onePerGroup(clipsSel).map((c) => {
         const owner = tracks.findIndex((t) => t.clips.some((x) => x.id === c.id));
         return { clip: c, target: tracks[Math.max(0, Math.min(tracks.length - 1, owner + d.dTrack))] };
       });
@@ -787,8 +803,8 @@ export function Arranger() {
       const newIds: string[] = [];
       for (const { clip: c, target } of destinations) {
         if (d.copy) {
-          const r = await cmd<{ clipId: string }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
-          if (r) newIds.push(r.clipId);
+          const r = await cmd<{ clipId: string; clipIds?: string[] }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
+          if (r) newIds.push(...(r.clipIds ?? [r.clipId]));
         } else await cmd("clip.move", { clipId: c.id, startBeat: c.startBeat + d.dBeat, trackId: target.id });
       }
       if (d.copy && newIds.length) useStore.getState().selectClips(newIds);
@@ -869,6 +885,19 @@ export function Arranger() {
             action: () => set({ editClipId: h.clip.id, dock: "editor", dockOpen: true }) },
           { label: h.clip.drumPatternId ? "编辑共享节奏" : "在步进格中编辑", icon: <I.Midi />, kbd: h.clip.drumPatternId ? "双击" : undefined,
             action: () => h.clip.drumPatternId ? openDrums(h.track.id, h.clip) : set({ selectedClipIds: [h.clip.id], editClipId: h.clip.id, dock: "steps", dockOpen: true }) },
+          ...(h.clip.patternId ? [
+            { header: "Pattern" },
+            { label: "编辑 Pattern", icon: <I.Grid />, note: "改动会同步到所有放置处", action: () => openPattern(h.clip.patternId) },
+            { label: "独立为变奏", action: () => cmd<{ patternId: string }>("pattern.make_unique", { instanceId: h.clip.patternInstanceId })
+              .then((r) => r && useStore.setState({ patternEditId: r.patternId })) },
+            { label: "解除为普通 MIDI", note: "音符保留，不再跟随 Pattern", action: () => cmd("pattern.detach", { instanceId: h.clip.patternInstanceId }) },
+            { sep: true as const },
+          ] : (() => {
+            const blocker = synthesizeBlocker(st.session, ids);
+            return ids.length > 1 || !blocker ? [{ label: "合成 Pattern", icon: <I.Grid />, disabled: !!blocker, note: blocker ?? "所选片段变成一个跨轨 Pattern",
+              action: () => cmd<{ patternId: string; clipIds: string[] }>("pattern.from_clips", { clipIds: ids })
+                .then((r) => { if (r) { useStore.getState().selectClips(r.clipIds); openPattern(r.patternId); } }) }] : [];
+          })()),
           { label: "从 MIDI 提取律动…", icon: <I.Note />, action: () => openGroove({ mode: "capture", source: { clipId: h.clip.id } }) },
           { label: "对所选 MIDI 应用律动…", icon: <I.Magnet />, action: () => openGroove({ mode: "apply", targets: midiTargets }) },
             ...(!h.clip.player ? midiToolItems(h.clip, ids) : []),
@@ -887,7 +916,7 @@ export function Arranger() {
         { label: "智能速度…", icon: <I.Wave />, action: () => openSmartTempo(h.clip.id) },
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
-        { label: "在此处拆分", icon: <I.Scissors />, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
+        { label: "在此处拆分", icon: <I.Scissors />, disabled: !!h.clip.patternId, note: h.clip.patternId ? "先解除 Pattern 才能拆分" : undefined, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
         { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
         ...(h.clip.type === "midi" && !h.clip.player ? [{ label: "量化到 1/16", action: () => cmd("midi.quantize", { clipIds: midiTargets.map(target => target.clipId), grid: 0.25 }) }] : []),
         { label: "缩放到所选", kbd: "Z", action: zoomToFit },
@@ -1290,9 +1319,9 @@ export async function duplicateClips(ids: string[]) {
   const start = Math.min(...clips.map((c) => c.startBeat));
   const end = Math.max(...clips.map((c) => c.startBeat + c.lengthBeats));
   const out: string[] = [];
-  for (const c of clips) {
-    const r = await cmd<{ clipId: string }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + (end - start) });
-    if (r) out.push(r.clipId);
+  for (const c of onePerGroup(clips)) {
+    const r = await cmd<{ clipId: string; clipIds?: string[] }>("clip.duplicate", { clipId: c.id, startBeat: c.startBeat + (end - start) });
+    if (r) out.push(...(r.clipIds ?? [r.clipId]));
   }
   useStore.getState().selectClips(out);
 }

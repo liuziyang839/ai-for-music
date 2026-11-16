@@ -19,7 +19,7 @@ function clipIdsFor(track: Session["tracks"][number]) {
 let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "players";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "players";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -85,6 +85,8 @@ interface State {
   } } | null;
   crossfadeIds: [string, string] | null;
   drumPatternId: string | null;
+  /** Cross-track pattern open in the Pattern dock. */
+  patternEditId: string | null;
   drumTab: "pads" | "patterns";
   instrumentOutputsId: string | null;
   trackRenderAction: TrackRenderAction | null;
@@ -149,6 +151,7 @@ export const useStore = create<State>((set, get) => ({
   macroView: null,
   crossfadeIds: null,
   drumPatternId: null,
+  patternEditId: null,
   drumTab: "patterns",
   instrumentOutputsId: null,
   trackRenderAction: null,
@@ -194,7 +197,7 @@ export const useStore = create<State>((set, get) => ({
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
         songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
-        drumPatternId: null, drumTab: "patterns", warpPage: "anchors",
+        drumPatternId: null, patternEditId: null, drumTab: "patterns", warpPage: "anchors",
         midiImport: null, showMidiExport: false, mixExport: null,
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
       ...(recorded ? { dock: "takes", dockOpen: true, editClipId: recorded.id, selectedClipIds: [recorded.id] } : {}),
@@ -485,6 +488,11 @@ export function openDrums(trackId?: string, clip?: { id: string; drumPatternId?:
     ...(trackId ? { selectedTrackId: trackId } : {}),
     ...(clip ? { editClipId: clip.id, selectedClipIds: scene ? [] : [clip.id], drumPatternId: clip.drumPatternId ?? null } : {}),
   });
+}
+
+/** Opens the Pattern dock on a cross-track pattern (or the library when none is given). */
+export function openPattern(patternId?: string | null) {
+  useStore.setState({ dock: "patterns", dockOpen: true, ...(patternId !== undefined ? { patternEditId: patternId } : {}) });
 }
 
 // Wire engine events into the store.

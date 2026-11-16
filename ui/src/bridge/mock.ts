@@ -7,6 +7,7 @@ import type {
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
+import { mockPatternHandlers } from "./mockPatterns";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -73,7 +74,7 @@ function initialSession(): Session {
     timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
     punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, midiMode: "replace", phase: "idle" },
     metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
-    positionBeats: 0, positionSeconds: 0, lengthBeats: 64, audioDevice: "扬声器 (UU远程虚拟音频设备)",
+    positionBeats: 0, positionSeconds: 0, lengthBeats: 96, audioDevice: "扬声器 (UU远程虚拟音频设备)",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
     master: { gainDb: 0, pan: 0, plugins: [plugin("Pro-L 2", "effect", false, "FabFilter")] },
     tracks: [
@@ -820,6 +821,21 @@ export function createMockBackend(): Backend {
   Object.assign(read, drums.read);
   Object.assign(write, drums.write);
   Object.assign(write, mockSceneHandlers(() => s));
+  const patterns = mockPatternHandlers(() => s, { ...write });
+  Object.assign(read, patterns.read);
+  Object.assign(write, patterns.write);
+  { // Demo: a two-lane groove placed twice after the existing arrangement.
+    const kit = s.tracks.find((t) => t.drumRack), keys = s.tracks.find((t) => t.name === "Chords");
+    if (kit && keys) {
+      const beat = (pitch: number, at: number[], len = 0.25, velocity = 100) => at.map((startBeat) => ({ pitch, startBeat, lengthBeats: len, velocity }));
+      const made = patterns.write["pattern.save"]({ name: "Groove A", color: "#e8955a", lengthBeats: 16, lanes: [
+        { trackId: kit.id, notes: [...beat(36, [0, 2.5, 4, 8, 10.5, 12]), ...beat(38, [1, 3, 5, 7, 9, 11, 13, 15]), ...beat(42, Array.from({ length: 32 }, (_, i) => i / 2), 0.25, 70)] },
+        { trackId: keys.id, notes: [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]].flatMap((ch, i) => ch.map((pitch) => ({ pitch, startBeat: i * 4, lengthBeats: 3.5, velocity: 90 }))) },
+      ] }) as { id: string };
+      patterns.write["pattern.place"]({ patternId: made.id, startBeat: 64 });
+      patterns.write["pattern.place"]({ patternId: made.id, startBeat: 80 });
+    }
+  }
   const noUndo = new Set(["audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

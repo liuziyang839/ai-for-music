@@ -8,7 +8,7 @@ import { T } from "../lib/theme";
 
 import { effectiveScale, inScale, movePitch, pitchRows, referenceNotes, snapPitch, SCALES } from "../lib/midiTools";
 export { SCALES } from "../lib/midiTools";
-import { backend, cmd, findSceneCell, openDrums, transportRef, useStore } from "../store";
+import { backend, cmd, findSceneCell, openDrums, openPattern, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
 import { openHarmony } from "./Harmony";
@@ -747,6 +747,9 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         useStore.setState({ editClipId: e.target.value, selectedTrackId: owner?.id ?? track.id });
       }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</select>}
       <span className="label">{notes.length} 音符</span>
+      {clip.patternId && <button className="btn on small" onClick={() => openPattern(clip.patternId)}
+        title="这是跨轨 Pattern 的一处放置：在这里改音符，所有放置处一起变">
+        Pattern · 同步 {session?.patterns?.find((p) => p.id === clip.patternId)?.instanceCount ?? 1} 处</button>}
       {clip.player ? <>
         <button className="btn on small" onClick={() => useStore.getState().set({ dock: "players" })}>演奏员</button>
         <button className="btn small" onClick={() => cmd("players.convert", { clipId: clip.id })}>转为 MIDI</button>

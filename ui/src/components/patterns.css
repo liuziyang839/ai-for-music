@@ -1,0 +1,102 @@
+/* Cross-track pattern dock. Library | lanes (channel-rack rows) | where it is used.
+   --pc is the pattern colour, --lane the lane's track colour. Built on device.css tokens. */
+.pat { height: 100%; display: flex; min-height: 0; overflow: hidden; }
+
+/* ---------- library ---------- */
+.pat-lib { flex: none; width: 212px; display: flex; flex-direction: column; min-height: 0; background: var(--panel-2); border-right: 1px solid var(--seam); }
+.pat-lib-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 8px 6px 12px; font-size: 11px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.pat-lib-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+.pat-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px 6px 12px; border: 0; border-radius: 5px; cursor: pointer;
+  background: transparent; color: var(--text); text-align: left; position: relative; font: inherit;
+}
+.pat-item::before { content: ""; position: absolute; left: 4px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--pc); }
+.pat-item:hover { background: var(--panel-3); }
+.pat-item.on { background: color-mix(in srgb, var(--pc) 16%, var(--panel-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 45%, transparent); }
+.pat-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pat-item-name { font-size: 12px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-item-sub { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+.pat-lib-empty { padding: 14px 8px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.pat-synth { margin: 6px 8px 8px; justify-content: center; }
+
+/* ---------- empty state ---------- */
+.pat-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--text-3); font-size: 12px; }
+.pat-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+.pat-empty span { max-width: 480px; line-height: 1.6; }
+.pat-empty-actions { display: flex; gap: 6px; margin-top: 4px; }
+
+/* ---------- editor bar ---------- */
+.pat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.pat-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam); overflow-x: auto; scrollbar-width: none; }
+.pat-bar::-webkit-scrollbar { display: none; }
+.pat-bar > * { flex: none; }
+.pat-swatch { width: 18px; height: 18px; border-radius: 4px; background: var(--pc); cursor: pointer; position: relative; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+.pat-swatch input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+.pat-name { width: 170px; font-weight: 600; }
+.pat-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
+.pat-fill { flex: 1 1 0 !important; min-width: 4px; }
+.pat-label { font-size: 10.5px; color: var(--text-3); }
+.pat-stepper { display: inline-flex; align-items: center; height: 22px; border-radius: 4px; background: var(--inset); overflow: hidden; }
+.pat-stepper button { width: 20px; height: 100%; border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: 600 12px var(--font); }
+.pat-stepper button:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
+.pat-stepper button:disabled { opacity: .35; cursor: default; }
+.pat-stepper span { min-width: 54px; text-align: center; font: 11px var(--mono); color: var(--text); }
+.pat-scene { width: 110px; }
+
+/* ---------- lanes ---------- */
+.pat-rack-scroll { flex: 1 1 auto; min-height: 48px; overflow: auto; padding: 0 10px 8px 0; scrollbar-gutter: stable; }
+.pat-rack { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 100%; }
+.pat-ruler { position: sticky; top: 0; z-index: 3; display: flex; height: 22px; background: var(--panel); }
+.pat-corner { position: sticky; left: 0; z-index: 2; flex: none; width: 196px; padding: 5px 0 0 12px; font-size: 10px; color: var(--text-3); background: var(--panel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pat-ruler-beats { position: relative; flex: 1; }
+.pat-ruler-beats span { position: absolute; top: 6px; height: 16px; padding-left: 3px; font: 9.5px var(--mono); color: var(--text-3); opacity: .7; border-left: 1px solid var(--seam); }
+.pat-ruler-beats span.bar { color: var(--text); opacity: 1; font-weight: 600; border-left-color: var(--pc); }
+.pat-lane { display: flex; flex-direction: column; gap: 2px; }
+.pat-lane.drum + .pat-lane, .pat-lane + .pat-lane.drum { margin-top: 4px; }
+.pat-row { display: flex; height: 26px; flex: none; }
+.pat-row.sub { height: 22px; }
+.pat-row.sub .pat-row-name { padding-left: 24px; background: color-mix(in srgb, var(--panel-3) 70%, var(--panel)); }
+.pat-row-head { position: sticky; left: 0; z-index: 2; flex: none; width: 196px; display: flex; gap: 2px; padding: 0 6px 0 10px; background: var(--panel); }
+.pat-row-name {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 0; border-radius: 4px; cursor: pointer;
+  background: var(--panel-3); color: var(--text); font: 500 11.5px var(--font); text-align: left; box-shadow: inset 3px 0 0 var(--lane);
+}
+.pat-row-name:hover { background: var(--raised); }
+.pat-row-track { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-row-meta { flex: none; font: 9.5px var(--mono); color: var(--text-3); }
+.pat-row-pitch { flex: none; font-size: 10.5px; color: var(--text-2); white-space: nowrap; }
+.pat-row:not(.sub) .pat-row-pitch { color: var(--text-3); }
+.pat-row-roll.ghost { background: transparent; cursor: default; }
+.pat-led { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--lane); box-shadow: 0 0 6px color-mix(in srgb, var(--lane) 70%, transparent); }
+.pat-row-roll { flex: none; width: 24px; border: 0; border-radius: 4px; background: var(--inset); color: var(--text-3); cursor: pointer; display: grid; place-items: center; }
+.pat-row-roll:hover { color: var(--text); background: var(--panel-3); }
+.pat-steps { position: relative; flex: 1; }
+.pat-step {
+  position: absolute; top: 0; bottom: 0; width: calc(var(--cell) - 2px); padding: 0; border: 0; border-radius: 3px; cursor: pointer; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 8%, var(--panel)); box-shadow: inset 0 -2px 0 rgba(0,0,0,.16); touch-action: none;
+}
+.pat-step.alt { background: color-mix(in srgb, var(--text) 14%, var(--panel)); }
+.pat-step:hover:not(:disabled) { background: color-mix(in srgb, var(--lane) 22%, var(--panel)); }
+.pat-step.on { background: color-mix(in srgb, var(--lane) 30%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane) 60%, transparent); }
+.pat-step .pat-vel { position: absolute; left: 0; right: 0; bottom: 0; background: var(--lane); pointer-events: none; }
+/* another pitch starts in this cell (edited in the piano roll) */
+.pat-step.other::after { content: ""; position: absolute; top: 3px; right: 3px; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--lane) 80%, var(--text)); opacity: .8; }
+.pat-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pat-step:disabled { cursor: default; }
+.pat-row-add { height: 26px; }
+.pat-add { position: sticky; left: 10px; width: 176px; margin-left: 10px; height: 24px; font-size: 11px; }
+
+/* ---------- where it is used ---------- */
+.pat-uses { flex: none; display: flex; align-items: center; gap: 5px; padding: 5px 10px; border-top: 1px solid var(--seam); background: var(--panel-2); overflow-x: auto; scrollbar-width: none; }
+.pat-uses::-webkit-scrollbar { display: none; }
+.pat-uses > * { flex: none; }
+.pat-use {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 3px 0 8px; border: 0; border-radius: 11px; cursor: pointer;
+  background: color-mix(in srgb, var(--pc) 18%, var(--panel-3)); color: var(--text); font: 500 11px var(--font);
+}
+.pat-use.scene { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 55%, transparent); }
+.pat-use:hover { background: color-mix(in srgb, var(--pc) 30%, var(--panel-3)); }
+.pat-use em { font-style: normal; font-size: 9.5px; color: var(--text-3); }
+.pat-use-more { width: 16px; height: 16px; border-radius: 8px; display: grid; place-items: center; color: var(--text-3); line-height: 1; }
+.pat-use-more:hover { background: rgba(0,0,0,.2); color: var(--text); }
+.pat-uses-empty { font-size: 11px; color: var(--text-3); }
