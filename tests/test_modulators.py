@@ -45,7 +45,9 @@ def managed_host(exe: Path, **kwargs):
             shutil.rmtree(ws, ignore_errors=True)
 
 RATE = 48000
-RENDER_SUBBLOCK = 64
+# Control step of a plugin moved by a track modulator (PluginNode: 256 samples at 44.1/48 kHz,
+# offline and realtime alike; unmodulated plugins keep Tracktion's 128).
+RENDER_SUBBLOCK = 256
 DC_LEVEL = 0.05
 REPORT_PATH = ROOT / ".runtime/modulators.json"
 

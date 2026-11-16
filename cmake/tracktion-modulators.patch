@@ -349,10 +349,19 @@ index e266e23..ef6b70d 100644
              SCOPED_REALTIME_CHECK
              parameterChangedCaller.triggerAsyncUpdate();
 diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
-index d7ea66c..4202937 100644
+index d7ea66c..ef14168 100644
 --- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
 +++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
-@@ -240,10 +240,27 @@ public:
+@@ -153,6 +153,8 @@ public:
+ 
+     /** Returns true if any ModifierSources are currently in use by assignments. */
+     bool hasActiveModifierAssignments() const;
++    /** True when an additive AFM track modulator (not a macro or legacy modifier) moves this parameter. */
++    bool hasAdditiveModulation() const noexcept    { return hasAdditiveModulator.load (std::memory_order_relaxed); }
+ 
+     /** Returns all the current ModifierAssignments. */
+     juce::ReferenceCountedArray<ModifierAssignment> getAssignments() const;
+@@ -240,10 +242,27 @@ public:
  
          /** Called when this parameter starts or stops recording. */
          virtual void recordingStatusChanged (AutomatableParameter&) {}
@@ -382,7 +391,7 @@ index d7ea66c..4202937 100644
  
      /** @internal */
      struct ScopedActiveParameter
-@@ -288,6 +305,10 @@ protected:
+@@ -288,6 +307,10 @@ protected:
      std::atomic<float> liveValue { 0.0f };
      std::atomic<bool> realtimeTouch { false };
      std::atomic<float> realtimeValue { 0.0f };
@@ -664,20 +673,71 @@ index 45c6444..c3844ec 100644
  
  //==============================================================================
 diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
-index 588ccf4..a8a539d 100644
+index 588ccf4..5d399f0 100644
 --- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
 +++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
-@@ -118,7 +118,9 @@ void PluginNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationIn
+@@ -24,6 +24,18 @@ namespace
+ 
+         return true;
+     }
++
++    // Plugins moved by additive track modulators use a 256-sample control step (offline and realtime
++    // alike, so exports match playback). Everything else keeps Tracktion's 128 samples so existing
++    // projects and plain automation render bit-identically.
++    static bool hasAdditiveModulation (Plugin& p)
++    {
++        for (auto* param : p.getAutomatableParameters())
++            if (param != nullptr && param->hasAdditiveModulation())
++                return true;
++
++        return false;
++    }
+ }
+ 
+ //==============================================================================
+@@ -118,7 +130,11 @@ void PluginNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationIn
          automationAdjustmentTime = TimeDuration::fromSamples (-props.latencyNumSamples, sampleRate);
  
      if (shouldUseFineGrainAutomation (*plugin))
 -        subBlockSizeToUse = std::max (128, 128 * juce::roundToInt (info.sampleRate / 44100.0));
-+        subBlockSizeToUse = isRendering
-+            ? std::max (64, 64 * juce::roundToInt (info.sampleRate / 44100.0))
-+            : std::max (256, 256 * juce::roundToInt (info.sampleRate / 44100.0));
++    {
++        alignControlToTimeline = hasAdditiveModulation (*plugin);
++        const int controlStep = alignControlToTimeline ? 256 : 128;
++        subBlockSizeToUse = std::max (controlStep, controlStep * juce::roundToInt (info.sampleRate / 44100.0));
++    }
  
      canProcessBypassed = balanceLatency
                              && (dynamic_cast<ExternalPlugin*> (plugin.get()) != nullptr
+@@ -244,6 +260,17 @@ void PluginNode::process (ProcessContext& pc)
+                 numSamplesThisBlock = std::min (numSamplesThisBlock, (choc::buffer::FrameCount) (controlEnd - phase));
+                 automationTime = TimePosition::fromSamples (timelineSample - phase + controlStart, sampleRate);
+             }
++            else if (subBlockSizeToUse > 0 && alignControlToTimeline)
++            {
++                // Modulated plugins: cut control blocks on the song's sample grid and evaluate at the grid
++                // point, so the same song position gets the same value wherever playback or export starts.
++                const auto timelineSample = toSamples (blockTimeRange.getStart() + automationAdjustmentTime, sampleRate)
++                                              + (int64_t) numSamplesDone;
++                const auto step = (int64_t) subBlockSizeToUse;
++                const auto phase = ((timelineSample % step) + step) % step;
++                numSamplesThisBlock = std::min (numSamplesThisBlock, (choc::buffer::FrameCount) (step - phase));
++                automationTime = TimePosition::fromSamples (timelineSample - phase, sampleRate);
++            }
+ 
+             auto outputAudioBuffer = toAudioBuffer (outputAudioView.getFrameRange (frameRangeWithStartAndLength (numSamplesDone, numSamplesThisBlock)));
+ 
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h
+index 9000b7e..36b6d1c 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h
+@@ -70,6 +70,7 @@ private:
+     int latencyNumSamples = 0, maxNumChannels = -1;
+     tracktion::engine::MidiMessageArray midiMessageArray;
+     int subBlockSizeToUse = -1;
++    bool alignControlToTimeline = false;
+     bool balanceLatency = true, canProcessBypassed = false;
+     TimeDuration automationAdjustmentTime;
+ 
 diff --git a/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h b/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h
 index 6e05c7a..8692536 100644
 --- a/modules/tracktion_engine/plugins/effects/tracktion_FourOscPlugin.h
