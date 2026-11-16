@@ -74,7 +74,7 @@ const fixture = { name: "midi-editor-fixture", setup(b) {
     portal: `export const createPortal=children=>children;`,
     store: `const f=globalThis.midiFixture; export const useStore=Object.assign(fn=>fn(f.state),{getState:()=>f.state,setState:p=>Object.assign(f.state,p)});
       export const cmd=async(m,p)=>{f.calls.push([m,p]);return f.response??true}; export const backend={request:async(m,p)=>{f.calls.push([m,p]);return {ok:true,result:true}}};
-      export const transportRef={current:{positionBeats:4,playing:false}}; export const findSceneCell=()=>undefined; export const openDrums=()=>{};`,
+      export const transportRef={current:{positionBeats:4,playing:false}}; export const findSceneCell=()=>undefined; export const openDrums=()=>{}; export const openPattern=()=>{};`,
     canvas: `const f=globalThis.midiFixture; export const useCanvas=fn=>{f.canvases.push(fn);return {current:null}};
       export const roundRect=(ctx,...args)=>ctx.rect(...args); export const dragPointer=(_e,move,end)=>{
         if(f.pointerMove)move(f.pointerMove.dx,f.pointerMove.dy,{shiftKey:false,altKey:false}); end?.(f.pointerMove?.dx??0,f.pointerMove?.dy??0)};`,
