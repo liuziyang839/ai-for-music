@@ -56,6 +56,7 @@ export const METHOD_NAMES: Record<string, string> = {
   "scene.launch": "启动场景片段", "scene.stop": "停止场景片段", "scene.return": "返回编曲",
   "scene.capture_begin": "开始捕捉场景", "scene.capture_end": "结束捕捉场景", "scene.capture_write": "把场景写入编曲",
   "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.color_batch": "按用途配色", "track.move": "移动轨道",
+  "midi.logical": "逻辑编辑器", "logical.preset_save": "保存逻辑预设", "logical.preset_delete": "删除逻辑预设",
   "cue.add": "新建耳返", "cue.set": "调整耳返", "cue.remove": "删除耳返", "cue.send_set": "调整耳返发送", "cue.send_remove": "移除耳返发送", "cue.copy_main": "从主混音复制耳返", "transport.metronome_target": "节拍器去向", "track.enable": "启用/禁用轨道", "render.cue": "导出耳返混音",
   "track.freeze": "冻结轨道", "track.unfreeze": "解冻轨道", "track.bounce": "转为音频轨",
   "takes.choose": "选择录次", "takes.import": "添加录次", "takes.rename": "录次名称", "takes.crossfade_set": "录次交叉淡化",

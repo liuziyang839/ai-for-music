@@ -25,26 +25,32 @@ export function mockLogicalHandlers(state: () => Session, barAt: (beat: number, 
     if (p.presetName !== undefined) {
       if (p.conditions !== undefined || p.actions !== undefined) throw new Error("presetName cannot be combined with conditions or actions");
       const preset = [...FACTORY_PRESETS, ...user].find((x) => x.name === p.presetName);
-      if (!preset) throw new Error("Logical preset not found");
-      return { mode: p.mode ?? preset.mode, conditions: preset.conditions, actions: preset.actions };
+      if (!preset) throw new Error(`Logical preset not found: ${p.presetName}`);
+      if (p.mode !== undefined && p.mode !== preset.mode) throw new Error("presetName mode conflicts with explicit mode");
+      return { mode: preset.mode, conditions: preset.conditions, actions: preset.actions };
     }
-    if (!["select", "transform", "delete", "copy"].includes(p.mode)) throw new Error("mode must be select, transform, delete or copy");
+    if (p.mode === undefined) throw new Error('missing string "mode"');
+    if (!["select", "transform", "delete", "copy"].includes(p.mode)) throw new Error(`invalid mode "${p.mode}" (expected select, transform, delete, or copy)`);
     const rule: LogicalRule = { mode: p.mode, conditions: p.conditions ?? [], actions: p.actions ?? [] };
-    if ((rule.mode === "select" || rule.mode === "delete") && rule.actions.length) throw new Error(`Actions are not allowed in ${rule.mode} mode`);
+    if ((rule.mode === "select" || rule.mode === "delete") && rule.actions.length) throw new Error("actions must be empty in select or delete mode");
+    if ((rule.mode === "transform" || rule.mode === "copy") && !rule.actions.length) throw new Error("transform and copy modes require 1..16 actions");
     const problem = ruleProblems(rule)[0];
-    if (problem) throw new Error(problem.where === "rule" ? (rule.actions.length ? problem.text : "Transform and copy modes need at least one action")
-      : `${problem.where === "condition" ? "Condition" : "Action"} ${problem.index}: ${problem.text}`);
+    if (problem) throw new Error(problem.where === "rule" ? problem.text : `${problem.where === "condition" ? "Condition" : "Action"} ${problem.index}: ${problem.text}`);
     return rule;
   };
   const run = (p: any, commit: boolean) => {
     const targets = p.targets as LogicalTarget[] | undefined;
-    if (!Array.isArray(targets) || !targets.length) throw new Error("targets must list at least one clip");
+    if (!Array.isArray(targets)) throw new Error("targets must be an array");
+    if (!targets.length || targets.length > 128) throw new Error("Choose 1..128 MIDI clips");
     const rule = resolve(p);
-    let matchedCount = 0, clamped = 0, changed = false;
+    let matchedCount = 0, clamped = 0, changed = 0;
     const plans = targets.map((t) => {
       const clip = findClip(t.clipId);
-      if (clip.type !== "midi") throw new Error("Logical editing needs MIDI clips");
-      if (clip.harmonyPart || clip.drumPatternId || clip.player) throw new Error("Unlink this clip before editing its notes");
+      if (clip.type !== "midi") throw new Error("MIDI clip required");
+      if (clip.player) throw new Error("请先转为 MIDI，再编辑演奏员音符");
+      if (clip.harmonyPart) throw new Error("Detach the harmony part before editing its notes");
+      if (clip.drumPatternId) throw new Error("Detach the drum pattern before editing its MIDI notes");
+      if (commit && rule.mode !== "select" && state().recording) throw new Error("Stop recording before editing MIDI tools");
       const notes = clip.notes ?? [];
       const r = runRule(notes, rule, context(clip), p.seed ?? 0, t.noteIndices);
       matchedCount += r.matched.length; clamped += r.clamped;
@@ -53,7 +59,7 @@ export function mockLogicalHandlers(state: () => Session, barAt: (beat: number, 
     const clips = plans.map(({ clip, r }) => {
       if (commit && rule.mode !== "select" && r.matched.length) {
         clip.notes = r.notes.map((n) => n.noteId ? n : { ...n, noteId: uid() });
-        changed = true;
+        changed += r.matched.length;
       }
       return { clipId: clip.id, matched: r.matched, ...(p.preview ? { notes: r.notes } : {}) };
     });
@@ -74,19 +80,19 @@ export function mockLogicalHandlers(state: () => Session, barAt: (beat: number, 
     "midi.logical": (p) => run(p, true),
     "logical.preset_save": (p) => {
       const name = checkName(p.name);
-      if (FACTORY_PRESETS.some((x) => x.name === name)) throw new Error("Factory presets cannot be overwritten");
+      if (FACTORY_PRESETS.some((x) => x.name === name)) throw new Error(`Factory preset cannot be overwritten: ${name}`);
       const rule = resolve({ ...p.preset, targets: undefined });
       const preset: LogicalPreset = { name, ...rule, ...(p.preset?.description ? { description: String(p.preset.description) } : {}) };
       const at = user.findIndex((x) => x.name === name);
-      if (at >= 0) user[at] = preset; else { if (user.length >= 200) throw new Error("Too many user presets (maximum 200)"); user.push(preset); }
+      if (at >= 0) user[at] = preset; else { if (user.length >= 200) throw new Error("Maximum of 200 user logical presets reached"); user.push(preset); }
       return structuredClone(preset);
     },
     "logical.preset_delete": (p) => {
-      if (FACTORY_PRESETS.some((x) => x.name === p.name)) throw new Error("Factory presets cannot be deleted");
+      if (FACTORY_PRESETS.some((x) => x.name === p.name)) throw new Error(`Factory preset cannot be deleted: ${p.name}`);
       const at = user.findIndex((x) => x.name === p.name);
-      if (at < 0) throw new Error("Logical preset not found");
+      if (at < 0) throw new Error(`Logical preset not found: ${p.name}`);
       user.splice(at, 1);
-      return { removed: p.name };
+      return { deleted: true, name: p.name };
     },
   };
   /** midi.logical is read-only for previews and select mode. */

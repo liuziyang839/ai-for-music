@@ -286,6 +286,18 @@ export async function togglePlayback() {
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/Factory preset cannot be overwritten/i, "内置预设不能覆盖，请换个名字"],
+    [/Factory preset cannot be deleted/i, "内置预设不能删除"],
+    [/Maximum of 200 user logical presets/i, "我的预设最多 200 个"],
+    [/^Logical preset not found/i, "这个预设已不存在，请刷新"],
+    [/Preset name must be 1 to 60 characters/i, "预设名称须为 1–60 个字符且不换行"],
+    [/(inScale|toScale) requires an active project or clip scale/i, "片段的调式是「无音阶」，请先在调式设置里选一个调"],
+    [/value must be <= value2/i, "下限不能大于上限"],
+    [/" out of range \(/i, "数值超出允许范围"],
+    [/Choose 1\.\.128 MIDI clips/i, "一次最多处理 128 个 MIDI 片段"],
+    [/MIDI clip exceeds 200000 events/i, "片段事件超过 200000 个，请减少叠加副本"],
+    [/Stop recording before editing MIDI tools/i, "录音中不能用 MIDI 工具改写音符"],
+    [/^MIDI clip required/i, "这里只能处理 MIDI 片段"],
     [/Stop recording before adding or removing cues/i, "录音中不能新建或删除耳返"],
     [/Project cue limit reached/i, "最多 4 个耳返"],
     [/Stop recording before changing cue output routing/i, "录音中不能改耳返的输出声道"],

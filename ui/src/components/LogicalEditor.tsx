@@ -8,7 +8,7 @@ import {
   type ActOp, type ActProperty, type CondOp, type CondProperty, type LogicalAction, type LogicalCondition,
   type LogicalPreset, type LogicalResult, type LogicalRule,
 } from "../lib/logical";
-import { backend, cmd, useStore } from "../store";
+import { backend, cmd, translateError, useStore } from "../store";
 import "./logical.css";
 
 export function openLogicalEditor(focusClipId: string, clipIds: string[] = [focusClipId], noteIndices?: number[]) {
@@ -126,11 +126,11 @@ function LogicalPanel({ clips }: { clips: Clip[] }) {
   const filter = (list: LogicalPreset[]) => q ? list.filter((p) => (p.name + (p.description ?? "")).toLowerCase().includes(q)) : list;
   const hostRow = hostError ? errorRow(hostError) : null;
   const rowError = (where: "condition" | "action", i: number) =>
-    problems.find((p) => p.where === where && p.index === i + 1)?.text ?? (hostRow?.where === where && hostRow.index === i + 1 ? hostError!.replace(/^\w+\s+\d+:\s*/, "") : undefined);
+    problems.find((p) => p.where === where && p.index === i + 1)?.text ?? (hostRow?.where === where && hostRow.index === i + 1 ? translateError(hostError!.replace(/^\w+\s+\d+:\s*/, "")) : undefined);
   const blockers = [
     ...linked.map((c) => `「${c.name}」是${linkedText(c)}，先解除联动再编辑音符`),
     ...problems.filter((p) => p.where === "rule").map((p) => p.text),
-    ...(hostError && !hostRow ? [hostError] : []),
+    ...(hostError && !hostRow ? [translateError(hostError)] : []),
   ];
   const canApply = !busy && !blockers.length && !problems.length && !!preview && preview.matchedCount > 0;
   const mode = MODES.find((m) => m.id === rule.mode)!;
@@ -297,14 +297,14 @@ function CondRow({ index, c, error, onChange, onRemove }: { index: number; c: Lo
   else if (m.kind === "rank") body = <select className="input lg-sel" aria-label={`${label} 位置`} value={num(c.value) ?? -1} onChange={(e) => onChange({ ...c, value: Number(e.target.value) })}>
     {RANKS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>;
   else if (c.op === "every") body = <span className="lg-inline">每 <NumField value={num(c.value)} onChange={(v) => onChange({ ...c, value: v })} min={1} max={64} step={1} width={48} label={`${label} N`} />
-    个中的第 <NumField value={c.value2} onChange={(v) => onChange({ ...c, value2: v })} min={1} max={64} step={1} width={48} label={`${label} M`} /> 个</span>;
+    个中的第 <NumField value={c.value2 === undefined ? 1 : c.value2 + 1} onChange={(v) => onChange({ ...c, value2: v - 1 })} min={1} max={1024} step={1} width={48} label={`${label} M`} /> 个</span>;
   else if (c.op === "inside" || c.op === "outside") body = <span className="lg-inline">{value(num(c.value), (v) => onChange({ ...c, value: v }), "下限")}<span className="lg-to">到</span>{value(c.value2, (v) => onChange({ ...c, value2: v }), "上限")}</span>;
   else body = value(num(c.value), (v) => onChange({ ...c, value: v }), "数值");
   const changeProp = (p: CondProperty) => onChange({ ...defaultCondition(p), not: c.not });
   const changeOp = (op: CondOp) => {
     const two = op === "inside" || op === "outside";
     const next: LogicalCondition = { ...c, op };
-    if (op === "every") { next.value = 2; next.value2 = 1; }
+    if (op === "every") { next.value = 2; next.value2 = 0; }
     else if (two && c.value2 === undefined) next.value2 = typeof c.value === "number" ? c.value + (m.kind === "percent" ? 0.25 : m.step * (m.kind === "pitch" ? 12 : 8)) : undefined;
     else if (!two && c.op === "every") next.value = m.def;
     if (!two && op !== "every") delete next.value2;
@@ -341,7 +341,8 @@ function ActRow({ index, a, error, onChange, onRemove }: { index: number; a: Log
   if (f.none) body = <span className="lg-quiet">{a.op === "toScale" ? "按片段的调式，平局向下" : "静音的取消，没静音的静音"}</span>;
   else if (a.property === "muted") body = <div className="seg">{[[true, "静音"], [false, "取消静音"]].map(([v, t]) =>
     <button key={String(v)} className={"btn" + (!!a.value === v ? " on" : "")} onClick={() => onChange({ ...a, value: v as boolean })}>{t as string}</button>)}</div>;
-  else if (a.op === "compress") body = <span className="lg-inline">以 {field(num(a.value), (v) => onChange({ ...a, value: v }), "中心", undefined)} 为中心，距离变为 {field(a.value2, (v) => onChange({ ...a, value2: v }), "比例", "%")}</span>;
+  else if (a.op === "compress") body = <span className="lg-inline">以 {field(num(a.value), (v) => onChange({ ...a, value: v }), "中心", undefined)} 为中心，距离变为
+    <NumField value={a.value2 === undefined ? undefined : a.value2 * 100} onChange={(v) => onChange({ ...a, value2: v / 100 })} min={0} max={1000} step={5} suffix="%" width={84} label={`${label} 比例`} /></span>;
   else if (f.two) body = <span className="lg-inline">{field(num(a.value), (v) => onChange({ ...a, value: v }), "下限", a.op === "random" ? undefined : f.unit)}<span className="lg-to">到</span>{field(a.value2, (v) => onChange({ ...a, value2: v }), "上限", f.unit)}</span>;
   else body = field(num(a.value), (v) => onChange({ ...a, value: v }), "数值", f.unit);
   return <div className={"lg-row act" + (error ? " error" : "")}>
