@@ -14,6 +14,8 @@
 | [04 音色设计与采样智能](04-sound-design-and-sample-intelligence.md) | FourOsc 参数反演、预设检索、CLAP/MuQ/MERT、Kit Builder |
 | [05 人声助手与实时神经效果](05-vocal-copilot-and-realtime-neural-fx.md) | 双轨时间/音高对齐、呼吸/齿音/音量、因果神经 DSP |
 | [论文及许可证台账](papers-catalog.md) | 34 篇逐篇方法、局限、PDF 路径/哈希、代码与权重授权 |
+| [06 第二轮音乐人省时工具调研](06-round2-musician-tools.md) | 2024–2026 十一大方向扩展调研、Top 16 落地清单与 6 项需决策事项 |
+| [第二轮论文及项目台账](round2-catalog.md) | 新增 45 篇论文（`R01–R45`）+ 9 个开源项目（`P01–P09`）全文与许可证核查 |
 
 本机归档根目录是 `E:\Workplace\AI for music\AIForMusic-Dev\.runtime\research-papers\`。五个主题文件夹分别包含 **10 / 7 / 5 / 5 / 7 篇 PDF**，共 **47,234,815 B（45.05 MiB）**；每份均经真实 HTTPS GET 下载、`%PDF-` 签名、大于 20 KiB、SHA-256、`pdfinfo` 与 `pdftotext -layout` 检查。`manifest.json` 是机器可读台账，目录下还保存完整提取文本、逐篇阅读笔记、原始页面、许可证/模型卡及固定 revision。PDF 不进入 Git。
 
