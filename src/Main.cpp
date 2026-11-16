@@ -24,8 +24,33 @@
 #include <future>
 #include <cmath>
 
+#if JUCE_WINDOWS
+extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow(unsigned long processId);
+#endif
+
 namespace afm {
 using namespace juce;
+namespace launch {
+// The portable layout is "<folder>/Start Music.vbs" + "<folder>/app/AIForMusic.exe".
+// Launching the exe directly (taskbar pin, shortcut, "Open with") must land in the
+// same workspace and settings as the launcher script, or the user sees a second,
+// empty copy of the program.
+inline File portableFolder() {
+    const auto appDir = File::getSpecialLocation(File::currentExecutableFile).getParentDirectory();
+    const auto folder = appDir.getParentDirectory();
+    return appDir.getFileName().equalsIgnoreCase("app") && folder.getChildFile("Start Music.vbs").existsAsFile() ? folder : File();
+}
+inline File projectArgument(const StringArray& args) {
+    for (int i = 0; i < args.size(); ++i) {
+        if (args[i] == "--workspace" || args[i] == "--dev-ui") { ++i; continue; }
+        if (args[i].startsWith("--") || !File::isAbsolutePath(args[i].unquoted())) continue;
+        File f(args[i].unquoted());
+        if (f.isDirectory()) f = f.getChildFile("project.aimusic");
+        if (f.hasFileExtension("aimusic") && f.existsAsFile()) return f;
+    }
+    return {};
+}
+}
 class App final : public JUCEApplication, private Timer {
 public:
     const String getApplicationName() override { return "AI for Music"; }
@@ -106,9 +131,38 @@ public:
             return;
         }
         File workspace = File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("AI for Music");
-        for (int i = 0; i + 1 < args.size(); ++i) if (args[i] == "--workspace") workspace = File(args[i + 1]);
+        bool explicitWorkspace = false;
+        for (int i = 0; i + 1 < args.size(); ++i) if (args[i] == "--workspace") { workspace = File(args[i + 1]); explicitWorkspace = true; }
+        if (!explicitWorkspace) if (auto portable = launch::portableFolder(); portable != File()) {
+            workspace = portable;
+            // Same rule as Start Music.vbs: a sibling Settings folder wins.
+            const auto settings = portable.getSiblingFile("Settings");
+            if (settingsDirectory == File() && settings.isDirectory() && !args.contains("--test-inputs")
+                && SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim().isEmpty())
+                settingsDirectory = settings;
+        }
+        const auto launchRequest = workspace.getChildFile(".runtime/launch-request.json");
+        const auto projectToOpen = launch::projectArgument(args);
         lock = std::make_unique<InterProcessLock>("AIForMusic-" + String::toHexString(workspace.getFullPathName().hashCode64()));
-        if (!lock->enter(0)) { setApplicationReturnValue(2); quit(); return; }
+        if (!lock->enter(0)) {
+            // Already open: hand the request to the running window instead of
+            // exiting silently (FL/Ableton/Cubase all bring the open copy forward).
+            if (!args.contains("--headless")) {
+                launchRequest.getParentDirectory().createDirectory();
+                launchRequest.replaceWithText(JSON::toString(object({{"open", projectToOpen == File() ? String() : projectToOpen.getFullPathName()}})));
+               #if JUCE_WINDOWS
+                AllowSetForegroundWindow(0xffffffffu);
+               #endif
+            }
+            setApplicationReturnValue(2); quit(); return;
+        }
+        launchRequest.deleteFile();
+        // Opening a project file at launch: make it the startup project so the
+        // previous one is never loaded (and its plugins instantiated) first.
+        if (projectToOpen != File() && !args.contains("--headless")) {
+            workspace.getChildFile(".runtime").createDirectory();
+            workspace.getChildFile(".runtime/recent.txt").replaceWithText(projectToOpen.getFullPathName());
+        }
         try {
             threadDiagnostics = MessageThreadDiagnostics::create(workspace);
             const bool testInputs = args.contains("--test-inputs");
@@ -154,6 +208,12 @@ public:
                 window = std::make_unique<Window>(*web, workspace.getChildFile(".runtime/window.txt")); window->setVisible(true);
                 if (auto* peer = window->getPeer()) setPluginEditorOwner(reinterpret_cast<uintptr_t>(peer->getNativeHandle()));
                 web->focusBrowser();
+                if (projectToOpen != File()) openFromLaunch(projectToOpen);
+                launchWatch.start(launchRequest, [this](const var& request) {
+                    if (window) { window->setMinimised(false); window->toFront(true); }
+                    const auto path = request["open"].toString();
+                    if (path.isNotEmpty()) openFromLaunch(File(path));
+                });
             }
         } catch (const std::exception& ex) {
             workspace.getChildFile("startup-error.log").replaceWithText(ex.what()); setApplicationReturnValue(1); quit();
@@ -165,6 +225,7 @@ public:
             if (auto* external = dynamic_cast<te::ExternalPlugin*>(p))
                 if (auto* instance = external->getAudioPluginInstance(); remotePlugin::isRemote(instance)) remotePlugin::closeEditor(*instance);
         setPluginEditorOwner(0);
+        launchWatch.stopTimer();
         window.reset(); web.reset(); server.reset(); testDevices.reset(); gate.reset(); session.reset(); worker.reset();
         threadDiagnostics.reset();
         if (lock) { lock->exit(); lock.reset(); }
@@ -205,6 +266,25 @@ private:
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
         File stateFile;
     };
+    struct LaunchWatch final : Timer {
+        File file; std::function<void(const var&)> handle;
+        void start(File f, std::function<void(const var&)> h) { file = std::move(f); handle = std::move(h); startTimer(300); }
+        void timerCallback() override {
+            if (!file.existsAsFile()) return;
+            const auto request = JSON::parse(file.loadFileAsString());
+            file.deleteFile();
+            if (handle) handle(request);
+        }
+    } launchWatch;
+    void openFromLaunch(File project) {
+        if (!session || !project.existsAsFile() || session->projectFolder == project.getParentDirectory()) return;
+        if (session->isRequestActive()) { Timer::callAfterDelay(200, [this, project] { openFromLaunch(project); }); return; }
+        const auto result = session->request(object({{"id", "launch-open"}, {"method", "project.open"},
+            {"params", object({{"path", project.getFullPathName()}})}}), Session::Source::ui);
+        if (!(bool)result["ok"])
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, String::fromUTF8("无法打开工程"),
+                project.getFullPathName() + "\n" + result["error"].toString());
+    }
     StringArray args;
     std::unique_ptr<InterProcessLock> lock;
     std::unique_ptr<MessageThreadDiagnostics> threadDiagnostics;
