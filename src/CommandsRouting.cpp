@@ -2,6 +2,7 @@
 #include "PluginIsolation.h"
 #include "TrackFolders.h"
 #include "BuiltinDynamics.h"
+#include "Modulators.h"
 
 namespace afm {
 using namespace juce;
@@ -104,6 +105,7 @@ void removeTrackRoutes(te::AudioTrack& removed) {
     }
     for (auto* plugin : te::getAllPlugins(removed.edit, true))
         if (plugin->getSidechainSourceID() == removed.itemID) setSidechainSource(*plugin, {});
+    removeModulatorRoutesToTrack(removed);
     for (auto* track : te::getAudioTracks(removed.edit)) if (auto archive = frozenSource(*track); archive.isValid())
         for (auto child : archive)
             if (child.hasType(te::IDs::PLUGIN) && te::EditItemID::fromVar(child[te::IDs::sidechainSourceID]) == removed.itemID) {
@@ -146,6 +148,8 @@ static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
                 if (auto source = te::EditItemID::fromVar(child[te::IDs::sidechainSourceID]); source.isValid())
                     sidechains.emplace(source, track);
     }
+    for (const auto& [src, dst] : modulatorSidechainEdges(start.edit))
+        sidechains.emplace(src, dst);
     std::vector<te::AudioTrack*> pending{&start};
     std::set<te::AudioTrack*> visited;
     while (!pending.empty()) {

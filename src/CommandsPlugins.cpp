@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
 #include "BuiltinAnalysis.h"
@@ -386,6 +387,7 @@ var Session::executePlugins(const String& method, const var& p) {
     if (method == "plugin.analysis_subscribe") return subscribeBuiltinAnalysis(*plug, p);
     if (method == "plugin.analysis_reset") return resetBuiltinAnalysis(*plug);
     if (method == "plugin.parameters") {
+        auto* ownerTrack = deviceOwnerTrack(*plug);
         Array<var> list;
         for (auto* ap : plug->getAutomatableParameters()) {
             auto row = object({{"id", ap->paramID}, {"name", ap->getParameterName()}, {"label", ap->getLabel()},
@@ -395,6 +397,8 @@ var Session::executePlugins(const String& method, const var& p) {
             addSamplerParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
+            row.getDynamicObject()->setProperty("modulatorIds",
+                ownerTrack ? modulatingModulatorIds(*ownerTrack, *plug, ap->paramID) : Array<var>{});
             list.add(row);
         }
         return list;
@@ -410,7 +414,7 @@ var Session::executePlugins(const String& method, const var& p) {
         if (auto* ext = dynamic_cast<te::ExternalPlugin*>(plug.get()); ext && ap != ext->dryGain && ap != ext->wetGain) {
             // External parameters aren't attached to a CachedValue, unlike the
             // built-ins. Give their explicit values an undo action as well.
-            const auto before = ap->getCurrentNormalisedValue();
+            const auto before = ap->valueRange.convertTo0to1(ap->getCurrentExplicitValue());
             const auto* araOwner = araClipForPlugin(*edit, plug->itemID.toString());
             const auto araId = araOwner ? araOwner->itemID.toString() : String();
             auto set = [this, plug, araId, id = ap->paramID](float normalized) {
@@ -423,11 +427,15 @@ var Session::executePlugins(const String& method, const var& p) {
                 }
                 if (auto parameter = target->getAutomatableParameterByID(id)) {
                     parameter->parameterChangeGestureBegin(); parameter->setNormalisedParameter(normalized, sendNotification); parameter->parameterChangeGestureEnd();
+                    if (!edit->getTransport().isPlaying() && parameter->hasActiveModifierAssignments())
+                        parameter->updateToFollowCurve(edit->getTransport().getPosition());
                 }
             };
             edit->getUndoManager().perform(new CallbackAction([set, value] { set(value); }, [set, before] { set(before); }));
         } else {
             ap->parameterChangeGestureBegin(); ap->setNormalisedParameter(value, sendNotification); ap->parameterChangeGestureEnd();
+            if (!edit->getTransport().isPlaying() && ap->hasActiveModifierAssignments())
+                ap->updateToFollowCurve(edit->getTransport().getPosition());
         }
         return object({{"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
     }

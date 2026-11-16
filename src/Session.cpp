@@ -3,6 +3,7 @@
 #include "AraEdits.h"
 #include "RealtimeLatencyProbe.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include "AudioTransients.h"
 #include "DrumRack.h"
@@ -227,6 +228,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     : engine(std::make_unique<SettingsStorage>(settingsDirectory), std::make_unique<HostUI>(),
              std::make_unique<DeviceBehaviour>(devices)), root(folder) {
     // Configure the private runtime before any edit is created, including --render sessions.
+    installModulatorEngineHooks();
     installPluginIsolation(engine, root.getChildFile(".runtime/plugin-isolation"));
     static_cast<DeviceBehaviour&>(engine.getEngineBehaviour()).onExternalPluginCreated = [this](te::ExternalPlugin& plugin) {
         // Creation may precede assigning Session::edit while loading a new edit.
@@ -461,6 +463,7 @@ void Session::prepareEdit() {
     recordingNotice.clear();
     restoreLegacyTakes();
     for (auto p : te::getAllPlugins(*edit, true)) seedParameterState(*p);
+    for (auto* t : te::getAudioTracks(*edit)) refreshTrackModulatorTargets(*t);
     enableMidiInputs();
     inputRestorePending = true;
     restoreInputAssignments();
@@ -658,7 +661,8 @@ bool Session::isReadOnly(const String& method) {
         || method == "chain.preview" || method == "scene.get" || method == "harmony.get" || method == "harmony.preview"
         || method == "drum.rack_get" || method == "drum.pattern_get" || method == "drum.pattern_preview" || method == "clip.crossfade_preview"
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
-        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get" || method == "rack.preview_note"
+        || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get"
+        || method == "modulator.get" || method == "modulator.values" || method == "rack.preview_note"
         || method == "articulation.map_get" || method == "articulation.clip_get" || method == "note.preview";
 }
 
@@ -711,6 +715,13 @@ private:
                 if (auto* selector = rackSelector(*rack)) selector->updateFromAttachedValue();
         }
         for (auto p : plugins) refreshMappedParameters(*p);
+        if (!target) {
+            for (auto* t : te::getAudioTracks(edit)) {
+                for (auto* mod : trackModulators(*t))
+                    for (auto* ap : mod->getAutomatableParameters()) ap->updateFromAttachedValue();
+                refreshTrackModulatorTargets(*t);
+            }
+        }
         if (afterRefresh) afterRefresh();
     }
     te::Edit& edit;
@@ -796,30 +807,91 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
         require(!liveGestures.contains(id), "Gesture already active");
         require(liveGestures.size() < 32, "Too many live gestures");
         std::vector<LiveGesture> gestures;
+        auto appendTarget = [&](const var& targetSpec) {
+            if (targetSpec.isObject() && targetSpec["method"].toString() == "modulator.configure") {
+                const auto& modParams = targetSpec["params"];
+                require(modParams.isObject(), "modulator.configure live params must be an object");
+                auto* modOwner = track(stringField(modParams, "trackId"));
+                require(!isFrozenTrack(*modOwner) && !isFreezing(*modOwner), String::fromUTF8("请先解冻轨道再编辑调制器"));
+                for (const auto& resolvedMod : resolveModulatorLiveTargets(*this, modParams)) {
+                    LiveGesture g;
+                    g.modulator = resolvedMod.modulator;
+                    g.method = "modulator.configure";
+                    g.settingName = resolvedMod.settingName;
+                    g.minValue = resolvedMod.minVal;
+                    g.maxValue = resolvedMod.maxVal;
+                    if (resolvedMod.depthAssignment != nullptr) {
+                        g.assignment = resolvedMod.depthAssignment;
+                        g.parameter = resolvedMod.targetParam;
+                        g.field = "modulator_depth";
+                        g.before = resolvedMod.depthAssignment->value.get();
+                        g.finalValue = resolvedMod.initialValue.value_or(g.before);
+                    } else {
+                        g.parameter = resolvedMod.settingParam;
+                        g.field = "modulator_setting";
+                        g.before = resolvedMod.settingParam->getCurrentExplicitValue();
+                        g.finalValue = resolvedMod.initialValue.value_or(resolvedMod.settingParam->getCurrentValue());
+                    }
+                    gestures.push_back(std::move(g));
+                }
+            } else {
+                gestures.push_back(resolveLiveTarget(targetSpec));
+            }
+        };
         if (p.hasProperty("targets")) {
             const auto* targets = p["targets"].getArray();
             require(targets && targets->size() > 0 && targets->size() <= 16, "Expected 1 to 16 live targets");
-            for (const auto& target : *targets) gestures.push_back(resolveLiveTarget(target));
-        } else gestures.push_back(resolved ? *resolved : resolveLiveTarget(p["target"]));
+            for (const auto& target : *targets) appendTarget(target);
+        } else if (resolved) {
+            gestures.push_back(*resolved);
+        } else {
+            appendTarget(p["target"]);
+        }
+        require(!gestures.empty() && gestures.size() <= 16, "Expected 1 to 16 live targets");
         std::set<te::AutomatableParameter*> touched;
-        for (const auto& [key, active] : liveGestures)
-            for (const auto& gesture : active) touched.insert(gesture.parameter.get());
+        std::set<te::AutomatableParameter::ModifierAssignment*> touchedAssignments;
+        for (const auto& [key, active] : liveGestures) {
+            for (const auto& gesture : active) {
+                if (gesture.assignment) touchedAssignments.insert(gesture.assignment.get());
+                else touched.insert(gesture.parameter.get());
+            }
+        }
         for (auto& gesture : gestures) {
-            require(touched.insert(gesture.parameter.get()).second, "Parameter already touched");
-            gesture.before = gesture.staticProperty.isNotEmpty()
-                ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
-                : gesture.parameter->getCurrentExplicitValue();
-            gesture.finalValue = gesture.parameter->getCurrentValue();
+            if (gesture.assignment) {
+                require(touchedAssignments.insert(gesture.assignment.get()).second, "Modulator target already touched");
+            } else {
+                require(touched.insert(gesture.parameter.get()).second, "Parameter already touched");
+                if (gesture.field != "modulator_setting") {
+                    gesture.before = gesture.staticProperty.isNotEmpty()
+                        ? (float)gesture.owner->state.getProperty(gesture.staticProperty, gesture.parameter->getCurrentExplicitValue())
+                        : gesture.parameter->getCurrentExplicitValue();
+                    gesture.finalValue = gesture.parameter->getCurrentValue();
+                }
+            }
         }
         try {
             for (auto& gesture : gestures) {
-                if (automationModes) automationModes->begin(*gesture.parameter);
-                gesture.parameter->setLiveParameter(gesture.finalValue, true);
+                if (gesture.assignment) {
+                    applyModulatorDepthAssignment(*gesture.assignment, gesture.parameter.get(), gesture.finalValue);
+                } else {
+                    if (automationModes) automationModes->begin(*gesture.parameter);
+                    gesture.parameter->setLiveParameter(gesture.finalValue, true);
+                    if (gesture.modulator)
+                        if (auto* tr = dynamic_cast<te::AudioTrack*>(gesture.parameter->getTrack()))
+                            refreshTrackModulatorTargets(*tr);
+                }
             }
         } catch (...) {
             for (auto& gesture : gestures) {
-                if (automationModes) automationModes->end(*gesture.parameter, true);
-                gesture.parameter->setLiveParameter(gesture.before, false);
+                if (gesture.assignment) {
+                    applyModulatorDepthAssignment(*gesture.assignment, gesture.parameter.get(), gesture.before);
+                } else {
+                    if (automationModes) automationModes->end(*gesture.parameter, true);
+                    gesture.parameter->setLiveParameter(gesture.before, false);
+                    if (gesture.modulator)
+                        if (auto* tr = dynamic_cast<te::AudioTrack*>(gesture.parameter->getTrack()))
+                            refreshTrackModulatorTargets(*tr);
+                }
             }
             throw;
         }
@@ -831,28 +903,65 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
         auto& gestures = it->second;
         if (phase != "cancel") {
             const auto* values = p["values"].getArray();
-            require(values ? values->size() == (int)gestures.size() : gestures.size() == 1 && !p.hasProperty("values"),
+            const bool hasSettingsPatch = p.hasProperty("settings") && p["settings"].isObject();
+            const bool hasDepthField = p.hasProperty("depth") || (p.hasProperty("target") && p["target"].isObject() && p["target"].hasProperty("depth"));
+            require(values ? values->size() == (int)gestures.size()
+                           : (hasSettingsPatch || hasDepthField || (gestures.size() == 1 && !p.hasProperty("values"))),
                 "Live values must match targets");
             std::vector<float> next;
+            std::vector<double> rawInputs;
             for (size_t index = 0; index < gestures.size(); ++index) {
                 const auto& g = gestures[index];
-                const auto input = values ? object({{"value", (*values)[(int)index]}}) : p;
-                const float value = (float)numberField(input, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
-                    g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain" || g.method == "cue.send_set") ? 12 : 6);
-                const auto physical = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
-                    : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
-                next.push_back(g.parameter->snapToState(g.parameter->getValueRange().clipValue(physical)));
+                if (g.field == "modulator_depth") {
+                    var valSource = p;
+                    const char* key = "value";
+                    if (values) valSource = object({{"value", (*values)[(int)index]}});
+                    else if (!p.hasProperty("value") && p.hasProperty("depth")) key = "depth";
+                    else if (!p.hasProperty("value") && p.hasProperty("target") && p["target"].isObject()) {
+                        valSource = p["target"];
+                        key = "depth";
+                    }
+                    const double raw = numberField(valSource, key, -1.0, 1.0);
+                    rawInputs.push_back(raw);
+                    next.push_back((float)raw);
+                } else if (g.field == "modulator_setting") {
+                    var valSource = p;
+                    String key = "value";
+                    if (values) valSource = object({{"value", (*values)[(int)index]}});
+                    else if (hasSettingsPatch && p["settings"].hasProperty(Identifier(g.settingName))) {
+                        valSource = p["settings"];
+                        key = g.settingName;
+                    }
+                    const double raw = numberField(valSource, key.toRawUTF8(), g.minValue, g.maxValue);
+                    rawInputs.push_back(raw);
+                    next.push_back(g.parameter->snapToState(g.parameter->getValueRange().clipValue((float)raw)));
+                } else {
+                    const auto input = values ? object({{"value", (*values)[(int)index]}}) : p;
+                    const double raw = numberField(input, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
+                        g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain" || g.method == "cue.send_set") ? 12 : 6);
+                    rawInputs.push_back(raw);
+                    const float value = (float)raw;
+                    const auto physical = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
+                        : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
+                    next.push_back(g.parameter->snapToState(g.parameter->getValueRange().clipValue(physical)));
+                }
             }
             // Validate the entire update before any parameter can change.
             for (size_t index = 0; index < gestures.size(); ++index) {
                 auto& g = gestures[index];
                 const bool changedAtEnd = phase == "end" && g.finalValue != next[index];
                 g.finalValue = next[index];
-                if ((phase == "update" || changedAtEnd) && !te::AutomatableParameter::nativeEdit)
-                    RealtimeLatencyProbe::publish(*g.parameter, g.finalValue,
-                        values ? (double)(*values)[(int)index] : (double)p["value"], ingressTicks, false);
-                g.parameter->setLiveParameter(g.finalValue, true);
-                if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
+                if (g.assignment) {
+                    applyModulatorDepthAssignment(*g.assignment, g.parameter.get(), g.finalValue);
+                } else {
+                    if ((phase == "update" || changedAtEnd) && !te::AutomatableParameter::nativeEdit)
+                        RealtimeLatencyProbe::publish(*g.parameter, g.finalValue, rawInputs[index], ingressTicks, false);
+                    g.parameter->setLiveParameter(g.finalValue, true);
+                    if (g.modulator)
+                        if (auto* tr = dynamic_cast<te::AudioTrack*>(g.parameter->getTrack()))
+                            refreshTrackModulatorTargets(*tr);
+                    if (automationModes && automationModes->owns(*g.parameter)) automationModes->update(*g.parameter, g.finalValue);
+                }
             }
         }
         if (phase == "end" || phase == "cancel") {
@@ -860,19 +969,31 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
             liveGestures.erase(it);
             std::vector<LiveGesture> staticChanges;
             for (const auto& gesture : completed) {
-                if (automationModes && automationModes->owns(*gesture.parameter))
+                if (!gesture.assignment && automationModes && automationModes->owns(*gesture.parameter))
                     automationModes->end(*gesture.parameter, phase == "cancel");
                 else staticChanges.push_back(gesture);
-                markStateDirty(gesture.owner->state);
+                if (gesture.owner) markStateDirty(gesture.owner->state);
+                else if (gesture.modulator) markStateDirty(gesture.modulator->state);
             }
             auto set = [staticChanges](bool before) {
                 for (const auto& gesture : staticChanges) {
                     const auto value = before ? gesture.before : gesture.finalValue;
-                    gesture.parameter->setLiveParameter(value, false);
-                    if (gesture.staticProperty.isNotEmpty())
-                        gesture.owner->state.setProperty(gesture.staticProperty, value, nullptr);
-                    gesture.parameter->updateToFollowCurve(gesture.owner->edit.getTransport().getPosition());
-                    gesture.owner->changed();
+                    if (gesture.assignment) {
+                        applyModulatorDepthAssignment(*gesture.assignment, gesture.parameter.get(), value);
+                        if (gesture.modulator) gesture.modulator->changed();
+                    } else if (gesture.modulator) {
+                        gesture.parameter->setLiveParameter(value, false);
+                        gesture.parameter->updateToFollowCurve(gesture.modulator->edit.getTransport().getPosition());
+                        gesture.modulator->changed();
+                        if (auto* tr = dynamic_cast<te::AudioTrack*>(gesture.parameter->getTrack()))
+                            refreshTrackModulatorTargets(*tr);
+                    } else {
+                        gesture.parameter->setLiveParameter(value, false);
+                        if (gesture.staticProperty.isNotEmpty())
+                            gesture.owner->state.setProperty(gesture.staticProperty, value, nullptr);
+                        gesture.parameter->updateToFollowCurve(gesture.owner->edit.getTransport().getPosition());
+                        gesture.owner->changed();
+                    }
                 }
             };
             if (phase == "cancel") set(true);
@@ -904,6 +1025,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("midi_map.") || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
+        || method == "modulator.configure" || method == "modulator.remove"
         || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.") || method.startsWith("vca.");
 }
 
@@ -1052,7 +1174,7 @@ var Session::request(const var& envelope, Source source) {
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit, {}, refreshTarget.get());
             if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
-            if (method == "midi.logical" && result.isObject())
+            if ((method == "midi.logical" || method == "modulator.configure") && result.isObject())
                 result.getDynamicObject()->setProperty("revision", revision);
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.

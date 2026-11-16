@@ -5,6 +5,7 @@
 #include "SamplerDSP.h"
 #include "SyntheticDrums.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
@@ -280,13 +281,18 @@ ValueTree captureSound(te::Plugin& plugin) {
         if (isModernSampler(plugin)) sound.addChild(captureSamplerAssets(plugin), -1, nullptr);
     }
     ValueTree parameters("HOST_PARAMETERS");
+    auto* ownerTrack = deviceOwnerTrack(plugin);
     for (auto* parameter : plugin.getAutomatableParameters()) {
         // External parameters use the stable native IDs alongside the opaque
         // chunk. Only the host's dry/wet controls use its parameter IDs.
         if (external && parameter != external->dryGain.get() && parameter != external->wetGain.get()) continue;
+        const bool modulated = ownerTrack && isModulatedByTrackModulator(*ownerTrack, plugin, parameter->paramID);
+        const float norm = modulated && !parameter->hasAutomationPoints()
+            ? parameter->valueRange.convertTo0to1(parameter->getCurrentExplicitValue())
+            : parameter->getCurrentNormalisedValue();
         ValueTree value("PARAM");
         value.setProperty("id", parameter->paramID, nullptr);
-        value.setProperty("normalized", parameter->getCurrentNormalisedValue(), nullptr);
+        value.setProperty("normalized", norm, nullptr);
         parameters.addChild(value, -1, nullptr);
     }
     sound.addChild(parameters, -1, nullptr);
@@ -474,6 +480,7 @@ var Session::executePresets(const String& method, const var& p) {
                 metadata->setProperty("rackLayout", layout);
             }
             if (kind == "track" && !trackMacros(*owner).isEmpty()) payload.addChild(saveMacroBank(*owner), -1, nullptr);
+            if (kind == "track" && !trackModulators(*owner).isEmpty()) payload.addChild(saveModulatorBank(*owner), -1, nullptr);
             require(kind != "effects" || !devices.isEmpty() || hasRack, "Add an effect before saving an effects chain");
         }
         metadata->setProperty("devices", devices);
@@ -510,10 +517,11 @@ var Session::executePresets(const String& method, const var& p) {
     auto& devices = *header["devices"].getArray();
     const auto* layout = header["rackLayout"].getArray();
     const auto kind = header["kind"].toString();
-    auto bank = kind == "track" ? payload.getChild(devices.size()) : ValueTree();
+    auto bank = kind == "track" ? payload.getChildWithName("AFM_MACRO_BANK") : ValueTree();
+    auto modBank = kind == "track" ? payload.getChildWithName("AFM_MODULATOR_BANK") : ValueTree();
+    const int expectedChildren = devices.size() + int(bank.isValid()) + int(modBank.isValid());
     require(payload.hasType("PRESET_SOUND") && input.isExhausted()
-        && (payload.getNumChildren() == devices.size()
-            || (payload.getNumChildren() == devices.size() + 1 && bank.hasType("AFM_MACRO_BANK"))), "Invalid preset sound");
+        && payload.getNumChildren() == expectedChildren, "Invalid preset sound");
     const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
     const bool currentInstance = p.hasProperty("instanceId");
     const bool replaceEffects = p.hasProperty("replaceEffects") && boolField(p, "replaceEffects");
@@ -521,9 +529,10 @@ var Session::executePresets(const String& method, const var& p) {
     require(!replaceEffects || (kind == "effects" && !newTrack && !currentInstance), "Replace effects on an existing track only");
 
     var versions = header["versionDifferences"];
+    Array<var> warnings;
     auto result = [&](const String& trackId, const Array<var>& instanceIds) {
         return object({{"presetId", id}, {"trackId", trackId}, {"instanceIds", instanceIds},
-            {"versionDifferences", versions}});
+            {"versionDifferences", versions}, {"warnings", warnings}});
     };
     if (currentInstance) {
         require(kind == "device", "Only a device preset can change an existing plugin");
@@ -562,6 +571,7 @@ var Session::executePresets(const String& method, const var& p) {
         require(owner && !isMixerTrack(*owner) && isInstrumentTrack(*owner) == (trackKind == "instrument"),
             "Choose a track of the same type as the preset");
     require(!bank.isValid() || !owner || trackMacros(*owner).isEmpty(), "Load this preset on a track without macros");
+    require(!modBank.isValid() || !owner || trackModulators(*owner).isEmpty(), "Load this preset on a track without modulators");
     auto* list = newTrack ? nullptr : owner ? &owner->pluginList : &edit->getMasterPluginList();
     Array<te::Plugin*> replaced;
     if (list) {
@@ -609,6 +619,12 @@ var Session::executePresets(const String& method, const var& p) {
         prepared.add(instance);
     }
     validateMacroBank(bank, prepared);
+    int presetMacroCount = owner ? trackMacros(*owner).size() : 0;
+    if (bank.isValid()) {
+        presetMacroCount = 0;
+        for (const auto& r : bank) if (r.hasType("AFM_MACRO_PRESET")) ++presetMacroCount;
+    }
+    validateModulatorBank(modBank, prepared, presetMacroCount);
     if (layout) validateRackLayout(*layout, prepared, trackKind, (int)header["schemaVersion"]);
     if (newTrack) {
         auto args = object({{"name", header["name"]}, {"kind", trackKind}, {"instrument", false}});
@@ -678,6 +694,7 @@ var Session::executePresets(const String& method, const var& p) {
             if (!volume->panParam->hasAutomationPoints()) execute("track.pan", object({{"trackId", trackId}, {"pan", header["pan"]}}));
         }
         loadMacroBank(*owner, bank, prepared);
+        loadModulatorBank(*owner, modBank, prepared, warnings);
     }
     return result(trackId, instances);
 }

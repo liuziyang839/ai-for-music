@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "TrackMacros.h"
+#include "Modulators.h"
 #include "ParallelRacks.h"
 #include "AutomationModes.h"
 #include "VcaControls.h"
@@ -18,6 +19,7 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
     }
     for (auto macro : trackMacros(track))
         targets.push_back({"macro:" + macro->paramID, String::fromUTF8("宏控 · ") + macro->getParameterName(), macro});
+    addModulatorAutomationTargets(track, targets);
     for (auto* plugin : track.pluginList) {
         if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin)) {
             if (auto* destination = sendDestination(*send))
@@ -88,12 +90,14 @@ var Session::executeAutomation(const String& method, const var& p) {
         Array<var> list;
         for (const auto& target : targets) {
             const bool frozenMacro = isFrozenTrack(*t) && dynamic_cast<te::MacroParameter*>(target.parameter);
+            const bool frozenMod = isFrozenTrack(*t) && isModulatorAutomationParam(*target.parameter);
             const bool mapped = target.parameter->getPlugin()
                 && controllingMacro(*target.parameter->getPlugin(), target.parameter->paramID).isNotEmpty();
             list.add(object({{"param", target.param}, {"name", target.name}, {"mode", automationMode(*t)},
                 {"writing", target.parameter->isCurrentlyRecording()},
-                {"writable", !frozenMacro && !mapped},
+                {"writable", !frozenMacro && !frozenMod && !mapped},
                 {"restriction", frozenMacro ? String::fromUTF8("请先解冻轨道再编辑宏")
+                    : frozenMod ? String::fromUTF8("请先解冻轨道再编辑调制器")
                     : mapped ? String::fromUTF8("此参数由宏控制，请使用对应宏") : String()},
                 {"value", target.parameter->getCurrentNormalisedValue()},
                 {"valueText", target.parameter->getCurrentValueAsString()}}));
@@ -118,9 +122,11 @@ var Session::executeAutomation(const String& method, const var& p) {
     std::stable_sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     auto& parameter = *found->parameter;
     auto* macro = dynamic_cast<te::MacroParameter*>(&parameter);
+    const bool modParam = isModulatorAutomationParam(parameter);
     if (auto* plugin = parameter.getPlugin())
         require(controllingMacro(*plugin, parameter.paramID).isEmpty(), String::fromUTF8("This parameter is controlled by a track macro；请使用对应宏"));
     if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing macros；请先解冻轨道再编辑宏"));
+    if (modParam) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing modulators；请先解冻轨道再编辑调制器"));
     if (id.startsWith("vca:"))
         parameter.getPlugin()->state.removeProperty("AFM_VCA_BAKED_READ", &edit->getUndoManager());
     auto& curve = parameter.getCurve();
@@ -134,6 +140,8 @@ var Session::executeAutomation(const String& method, const var& p) {
     if (values.empty() && macro) {
         macro->value = current;
         macro->updateFromAttachedValue();
+    } else if (values.empty() && modParam) {
+        parameter.setParameter(current, sendNotification);
     } else if (values.empty()) {
         // External parameters have no attached CachedValue, so preserve their
         // explicit value with an action as well as the curve's ValueTree undo.
