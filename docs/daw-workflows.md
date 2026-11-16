@@ -10,7 +10,7 @@
 
 ## FL Studio
 
-- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成可以点亮的格子，Playlist 可以反复摆放同一个 Pattern。本项目的鼓组编辑器支持单轨共享节奏、连打、逐格力度与偏移；同时工程级跨轨 Pattern（`pattern.*`）支持把多条乐器轨（含鼓组采样器轨）的声部收进同一个 Pattern，在时间线或场景行一键整组摆放、移动、复制、裁剪、另存唯一变奏（`make_unique`）或解除为普通 MIDI，并在任一引用片段上编辑音符时同步刷新所有摆放处，而混音、插件和自动化仍保留在各自轨道上。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
+- **Channel Rack 与 Playlist。** 步进输入把鼓组或短旋律变成可以点亮的格子，Playlist 可以反复摆放同一个 Pattern。本项目的鼓组编辑器支持单轨共享节奏、连打、逐格力度与偏移；同时工程级跨轨 Pattern（`pattern.*`）支持把多条乐器轨（含鼓组采样器轨）的声部收进同一个 Pattern，在时间线或场景行一键整组摆放、移动、复制、裁剪、另存唯一变奏（`make_unique`）或解除为普通 MIDI，并在任一引用片段上编辑音符时同步刷新所有摆放处，而混音、插件和自动化仍保留在各自轨道上。界面上的 Pattern 面板左侧是库，右侧每条轨一组步进行（鼓组轨每种鼓声一行），底部列出每处放置并可独立成变奏或解除；在编曲里框选几条轨上同一段的片段，右键「合成 Pattern」即可原位替换。 [Channel Rack](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/channelrack.htm) · [Playlist](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/playlist.htm)
 - **钢琴卷帘。** FL 的音符编辑、音阶辅助和力度操作适合快速改旋律和节奏。我们已有绘制、选择、移调、力度、量化、和弦印章、随时间线变化的调内音提示，以及带预览的律动调整。多轨参考音符、把选定音符转成琶音和逐音符切分待接入。 [Piano roll](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm)
 - **插件和混音路由。** 点 Channel Rack 的音源可立即进入插件。Wrapper 提供旁通、预设和参数相关操作。FL 的乐器、Pattern 和混音通道可独立分配。我们在轨道、设备和混音台提供插件入口，采用一轨一通道的默认结构，并允许在通道条更改输出或添加并行发送。宿主音色库已有预设和收藏，鼓垫可试听采样，全局可视化路由仍待实现。 [插件窗口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/chansettings.htm) · [Wrapper](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm) · [混音路由](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/mixer_iorouting.htm)
 
@@ -216,7 +216,7 @@
 | 工作流 | 当前已接通 | 下一步和验收 |
 | --- | --- | --- |
 | 插件和音色 | VST3 扫描、插入、原厂窗口、工程状态恢复、公开参数、自动化、可复用的设备预设、并联效果链和分层轨道音色、键区与力度渐变、链选择自动化、同轨宏映射及位置快照、命名奏法和片段切换标记 | 补测 Kontakt、Omnisphere 的加载、预设、MIDI 通道、奏法和多输出。继续扩展音色试听、逐音符奏法、效果链切换、嵌套机架、硬件控制和素材依赖管理 |
-| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、跨轨 Pattern、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
+| 节奏与 MIDI | 时间线、钢琴卷帘、步进共用 MIDI 片段。鼓垫采样、切片生成鼓垫与 MIDI、共享节奏、力度与连打、行循环，以及可批量预览的律动与力度调整 | 逐垫设备链、跨项目复用鼓组音色、概率、实时律动挂载。继续覆盖不同音源的力度与门限响应 |
 | 音频编辑与录音 | 非破坏性裁剪、拆分、波形淡变手柄、同轨交叉淡变、片段增益、保音高 Warp、后台起音检测、网格与律动校正、切片、音频循环录次、试听、划选及接缝淡化、音频补录和录前录后播放 | 按素材选择 Warp 算法、自动和多轨交叉淡变、普通录音倒数、录入期间的独立监听、同组多麦选段。用实体设备与长时录音验收 |
 | MIDI 录音 | 短循环分圈、实时叠录、按标记补录与叠加、补录追加到同一录次组、原轨试听和范围选取、停止及播放中的输入回溯、撤销重做、MCP | 跨次循环录音追加到原组、录入量化设置、补测实体键盘和踏板 |
 | 混音与交付 | 插入链、推子、声像、静音独奏、电平、嵌套分组、推子前后发送、发送自动化、外部侧链、音源多输出、冻结、转音频、整段混音和对齐的分轨 WAV；48 kHz 托管实时与离线 PDC 稳定路径验收，含可隔离路径 | 修复播放中切换延迟的过渡错位与丢脉冲。补齐多轨同时冻结、侧链取样位置和主流采样器的多输出兼容性。继续验收实体驱动、其他采样率/块大小、商业插件延迟报告及连续有声切换听感 |
