@@ -776,6 +776,105 @@ export interface MixPlanResponse {
 export interface MidiScale { root: number; mode: string; fold: boolean; snap: boolean }
 export interface MidiEditorSettings extends MidiScale { referenceMode: "auto" | "selected" | "off"; referenceTrackIds: string[] }
 
+export type LogicalMode = "select" | "transform" | "delete" | "copy";
+
+export type LogicalConditionProperty =
+  | "pitch"
+  | "pitchClass"
+  | "velocity"
+  | "length"
+  | "position"
+  | "beatPosition"
+  | "barBeat"
+  | "chance"
+  | "muted"
+  | "inScale"
+  | "chordRank"
+  | "chordSize"
+  | "index";
+
+export type LogicalConditionOp =
+  | "eq"
+  | "ne"
+  | "lt"
+  | "le"
+  | "gt"
+  | "ge"
+  | "inside"
+  | "outside"
+  | "in"
+  | "every";
+
+export interface LogicalCondition {
+  property: LogicalConditionProperty;
+  op: LogicalConditionOp;
+  value?: number | boolean;
+  value2?: number;
+  values?: number[];
+  not?: boolean;
+  grid?: number;
+  tolerance?: number;
+}
+
+export type LogicalActionProperty =
+  | "pitch"
+  | "velocity"
+  | "length"
+  | "position"
+  | "chance"
+  | "muted";
+
+export type LogicalActionOp =
+  | "set"
+  | "add"
+  | "mirror"
+  | "random"
+  | "toScale"
+  | "multiply"
+  | "compress"
+  | "limit"
+  | "toggle";
+
+export interface LogicalAction {
+  property: LogicalActionProperty;
+  op: LogicalActionOp;
+  value?: number | boolean;
+  value2?: number;
+}
+
+export interface LogicalTarget {
+  clipId: string;
+  noteIndices?: number[];
+}
+
+export interface LogicalClipResult {
+  clipId: string;
+  matched: number[];
+  noteIds?: string[];
+  notes?: Note[];
+}
+
+export interface LogicalResult {
+  changed: number;
+  clips: LogicalClipResult[];
+  matchedCount: number;
+  clamped: number;
+  revision?: number;
+}
+
+export interface LogicalPreset {
+  name: string;
+  mode: LogicalMode;
+  conditions: LogicalCondition[];
+  actions: LogicalAction[];
+  description?: string;
+}
+
+export interface LogicalPresetsResponse {
+  factory: LogicalPreset[];
+  user: LogicalPreset[];
+}
+
 export interface ChordVoicing {
   root: number;
   quality: string;

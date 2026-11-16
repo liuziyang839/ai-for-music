@@ -663,3 +663,7 @@ loudness-matched 15 ms crossfade via `mix.audition(mode="before"|"after"|"refere
 and commit all or selected `change_ids` onto native mixer controls and built-in DSP plugins in a single undo
 transaction with `mix.apply(job_id=None, change_ids=None)` (stale plans after project edits are rejected).
 Combined with Smart Tempo and AI session players, the typed catalog contains 211 entries.
+
+### MIDI Logical Editor (Transform)
+
+`midi_logical(targets, mode=None, conditions=None, actions=None, preset_name=None, preview=False, seed=0)` filters and transforms notes across 1–128 MIDI clips in one undo step (`select`, `transform`, `delete`, `copy`), or previews matched indices, transformed visible notes, and clamped note counts when `preview=True` without changing `revision` or undo history. `midi_logical_presets()`, `midi_logical_preset_save(name, preset)`, and `midi_logical_preset_delete(name)` manage the 14 built-in Chinese factory presets and up to 200 cross-project user presets.

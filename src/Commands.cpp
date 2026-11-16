@@ -12,6 +12,7 @@
 #include "MidiMapping.h"
 #include "MidiControllers.h"
 #include "MidiTools.h"
+#include "LogicalEditor.h"
 #include "Arpeggiator.h"
 #include "AraEdits.h"
 #include "AiPlayers.h"
@@ -64,6 +65,8 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("pitch.")) return executePitch(method, p);
     if (method.startsWith("ara.")) return araCommand(*this, method, p);
     if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
+    if (method == "midi.logical" || method.startsWith("logical."))
+        return executeLogicalEditor(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
         || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")
         return executeMidiTools(*this, method, p);

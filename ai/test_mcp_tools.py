@@ -449,6 +449,28 @@ class ToolTests(unittest.TestCase):
         elif method == "cue.listen":
             self.assertIsNone(expected_revision)
             result = {"cueListen": params.get("cueId")}
+        elif method == "logical.presets":
+            self.assertIsNone(expected_revision)
+            result = {"factory": [{"name": "删除弱力度幽灵音", "mode": "delete", "conditions": [{"property": "velocity", "op": "lt", "value": 20}], "actions": [], "description": "删除力度低于 20 的弱音符"}],
+                      "user": getattr(self, "logical_user_presets", [])}
+        elif method == "logical.preset_save":
+            self.assertIsNone(expected_revision)
+            saved = {"name": params["name"], **params["preset"]}
+            self.logical_user_presets = [p for p in getattr(self, "logical_user_presets", []) if p["name"] != params["name"]] + [saved]
+            result = saved
+        elif method == "logical.preset_delete":
+            self.assertIsNone(expected_revision)
+            self.logical_user_presets = [p for p in getattr(self, "logical_user_presets", []) if p["name"] != params["name"]]
+            result = {"deleted": True, "name": params["name"]}
+        elif method == "midi.logical" and (params.get("preview") or params.get("mode") == "select"):
+            self.assertIsNone(expected_revision)
+            result = {"changed": 0 if params.get("mode") == "select" else 1,
+                      "clips": [{"clipId": t["clipId"], "matched": [0],
+                                 **({"notes": [{"pitch": 72, "startBeat": 0.0, "lengthBeats": 0.5, "velocity": 100}]} if params.get("preview") else {})}
+                                for t in params.get("targets", [])],
+                      "matchedCount": len(params.get("targets", [])),
+                      "clamped": 0,
+                      "revision": self.state["revision"]}
         else:
             if method == "warp.set" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -503,6 +525,11 @@ class ToolTests(unittest.TestCase):
                       "scene.follow_seed": {"seed": params.get("seed", 123456789)},
                       "midi.note_chance_set": {"clipId": params.get("clipId", "c1"), "seed": params.get("seed", 42),
                                                "changedNotes": len(params.get("noteIndices") or [0]), "noteCount": 1},
+                      "midi.logical": {"changed": len(params.get("targets", [])),
+                                       "clips": [{"clipId": t.get("clipId", "c1"), "matched": [0], "noteIds": ["nid-1"]} for t in params.get("targets", []) if isinstance(t, dict)],
+                                       "matchedCount": len(params.get("targets", [])),
+                                       "clamped": 0,
+                                       "revision": self.state["revision"] + 1},
                       "scene.launch": {"beat": 4, "clipCount": 1}, "scene.stop": {"beat": 5, "clipCount": 0},
                       "scene.capture_begin": {"state": "recording", "startBeat": 4, "lengthBeats": 0, "clipCount": 0, "error": ""},
                       "scene.capture_end": {"state": "ready", "startBeat": 4, "lengthBeats": 2, "clipCount": 1, "error": ""},
@@ -634,7 +661,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 237)
+        self.assertEqual(len(tools), 241)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -642,10 +669,15 @@ class ToolTests(unittest.TestCase):
                          'cue.get', 'cue.add', 'cue.set', 'cue.remove', 'cue.send_set', 'cue.copy_main',
                          'cue.listen', 'transport.metronome_target', 'render.cue',
                          'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set',
+                         'midi_logical', 'midi_logical_presets', 'midi_logical_preset_save', 'midi_logical_preset_delete',
                          'pattern.get', 'pattern.save', 'pattern.lane_set', 'pattern.lane_remove',
                          'pattern.place', 'pattern.move_instance', 'pattern.duplicate_instance',
                          'pattern.trim_instance', 'pattern.remove_instance', 'pattern.make_unique',
                          'pattern.detach', 'pattern.remove', 'pattern.from_clips'} <= set(tools))
+        self.assertTrue(tools['midi_logical_presets'].annotations.readOnlyHint)
+        self.assertFalse(tools['midi_logical'].annotations.readOnlyHint)
+        self.assertFalse(tools['midi_logical_preset_save'].annotations.readOnlyHint)
+        self.assertFalse(tools['midi_logical_preset_delete'].annotations.readOnlyHint)
         self.assertTrue(tools['cue.get'].annotations.readOnlyHint)
         self.assertFalse(tools['cue.listen'].annotations.readOnlyHint)
         self.assertFalse(tools['cue.add'].annotations.readOnlyHint)
@@ -938,7 +970,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 237)
+                self.assertEqual(len(tools), 241)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2641,6 +2673,56 @@ class ToolTests(unittest.TestCase):
                     self.tool(bad_tool, **bad_kwargs)
         self.assertEqual(len(self.calls()), before)
 
+    def test_logical_editor_tools_presets_and_validation(self):
+        presets = self.tool("midi_logical_presets")
+        self.assertEqual(len(presets["factory"]), 1)
+        self.assertEqual(presets["user"], [])
+
+        saved = self.tool("midi_logical_preset_save", name="Octave Up", preset={
+            "mode": "copy",
+            "conditions": [{"property": "velocity", "op": "ge", "value": 80}],
+            "actions": [{"property": "pitch", "op": "add", "value": 12}],
+            "description": "Copy strong notes up an octave",
+        })
+        self.assertEqual(saved["preset"]["name"], "Octave Up")
+        self.assertEqual(len(self.tool("midi_logical_presets")["user"]), 1)
+
+        prev = self.tool("midi_logical", targets=[{"clipId": "c1", "noteIndices": [0]}], mode="transform",
+                         conditions=[{"property": "pitch", "op": "inside", "value": 48, "value2": 72}],
+                         actions=[{"property": "velocity", "op": "add", "value": 10}], preview=True, seed=7)
+        self.assertEqual(prev["matchedCount"], 1)
+        self.assertIn("notes", prev["clips"][0])
+
+        sel = self.tool("midi_logical", targets=[{"clip_id": "c1"}], mode="select",
+                        conditions=[{"property": "chordRank", "op": "eq", "value": -1}])
+        self.assertEqual(sel["changed"], 0)
+
+        mut = self.tool("midi_logical", targets=[{"clipId": "c1"}], presetName="Octave Up", seed=99)
+        self.assert_request("midi.logical", {"targets": [{"clipId": "c1"}], "preview": False, "seed": 99, "presetName": "Octave Up"})
+        self.assertEqual(mut["changed"], 1)
+
+        deleted = self.tool("midi_logical_preset_delete", name="Octave Up")
+        self.assertTrue(deleted["deleted"])
+
+        before = len(self.calls())
+        for bad_tool, bad_kwargs in [
+            ("midi_logical", {"targets": [{"clipId": "c1"}], "presetName": "Octave Up", "conditions": []}),
+            ("midi_logical", {"targets": [{"clipId": "c1"}], "presetName": "Octave Up", "actions": [{"property": "pitch", "op": "add", "value": 12}]}),
+            ("midi_logical", {"targets": [{"clipId": "c1"}]}),
+            ("midi_logical", {"targets": [{"clipId": "c1"}], "mode": "select", "actions": [{"property": "pitch", "op": "add", "value": 12}]}),
+            ("midi_logical", {"targets": [{"clipId": "c1"}], "mode": "transform", "actions": []}),
+            ("midi_logical", {"targets": [{"clipId": "c1"}], "mode": "delete", "conditions": [
+                {"property": "pitch", "op": "ge", "value": 36},
+                {"property": "muted", "op": "eq", "value": False},
+                {"property": "velocity", "op": "in", "values": [60, 70]},
+            ]}),
+            ("midi_logical_preset_save", {"name": "x" * 61, "preset": {"mode": "delete"}}),
+        ]:
+            with self.subTest(bad_tool=bad_tool, bad_kwargs=bad_kwargs):
+                with self.assertRaises(Exception):
+                    self.tool(bad_tool, **bad_kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2650,7 +2732,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 237)
+                self.assertEqual(len(tools.tools), 241)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
@@ -2658,6 +2740,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                                  "cue.get", "cue.add", "cue.set", "cue.remove", "cue.send_set", "cue.copy_main",
                                  "cue.listen", "transport.metronome_target", "render.cue",
                                  "scene.follow_set", "scene.follow_seed", "midi.note_chance_set",
+                                 "midi_logical", "midi_logical_presets", "midi_logical_preset_save", "midi_logical_preset_delete",
                                  "pattern.get", "pattern.save", "pattern.lane_set", "pattern.lane_remove",
                                  "pattern.place", "pattern.move_instance", "pattern.duplicate_instance",
                                  "pattern.trim_instance", "pattern.remove_instance", "pattern.make_unique",

@@ -33,11 +33,13 @@ class HostClient:
             connected = time.perf_counter_ns() if self.trace_timing else 0
             connection.sendall(data)
             received = bytearray()
-            while b"\n" not in received:
+            while True:
                 block = connection.recv(65536)
                 if not block:
                     raise ConnectionError("Host closed the connection without a result")
                 received.extend(block)
+                if b"\n" in block:
+                    break
                 if len(received) > 8 * 1024 * 1024:
                     raise RuntimeError("Host response exceeds the client size limit")
         received_at = time.perf_counter_ns() if self.trace_timing else 0

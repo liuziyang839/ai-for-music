@@ -1436,3 +1436,33 @@ Projects support up to 4 independent headphone cue mixes (`Session.cues: Cue[]`)
   - `transport.metronome_target {target: "main" | "cues" | "both"}` → `{metronomeTarget}` (also accepted as optional `target` in `transport.metronome`).
   - `render.cue {cueId, ...}` → `{jobId}` (offline stereo render of one cue mix with full PDC and cue click, accepting the same range/marker/scene/chain and WAV/FLAC format parameters as `render.start`).
 - **MCP tools**: `cue.get`, `cue.add`, `cue.set`, `cue.remove`, `cue.send_set`, `cue.copy_main`, `cue.listen`, `transport.metronome_target`, `track.enable`, and `render.cue`.
+
+## MIDI Logical Editor (Transform, P2)
+
+Structured JSON rule filtering and note transformations across 1–128 MIDI clips in a single undo transaction, with non-destructive live preview and built-in/user presets:
+
+- **Commands**:
+  - `midi.logical {targets, mode?, conditions?, actions?, presetName?, preview?: false, seed?: 0}` → `{changed, clips: [{clipId, matched: number[], noteIds?: string[], notes?: Note[]}], matchedCount, clamped, revision}`:
+    - `targets`: `1..128` distinct `{clipId, noteIndices?}` entries (`noteIndices` uses 0-based `visibleNotes` order; omit for all visible notes). Clip eligibility matches `midi.velocity`/`midi.humanize` (timeline and scene MIDI clips, looped clips, and `pattern.*` instances are editable and sync pattern lanes; AI Player `AFM_PLAYER`, linked `harmonyPart`, linked `drumPatternId`, audio clips, and frozen tracks reject with the same messages; mutating calls reject while recording).
+    - `mode`: `"select"` (returns matched indices without changing project `revision` or undo history), `"transform"`, `"delete"`, or `"copy"` (retains original notes and inserts transformed copies with fresh `noteId`s).
+    - `presetName`: optional factory or user preset name (mutually exclusive with `conditions` and `actions`; supplies `mode`, `conditions`, and `actions` when `mode` is omitted).
+    - `preview: true`: read-only; returns `matched`, post-rule visible `notes`, `changed`, and `clamped` without modifying `revision` or undo history.
+    - `seed`: deterministic `uint32` (`0..4294967295`, default `0`) for `random` actions.
+  - `logical.presets {}` (read-only) → `{factory: LogicalPreset[], user: LogicalPreset[]}` (14 Chinese factory presets plus up to 200 cross-project user presets stored in engine preferences under `AFM_LOGICAL_PRESETS`).
+  - `logical.preset_save {name, preset: {mode, conditions, actions, description?}}` → `LogicalPreset` (`name` trimmed `1..60` single-line characters; overwrites existing user preset of the same name; rejects factory preset names and >200 user presets; increments `presetLibraryRevision` without changing project `revision` or undo).
+  - `logical.preset_delete {name}` → `{deleted: true, name}` (rejects factory preset names and missing names; increments `presetLibraryRevision` without changing project `revision` or undo).
+- **Conditions (`0..12`, AND-combined, optional `not?: boolean`)**:
+  - `pitch` (`0..127`) & `pitchClass` (`0..11`): `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `inside` (`[value, value2]`), `outside`, `in` (`values: int[]`).
+  - `velocity` (`0..127`), `length` (beats), `position` (clip-relative beats), `beatPosition` (`[0, grid)` beats; requires `grid: 0.001..4096`), `barBeat` (1-based notated beat in bar following the project time-signature map), `chance` (`0..1`), `chordRank` (0-based low-to-high voice index within simultaneous-onset cluster, negative values such as `-1` index from top `chordSize + value`; optional `tolerance` in beats, default `1/64`), `chordSize` (`1..128`, optional `tolerance`, default `1/64`): `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `inside`, `outside`.
+  - `muted`, `inScale` (uses clip scale override or `project.key`; rejects when effective scale mode is `"off"`): `eq` (`value: boolean`).
+  - `index` (0-based onset-ordered index in clip): `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `inside`, `outside`, `every` (`value` = period `N` in `1..1024`, `value2` = 0-based offset `M` in `0..N-1`, default `0`, matching `index % N == M`).
+  - Invalid property/operator combinations or out-of-range values reject atomically with 1-based diagnostics (`Condition K: ...`).
+- **Actions (`1..16` in `transform`/`copy`; empty in `select`/`delete`; sequential)**:
+  - `pitch`: `set` (`0..127`), `add` (`-127..127` semitones), `mirror` (`0..127` axis), `random` (`[value, value2]` semitone offset), `toScale` (snaps to effective scale, downward tie-break).
+  - `velocity`: `set` (`1..127`), `add` (`-127..127`), `multiply` (`0..1000` percent), `compress` (`value` center `1..127`, `value2` ratio `0..10`), `limit` (`[value, value2]` in `1..127`), `random` (`±value` in `0..127`).
+  - `length`: `set` (`0.001..4096` beats), `add` (`-4096..4096` beats), `multiply` (`0.1..1000` percent), `limit` (`[value, value2]` beats), `random` (`±value` ticks, `1 tick = 1/960` beat).
+  - `position`: `add` (`-4096..4096` beats), `random` (`±value` ticks), `multiply` (`0..1000` percent from clip start).
+  - `chance`: `set` (`0..1`), `add` (`-1..1`).
+  - `muted`: `set` (`boolean`), `toggle`.
+  - Domain clamping (`pitch` `0..127`, `velocity` `1..127`, `position` `[0, clipLength - 1 tick]`, `length` `[1 tick, clipLength - position]`, `chance` `0..1`) never drops notes and reports clamped note count in `clamped`. CC, pitch bend, SysEx, release velocity, `noteId`, `velocityRange`, and `originalTiming` (`midi.restore_timing`) are preserved.
+- **MCP tools**: `midi_logical`, `midi_logical_presets`, `midi_logical_preset_save`, and `midi_logical_preset_delete`.
