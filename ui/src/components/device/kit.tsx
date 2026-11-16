@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from "react";
 import type { Plugin } from "../../bridge/types";
 import { Knob } from "../Knob";
+import { useStore } from "../../store";
 import type { Param } from "../Devices";
 
 export type DeviceContext = {
@@ -67,6 +68,7 @@ export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bi
   bipolar?: boolean; color?: string;
 }) {
   const [dragging, setDragging] = useState<number | null>(null);
+  const modulated = useStore((s) => param ? s.modulation[`${ctx.plugin.id}:${param.id}`] : undefined);
   if (!param) return null;
   const [min, max] = range(param);
   const log = scale === "log" && min > 0;
@@ -83,6 +85,7 @@ export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bi
     <span className="label">{name}</span>
     <Knob value={position} min={0} max={1} size={KNOB_SIZE[size]} bipolar={bipolar} center={center} color={color}
       defaultValue={defaultPosition} automated={param.automated} disabled={!!param.macroId} title={name}
+      modulated={modulated === undefined || dragging !== null ? undefined : toPosition(modulated)}
       live={{ method: "plugin.parameter_set", params: { instanceId: ctx.plugin.id, parameterId: param.id },
         toValue: log ? toNormalized : undefined, onSettled: async () => { setDragging(null); await ctx.reload(); } }}
       onChange={setDragging}

@@ -126,12 +126,14 @@ export function useWheelValue(value: number, options: WheelOptions) {
   return { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset };
 }
 
-export function Knob({ value, min, max, onCommit, onChange, live, automated, size = 30, bipolar, title, color, disabled, defaultValue, center }: {
+export function Knob({ value, min, max, onCommit, onChange, live, automated, size = 30, bipolar, title, color, disabled, defaultValue, center, modulated }: {
   value: number; min: number; max: number; onCommit: CommitValue; onChange?: (v: number) => void; live?: LiveTarget; automated?: boolean; size?: number; bipolar?: boolean; title?: string; color?: string; disabled?: boolean;
   /** Value restored on double-click; defaults to 0 for bipolar knobs and the minimum otherwise. */
   defaultValue?: number;
   /** Where a bipolar arc starts, in the knob's own value range; defaults to 0. */
   center?: number;
+  /** Live modulated value (same range as value): drawn as a modulation arc + dot from the knob's own value. */
+  modulated?: number;
 }) {
   const { v, dragChange, ref, beginDrag, endDrag, cancelDrag, reset } = useWheelValue(value, {
     onCommit, onChange, live, disabled,
@@ -172,6 +174,14 @@ export function Knob({ value, min, max, onCommit, onChange, live, automated, siz
       <svg width={size} height={size}>
         <path d={arc(a0, a1)} stroke="var(--inset)" strokeWidth={3} fill="none" strokeLinecap="round" />
         {Math.abs(ang - start) > 0.5 && <path d={arc(Math.min(start, ang), Math.max(start, ang))} stroke={color ?? "var(--accent)"} strokeWidth={3} fill="none" strokeLinecap="round" />}
+        {modulated !== undefined && (() => {
+          const mod = a0 + Math.max(0, Math.min(1, (modulated - min) / (max - min))) * (a1 - a0);
+          const [mx, my] = pt(mod);
+          return <g className="knob-mod">
+            {Math.abs(mod - ang) > 0.5 && <path d={arc(Math.min(mod, ang), Math.max(mod, ang))} stroke="var(--mod)" strokeWidth={3} fill="none" strokeLinecap="round" opacity={0.85} />}
+            <circle cx={mx} cy={my} r={2.2} fill="var(--mod)" stroke="var(--panel)" strokeWidth={1} />
+          </g>;
+        })()}
         <circle cx={c} cy={c} r={r - 5} fill="var(--raised)" />
         <line x1={ix} y1={iy} x2={hx} y2={hy} stroke="var(--text)" strokeWidth={2} strokeLinecap="round" />
       </svg>

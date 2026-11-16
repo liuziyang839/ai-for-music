@@ -1,0 +1,125 @@
+/* Track modulators: floating panel above the device dock, plus the chain strip.
+   Built on styles.css tokens; --mod is the modulation hue used everywhere (rings, curves, meters). */
+.mod {
+  position: fixed; z-index: 140; top: 52px; left: 50%; transform: translateX(-50%);
+  width: min(900px, calc(100vw - 24px)); height: min(560px, calc(100vh - 290px)); min-height: 380px;
+  display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; overflow: hidden;
+  box-shadow: var(--shadow), 0 0 0 1px var(--seam);
+}
+.mod-head { flex: none; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px 0 14px; background: var(--panel-2); border-bottom: 1px solid var(--seam); color: var(--mod); }
+.mod-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.mod-track { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mod-track i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.mod-warn { font-size: 11px; color: var(--cycle); }
+.mod-fill { flex: 1; }
+.mod-head .btn { color: var(--text); }
+
+.mod-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 196px 1fr; }
+
+/* ---------- rail ---------- */
+.mod-rail { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; padding: 8px 6px; border-right: 1px solid var(--seam); background: var(--panel-2); scrollbar-width: thin; }
+.mod-item { display: flex; align-items: stretch; border-radius: 5px; }
+.mod-item:hover { background: var(--hover); }
+.mod-item.on { background: color-mix(in srgb, var(--mod) 14%, transparent); box-shadow: inset 2px 0 0 var(--mod); }
+.mod-item.off .mod-item-main { opacity: .55; }
+.mod-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 4px 7px 8px; border: 0; background: transparent; text-align: left; cursor: pointer; color: var(--text); }
+.mod-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mod-item-name { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-item-desc { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-item-level { height: 2px; border-radius: 1px; background: var(--inset); overflow: hidden; }
+.mod-item-level i { display: block; height: 100%; background: var(--mod); transition: width 60ms linear; }
+.mod-power { flex: none; width: 24px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-3); cursor: pointer; border-radius: 4px; }
+.mod-power.lit { color: var(--mod); }
+.mod-power:hover:not(:disabled) { background: var(--hover-2); }
+.mod-badge { flex: none; font-size: 9.5px; line-height: 15px; padding: 0 5px; border-radius: 3px; color: var(--mod); background: color-mix(in srgb, var(--mod) 14%, transparent); letter-spacing: .02em; }
+.mod-badge.big { font-size: 11px; line-height: 22px; padding: 0 8px; }
+.mod-add { margin: 6px 2px 0; justify-content: center; }
+.mod-count { font-size: 10px; color: var(--text-3); text-align: center; padding-top: 4px; }
+.mod-none { padding: 6px 8px 8px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+.mod-none.inline { padding: 4px 0 8px; }
+.mod-empty { display: grid; place-items: center; color: var(--text-3); font-size: 12px; }
+
+.mod-welcome { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 18px; align-content: center; }
+.mod-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border-radius: 6px; border: 1px solid var(--seam); background: var(--panel-2); color: var(--text); text-align: left; cursor: pointer; }
+.mod-card:hover:not(:disabled) { background: var(--panel-3); border-color: color-mix(in srgb, var(--mod) 45%, var(--seam)); }
+.mod-card strong { font-size: 12.5px; }
+.mod-card span { font-size: 11px; color: var(--text-2); line-height: 1.5; }
+.mod-card .mod-mini { width: 76px; height: 36px; }
+
+/* ---------- editor ---------- */
+.mod-editor { min-height: 0; overflow: auto; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 10px; scrollbar-gutter: stable; }
+.mod-row { display: flex; align-items: center; gap: 8px; }
+.mod-name { width: 180px; height: 24px; }
+.mod-seg button { padding: 0 8px; }
+.btn.danger { color: var(--rec); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rec) 50%, transparent); }
+
+.mod-display { position: relative; flex: none; height: 116px; border-radius: 6px; background: var(--inset); overflow: hidden; }
+.mod-display svg { display: block; width: 100%; height: 100%; touch-action: none; }
+.mod-display-note { position: absolute; right: 8px; bottom: 5px; font-size: 10px; color: var(--text-3); pointer-events: none; font-variant-numeric: tabular-nums; }
+.mod-grid line { stroke: color-mix(in srgb, var(--text) 7%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mod-grid line.mid, .mod-grid-mid { stroke: color-mix(in srgb, var(--text) 16%, transparent); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.mod-curve { fill: none; stroke: var(--mod); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.mod-env { fill: color-mix(in srgb, var(--mod) 18%, transparent); stroke: none; }
+.mod-cursor { stroke: color-mix(in srgb, var(--playhead) 55%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mod-dot { fill: var(--playhead); stroke: var(--mod); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.mod-step-bg { fill: color-mix(in srgb, var(--text) 3%, transparent); }
+.mod-step-bg.beat { fill: color-mix(in srgb, var(--text) 6%, transparent); }
+.mod-step { fill: color-mix(in srgb, var(--mod) 62%, transparent); }
+.mod-step.now { fill: var(--mod); }
+
+.mod-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 14px; padding: 2px 0 4px; }
+.mod-field { display: flex; flex-direction: column; gap: 4px; }
+.mod-field > div:not(.mod-stepper):not(.mod-quick), .mod-field > select { align-self: flex-start; }
+.mod-label { font-size: 10px; color: var(--text-3); letter-spacing: .04em; }
+.mod-field .mod-seg + select, .mod-field .mod-seg + .dev-knob { margin-top: 2px; }
+.mod-shapes button { width: 30px; padding: 0; display: grid; place-items: center; }
+.mod-shapes svg path, .mod-mini path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+.mod-shapes button[aria-pressed="true"] { color: var(--mod); }
+.mod-rate { width: 96px; height: 24px; }
+.mod-source { width: 200px; height: 24px; }
+.mod-stepper { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px; border-radius: 4px; background: var(--inset); }
+.mod-stepper span { min-width: 22px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mod-quick { display: flex; gap: 4px; }
+.mod-hint { font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.mod-controls > .mod-hint { flex-basis: 100%; }
+
+/* ---------- targets ---------- */
+.mod-targets { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--seam); }
+.mod-targets-head { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; }
+.mod-targets-head > span:nth-child(2) { font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.mod-target-list { display: flex; flex-direction: column; gap: 2px; }
+.mod-target { display: grid; grid-template-columns: minmax(140px, 1.3fr) minmax(120px, 1fr) 190px 24px; align-items: center; gap: 12px; padding: 4px 4px 4px 8px; border-radius: 5px; background: var(--panel-2); }
+.mod-target.missing { opacity: .6; }
+.mod-target-name { min-width: 0; display: flex; flex-direction: column; font-size: 11.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mod-target-name small { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.mod-meter { position: relative; height: 6px; border-radius: 3px; background: var(--inset); }
+.mod-meter i { position: absolute; top: 0; bottom: 0; }
+.mod-meter .range { background: color-mix(in srgb, var(--mod) 22%, transparent); border-radius: 3px; }
+.mod-meter .base { width: 2px; margin-left: -1px; background: var(--text-2); }
+.mod-meter .now { top: -2px; bottom: -2px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--mod); transition: left 50ms linear; }
+.mod-depth { display: flex; align-items: center; gap: 8px; }
+.mod-depth-track { position: relative; flex: 1; height: 18px; cursor: ew-resize; border-radius: 4px; outline: none; }
+.mod-depth-track::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 2px; border-radius: 1px; background: var(--inset); }
+.mod-depth-track:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
+.mod-depth-track .fill { position: absolute; top: 7px; height: 4px; border-radius: 2px; background: var(--mod); }
+.mod-depth-track .zero { position: absolute; left: 50%; top: 4px; width: 1px; height: 10px; background: var(--text-3); }
+.mod-depth[aria-disabled] .mod-depth-track { cursor: default; opacity: .5; }
+.mod-depth-text { width: 44px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--mod); }
+.mod-depth-text.neg { color: var(--cycle); }
+.mod-picker { display: flex; align-items: center; gap: 6px; padding: 6px 4px 2px; color: var(--text-3); flex-wrap: wrap; }
+.mod-picker .input { height: 24px; }
+.mod-picker select:first-of-type { width: 150px; }
+.mod-picker input { width: 120px; }
+.mod-picker-param { width: 170px; }
+
+/* ---------- chain strip ---------- */
+.mod-strip { min-width: 150px; max-width: 360px; }
+.mod-strip .dhead { color: var(--mod); }
+.mod-strip .dhead .t { color: var(--text); }
+.mod-strip-list { display: flex; gap: 4px; padding: 8px 6px; overflow: auto; }
+.mod-tile { flex: none; width: 74px; display: grid; justify-items: center; gap: 2px; padding: 5px 3px; border: 0; border-radius: 5px; background: var(--panel-2); color: var(--text); cursor: pointer; }
+.mod-tile:hover { background: var(--panel-3); }
+.mod-tile.off { opacity: .5; }
+.mod-tile .mod-mini { color: var(--mod); }
+.mod-tile-name { max-width: 68px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-tile-meta { font-size: 9.5px; color: var(--text-3); }

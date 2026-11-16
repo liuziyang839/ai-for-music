@@ -18,6 +18,7 @@ import { SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import { devicePresetItems, openPresetSave } from "./Presets";
 import { openTrackMacros, TrackMacroStrip } from "./TrackMacros";
+import { ModulatorStrip, openModulators } from "./Modulators";
 import { RackZonesButton } from "./RackZones";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
@@ -25,7 +26,7 @@ import { SamplerPanel, isSamplerType } from "./Sampler";
 import { DynamicsPanel, DYNAMICS_WIDTH, isDynamicsType } from "./device/DynamicsPanels";
 import type { DeviceContext } from "./device/kit";
 
-export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; automated?: boolean;
+export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; modulatorIds?: string[]; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[]; defaultValue?: number; step?: number; unit?: string }
 const PAGE = 16;
 const ANALYSIS_WIDTH: Record<string, number> = { afm_spectral_eq: 900, afm_spectrum: 760, afm_lufs: 900 };
@@ -99,6 +100,14 @@ function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
   </div>;
 }
 
+/** Generic parameter knob for plugins without a custom panel; shows the live modulation ring. */
+function ParamKnob({ p, x, load, set }: { p: Plugin; x: Param; load: () => unknown; set: (x: Param, v: number) => Promise<void> }) {
+  const modulated = useStore((s) => s.modulation[`${p.id}:${x.id}`]);
+  return <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: async () => { await load(); } }}
+    automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} modulated={modulated}
+    onCommit={(v) => set(x, v)} />;
+}
+
 function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId: string; context?: BranchContext; detached?: boolean }) {
   const [params, setParams] = useState<Param[]>([]);
   const [page, setPage] = useState(0);
@@ -143,6 +152,11 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
       ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
       : { label: "映射到新宏…", action: () => openTrackMacros(trackId, undefined,
         { instanceId: p.id, parameterId: x.id, device: p.name, name: x.name, value: x.normalized }) },
+    x.macroId
+      ? { label: "用调制器控制对应宏…", action: () => openModulators(trackId) }
+      : x.modulatorIds?.length
+        ? { label: "打开调制它的调制器", action: () => openModulators(trackId, x.modulatorIds![0]) }
+        : { label: "用调制器控制…", disabled: trackId === "master", action: () => openModulators(trackId, undefined, { instanceId: p.id, parameterId: x.id }) },
     { label: "在编曲区显示自动化", action: () => {
       const t = useStore.getState().session?.tracks.find((t2) => t2.id === trackId);
       if (t) toggleLane(t, x.macroId ? `macro:${x.macroId}` : `${p.id}:${x.id}`);
@@ -196,7 +210,7 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
               value={Math.round(x.normalized * (x.choices.length - 1))}
               onChange={(e) => void set(x, Number(e.target.value) / Math.max(1, x.choices!.length - 1))}>
               {x.choices.map((option, index) => <option value={index} key={option}>{option}</option>)}
-            </select> : <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: load }} automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} onCommit={(v) => set(x, v)} />}
+            </select> : <ParamKnob p={p} x={x} load={load} set={set} />}
             <span className="pn">{sampler ? x.name.replace(/^第 \d+ 垫 /, "") : x.name}</span>
             <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>
@@ -360,6 +374,7 @@ export function Devices() {
   return (
     <div className="devices">
       {!!t.macroCount && <TrackMacroStrip key={t.id} track={t} />}
+      {!!t.modulatorCount && <ModulatorStrip key={"mod:" + t.id} track={t} />}
       {t.plugins.map((p, i) => p.branches ? <RackDevice key={p.id} rack={p} track={t} /> : (
         <div key={p.id} style={{ display: "flex", gap: 6 }}>
           {i > 0 && <span className="chain-arrow">›</span>}
@@ -377,6 +392,8 @@ export function Devices() {
         ])}><span><I.Layers size={17} />并联机架…</span></button>}
       {!t.macroCount && !t.frozen && <button className="device-add" onClick={() => openTrackMacros(t.id)}
         title="给常用参数建立宏控"><span><I.Sliders size={17} />宏控…</span></button>}
+      {!t.modulatorCount && !t.frozen && <button className="device-add" onClick={() => openModulators(t.id)}
+        title="用 LFO、包络跟随或步进让参数自动运动"><span><I.Wave size={17} />调制器…</span></button>}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { mockSceneHandlers, mockScenes } from "./mockScenes";
 import { mockPatternHandlers } from "./mockPatterns";
 import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
 import { mockLogicalHandlers } from "./mockLogical";
+import { mockModulatorHandlers } from "./mockModulators";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -851,6 +852,22 @@ export function createMockBackend(): Backend {
   const logical = mockLogicalHandlers(() => s, barAt);
   Object.assign(read, { "logical.presets": logical.read["logical.presets"] });
   Object.assign(write, logical.write);
+  const trackOfPlugin = (instanceId: string) => s.tracks.find((t) => t.plugins.some((p) => p.id === instanceId))?.id;
+  const rawParameters = read["plugin.parameters"];
+  const modulators = mockModulatorHandlers({
+    state: () => s, beat: () => position, bpm: () => locate(position, "beat").bpm, trackOf: trackOfPlugin,
+    param: (instanceId, parameterId) => {
+      try { return (rawParameters({ instanceId }) as { id: string; normalized: number; macroId?: string }[]).find((x) => x.id === parameterId); }
+      catch { return undefined; }
+    },
+  });
+  Object.assign(read, modulators.read, {
+    "plugin.parameters": (p: any) => (rawParameters(p) as { id: string }[]).map((x) => {
+      const ids = modulators.modulatorIds(trackOfPlugin(p.instanceId), p.instanceId, x.id);
+      return ids ? { ...x, modulatorIds: ids } : x;
+    }),
+  });
+  Object.assign(write, modulators.write);
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

@@ -415,6 +415,7 @@ export interface Track {
   drumRack?: DrumRack;
   trackVersions?: { id: string; name: string; count: number };
   macroCount?: number;
+  modulatorCount?: number;
   articulationMap?: ArticulationSlot[];
   outputId?: string;
   instrumentOutput?: { trackId: string; busIndex: number; enabled: boolean } | null;

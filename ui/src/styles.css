@@ -9,6 +9,7 @@
   --accent: #4d8dff; --accent-text: #0b1220; --accent-soft: #1f2c44;
   --playhead: #f1f3f5; --cycle: #e3b842; --mute: #3b9eff; --solo: #f2c94c; --rec: #ff4d4f;
   --play: #3fd17a;
+  --mod: color-mix(in srgb, #23c49b 82%, var(--text));
   --hover: color-mix(in srgb, var(--text) 7%, transparent);
   --hover-2: color-mix(in srgb, var(--text) 12%, transparent);
   --font: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;

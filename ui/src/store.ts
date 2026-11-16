@@ -84,6 +84,9 @@ interface State {
   logicalPreview: Record<string, { matched: number[]; notes?: Note[]; mode: string }> | null;
   midiRecallTrackId: string | null;
   trackVersionsId: string | null;
+  modulatorView: { trackId: string; modulatorId?: string; seed?: { instanceId: string; parameterId: string } } | null;
+  /** Live modulated values (normalized) keyed "instanceId:parameterId" or "macro:id"; filled while the modulator panel polls. */
+  modulation: Record<string, number>;
   macroView: { trackId: string; macroId?: string; seed?: {
     instanceId: string; parameterId: string; device: string; name: string; value: number;
   } } | null;
@@ -155,6 +158,8 @@ export const useStore = create<State>((set, get) => ({
   midiRecallTrackId: null,
   trackVersionsId: null,
   macroView: null,
+  modulatorView: null,
+  modulation: {},
   crossfadeIds: null,
   drumPatternId: null,
   patternEditId: null,
@@ -198,11 +203,12 @@ export const useStore = create<State>((set, get) => ({
       midiRecallTrackId: st.midiRecallTrackId && ids.has(st.midiRecallTrackId) ? st.midiRecallTrackId : null,
       trackVersionsId: st.trackVersionsId && ids.has(st.trackVersionsId) ? st.trackVersionsId : null,
       macroView: st.macroView && ids.has(st.macroView.trackId) ? st.macroView : null,
+      modulatorView: st.modulatorView && ids.has(st.modulatorView.trackId) ? st.modulatorView : null,
       ...(s.scenePlayback ? { transport: { ...st.transport, scenePlayback: s.scenePlayback } } : {}),
       trackRenderAction: st.trackRenderAction && s.projectPath === cur?.projectPath && ids.has(st.trackRenderAction.trackId)
         ? st.trackRenderAction : null,
       ...(cur && s.projectPath !== cur.projectPath ? { presetTargetId: null, presetAction: null,
-        songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, logicalView: null, logicalPreview: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, crossfadeIds: null,
+        songMapView: null, grooveView: null, midiToolsView: null, midiNoteSelection: null, logicalView: null, logicalPreview: null, midiRecallTrackId: null, trackVersionsId: null, macroView: null, modulatorView: null, modulation: {}, crossfadeIds: null,
         drumPatternId: null, patternEditId: null, drumTab: "patterns", warpPage: "anchors",
         midiImport: null, showMidiExport: false, mixExport: null,
         showStemExport: false, stemMarkerId: null, stemChainId: null } : {}),
@@ -290,6 +296,15 @@ export function translateError(e: string): string {
     [/Factory preset cannot be deleted/i, "内置预设不能删除"],
     [/Maximum of 200 user logical presets/i, "我的预设最多 200 个"],
     [/^Logical preset not found/i, "这个预设已不存在，请刷新"],
+    [/at most 8 modulators/i, "每条轨道最多 8 个调制器"],
+    [/at most 32 targets/i, "每个调制器最多连接 32 个目标"],
+    [/controlled by a macro; modulate the macro/i, "这个参数由宏控制，请调制对应的宏"],
+    [/^Duplicate modulation target/i, "这个参数已经是目标了"],
+    [/^Modulator not found/i, "这个调制器已不存在，请刷新"],
+    [/^Unfreeze the track before editing modulators/i, "请先解冻轨道，再编辑调制器"],
+    [/^Use an empty source for this track/i, "跟随本轨道时请选“本轨道”"],
+    [/sidechain.*(loop|cycle)|feedback loop/i, "这个侧链会形成回路，请换一条源轨道"],
+    [/^Modulator name must be/i, "名称需要 1–60 个字符，且只能一行"],
     [/Preset name must be 1 to 60 characters/i, "预设名称须为 1–60 个字符且不换行"],
     [/(inScale|toScale) requires an active project or clip scale/i, "片段的调式是「无音阶」，请先在调式设置里选一个调"],
     [/value must be <= value2/i, "下限不能大于上限"],
