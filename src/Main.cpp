@@ -98,7 +98,8 @@ public:
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);
                 refreshVcaControls(*worker->edit);
-                if (args.size() == 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
+                if (args.size() == 11 && args[7] == "cue") prepareCueRender(*worker->edit, args[8]);
+                else if (args.size() == 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
             } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }

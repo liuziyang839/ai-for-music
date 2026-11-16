@@ -178,6 +178,8 @@ private:
     var setPunch(const var&);
     void stopTakePreview();
     var executeRouting(const String&, const var&);
+    var executeCueMix(const String&, const var&);
+    String cueListen;
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);
     var executePresets(const String&, const var&);

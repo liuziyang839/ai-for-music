@@ -1,4 +1,6 @@
 #include "Commands.h"
+#include "CueMix.h"
+#include "BuiltinContinuity.h"
 #include "MultiPattern.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
@@ -83,7 +85,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "render.stems") return startStemExport(p);
     if (method == "jobs.cancel") return cancelExport(stringField(p, "jobId"));
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
-    if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start") return startJob(method, p);
+    if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start" || method == "render.cue") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
     if (method == "audio.transients" || method == "audio.transient_preview" || method == "audio.transient_apply")
         return executeTransients(method, p);
@@ -110,6 +112,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("macro.")) return executeTrackMacros(method, p);
     if (method.startsWith("rack.")) return executeParallelRacks(method, p);
     if (method.startsWith("articulation.")) return executeArticulations(method, p);
+    if (method.startsWith("cue.") || method == "transport.metronome_target") return executeCueMix(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
@@ -184,11 +187,24 @@ var Session::execute(const String& method, const var& p) {
         return true;
     }
     if (method == "transport.metronome") {
-        require(p.hasProperty("enabled") || p.hasProperty("accentBars"), "Choose metronome or downbeat accent state");
-        auto click = edit->state.getChildWithName(te::IDs::CLICKTRACK);
+        require(p.hasProperty("enabled") || p.hasProperty("accentBars") || p.hasProperty("target"),
+            "Choose metronome, downbeat accent or target state");
+        String target;
+        if (p.hasProperty("target")) {
+            target = stringField(p, "target");
+            require(target == "main" || target == "cues" || target == "both",
+                "Metronome target must be main, cues or both");
+        }
+        const bool nextEnabled = p.hasProperty("enabled") ? boolField(p, "enabled") : false;
+        const bool nextAccent = p.hasProperty("accentBars") ? boolField(p, "accentBars") : false;
         auto* undo = &edit->getUndoManager();
-        if (p.hasProperty("enabled")) click.setProperty(te::IDs::active, boolField(p, "enabled"), undo);
-        if (p.hasProperty("accentBars")) click.setProperty(te::IDs::emphasiseBars, boolField(p, "accentBars"), undo);
+        auto click = edit->state.getOrCreateChildWithName(te::IDs::CLICKTRACK, undo);
+        if (p.hasProperty("enabled")) click.setProperty(te::IDs::active, nextEnabled, undo);
+        if (p.hasProperty("accentBars")) click.setProperty(te::IDs::emphasiseBars, nextAccent, undo);
+        if (p.hasProperty("target")) {
+            click.setProperty("AFM_METRONOME_TARGET", target, undo);
+            cueListen = syncCueMixRealtime(*edit, cueListen);
+        }
         return true;
     }
     if (method == "track.add") {
@@ -366,6 +382,14 @@ var Session::execute(const String& method, const var& p) {
             syncTrackOutputs(*edit);
             return true;
         }
+        if (method == "track.enable") {
+            require(!isVcaTrack(*t), "VCA tracks cannot be disabled");
+            require(!transport.isRecording(), "Stop recording before enabling or disabling tracks");
+            const bool enabled = boolField(p, "enabled");
+            if (builtinContinuity) builtinContinuity->arm();
+            t->setProcessing(enabled);
+            return object({{"trackId", t->itemID.toString()}, {"enabled", t->isProcessing(false)}});
+        }
         if (method == "track.mute") { setFolderMuteSolo(*t,boolField(p, "enabled"),false); return true; }
         if (method == "track.solo") {
             const bool enabled = boolField(p, "enabled");
@@ -383,6 +407,7 @@ var Session::execute(const String& method, const var& p) {
         if (method == "edit.undo") edit->undo(); else edit->redo();
         refreshAraClips(*edit);
         syncTrackOutputs(*edit);
+        cueListen = syncCueMixRealtime(*edit, cueListen);
         edit->tempoSequence.updateTempoData();
         return possible;
     }

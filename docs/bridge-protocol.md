@@ -525,6 +525,9 @@ interface Session {
   loop: { enabled: boolean; startBeat: number; endBeat: number };
   metronome: boolean;
   metronomeAccent: boolean;
+  metronomeTarget: "main" | "cues" | "both"; // default "both"
+  cues: Cue[];                    // up to 4 independent headphone cue mixes
+  cueListen: string | null;       // runtime-only cue ID monitored on 1/2 (not saved)
   undo: string; redo: string;     // descriptions, "" if none
   canUndo: boolean; canRedo: boolean;
   playing: boolean;
@@ -544,6 +547,7 @@ interface Track {
   name: string;
   color: string;                  // "#rrggbb"; persisted on the track (te::Track colour)
   kind: "instrument" | "audio" | "group" | "return" | "instrument_output";
+  enabled: boolean;               // Track::isProcessing(false); false disables main + cue processing
   muted: boolean; solo: boolean; armed: boolean;
   gainDb: number;                 // track VolumeAndPan plugin
   pan: number;                    // -1..1
@@ -710,6 +714,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - ★`track.move` {trackId, index}
 - `track.gain` {trackId | "master", db -100..12}
 - ★`track.pan` {trackId | "master", pan -1..1}
+- ★`track.enable` {trackId, enabled: boolean} → {trackId, enabled} — enables or disables track processing (rejects VCA tracks and recording).
 - `track.mute` / `track.solo` {trackId, enabled}
 - `track.arm` {trackId, enabled} arms the assigned input for recording.
 
@@ -1231,6 +1236,7 @@ coalescing scheduler.
 | `track.gain` | `{trackId}` including `master` | dB, ?100 to +12 |
 | `track.pan` | `{trackId}` including `master` | ?1 to +1 |
 | `routing.send_set` | `{trackId,returnId}` for an existing send | dB, ?100 to +6 |
+| `cue.send_set` | `{cueId,trackId,parameter?:"db"\|"pan"}` for an existing cue send | dB ?100 to +12, or pan ?1 to +1 |
 | `rack.branch_set` | `{rackId,branchId,parameter:"gainDb"\|"pan"}` | dB ?100 to +6, or pan ?1 to +1 |
 | `plugin.parameter_set` | `{instanceId,parameterId}` | normalized 0 to 1 |
 
@@ -1406,3 +1412,27 @@ Scene cells (`SceneCell`), scene rows (`Scene`), and ordinary MIDI clips support
 - `midi.note_chance_set {clipId, chance?: 0..1, velocityRange?: -127..127, noteIndices?: int[], seed?: uint32, reroll?: boolean}`: Sets per-note probability (`chance`, omitted when `1.0`), uniform integer velocity deviation (`velocityRange`, sampling uniformly in `[min(v, clamp(v+range, 1, 127)), max(v, clamp(v+range, 1, 127))]`, omitted when `0`), and/or clip-level `seed` (`0..4294967295`, also accepted on `midi.add` and `midi.set_notes`). Legacy clips with default values play note-for-note identically.
 - Snapshot additions: `Session.sceneFollowSeed`, `Scene.follow`, `SceneCell.follow`, `ScenePlayback.activeSceneId`, `scene.get.followSeed`, `Clip.seed` (MIDI), and `Note.chance` / `Note.velocityRange` (when non-default).
 - MCP tools: `scene.follow_set`, `scene.follow_seed`, and `midi.note_chance_set`.
+
+## Cue Mix (Control Room, P2)
+
+Projects support up to 4 independent headphone cue mixes (`Session.cues: Cue[]`) isolated from `render.start`, `render.stems`, `track.freeze`, and `track.bounce`:
+
+- **Snapshot & Telemetry**:
+  - `Cue`: `{ id, name, color, gainDb (-100..12), muted, output: { channels: [left, right] } | null, clickDb: number | null, sends: CueSend[] }`.
+  - `CueSend`: `{ id, trackId, db (-100..12), pan (-1..1), preFader (default true), enabled (default true), automated }`.
+  - `Session.cueListen: string | null`: runtime-only cue ID currently monitored on main stereo output `1/2` (`null` when monitoring the main mix); never saved to project files and reset on `project.new` / `project.open`.
+  - `Session.metronomeTarget: "main" | "cues" | "both"` (default `"both"`): controls whether the enabled metronome sounds in the main output, in cues with `clickDb != null`, or both.
+  - `Meters.cues`: `{ [cueId]: [leftPeak, rightPeak] }` in `afm_meters`.
+  - `audio.devices` `current.outputChannelNames: string[]`: 1-based hardware/hosted output channel labels used to build selectable stereo pairs (`3/4`, `5/6`, …).
+- **Commands**:
+  - `cue.get {cueId?}` (read-only): returns a single `Cue` when `cueId` is supplied, or `{cues, cueListen, metronomeTarget, outputChannelNames}`.
+  - `cue.add {name?, color?}` → `Cue` (max 4 cues; rejects while recording).
+  - `cue.set {cueId, name?, color?, gainDb?, muted?, output?, clickDb?}` → `Cue` (`output` must be `null` or `{channels: [l, r]}` with distinct integers `> 2` within current device channel count and non-overlapping with other cues; changing `output` rejects while recording, whereas level/mute/click edits work live during playback and recording).
+  - `cue.remove {cueId}` → `{removed}` (deletes the cue and all its sends in one undo transaction; clears `cueListen` if active; rejects while recording).
+  - `cue.send_set {cueId, trackId, db?, pan?, preFader?, enabled?}` → `CueSend` (defaults `preFader: true`, `db: 0`, `pan: 0`, `enabled: true`; unaffected by main track `mute`/`solo`, silenced when the track is disabled via `track.enable {trackId, enabled: false}`; supports automation lanes `cue_send:<id>` and `cue_pan:<id>`, `parameter.live`, and MIDI Learn; does not consume the 16 user plugin/send slots).
+  - `cue.send_remove {cueId, trackId}` → `{removed: true}` (rejects while recording).
+  - `cue.copy_main {cueId}` → `Cue` (copies every direct material track's static `gainDb`, `pan`, and main audibility into pre-fader cue sends and clears mixer-bus sends for that cue in one undo transaction; rejects while recording).
+  - `cue.listen {cueId: string | null}` → `{cueListen}` (5 ms clickless crossfade on `1/2` without rebuilding the audio graph, stopping playback, incrementing `revision`, or entering undo history).
+  - `transport.metronome_target {target: "main" | "cues" | "both"}` → `{metronomeTarget}` (also accepted as optional `target` in `transport.metronome`).
+  - `render.cue {cueId, ...}` → `{jobId}` (offline stereo render of one cue mix with full PDC and cue click, accepting the same range/marker/scene/chain and WAV/FLAC format parameters as `render.start`).
+- **MCP tools**: `cue.get`, `cue.add`, `cue.set`, `cue.remove`, `cue.send_set`, `cue.copy_main`, `cue.listen`, `transport.metronome_target`, `track.enable`, and `render.cue`.

@@ -151,6 +151,8 @@ void Session::markStateDirty(ValueTree node, bool structure) {
     for (auto* t : te::getAudioTracks(*edit)) if (isFolderTrack(*t)) dirtyTracks.insert(t->itemID.toString());
     for (auto state = node; state.isValid(); state = state.getParent()) {
         if (state.hasType(te::IDs::CLIPSLOTS)) syncGlobalsDirty = syncHeaderDirty = true;
+        if (state.hasType(te::IDs::PLUGIN) && state[te::IDs::type].toString() == cueSendPluginType)
+            syncGlobalsDirty = syncHeaderDirty = true;
         if (te::Clip::isClipState(state)) {
             dirtyClips.insert(state[te::IDs::id].toString());
             // Scene cells are embedded in the global scene library, rather than
@@ -191,11 +193,18 @@ void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& prope
             for (const auto& clipId : track->second.clipOrder) dirtyClips.insert(clipId.toString());
         syncGlobalsDirty = syncHeaderDirty = true; // scene articulation lanes inherit the same map
     }
+    if (state.hasType(te::IDs::CLICKTRACK) || state.hasType("CUE") || state.hasType("AFM_CUES"))
+        cueListen = syncCueMixRealtime(*edit, cueListen);
     markStateDirty(state);
 }
 void Session::valueTreeChildAdded(ValueTree& parent, ValueTree& child) {
     const juce::MessageManager::ScopedTaskObservation task("listener.child_added");
     if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
+    if (child.hasType("AFM_CUES") || child.hasType("CUE")
+        || (child.hasType(te::IDs::PLUGIN) && child[te::IDs::type].toString() == cueSendPluginType)) {
+        cueListen = syncCueMixRealtime(*edit, cueListen);
+        syncGlobalsDirty = syncHeaderDirty = true;
+    }
     if (aiPlayers && (child.hasType(playerType) || child.getChildWithName(playerType).isValid())) aiPlayers->hasPlayers = true;
     markStateDirty(parent, true);
     if (te::Clip::isClipState(child)) dirtyClips.insert(child[te::IDs::id].toString());
@@ -203,10 +212,19 @@ void Session::valueTreeChildAdded(ValueTree& parent, ValueTree& child) {
 void Session::valueTreeChildRemoved(ValueTree& parent, ValueTree& child, int) {
     const juce::MessageManager::ScopedTaskObservation task("listener.child_removed");
     if (child.hasType(te::IDs::PLUGIN) || child.hasType(te::IDs::TRACK)) syncPluginsDirty = true;
+    if (child.hasType("AFM_CUES") || child.hasType("CUE") || child.hasType(te::IDs::TRACK)
+        || (child.hasType(te::IDs::PLUGIN) && child[te::IDs::type].toString() == cueSendPluginType)) {
+        cueListen = syncCueMixRealtime(*edit, cueListen);
+        syncGlobalsDirty = syncHeaderDirty = true;
+    }
     markStateDirty(parent, true);
 }
 void Session::valueTreeChildOrderChanged(ValueTree& parent, int, int) {
     const juce::MessageManager::ScopedTaskObservation task("listener.child_order");
+    if (parent.hasType(te::IDs::TRACK) || parent.hasType("AFM_CUES")) {
+        cueListen = syncCueMixRealtime(*edit, cueListen);
+        syncGlobalsDirty = syncHeaderDirty = true;
+    }
     markStateDirty(parent, true);
 }
 
@@ -220,7 +238,7 @@ void Session::pollStateSources() {
     auto stamp = object({{"jobs", statuses}, {"recovery", recoveryStatus()}, {"notice", recordingNotice},
         {"playing", transport.isPlaying()}, {"recording", transport.isRecording()},
         {"takePreview", takePreview.isPlaying()}, {"midiPreview", midiTakePreview.has_value()},
-        {"mixAudition", mixAuditionSnapshot()},
+        {"mixAudition", mixAuditionSnapshot()}, {"cueListen", cueListen},
         {"presets", presetLibraryRevision}, {"endpoint", aiEndpoint}});
     if (!equalState(stamp, syncSourceStamp)) { syncSourceStamp = stamp; syncHeaderDirty = true; }
 }

@@ -46,10 +46,26 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
         parameters.inputLatencyNumSamples = inputLatency;
         parameters.outputLatencyNumSamples = outputLatency;
         loopbackAudio = (bool)audioConfig["loopback"];
+        if (audioConfig.hasProperty("outputChannels"))
+            configuredOutputChannels = juce::jlimit(2, 16, (int)audioConfig["outputChannels"]);
+        parameters.outputChannels = configuredOutputChannels;
+        if (const auto* outNames = audioConfig["outputNames"].getArray()) {
+            for (const auto& item : *outNames) parameters.outputNames.add(item.toString());
+        } else if (configuredOutputChannels > 2) {
+            for (int ch = 1; ch <= configuredOutputChannels; ++ch)
+                parameters.outputNames.add("Out " + juce::String(ch));
+        }
+        buffer.setSize(std::max(2, configuredOutputChannels), 480);
         audioBlocks.resize(1024);
         audioCapture = std::make_unique<std::ofstream>(
             session.root.getChildFile(".runtime/test-output.blocks").getFullPathName().toWideCharPointer(), std::ios::binary);
         require((bool)*audioCapture, "Could not create private audio capture");
+        if (configuredOutputChannels > 2) {
+            multiAudioBlocks.resize(1024);
+            multiAudioCapture = std::make_unique<std::ofstream>(
+                session.root.getChildFile(".runtime/test-multichannel.blocks").getFullPathName().toWideCharPointer(), std::ios::binary);
+            require((bool)*multiAudioCapture, "Could not create multichannel audio capture");
+        }
     }
     parameters.sampleRate = 48000; parameters.blockSize = 480;
     parameters.inputNames = {"Test sine", "Test silence"};
@@ -125,6 +141,17 @@ void RecordingTestDevice::hiResTimerCallback() {
             for (int i = 0; i < 480; ++i)
                 for (int channel = 0; channel < 2; ++channel)
                     block.samples[(size_t)(i * 2 + channel)] = buffer.getSample(channel, i);
+            if (multiAudioCapture) {
+                auto& mblock = multiAudioBlocks[(size_t)index];
+                mblock.frame = block.frame;
+                mblock.timelineSample = block.timelineSample;
+                mblock.latency = block.latency;
+                mblock.playing = block.playing;
+                mblock.channels = configuredOutputChannels;
+                for (int i = 0; i < 480; ++i)
+                    for (int channel = 0; channel < configuredOutputChannels; ++channel)
+                        mblock.samples[(size_t)(i * configuredOutputChannels + channel)] = buffer.getSample(channel, i);
+            }
         });
     }
     if (captureOutput)
@@ -248,6 +275,11 @@ void RecordingTestDevice::run() {
         if (audioCapture) audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
             const auto& block = audioBlocks[(size_t)index];
             audioCapture->write(reinterpret_cast<const char*>(&block), sizeof(block));
+            if (multiAudioCapture) {
+                const auto& mblock = multiAudioBlocks[(size_t)index];
+                const auto bytes = 32 + (size_t)(480 * configuredOutputChannels) * sizeof(float);
+                multiAudioCapture->write(reinterpret_cast<const char*>(&mblock), (std::streamsize)bytes);
+            }
             capturedFrames = block.frame + 480;
         });
         juce::var data;
@@ -262,6 +294,7 @@ void RecordingTestDevice::run() {
             // hundreds of milliseconds; that must never stall the message loop.
             if (audioCapture) {
                 audioCapture->flush();
+                if (multiAudioCapture) multiAudioCapture->flush();
                 data.getDynamicObject()->setProperty("capturedFrames", capturedFrames);
             }
             data.getDynamicObject()->setProperty("metricsWriterMaxMicros", maximumPublicationMicros);
@@ -289,5 +322,6 @@ void RecordingTestDevice::run() {
     // All producers stop before shutdown joins us. Close/flush here too, rather
     // than deferring a final filesystem barrier to the message-thread destructor.
     audioCapture.reset();
+    multiAudioCapture.reset();
 }
 }

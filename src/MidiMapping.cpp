@@ -35,16 +35,23 @@ var validateTarget(const var& target) {
     require(target.isObject() && target["params"].isObject(), "target requires method and params");
     const auto method = stringField(target, "method");
     const auto p = target["params"];
-    require(buttonTarget(method) || oneOf(method, {"track.gain", "track.pan", "vca.gain", "routing.send_set",
+    require(buttonTarget(method) || oneOf(method, {"track.gain", "track.pan", "vca.gain", "routing.send_set", "cue.send_set",
         "plugin.parameter_set", "macro.set", "focus.macro", "focus.gain", "focus.pan", "focus.send", "focus.plugin", "bank.gain"}), "Unsupported MIDI target");
     if (method == "bank.gain") integerField(p, "index", 0, 7);
     else if (method.startsWith("focus.")) {
         if (method == "focus.macro" || method == "focus.plugin" || method == "focus.send")
             integerField(p, "index", 0, method == "focus.send" ? 1 : 7);
-    } else if (method.startsWith("track.") || method == "macro.set" || method == "routing.send_set") {
+    } else if (method.startsWith("track.") || method == "macro.set" || method == "routing.send_set" || method == "cue.send_set") {
         stringField(p, "trackId");
         if (method == "macro.set") stringField(p, "macroId");
         if (method == "routing.send_set") stringField(p, "returnId");
+        if (method == "cue.send_set") {
+            stringField(p, "cueId");
+            if (p.hasProperty("parameter")) {
+                const auto param = stringField(p, "parameter");
+                require(param == "db" || param == "pan", "Cue send MIDI parameter must be db or pan");
+            }
+        }
     } else if (method == "vca.gain") stringField(p, "vcaId");
     else if (method == "plugin.parameter_set") { stringField(p, "instanceId"); stringField(p, "parameterId"); }
     else if (method == "marker.jump") stringField(p, "markerId");
@@ -66,8 +73,9 @@ var validateRow(const var& p, String id = {}) {
     require(p.isObject(), "mapping must be an object");
     const auto target = validateTarget(p["target"]);
     const auto method = target["method"].toString();
-    const bool gain = method.contains("gain") || method == "routing.send_set";
-    const bool pan = method.contains("pan");
+    const bool cuePan = method == "cue.send_set" && target["params"]["parameter"].toString() == "pan";
+    const bool gain = method.contains("gain") || method == "routing.send_set" || (method == "cue.send_set" && !cuePan);
+    const bool pan = method.contains("pan") || cuePan;
     double low = gain ? -60 : pan ? -1 : 0, high = gain ? 6 : 1;
     if (p.hasProperty("min")) low = numberField(p, "min", gain ? -100 : pan ? -1 : 0, gain ? 12 : 1);
     if (p.hasProperty("max")) high = numberField(p, "max", gain ? -100 : pan ? -1 : 0, gain ? 12 : 1);

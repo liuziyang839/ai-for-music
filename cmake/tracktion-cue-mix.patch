@@ -1,0 +1,412 @@
+diff --git a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+index e0e9f19..663d190 100644
+--- a/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
++++ b/modules/tracktion_engine/model/edit/tracktion_Edit.cpp
+@@ -292,6 +292,11 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
+             if (i == IDs::type || i == IDs::weight)
+                 restart();
+         }
++        else if (v.hasType ("CUE"))
++        {
++            if (i == juce::Identifier ("outputLeft") || i == juce::Identifier ("outputRight"))
++                restart();
++        }
+     }
+ 
+     void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree& c) override
+@@ -307,6 +312,8 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
+     void childAddedOrRemoved (juce::ValueTree& p, juce::ValueTree& c, bool wasAdded)
+     {
+         if (c.hasType (IDs::NOTE)
++             || c.hasType ("AFM_CUES")
++             || c.hasType ("CUE")
+              || c.hasType (IDs::CONTROL)
+              || c.hasType (IDs::SYSEX)
+              || c.hasType (IDs::PLUGININSTANCE)
+@@ -375,7 +382,11 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
+         }
+     }
+ 
+-    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
++    void valueTreeChildOrderChanged (juce::ValueTree& p, int, int) override
++    {
++        if (TrackList::isTrack (p) || p.hasType ("AFM_CUES"))
++            restart();
++    }
+     void valueTreeParentChanged (juce::ValueTree&) override {}
+ 
+     void clipMovedOrAdded (const juce::ValueTree& v)
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h b/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
+index af4d3f2..b0baca4 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
++++ b/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.h
+@@ -44,7 +44,7 @@ public:
+     juce::String getNameAsTrackNumberWithDescription() const;
+ 
+     bool canContainPlugin (Plugin*) const override;
+-    bool processAudioNodesWhileMuted() const override       { return edit.engine.getEngineBehaviour().shouldProcessMutedTracks() || isSidechainSource(); }
++    bool processAudioNodesWhileMuted() const override       { return edit.engine.getEngineBehaviour().shouldProcessMutedTracks() || isSidechainSource() || hasCueSends(); }
+ 
+     /** Determines if the track's arrange clips or clip slots should be audible. */
+     juce::CachedValue<AtomicWrapper<bool>> playSlotClips;
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_FolderTrack.h b/modules/tracktion_engine/model/tracks/tracktion_FolderTrack.h
+index e3e453b..d6c5cf0 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_FolderTrack.h
++++ b/modules/tracktion_engine/model/tracks/tracktion_FolderTrack.h
+@@ -77,6 +77,7 @@ public:
+ 
+     bool canContainPlugin (Plugin*) const override;
+     bool willAcceptPlugin (Plugin&);
++    bool processAudioNodesWhileMuted() const override       { return edit.engine.getEngineBehaviour().shouldProcessMutedTracks() || hasCueSends(); }
+ 
+ private:
+     friend class Edit;
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_Track.cpp b/modules/tracktion_engine/model/tracks/tracktion_Track.cpp
+index fc2047c..05d0062 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_Track.cpp
++++ b/modules/tracktion_engine/model/tracks/tracktion_Track.cpp
+@@ -191,6 +191,40 @@ bool Track::isProcessing (bool includeParents) const
+     return processing;
+ }
+ 
++bool Track::hasCueSends() const
++{
++    auto hasDirectCue = [] (const Track& t)
++    {
++        for (auto* p : t.pluginList)
++            if (p->getPluginType() == "afm_cue_send")
++                return true;
++        return false;
++    };
++
++    if (hasDirectCue (*this))
++        return true;
++
++    for (auto p = getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
++        if (hasDirectCue (*p))
++            return true;
++
++    if (auto at = dynamic_cast<const AudioTrack*> (this))
++    {
++        const AudioTrack* dest = at->getOutput().getDestinationTrack();
++        for (int hops = 0; dest != nullptr && hops < 16; ++hops)
++        {
++            if (hasDirectCue (*dest))
++                return true;
++            for (auto p = dest->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
++                if (hasDirectCue (*p))
++                    return true;
++            dest = dest->getOutput().getDestinationTrack();
++        }
++    }
++
++    return false;
++}
++
+ bool Track::isTrackAudible (bool areAnyTracksSolo) const
+ {
+     if (areAnyTracksSolo && ! (isSolo (true) || isSoloIsolate (true)))
+diff --git a/modules/tracktion_engine/model/tracks/tracktion_Track.h b/modules/tracktion_engine/model/tracks/tracktion_Track.h
+index a3d7475..dac2100 100644
+--- a/modules/tracktion_engine/model/tracks/tracktion_Track.h
++++ b/modules/tracktion_engine/model/tracks/tracktion_Track.h
+@@ -169,6 +169,9 @@ public:
+     */
+     virtual bool processAudioNodesWhileMuted() const            { return false; }
+ 
++    /** Returns true if this track or any destination/parent track feeds an active cue mix. */
++    bool hasCueSends() const;
++
+     /** Should return any tracks which feed into this track. */
+     virtual juce::Array<Track*> getInputTracks() const          { return {}; }
+ 
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp
+index 64f30d0..e897f80 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp
+@@ -56,10 +56,9 @@ namespace
+ 
+ //==============================================================================
+ //==============================================================================
+-ClickGenerator::ClickGenerator (Edit& e, bool isMidi)
+-    : edit (e), midi (isMidi)
++ClickGenerator::ClickGenerator (Edit& e, bool isMidi, std::function<float()> gainFn)
++    : edit (e), midi (isMidi), customGain (std::move (gainFn))
+ {
+-    assert (edit.getTransport().getCurrentPlaybackContext());
+ }
+ 
+ void ClickGenerator::prepareToPlay (double newSampleRate, TimePosition startTime)
+@@ -132,9 +131,18 @@ namespace
+ void ClickGenerator::processBlock (choc::buffer::ChannelArrayView<float>* destBuffer,
+                                    MidiMessageArray* bufferForMidiMessages, TimeRange editTime)
+ {
++    if (customGain && customGain() == 0.0f)
++    {
++        reset();
++        return;
++    }
++
+     // Use the end time here to avoid the end of blocks playing the start of a beat
+     if (isMutedAtTime (editTime.getEnd()))
++    {
++        reset();
+         return;
++    }
+ 
+     const bool emphasis = edit.clickTrackEmphasiseBars;
+     const bool quarterNoteBeats = ! edit.engine.getEngineBehaviour().lengthOfOneBeatDependsOnTimeSignature();
+@@ -214,7 +222,7 @@ bool ClickGenerator::isMutedAtTime (TimePosition time) const
+         return true;
+ 
+     if (clickEnabled && edit.clickTrackRecordingOnly)
+-        return ! (edit.getTransport().isRecording() || context.getNumActivelyRecordingDevices() >= 1);
++        return ! (edit.getTransport().isRecording() || (context != nullptr && context->getNumActivelyRecordingDevices() >= 1));
+ 
+     if (! clickEnabled)
+         return ! range.contains (time);
+@@ -241,7 +249,8 @@ int ClickGenerator::samplesRemaining()
+ void ClickGenerator::render (choc::buffer::ChannelArrayView<float>& view)
+ {
+     auto todo = view.getNumFrames();
+-    auto gain = edit.getClickTrackVolume();
++    const float overrideGain = customGain ? customGain() : -1.0f;
++    auto gain = overrideGain >= 0.0f ? overrideGain : edit.getClickTrackVolume();
+ 
+     copyRemappingChannels (view, toBufferView (*currentSample).getFrameRange ({ choc::buffer::FrameCount (samplePos), choc::buffer::FrameCount (samplePos) + todo }));
+     applyGain (view, gain);
+@@ -259,10 +268,11 @@ void ClickGenerator::reset()
+ 
+ //==============================================================================
+ //==============================================================================
+-ClickNode::ClickNode (Edit& e, int numAudioChannels, bool isMidi, tracktion::graph::PlayHead& playHeadToUse)
++ClickNode::ClickNode (Edit& e, int numAudioChannels, bool isMidi, tracktion::graph::PlayHead& playHeadToUse,
++                      std::function<float()> customGainToUse, size_t extraID)
+     : edit (e), playHead (playHeadToUse),
+-      clickGenerator (edit, isMidi),
+-      numChannels (numAudioChannels), generateMidi (isMidi)
++      clickGenerator (edit, isMidi, std::move (customGainToUse)),
++      numChannels (numAudioChannels), generateMidi (isMidi), extraNodeID (extraID)
+ {
+ }
+ 
+@@ -279,6 +289,8 @@ tracktion::graph::NodeProperties ClickNode::getNodeProperties()
+     props.numberOfChannels = numChannels;
+     auto pid = edit.getProjectItemRef().getProjectItemID();
+     props.nodeID = pid ? (size_t) pid->getRawID() : size_t (0);
++    if (extraNodeID != 0)
++        hash_combine (props.nodeID, extraNodeID);
+ 
+     return props;
+ }
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_ClickNode.h b/modules/tracktion_engine/playback/graph/tracktion_ClickNode.h
+index 826be8a..d75cd58 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_ClickNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_ClickNode.h
+@@ -28,7 +28,7 @@ class ClickGenerator
+ public:
+     //==============================================================================
+     /** Creates a click generator for an Edit. */
+-    ClickGenerator (Edit&, bool isMidi);
++    ClickGenerator (Edit&, bool isMidi, std::function<float()> customGain = {});
+ 
+     /** Prepares a ClickGenerator to be played.
+         Must be called before processBlock
+@@ -40,8 +40,9 @@ public:
+ 
+ private:
+     const Edit& edit;
+-    const EditPlaybackContext& context { *edit.getTransport().getCurrentPlaybackContext() };
++    const EditPlaybackContext* context { edit.getTransport().getCurrentPlaybackContext() };
+     bool midi = false;
++    std::function<float()> customGain;
+     const tempo::Sequence& sequence { edit.tempoSequence.getInternalSequence() };
+     tempo::Sequence::Position tempoPosition { sequence };
+ 
+@@ -71,7 +72,8 @@ private:
+ class ClickNode final   : public tracktion::graph::Node
+ {
+ public:
+-    ClickNode (Edit&, int numAudioChannels, bool generateMidi, tracktion::graph::PlayHead&);
++    ClickNode (Edit&, int numAudioChannels, bool generateMidi, tracktion::graph::PlayHead&,
++               std::function<float()> customGain = {}, size_t extraNodeID = 0);
+ 
+     std::vector<Node*> getDirectInputNodes() override;
+     tracktion::graph::NodeProperties getNodeProperties() override;
+@@ -86,6 +88,7 @@ private:
+     ClickGenerator clickGenerator;
+     const int numChannels;
+     const bool generateMidi;
++    const size_t extraNodeID = 0;
+     double sampleRate = 44100.0;
+ };
+ 
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index 2d9da83..2b073ce 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -1646,6 +1646,10 @@ std::unique_ptr<tracktion::graph::Node> createPluginNodeForList (PluginList& lis
+                 node = makeNode<InsertNode> (std::move (node), *insertPlugin, std::move (insertReturnNode),
+                                              SampleRateAndBlockSize { params.sampleRate, params.blockSize });
+         }
++        else if (p->getPluginType() == "afm_cue_send" && EditNodeBuilder::createCueSendNode)
++        {
++            node = EditNodeBuilder::createCueSendNode (*p, std::move (node), params);
++        }
+         else
+         {
+             node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);
+@@ -1918,7 +1922,7 @@ std::unique_ptr<tracktion::graph::Node> createNodeForSubmixTrack (FolderTrack& s
+     std::unique_ptr<Node> node = std::move (sumNode);
+     auto trackMuteState = std::make_unique<TrackMuteState> (submixTrack, false, false);
+ 
+-    if (params.tracksToProcessWhileMuted.contains (submixTrack.itemID))
++    if (params.tracksToProcessWhileMuted.contains (submixTrack.itemID) || submixTrack.processAudioNodesWhileMuted())
+         trackMuteState->setKeepProcessingWhileMuted();
+ 
+     node = createPluginNodeForTrack (submixTrack, *trackMuteState, std::move (node), params.processState.playHeadState, params);
+@@ -1950,6 +1954,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForTrack (Track& track, const
+ 
+     if (auto t = dynamic_cast<FolderTrack*> (&track))
+     {
++        if (! t->isProcessing (true))
++            return {};
++
+         if (! t->isSubmixFolder())
+             return {};
+ 
+@@ -2339,12 +2346,28 @@ std::unique_ptr<tracktion::graph::Node> createNodeForEdit (EditPlaybackContext&
+ 
+         if (params.midiTakeAuditionIndex < 0 && edit.isClickTrackDevice (*device))
+         {
++            std::function<float()> clickGain;
++            if (EditNodeBuilder::getMainClickGain)
++                clickGain = [&edit] { return EditNodeBuilder::getMainClickGain (edit); };
++
+             auto clickAndTracksNode = makeSummingNode ({ node.release(),
+                                                          makeNode<ClickNode> (edit, getNumChannelsFromDevice (*device),
+-                                                                              device->isMidi(), playHeadState.playHead).release() });
++                                                                              device->isMidi(), playHeadState.playHead,
++                                                                              std::move (clickGain)).release() });
+             node = std::move (clickAndTracksNode);
+         }
+ 
++        if (! deviceIsBeingUsedAsInsert
++            && edit.engine.getDeviceManager().getDefaultWaveOutDeviceID() == device->getDeviceID()
++            && EditNodeBuilder::augmentLiveCueGraph)
++        {
++            std::vector<std::unique_ptr<Node>> extraCueOutputs;
++            EditNodeBuilder::augmentLiveCueGraph (epc, params, node, extraCueOutputs);
++            for (auto& extra : extraCueOutputs)
++                if (extra != nullptr)
++                    outputNode->addInput (std::move (extra));
++        }
++
+         if (auto outputDeviceNode = createNodeForDevice (epc, *device, playHeadState, std::move (node)))
+             outputNode->addInput (std::move (outputDeviceNode));
+     }
+@@ -2385,6 +2408,12 @@ std::unique_ptr<tracktion::graph::Node> createNodeForEdit (Edit& edit, const Cre
+             trackNodes.push_back (std::move (node));
+     }
+ 
++    if (EditNodeBuilder::createCueRenderNode)
++    {
++        if (auto cueNode = EditNodeBuilder::createCueRenderNode (edit, trackNodes, params))
++            return createRackNode (std::move (cueNode), edit.getRackList(), params);
++    }
++
+     auto sumNode = std::make_unique<SummingNode> (std::move (trackNodes));
+     sumNode->setDoubleProcessingPrecision (edit.engine.getPropertyStorage().getProperty (SettingID::use64Bit, false));
+ 
+@@ -2413,4 +2442,10 @@ std::unique_ptr<tracktion::graph::Node> createGeneratorPluginNode (const Plugin:
+ std::function<std::unique_ptr<tracktion::graph::Node> (std::unique_ptr<tracktion::graph::Node>)> EditNodeBuilder::insertOptionalLastStageNode
+     = [] (std::unique_ptr<tracktion::graph::Node> input) { return input; };
+ 
++std::function<std::unique_ptr<tracktion::graph::Node> (Plugin&, std::unique_ptr<tracktion::graph::Node>, const CreateNodeParams&)> EditNodeBuilder::createCueSendNode;
++std::function<float (Edit&)> EditNodeBuilder::getMainClickGain;
++std::function<void (EditPlaybackContext&, const CreateNodeParams&, std::unique_ptr<tracktion::graph::Node>&,
++                    std::vector<std::unique_ptr<tracktion::graph::Node>>&)> EditNodeBuilder::augmentLiveCueGraph;
++std::function<std::unique_ptr<tracktion::graph::Node> (Edit&, std::vector<std::unique_ptr<tracktion::graph::Node>>&, const CreateNodeParams&)> EditNodeBuilder::createCueRenderNode;
++
+ } // namespace tracktion::inline engine
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+index bccab8f..45c6444 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+@@ -55,6 +55,13 @@ struct EditNodeBuilder
+         node which could be used to add copy-protection noise or similar.
+     */
+     static std::function<std::unique_ptr<graph::Node> (std::unique_ptr<tracktion::graph::Node>)> insertOptionalLastStageNode;
++
++    /** Cue mix hooks installed by the host application. */
++    static std::function<std::unique_ptr<graph::Node> (Plugin&, std::unique_ptr<graph::Node>, const CreateNodeParams&)> createCueSendNode;
++    static std::function<float (Edit&)> getMainClickGain;
++    static std::function<void (EditPlaybackContext&, const CreateNodeParams&, std::unique_ptr<graph::Node>&,
++                               std::vector<std::unique_ptr<graph::Node>>&)> augmentLiveCueGraph;
++    static std::function<std::unique_ptr<graph::Node> (Edit&, std::vector<std::unique_ptr<graph::Node>>&, const CreateNodeParams&)> createCueRenderNode;
+ };
+ 
+ //==============================================================================
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_TrackMutingNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_TrackMutingNode.cpp
+index eb32318..8ceefb6 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_TrackMutingNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_TrackMutingNode.cpp
+@@ -47,6 +47,11 @@ bool TrackMuteState::shouldTrackBeAudible() const
+ 
+ bool TrackMuteState::shouldTrackContentsBeProcessed() const
+ {
++    if (track != nullptr)
++        for (int i = inputDevicesToMuteFor.size(); --i >= 0;)
++            if (inputDevicesToMuteFor.getUnchecked (i)->shouldTrackContentsBeMuted (*track))
++                return false;
++
+     return callInputWhileMuted || wasBeingPlayedFlag;
+ }
+ 
+diff --git a/modules/tracktion_engine/plugins/tracktion_PluginList.cpp b/modules/tracktion_engine/plugins/tracktion_PluginList.cpp
+index f8dc351..b9e09c9 100644
+--- a/modules/tracktion_engine/plugins/tracktion_PluginList.cpp
++++ b/modules/tracktion_engine/plugins/tracktion_PluginList.cpp
+@@ -186,12 +186,22 @@ bool PluginList::needsConstantBufferSize()
+     return false;
+ }
+ 
++static int countSlotLimitedPlugins (PluginList& list)
++{
++    int count = 0;
++    for (auto* p : list)
++        if (p->getPluginType() != "afm_cue_send")
++            ++count;
++    return count;
++}
++
+ bool PluginList::canInsertPlugin()
+ {
+     const auto limits = edit.engine.getEngineBehaviour().getEditLimits();
+-    return ! ((ownerClip != nullptr && size() >= limits.maxPluginsOnClip)
+-              || (ownerTrack != nullptr && size() >= limits.maxPluginsOnTrack)
+-              || (isMasterList (*this) && size() >= limits.maxNumMasterPlugins));
++    const auto used = countSlotLimitedPlugins (*this);
++    return ! ((ownerClip != nullptr && used >= limits.maxPluginsOnClip)
++              || (ownerTrack != nullptr && used >= limits.maxPluginsOnTrack)
++              || (isMasterList (*this) && used >= limits.maxNumMasterPlugins));
+ }
+ 
+ void PluginList::insertPlugin (const Plugin::Ptr& plugin, int index, SelectionManager* sm)
+@@ -246,11 +256,13 @@ Plugin::Ptr PluginList::insertPlugin (const juce::ValueTree& v, int index)
+         }
+ 
+         auto numPlugins = size();
++        const auto slotLimitedCount = countSlotLimitedPlugins (*this);
+         const auto limits = edit.engine.getEngineBehaviour().getEditLimits();
+ 
+-        if ((ownerClip != nullptr && numPlugins >= limits.maxPluginsOnClip)
+-             || (ownerTrack != nullptr && numPlugins >= limits.maxPluginsOnTrack)
+-             || (isMasterList (*this) && numPlugins >= limits.maxNumMasterPlugins))
++        if (newPlugin->getPluginType() != "afm_cue_send"
++            && ((ownerClip != nullptr && slotLimitedCount >= limits.maxPluginsOnClip)
++                || (ownerTrack != nullptr && slotLimitedCount >= limits.maxPluginsOnTrack)
++                || (isMasterList (*this) && slotLimitedCount >= limits.maxNumMasterPlugins)))
+         {
+             jassertfalse;
+             return {};

@@ -1,5 +1,6 @@
 #pragma once
 #include "Session.h"
+#include "CueMix.h"
 #include "RackZones.h"
 #include <cmath>
 
@@ -39,7 +40,8 @@ inline bool isUserPlugin(te::Plugin* p) {
         && p->state[te::IDs::type].toString() != rackMidiZoneType
         && p->state[te::IDs::type].toString() != "afm_vca_envelope"
         && p->state[te::IDs::type].toString() != "afm_arpeggiator"
-        && p->state[te::IDs::type].toString() != "afm_vca_gain";
+        && p->state[te::IDs::type].toString() != "afm_vca_gain"
+        && p->state[te::IDs::type].toString() != cueSendPluginType;
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }
 inline bool isVcaTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "vca"; }
@@ -107,6 +109,12 @@ inline void seedParameterState(te::Plugin& plugin) {
     }
     if (auto* send = dynamic_cast<te::AuxSendPlugin*>(&plugin); send && !plugin.state.hasProperty(staticSendProperty))
         plugin.state.setProperty(staticSendProperty, send->gain->getCurrentExplicitValue(), plugin.getUndoManager());
+    if (auto* cueSend = dynamic_cast<CueSendPlugin*>(&plugin)) {
+        if (!plugin.state.hasProperty(staticCueGainProperty))
+            plugin.state.setProperty(staticCueGainProperty, cueSend->gain->getCurrentExplicitValue(), plugin.getUndoManager());
+        if (!plugin.state.hasProperty(staticCuePanProperty))
+            plugin.state.setProperty(staticCuePanProperty, cueSend->pan->getCurrentExplicitValue(), plugin.getUndoManager());
+    }
 }
 class CallbackAction final : public juce::UndoableAction {
 public:

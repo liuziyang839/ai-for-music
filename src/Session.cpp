@@ -273,6 +273,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerDrumRack(engine);
     registerBuiltinDynamics(engine);
     registerBuiltinAnalysis(engine);
+    registerCueMix(engine);
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
     registerArpeggiator(engine);
@@ -322,6 +323,7 @@ Session::~Session() {
         edit->getTransport().stop(false, false);
         edit->getTransport().removeListener(this);
         unregisterFollowEdit(*edit);
+        detachCueMixEdit(*edit);
     }
     recovery.reset();
     commandTransactions.reset();
@@ -407,7 +409,10 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
     pendingNativeRestores.clear();
     commandTransactions.reset();
     builtinContinuity.reset();
-    if (edit) unregisterFollowEdit(*edit);
+    if (edit) {
+        unregisterFollowEdit(*edit);
+        detachCueMixEdit(*edit);
+    }
     edit.reset();
     // Old processors must finish deletion before the replacement constructors
     // can pump messages or re-enter a shared native plugin module.
@@ -433,6 +438,8 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
 }
 void Session::prepareEdit() {
     registerFollowEdit(*edit);
+    cueListen.clear();
+    attachCueMixEdit(*edit, cueListen);
     pendingDrumAudition.reset();
     sceneCapture.reset();
     returnSceneTracks();
@@ -630,6 +637,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "cue.get") return true;
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
     if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;
@@ -687,6 +695,12 @@ private:
             if (auto* send = dynamic_cast<te::AuxSendPlugin*>(p); send && !send->gain->hasAutomationPoints()
                 && p->state.hasProperty(staticSendProperty))
                 send->gainLevel.setValue((float)p->state[staticSendProperty], nullptr);
+            if (auto* cueSend = dynamic_cast<CueSendPlugin*>(p)) {
+                if (!cueSend->gain->hasAutomationPoints() && p->state.hasProperty(staticCueGainProperty))
+                    cueSend->gainValue.setValue((float)p->state[staticCueGainProperty], nullptr);
+                if (!cueSend->pan->hasAutomationPoints() && p->state.hasProperty(staticCuePanProperty))
+                    cueSend->panValue.setValue((float)p->state[staticCuePanProperty], nullptr);
+            }
             if (p->state[te::IDs::type].toString() == vcaEnvelopeType && p->state.hasProperty("AFM_STATIC_VCA_LEVEL"))
                 p->state.setProperty("level", p->state["AFM_STATIC_VCA_LEVEL"], nullptr);
             for (auto* ap : p->getAutomatableParameters()) ap->updateFromAttachedValue();
@@ -737,6 +751,15 @@ Session::LiveGesture Session::resolveLiveTarget(const var& target) {
         gesture.parameter = send->gain;
         gesture.field = "db";
         gesture.staticProperty = staticSendProperty;
+    } else if (gesture.method == "cue.send_set") {
+        auto* send = findCueSendPlugin(*track(stringField(args, "trackId")), stringField(args, "cueId"));
+        require(send != nullptr, "Cue send not found");
+        const auto param = args.hasProperty("parameter") ? stringField(args, "parameter") : String("db");
+        require(param == "db" || param == "pan", "Cue send parameter must be db or pan");
+        gesture.owner = send;
+        gesture.parameter = param == "pan" ? send->pan : send->gain;
+        gesture.field = param == "pan" ? "pan" : "db";
+        gesture.staticProperty = param == "pan" ? staticCuePanProperty : staticCueGainProperty;
     } else if (gesture.method == "macro.set") {
         auto* owner = track(stringField(args, "trackId"));
         require(!isFrozenTrack(*owner) && !isFreezing(*owner), String::fromUTF8("请先解冻轨道再编辑宏"));
@@ -813,7 +836,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
                 const auto& g = gestures[index];
                 const auto input = values ? object({{"value", (*values)[(int)index]}}) : p;
                 const float value = (float)numberField(input, "value", g.field == "normalized" ? 0 : g.field == "pan" ? -1 : -100,
-                    g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain") ? 12 : 6);
+                    g.field == "normalized" || g.field == "pan" ? 1 : (g.method == "track.gain" || g.method == "vca.gain" || g.method == "cue.send_set") ? 12 : 6);
                 const auto physical = g.field == "normalized" ? g.parameter->valueRange.convertFrom0to1(value)
                     : g.field == "pan" ? value : te::decibelsToVolumeFaderPosition(value);
                 next.push_back(g.parameter->snapToState(g.parameter->getValueRange().clipValue(physical)));
@@ -864,6 +887,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if ((method.startsWith("cue.") && method != "cue.get" && method != "cue.listen") || method == "transport.metronome_target") return true;
     if (method.startsWith("pattern.") && method != "pattern.get") return true;
     if (method == "mix.apply") return true;
     if (method.startsWith("players.") && method != "players.list") return true;
@@ -941,7 +965,11 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop || mixAuditionCommand;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        if (method == "cue.listen" && envelope.hasProperty("expectedRevision")) {
+            require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
+            require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
+        }
         if (!readOnly && !engineOnly) {
             require(!recovery || !recovery->pending || method == "recovery.choose", "Choose a recovery version before editing");
             if (source == Source::ai || envelope.hasProperty("expectedRevision")) {
@@ -982,6 +1010,8 @@ var Session::request(const var& envelope, Source source) {
             auto* destination = track(stringField(args, "returnId"));
             if (auto* input = destination->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>())
                 refreshTarget = track(stringField(args, "trackId"))->getAuxSendPlugin(input->busNumber.get());
+        } else if (method == "cue.send_set") {
+            refreshTarget = findCueSendPlugin(*track(stringField(args, "trackId")), stringField(args, "cueId"));
         }
         auto result = execute(method, args);
         const bool drumSaved = method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty();
@@ -990,7 +1020,7 @@ var Session::request(const var& envelope, Source source) {
         if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate") refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
             || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
-            || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set")) midiControllers->refresh();
+            || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set" || method.startsWith("cue."))) midiControllers->refresh();
         if (!live && !readOnly) {
             syncFolderControls(*edit);
             syncVcaMuteSolo(*edit);
@@ -1005,7 +1035,7 @@ var Session::request(const var& envelope, Source source) {
                 || method == "edit.undo" || method == "edit.redo"
                 || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
                 recovery->edited = true;
-            if (method == "render.start" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
+            if (method == "render.start" || method == "render.cue" || method == "render.stems" || method == "jobs.cancel" || startsTrackRender || chainSnapshot) {
                 // Serialising the render snapshot flushes temporary plugin state
                 // into the edit tree. Drop those writes and keep the redo branch.
                 edit->getUndoManager().undoCurrentTransactionOnly();

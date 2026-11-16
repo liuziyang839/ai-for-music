@@ -25,16 +25,19 @@ inline String systemDefaultAudioOutput(juce::AudioDeviceManager& manager) {
 inline var currentAudioDevice(juce::AudioDeviceManager& manager) {
     const auto setup = manager.getAudioDeviceSetup();
     auto* device = manager.getCurrentAudioDevice();
-    juce::Array<var> rates, sizes;
+    juce::Array<var> rates, sizes, outputChannels;
     if (device) {
         for (auto value : device->getAvailableSampleRates()) rates.add(value);
         for (auto value : device->getAvailableBufferSizes()) sizes.add(value);
+        if (device->isOpen())
+            for (const auto& name : device->getOutputChannelNames()) outputChannels.add(name);
     }
     const double rate = device ? device->getCurrentSampleRate() : 0.0;
     return object({{"type", manager.getCurrentAudioDeviceType()}, {"output", setup.outputDeviceName},
         {"input", setup.inputDeviceName}, {"sampleRate", rate},
         {"bufferSize", device ? device->getCurrentBufferSizeSamples() : 0},
         {"availableSampleRates", rates}, {"availableBufferSizes", sizes},
+        {"outputChannelNames", outputChannels},
         {"outputLatencyMs", rate > 0 ? 1000.0 * device->getOutputLatencyInSamples() / rate : 0.0},
         {"inputLatencyMs", rate > 0 ? 1000.0 * device->getInputLatencyInSamples() / rate : 0.0},
         {"systemDefaultOutput", systemDefaultAudioOutput(manager)},

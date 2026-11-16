@@ -24,6 +24,7 @@ std::vector<AutomationTarget> automationTargets(te::AudioTrack& track) {
                 targets.push_back({"send:" + send->itemID.toString(), "Send to " + destination->getName(), send->gain.get()});
         }
     }
+    addCueAutomationTargets(track, targets);
     for (auto* slot : userPlugins(track.pluginList)) if (auto* rack = parallelRack(*slot)) {
         if (auto* selector = rackSelector(*rack))
             targets.push_back({rackSelectorTarget(*rack), rack->getName() + String::fromUTF8(" · 链选择"), selector});

@@ -235,6 +235,8 @@ var Session::startJob(const String& method, const var& p) {
         else { job->result = object({{"ok", true}, {"added", 0}, {"failed", Array<var>{}}}); job->collected = true; }
     } else {
         require(!edit->getTransport().isRecording(), "Stop recording before exporting a mix");
+        const bool cueExport = method == "render.cue";
+        const auto cueInfo = cueExport ? findCueSnapshot(*edit, stringField(p, "cueId")) : var();
         const auto format = audioExportFormat(p, 24);
         const auto explicitSceneId = (p.hasProperty("sceneId") && !p["sceneId"].isVoid()) ? stringField(p, "sceneId") : String();
         const auto explicitTrackId = (p.hasProperty("trackId") && !p["trackId"].isVoid()) ? stringField(p, "trackId") : String();
@@ -273,7 +275,11 @@ var Session::startJob(const String& method, const var& p) {
         }
         auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
         const auto label = File::createLegalFileName((chain.isObject() ? chain : marker)["name"].toString()).trim().substring(0, 60);
-        auto output = exports.getChildFile("Mix-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + "." + format.name);
+        const auto cueLabel = cueExport
+            ? File::createLegalFileName(cueInfo["name"].toString()).trim().substring(0, 40) : String();
+        const auto prefix = cueExport
+            ? ("Cue-" + (cueLabel.isEmpty() ? String("Mix-") : cueLabel + "-")) : String("Mix-");
+        auto output = exports.getChildFile(prefix + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + "." + format.name);
         job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
         try {
             if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);
@@ -286,7 +292,8 @@ var Session::startJob(const String& method, const var& p) {
             StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
                 "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
                 job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
-                "mix_stems", "master", String(format.sampleRate), String(format.bitDepth)};
+                cueExport ? "cue" : "mix_stems", cueExport ? cueInfo["id"].toString() : "master",
+                String(format.sampleRate), String(format.bitDepth)};
             require(job->process.start(args, 0), "Could not start worker process");
         } catch (...) {
             job->snapshotFile.deleteFile();

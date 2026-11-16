@@ -1147,3 +1147,34 @@ class PatternLaneInput(InputModel):
         if self.midi_channel is not None:
             payload["midiChannel"] = self.midi_channel
         return payload
+
+
+def _non_blank_cue_name(value: str) -> str:
+    trimmed = value.strip()
+    if not trimmed:
+        raise ValueError("Cue name must be 1 to 100 characters on one line")
+    return trimmed
+
+
+def _valid_cue_output_channels(channels: list[int]) -> list[int]:
+    left, right = channels
+    if left == right:
+        raise ValueError("Cue output channels must be two distinct positive channel numbers")
+    if left <= 2 or right <= 2:
+        raise ValueError("Cue output cannot use main output channels 1/2")
+    return channels
+
+
+CueId = Annotated[str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[^\r\n\t]+$",
+                             description="Cue ID from cue.get or get_project.")]
+CueName = Annotated[str, Field(strict=True, min_length=1, max_length=100, pattern=r"^[^\r\n\t]+$",
+                               description="One-line cue mix name, 1..100 characters."),
+                    AfterValidator(_non_blank_cue_name)]
+CueGainDb = Annotated[float, Field(strict=True, ge=-100.0, le=12.0, allow_inf_nan=False,
+                                   description="Gain in dB, -100..12.")]
+CueOutputChannels = Annotated[
+    list[Annotated[int, Field(strict=True, ge=1, le=256)]],
+    Field(min_length=2, max_length=2, description="1-based stereo output channel pair [left, right], excluding 1/2."),
+    AfterValidator(_valid_cue_output_channels),
+]
+MetronomeTargetMode = Literal["main", "cues", "both"]

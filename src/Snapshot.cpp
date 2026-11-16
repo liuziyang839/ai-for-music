@@ -168,7 +168,7 @@ var describeTrack(te::AudioTrack& track, int index) {
     const String kind = isVcaTrack(*t) ? "vca" : isFolderTrack(*t) ? "folder" : isInstrumentOutputTrack(*t) ? "instrument_output" : isGroupTrack(*t) ? "group"
         : isReturnTrack(*t) ? "return" : instrument ? "instrument" : "audio";
     auto trackState = object({{"id", t->itemID.toString()}, {"name", t->getName()}, {"color", colourString(trackColour)},
-        {"kind", kind}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
+        {"kind", kind}, {"enabled", t->isProcessing(false)}, {"muted", t->isMuted(false)}, {"solo", t->isSolo(false)},
         {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
         {"instrumentOutput", instrumentOutputSource(*t)},
         {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
@@ -262,6 +262,9 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"patterns", globals ? var(patternsSnapshot(*edit)) : syncHeader["patterns"]},
         {"grooves", globals ? var(grooveSummaries(*edit)) : syncHeader["grooves"]},
         {"metronome", edit->clickTrackEnabled.get()}, {"metronomeAccent", edit->clickTrackEmphasiseBars.get()},
+        {"metronomeTarget", metronomeTargetSnapshot(*edit)},
+        {"cues", globals ? var(cuesSnapshot(*edit)) : syncHeader["cues"]},
+        {"cueListen", cueListen.isEmpty() ? var() : var(cueListen)},
         {"recordingNotice", recordingNotice},
         {"takePreview", takePreview.isPlaying() ? takePreviewState : var()},
         {"midiTakePreview", midiTakePreview && transport.isPlaying() ? midiTakePreview->state : var()},
