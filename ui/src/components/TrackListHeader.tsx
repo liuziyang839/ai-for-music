@@ -27,10 +27,17 @@ export function TrackListHeader({ session, height, bands, reveal, trackHeight, s
     reveal(matches[next].id);
   };
   const clear = (list: typeof tracks, method: string) => { for (const t of list) void cmd(method, { trackId: t.id, enabled: false }); };
-  const roomy = height >= 52;
+  // Ruler bands (markers, signature, tempo, harmony) are rows across the whole header with their
+  // name at the right; the search box always sits in the row under them, level with the bar numbers.
+  const bandsBottom = bands.length ? Math.max(...bands.map((b) => b.top + b.height)) : 0;
+  const searchTop = Math.max(bandsBottom, height - 28);
+  const roomy = bands.length > 0 && bands[0].height >= 18;
   const sizes: [string, number][] = [["小", 40], ["中", 58], ["大", 96]];
   return <div className={"tl-head" + (roomy ? " roomy" : "")} style={{ height }}>
-    <div className="tl-main">
+    {bands.map((band) => <div key={band.label} className="tl-band-row" style={{ top: band.top, height: band.height }}>
+      <button type="button" className="tl-band" title={band.open ? `编辑${band.label}` : band.label} onClick={band.open} disabled={!band.open}>{band.label}</button>
+    </div>)}
+    <div className="tl-main" style={{ top: searchTop }}>
       <div className="tl-search" title="按名称查找轨道 · Enter 下一个 · Shift+Enter 上一个">
         <I.Search size={12} />
         <input className="input" value={query} placeholder={`在 ${tracks.length} 条轨道中查找`} aria-label="查找轨道"
@@ -42,7 +49,8 @@ export function TrackListHeader({ session, height, bands, reveal, trackHeight, s
           }} />
         {query && <span className="tl-count">{matches.length ? `${hit + 1}/${matches.length}` : "无"}</span>}
       </div>
-      {roomy && <div className="tl-status">
+    </div>
+    {roomy && <div className="tl-status" style={{ top: bands[0].top, height: bands[0].height }}>
         <span className="tl-stat" title="轨道总数 · 已选数量（Ctrl 点击多选，Shift 点击连选，空白处拖框选择）">
           {tracks.length} 轨{selected > 1 ? ` · 已选 ${selected}` : ""}</span>
         {soloed.length > 0 && <button type="button" className="tl-chip solo" title="取消所有独奏" onClick={() => clear(soloed, "track.solo")}>S {soloed.length} ✕</button>}
@@ -54,8 +62,5 @@ export function TrackListHeader({ session, height, bands, reveal, trackHeight, s
             aria-pressed={Math.abs(trackHeight - value) < 6} onClick={() => setTrackHeight(value)}>{label}</button>)}
         </div>
       </div>}
-    </div>
-    {bands.map((band) => <button type="button" key={band.label} className="tl-band" style={{ top: band.top, height: band.height }}
-      title={band.open ? `编辑${band.label}` : band.label} onClick={band.open} disabled={!band.open}>{band.label}</button>)}
   </div>;
 }
