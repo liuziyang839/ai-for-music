@@ -212,6 +212,8 @@ float evaluateStepUnipolar(const float* steps, int count, double beats, float st
     return jlimit(0.0f, 1.0f, s0 + (s1 - s0) * t);
 }
 
+class ModulatorBlockDriver;
+
 //==============================================================================
 class TrackModulator final : public te::Modifier, private ValueTree::Listener {
 public:
@@ -268,8 +270,8 @@ public:
 
     ~TrackModulator() override {
         state.removeListener(this);
+        if (blockDriver) removeFromBlockDriver();
         notifyListenersOfDeletion();
-        if (timer) edit.removeModifierTimer(*timer);
         for (auto* p : getAutomatableParameters()) p->detachFromCurrentValue();
         deleteAutomatableParameters();
     }
@@ -279,8 +281,7 @@ public:
         restoreChangedParametersFromState();
         syncCachedPropertiesFromState();
         syncStepsFromState();
-        timer = std::make_unique<BlockTimer>(*this);
-        edit.addModifierTimer(*timer);
+        if (!blockDriver) addToBlockDriver();
     }
 
     String getName() const override {
@@ -338,6 +339,7 @@ public:
             const double sec = editTime.inSeconds();
             if (sec == lastRealtimeEvalSec) return lastRealtimeEvalValue;
             const float out = computeAtEditTime(editTime, true);
+            realtimeConsumed.store(true, std::memory_order_relaxed);
             lastRealtimeEvalSec = sec;
             lastRealtimeEvalValue = out;
             fastEvalTimeSec = sec;
@@ -463,13 +465,17 @@ public:
     CachedValue<float> stepBeatsVal, glideVal;
 
 private:
-    struct BlockTimer final : public te::ModifierTimer {
-        explicit BlockTimer(TrackModulator& m) : owner(m) {}
-        void updateStreamTime(te::TimePosition editTime, int numSamples) override {
-            owner.onBlockStart(editTime, numSamples);
-        }
-        TrackModulator& owner;
-    };
+    friend class ModulatorBlockDriver;
+
+    // Render thread: warms the fields onBlockStart touches, issued a couple of modulators ahead.
+    void prefetchBlockState() const noexcept {
+       #if JUCE_MSVC && JUCE_INTEL
+        _mm_prefetch(reinterpret_cast<const char*>(&fastEvalTimeSec), _MM_HINT_T0);
+        _mm_prefetch(reinterpret_cast<const char*>(&enabledAtomic), _MM_HINT_T0);
+        _mm_prefetch(reinterpret_cast<const char*>(&lastRealtimeEvalSec), _MM_HINT_T0);
+        _mm_prefetch(reinterpret_cast<const char*>(&blockNoteOnCount), _MM_HINT_T0);
+       #endif
+    }
 
     void onBlockStart(te::TimePosition editTime, int numSamples) {
         lastRealtimeEvalSec = -1.0e30;
@@ -502,14 +508,19 @@ private:
             blockNoteOnCount = 0;
         }
         lastBlockStartSec = nowSec;
-        lastBlockRateHz = jlimit(0.01f, 40.0f, rateHzParam->getCurrentValue());
+        // Only a free-running LFO accumulates phase from its Hz rate; skip that parameter otherwise.
+        if (kind() == ModKind::lfo && !isTempoSync())
+            lastBlockRateHz = jlimit(0.01f, 40.0f, rateHzParam->getCurrentValue());
         expectedNextSec = nowSec + blockSec;
 
         if (!isModulatorEnabled()) {
             currentOutputAtomic.store(0.0f, std::memory_order_release);
             return;
         }
-        if (kind() != ModKind::envelope) {
+        // A modulator that a target read last block computes its value on the render thread when
+        // first read, so this serial per-block pass only evaluates unread ones (for the UI meter).
+        const bool consumed = realtimeConsumed.exchange(false, std::memory_order_relaxed);
+        if (kind() != ModKind::envelope && !consumed) {
             const float out = computeAtEditTime(editTime, true);
             currentOutputAtomic.store(out, std::memory_order_release);
             if (!isNoteRetrigger()) {
@@ -675,12 +686,15 @@ private:
     std::atomic<float> currentOutputAtomic{0.0f};
     uint32_t cachedSeed = 0;
 
-    std::unique_ptr<BlockTimer> timer;
+    std::shared_ptr<ModulatorBlockDriver> blockDriver;
+    void addToBlockDriver();
+    void removeFromBlockDriver();
     te::tempo::Sequence::Position tempoPosition;
     te::tempo::Sequence::Position messageTempoPosition;
 
     // Audio-thread playback tracking
     double lastRealtimeEvalSec = -1.0e30;
+    std::atomic<bool> realtimeConsumed{false};
     float lastRealtimeEvalValue = 0.0f;
     bool streamStarted = false;
     double expectedNextSec = 0.0;
@@ -709,6 +723,62 @@ private:
     int envSubBlockCount = 0;
     std::array<float, 32> envSubBlocks{};
 };
+
+//==============================================================================
+// One per Edit, registered as a single modifier timer: advances every track modulator at block start
+// in one pass (serially, before the graph runs), fetching the next modulators' state ahead so their
+// cache misses overlap instead of stalling one after another.
+class ModulatorBlockDriver final : public te::ModifierTimer {
+public:
+    explicit ModulatorBlockDriver(te::Edit& e) : edit(e) { edit.addModifierTimer(*this); }
+    ~ModulatorBlockDriver() override { edit.removeModifierTimer(*this); }
+
+    static std::shared_ptr<ModulatorBlockDriver> forEdit(te::Edit& e) {
+        static CriticalSection driversLock;
+        static std::map<te::Edit*, std::weak_ptr<ModulatorBlockDriver>> drivers;
+        const ScopedLock sl(driversLock);
+        for (auto it = drivers.begin(); it != drivers.end();)
+            it = it->second.expired() ? drivers.erase(it) : std::next(it);
+        if (auto existing = drivers[&e].lock()) return existing;
+        auto created = std::make_shared<ModulatorBlockDriver>(e);
+        drivers[&e] = created;
+        return created;
+    }
+
+    void add(TrackModulator* m) {
+        const ScopedLock sl(lock);
+        mods.push_back(m);
+    }
+
+    void remove(TrackModulator* m) {
+        const ScopedLock sl(lock);
+        mods.erase(std::remove(mods.begin(), mods.end(), m), mods.end());
+    }
+
+    void updateStreamTime(te::TimePosition editTime, int numSamples) override {
+        const ScopedLock sl(lock);
+        const size_t n = mods.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (i + 2 < n) mods[i + 2]->prefetchBlockState();
+            mods[i]->onBlockStart(editTime, numSamples);
+        }
+    }
+
+private:
+    te::Edit& edit;
+    CriticalSection lock;
+    std::vector<TrackModulator*> mods;
+};
+
+void TrackModulator::addToBlockDriver() {
+    blockDriver = ModulatorBlockDriver::forEdit(edit);
+    blockDriver->add(this);
+}
+
+void TrackModulator::removeFromBlockDriver() {
+    blockDriver->remove(this);
+    blockDriver.reset();
+}
 
 //==============================================================================
 // Graph Tap Nodes (zero heap allocations in process, zero locks)
