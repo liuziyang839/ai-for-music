@@ -51,6 +51,7 @@ type Drag =
   | { kind: "move"; ids: string[]; dBeat: number; dTrack: number; copy: boolean }
   | { kind: "resize"; id: string; start: number; length: number }
   | { kind: "fade"; id: string; side: FadeSide; beat: number }
+  | { kind: "gain"; id: string; db: number }
   | { kind: "range"; start: number; end: number }
   | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "draw"; trackIndex: number; start: number; length: number }
@@ -125,6 +126,17 @@ export function Arranger() {
   const fadeBeat = (c: Clip, side: FadeSide) => {
     const d = drag.current;
     return d?.kind === "fade" && d.id === c.id && d.side === side ? d.beat : fadeBoundary(c, side);
+  };
+  const clipGain = (c: Clip) => {
+    const d = drag.current;
+    return d?.kind === "gain" && d.id === c.id ? d.db : c.gainDb ?? 0;
+  };
+  /** Cubase-style clip gain handle: top centre of an audio clip, drag vertically. */
+  const gainHandle = (clip: Clip, row: Row) => {
+    if (clip.type !== "audio" || row.t.frozen) return null;
+    const left = b2x(clip.startBeat), right = b2x(clip.startBeat + clip.lengthBeats);
+    if (right - left < 64) return null;
+    return { x: (left + right) / 2, y: rulerHeight + row.y - view.current.scrollY + 23 };
   };
   const fadeHandles = (clip: Clip, row: Row) => {
     if (clip.type !== "audio" || row.t.frozen) return [];
@@ -302,7 +314,7 @@ export function Arranger() {
       const t = R[d.trackIndex].t;
       drawRegion({ id: "_", type: "midi", name: t.name, startBeat: d.start, lengthBeats: d.length, offsetBeats: 0, muted: false, notes: [] }, t, d.start, d.length, d.trackIndex, true, 0.8);
     }
-    if (!d || d.kind === "fade") for (const r of R) {
+    if (!d || d.kind === "fade" || d.kind === "gain") for (const r of R) {
       const top = rulerHeight + r.y - sy;
       if (top > h || top + TH < rulerHeight) continue;
       let left: Clip | undefined;
@@ -323,6 +335,24 @@ export function Arranger() {
         left = clip;
       }
       if (st.tool === "pointer") for (const clip of r.t.clips) {
+        const gh = gainHandle(clip, r);
+        if (gh && gh.x > -20 && gh.x < w + 20) {
+          const dragging = d?.kind === "gain" && d.id === clip.id;
+          const db = clipGain(clip);
+          ctx.fillStyle = T.inset;
+          ctx.fillRect(gh.x - 7, gh.y - 3, 14, 6);
+          ctx.fillStyle = dragging || sel.has(clip.id) ? T.accent : T.text;
+          ctx.fillRect(gh.x - 6, gh.y - 2, 12, 4);
+          if (dragging || Math.abs(db) >= 0.05) {
+            const label = Math.abs(db) < 0.05 ? "0.0 dB" : `${db > 0 ? "+" : ""}${db <= -59.95 ? "-∞" : db.toFixed(1)} dB`;
+            ctx.font = "600 10px 'JetBrains Mono', Consolas, monospace"; ctx.textBaseline = "middle";
+            const tw = ctx.measureText(label).width;
+            ctx.fillStyle = T.inset;
+            ctx.fillRect(gh.x + 10, gh.y - 7, tw + 8, 14);
+            ctx.fillStyle = dragging ? T.accent : T.text;
+            ctx.fillText(label, gh.x + 14, gh.y);
+          }
+        }
         for (const handle of fadeHandles(clip, r)) {
           if (handle.x < -5 || handle.x > w + 5) continue;
           ctx.fillStyle = T.inset;
@@ -388,9 +418,22 @@ export function Arranger() {
           const scale = peaks.length / 2 / Math.max(1, cw);
           const first = Math.max(0, Math.floor(-x));
           const last = Math.min(cw, Math.ceil(w - x));
+          // Draw what will be heard: clip gain and the fade curves (live while a handle is dragged), like Cubase.
+          const level = Math.pow(10, clipGain(c) / 20);
+          const clipEndBeat = c.startBeat + c.lengthBeats;
+          const inStart = c.fadeInRange?.startBeat ?? c.startBeat, inEnd = c.fadeInRange?.endBeat ?? fadeBeat(c, "in");
+          const outStart = c.fadeOutRange?.startBeat ?? fadeBeat(c, "out"), outEnd = c.fadeOutRange?.endBeat ?? clipEndBeat;
+          const envelope = (px: number) => {
+            const beat = c.startBeat + (px / Math.max(1, cw)) * c.lengthBeats;
+            let g = level;
+            if (inEnd - inStart > 1e-9 && beat < inEnd) g *= fadeGain(c.fadeInCurve, Math.max(0, Math.min(1, (beat - inStart) / (inEnd - inStart))));
+            if (outEnd - outStart > 1e-9 && beat > outStart) g *= fadeGain(c.fadeOutCurve, Math.max(0, Math.min(1, (outEnd - beat) / (outEnd - outStart))));
+            return g;
+          };
           for (let px = first; px < last; px++) {
             const i = Math.floor(px * scale);
-            const lo = peaks[i * 2] ?? 0, hi2 = peaks[i * 2 + 1] ?? 0;
+            const g = envelope(px);
+            const lo = Math.max(-1, Math.min(1, (peaks[i * 2] ?? 0) * g)), hi2 = Math.max(-1, Math.min(1, (peaks[i * 2 + 1] ?? 0) * g));
             const y0 = mid - (hi2 * chh) / 2, y1 = mid - (lo * chh) / 2;
             ctx.fillRect(x + px, y0, 1, Math.max(1, y1 - y0));
           }
@@ -535,6 +578,17 @@ export function Arranger() {
     return null;
   };
 
+  const hitGain = (x: number, y: number) => {
+    const at = rowAt(y);
+    if (!at || at.inLane || at.row.t.frozen) return null;
+    for (let i = at.row.t.clips.length - 1; i >= 0; i--) {
+      const clip = at.row.t.clips[i];
+      const gh = gainHandle(clip, at.row);
+      if (gh && Math.abs(x - gh.x) <= 8 && Math.abs(y - gh.y) <= 5) return { clip, track: at.row.t };
+    }
+    return null;
+  };
+  const lastGainClick = useRef({ id: "", at: 0 });
   const hitFade = (x: number, y: number) => {
     const at = rowAt(y);
     if (!at || at.inLane || at.row.t.frozen) return null;
@@ -656,6 +710,33 @@ export function Arranger() {
     if (e.button === 2) return;
 
     const handle = tool === "pointer" && e.button === 0 && !e.ctrlKey ? hitFade(x, y) : null;
+    const gainHit = !handle && tool === "pointer" && e.button === 0 && !e.ctrlKey ? hitGain(x, y) : null;
+    if (gainHit) {
+      // Drag up/down: 0.1 dB per pixel, Shift 0.02 dB; double-click resets to 0 dB. One undo step on release.
+      const { clip, track } = gainHit;
+      st.selectTrack(track.id);
+      st.selectClips([clip.id]);
+      e.preventDefault();
+      const now = performance.now();
+      if (lastGainClick.current.id === clip.id && now - lastGainClick.current.at < 350) {
+        lastGainClick.current = { id: "", at: 0 };
+        if (Math.abs(clip.gainDb ?? 0) > 1e-6) void cmd("clip.audio_set", { clipId: clip.id, gainDb: 0 }, session.revision);
+        return;
+      }
+      lastGainClick.current = { id: clip.id, at: now };
+      const startDb = clip.gainDb ?? 0;
+      const value = (dy: number, ev: PointerEvent) => Math.round(Math.max(-60, Math.min(12, startDb - dy * (ev.shiftKey ? 0.02 : 0.1))) * 100) / 100;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragPointer(e, (_dx, dy, ev) => {
+        if (Math.abs(dy) >= 1 || drag.current) drag.current = { kind: "gain", id: clip.id, db: value(dy, ev) };
+      }, (_dx, dy, ev) => {
+        const db = value(dy, ev);
+        if (Math.abs(dy) < 1 || Math.abs(db - startDb) < 1e-6) { drag.current = null; return; }
+        drag.current = { kind: "gain", id: clip.id, db };
+        void cmd("clip.audio_set", { clipId: clip.id, gainDb: db }, session.revision).finally(() => { drag.current = null; });
+      }, () => { drag.current = null; });
+      return;
+    }
     if (handle) {
       const { clip, track, side } = handle;
       st.selectTrack(track.id);
@@ -815,7 +896,7 @@ export function Arranger() {
   const onDoubleClick = (e: React.MouseEvent) => {
     const [x, y] = local(e);
     if (y < rulerHeight || tool !== "pointer") return;
-    if (rowAt(y)?.inLane || hitFade(x, y)) return;
+    if (rowAt(y)?.inLane || hitFade(x, y) || hitGain(x, y)) return;
     const h = hit(x, y);
     if (h) {
       if (h.clip.player) openPlayer(h.clip.id, h.track.id);
@@ -843,6 +924,7 @@ export function Arranger() {
     if (tool === "split") return setCursor(h ? "col-resize" : "default");
     if (tool === "erase" || tool === "mute") return setCursor(h ? "pointer" : "default");
     if (hitFade(x, y)) return setCursor("col-resize");
+    if (hitGain(x, y)) return setCursor("ns-resize");
     setCursor(h?.edge ? "ew-resize" : h ? "grab" : "default");
   };
 
