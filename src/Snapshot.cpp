@@ -148,6 +148,7 @@ var describeClip(te::Clip& c) {
             if (ac->isUsingARA() || ac->araPluginDescription.get().name.isNotEmpty())
                 item.getDynamicObject()->setProperty("ara", araClipSummary(*ac));
             describeAudioFades(*ac, *item.getDynamicObject());
+            describeAudioProcess(*ac, *item.getDynamicObject());
         }
         if (auto takes = takeStackSnapshot(c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
         if (auto warp = warpState(c); warp.isValid())

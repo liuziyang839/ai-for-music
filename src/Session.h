@@ -306,7 +306,7 @@ private:
     bool isFreezing(const te::AudioTrack&) const;
     var audioPeaks(const var&);
     var filePeaks(const juce::File&, double fromSeconds, double speed, const std::vector<double>& edges,
-                  const String& gridKey, std::optional<te::TimeRange> sourceRange = {});
+                  const String& gridKey, std::optional<te::TimeRange> sourceRange = {}, const String& channels = "stereo", bool reversed = false, bool inverted = false);
     void timerCallback() override;
     void updateJob(Job&);
     void startScanWorker(Job&);

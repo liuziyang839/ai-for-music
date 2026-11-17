@@ -52,7 +52,7 @@ String warpEligibility(const te::Clip& clip) {
         return "Unfreeze the track to edit Warp";
     if (wave->getIsReversed() || wave->isLooping() || wave->effectsEnabled() || wave->isUsingARA()
         || wave->getAutoPitch() || wave->getWarpTime() || std::abs(wave->getSpeedRatio() - 1) > epsilon
-        || wave->getPitchChange() != 0 || wave->getTransposeSemiTones(false) != 0
+        || wave->getTransposeSemiTones(false) != 0
         || wave->getFadeInBehaviour() != te::AudioClipBase::gainFade
         || wave->getFadeOutBehaviour() != te::AudioClipBase::gainFade
         || (wave->getAutoTempo() && !warpState(clip).isValid()))

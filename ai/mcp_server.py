@@ -2191,16 +2191,29 @@ def set_audio_clip(clip_id: Id, gain_db: Gain | None = None,
                    fade_in_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-in duration in milliseconds; 0 clears the fade.")] = None,
                    fade_out_ms: Annotated[float | None, Field(ge=0, allow_inf_nan=False, description="Fade-out duration in milliseconds; 0 clears the fade.")] = None,
                    fade_in_curve: FadeCurve | None = None, fade_out_curve: FadeCurve | None = None,
-                   fade_in_end_beat: Beat | None = None, fade_out_start_beat: Beat | None = None) -> dict[str, Any]:
+                   fade_in_end_beat: Beat | None = None, fade_out_start_beat: Beat | None = None,
+                   transpose: Annotated[float, Field(ge=-24, le=24, allow_inf_nan=False)] | None = None,
+                   reversed: bool | None = None, polarity_inverted: bool | None = None,
+                   channels: Literal["stereo", "left", "right", "mono", "swap"] | None = None,
+                   pan: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] | None = None) -> dict[str, Any]:
     """Set clip gain and fade lengths or shapes in one undoable edit. Beat positions are absolute on the timeline. Choose one unit per edge."""
     if (fade_in_ms is not None and fade_in_end_beat is not None) or (fade_out_ms is not None and fade_out_start_beat is not None):
         raise ValueError("Choose either a duration or an absolute beat for each fade")
     params = {key: value for key, value in (("gainDb", gain_db), ("fadeInMs", fade_in_ms), ("fadeOutMs", fade_out_ms),
               ("fadeInCurve", fade_in_curve), ("fadeOutCurve", fade_out_curve), ("fadeInEndBeat", fade_in_end_beat),
-              ("fadeOutStartBeat", fade_out_start_beat)) if value is not None}
+              ("fadeOutStartBeat", fade_out_start_beat), ("transpose", transpose), ("reversed", reversed),
+              ("polarityInverted", polarity_inverted), ("channels", channels), ("pan", pan)) if value is not None}
     if not params:
         raise ValueError("Provide gain, a fade length or a fade curve")
     return _result(_mutate("clip.audio_set", {"clipId": clip_id, **params}), "Updated audio clip gain or fades.", clip_id=clip_id)
+
+
+@_tool()
+def clip_normalize(clip_id: Id, target_db: Annotated[float, Field(ge=-24, le=0, allow_inf_nan=False)] = -0.1,
+                   mode: Literal["peak"] = "peak") -> dict[str, Any]:
+    """Normalize the visible source window non-destructively; returns gainDb and source peakDb."""
+    return _result(_mutate("clip.normalize", {"clipId": clip_id, "targetDb": target_db, "mode": mode}),
+                   "Normalized audio clip.", clip_id=clip_id)
 
 
 def _crossfade_fields(left_clip_id: str, right_clip_id: str, length_ms: float | None, curve: CrossfadeCurve) -> dict[str, Any]:

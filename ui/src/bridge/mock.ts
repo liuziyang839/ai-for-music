@@ -106,6 +106,14 @@ type Handler = (p: any) => unknown;
 export function createMockBackend(): Backend {
   let s = initialSession();
   { const demo = mockScenes(s); s.scenes = demo.scenes; s.sceneFollowSeed = demo.seed; }
+  const audioDefaults = (value: any): void => {
+    if (!value || typeof value !== "object") return;
+    if (value.type === "audio" && typeof value.lengthBeats === "number") {
+      Object.assign(value, { transpose: 0, reversed: false, polarityInverted: false, channels: "stereo", pan: 0, sourceChannels: 2, ...value });
+    }
+    for (const child of Object.values(value)) if (child && typeof child === "object") audioDefaults(child);
+  };
+  audioDefaults(s);
   const undoStack: { label: string; state: Session }[] = [];
   const redoStack: { label: string; state: Session }[] = [];
   const listeners: Record<string, Set<(p: any) => void>> = {};
@@ -134,6 +142,17 @@ export function createMockBackend(): Backend {
   const findClip = (id: string): [Track, Clip] => {
     for (const t of s.tracks) for (const c of t.clips) if (c.id === id) return [t, c];
     throw new Error("Clip not found");
+  };
+  const findAudio = (id: string, editing = false): [Track, Clip] => {
+    for (const scene of s.scenes ?? []) for (const cell of scene.cells) if (cell.clip.id === id) {
+      if (editing && s.playing) throw new Error("Stop playback before editing a scene cell");
+      const track = findTrack(cell.trackId);
+      if (editing && track.frozen) throw new Error("Unfreeze the track to edit clips");
+      return [track, cell.clip];
+    }
+    const found = findClip(id);
+    if (editing && found[0].frozen) throw new Error("Unfreeze the track to edit clips");
+    return found;
   };
   const findPlugin = (id: string): [Plugin[], Plugin] => {
     for (const list of [s.master.plugins, ...s.tracks.map((t) => t.plugins)]) {
@@ -417,12 +436,17 @@ export function createMockBackend(): Backend {
       return list;
     },
     "audio.peaks": (p) => {
+      const [, c] = findAudio(p.clipId, false);
+      if (c.type !== "audio") throw new Error("Audio clip required");
       const n = p.points ?? 256;
       const out: number[] = [];
       for (let i = 0; i < n; i++) {
-        const env = 0.25 + 0.6 * Math.abs(Math.sin(i / 23)) * (0.6 + 0.4 * Math.sin(i / 5.3));
-        const v = env * (0.7 + 0.3 * Math.random());
-        out.push(-v, v);
+        const at = c.reversed ? n - 1 - i : i;
+        const left = 0.25 * (0.3 + 0.7 * Math.abs(Math.sin(at / 23)));
+        const right = 0.2 * (0.3 + 0.7 * Math.abs(Math.sin(at / 17)));
+        const v = c.channels === "left" ? left : c.channels === "right" ? right : c.channels === "mono" ? (left + right) / 2 : Math.max(left, right);
+        const low = -v * 0.8, high = v;
+        out.push(c.polarityInverted ? -high : low, c.polarityInverted ? -low : high);
       }
       return { channels: 1, peaks: out };
     },
@@ -677,15 +701,38 @@ export function createMockBackend(): Backend {
     "clip.rename": (p) => { findClip(p.clipId)[1].name = p.name; },
     "clip.mute": (p) => { findClip(p.clipId)[1].muted = p.enabled; },
     "clip.audio_set": (p) => {
-      const [, c] = findClip(p.clipId);
+      const [, c] = findAudio(p.clipId, true);
       if (c.type !== "audio") throw new Error("Audio clip required");
+      if (p.gainDb !== undefined && (typeof p.gainDb !== "number" || !Number.isFinite(p.gainDb) || p.gainDb < -100 || p.gainDb > 12)) throw new Error("gainDb must be between -100 and 12");
+      for (const key of ["fadeInCurve", "fadeOutCurve"]) if (p[key] !== undefined && !["linear", "equal_power", "smooth", "slow"].includes(p[key])) throw new Error("Unknown fade curve");
+      for (const [key, lo, hi, error] of [["transpose", -24, 24, "transpose must be between -24 and 24 semitones"], ["pan", -1, 1, "pan must be between -1 and 1"]] as const) {
+        if (p[key] !== undefined && (typeof p[key] !== "number" || !Number.isFinite(p[key]) || p[key] < lo || p[key] > hi)) throw new Error(error);
+      }
+      for (const key of ["reversed", "polarityInverted"]) if (p[key] !== undefined && typeof p[key] !== "boolean") throw new Error(`${key} must be boolean`);
+      if (p.channels !== undefined) {
+        if (!["stereo", "left", "right", "mono", "swap"].includes(p.channels)) throw new Error("channels must be stereo, left, right, mono or swap");
+        if ((c.sourceChannels ?? 2) === 1 && p.channels !== "stereo") throw new Error("This audio file is mono");
+      }
       const start = timeAt(c.startBeat), end = timeAt(c.startBeat + c.lengthBeats);
       const fadeInMs = p.fadeInEndBeat !== undefined ? (timeAt(p.fadeInEndBeat) - start) * 1000 : p.fadeInMs ?? c.fadeInMs ?? 0;
       const fadeOutMs = p.fadeOutStartBeat !== undefined ? (end - timeAt(p.fadeOutStartBeat)) * 1000 : p.fadeOutMs ?? c.fadeOutMs ?? 0;
       if (fadeInMs < 0 || fadeOutMs < 0 || fadeInMs + fadeOutMs > (end - start) * 1000 + 1e-6) throw new Error("Fades cannot overlap inside the clip");
+      for (const key of ["transpose", "reversed", "polarityInverted", "channels", "pan"] as const)
+        if (p[key] !== undefined) Object.assign(c, { [key]: key === "transpose" ? Math.sign(p[key]) * Math.round(Math.abs(p[key]) * 100) / 100 : key === "pan" && Math.abs(p[key]) < 0.01 ? 0 : p[key] });
       Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb,
         fadeInCurve: p.fadeInCurve ?? c.fadeInCurve, fadeOutCurve: p.fadeOutCurve ?? c.fadeOutCurve });
       return true;
+    },
+    "clip.normalize": (p) => {
+      const [, c] = findAudio(p.clipId, true);
+      if (c.type !== "audio") throw new Error("Audio clip required");
+      const target = p.targetDb ?? -0.1;
+      if (typeof target !== "number" || !Number.isFinite(target) || target < -24 || target > 0) throw new Error("targetDb must be between -24 and 0");
+      if (p.mode !== undefined && p.mode !== "peak") throw new Error("mode must be peak");
+      // Browser demo assets use a modeled -12 dBFS source peak.
+      const peakDb = -12;
+      c.gainDb = Math.max(-60, Math.min(24, target - peakDb));
+      return { gainDb: c.gainDb, peakDb };
     },
     "clip.crossfade": (p) => crossfade(p, true),
     "midi.set_notes": (p) => { findClip(p.clipId)[1].notes = clone(p.notes); },
@@ -710,7 +757,7 @@ export function createMockBackend(): Backend {
     "audio.import": (p) => {
       const t = findTrack(p.trackId);
       const name = String(p.path).split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "");
-      const c: Clip = { id: uid(), type: "audio", name, startBeat: p.startBeat ?? 0, lengthBeats: 16, offsetBeats: 0, muted: false, file: p.path, gainDb: 0 };
+      const c: Clip = { id: uid(), type: "audio", name, startBeat: p.startBeat ?? 0, lengthBeats: 16, offsetBeats: 0, muted: false, file: p.path, gainDb: 0, transpose: 0, reversed: false, polarityInverted: false, channels: "stereo", pan: 0, sourceChannels: 2 };
       t.clips.push(c);
       return { clipId: c.id };
     },
@@ -889,6 +936,7 @@ export function createMockBackend(): Backend {
         if (!h) throw new Error("Unknown method: " + method);
         const before = clone(s);
         const result = h(params);
+        audioDefaults(s);
         if (!noUndo.has(method)) { undoStack.push({ label: method, state: before }); redoStack.length = 0; }
         s.revision++;
         recompute();

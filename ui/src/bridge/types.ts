@@ -49,6 +49,12 @@ export interface Clip {
   notes?: Note[];
   articulations?: { initialId: number; changes: { beat: number; id: number }[]; truncated: boolean };
   file?: string;
+  transpose?: number;
+  reversed?: boolean;
+  polarityInverted?: boolean;
+  channels?: "stereo" | "left" | "right" | "mono" | "swap";
+  pan?: number;
+  sourceChannels?: 1 | 2;
   gainDb?: number;
   fadeInMs?: number;
   fadeOutMs?: number;

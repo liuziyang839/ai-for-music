@@ -263,7 +263,7 @@ var Session::executeClips(const String& method, const var& p) {
         return true;
     }
     const auto id = stringField(p, "clipId");
-    auto* cell = (method.startsWith("midi.") || method == "clip.audio_set") ? sceneClip(id) : nullptr;
+    auto* cell = (method.startsWith("midi.") || (method == "clip.audio_set" || method == "clip.normalize")) ? sceneClip(id) : nullptr;
     if (cell && !cell->state.hasProperty(patternProperty))
         require(!edit->getTransport().isPlaying(), "Stop playback before editing a scene cell");
     auto* c = cell ? cell : clip(id);
@@ -387,9 +387,10 @@ var Session::executeClips(const String& method, const var& p) {
     }
     if (method == "clip.rename") { c->setName(stringField(p, "name").substring(0, 128)); return true; }
     if (method == "clip.mute") { c->setMuted(boolField(p, "enabled")); return true; }
-    if (method == "clip.audio_set") {
+    if (method == "clip.audio_set" || method == "clip.normalize") {
         auto* audio = dynamic_cast<te::AudioClipBase*>(c);
         require(audio != nullptr, "Audio clip required");
+        if (method == "clip.normalize") return normalizeAudioClip(*audio, p);
         setAudioClip(*audio, p);
         return true;
     }

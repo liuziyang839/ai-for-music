@@ -1,0 +1,180 @@
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -22,6 +22,47 @@
+ //==============================================================================
+ namespace
+ {
++    // Immutable matrix state; live gain/pan remain shared atomics. No callback allocations.
++    class AFMClipProcessNode final : public tracktion::graph::Node
++    {
++    public:
++        AFMClipProcessNode (std::unique_ptr<Node> n, AudioClipBase& clip)
++            : input (std::move (n)), level (clip.getLiveClipLevel()),
++              mode (clip.state.getProperty ("AFM_CHANNELS", "stereo").toString()),
++              inverted ((bool) clip.state["AFM_POLARITY"]) {}
++        tracktion::graph::NodeProperties getNodeProperties() override
++        {
++            auto p = input->getNodeProperties(); p.numberOfChannels = std::max (2, p.numberOfChannels); hash_combine (p.nodeID, size_t (0x61666d70726f63)); hash_combine (p.nodeID, mode.hashCode64()); hash_combine (p.nodeID, inverted); return p;
++        }
++        std::vector<Node*> getDirectInputNodes() override { return { input.get() }; }
++        bool isReadyToProcess() override { return input->hasProcessed(); }
++        void process (ProcessContext& pc) override
++        {
++            auto src = input->getProcessedOutput();
++            pc.buffers.midi.copyFrom (src.midi);
++            float gl, gr; level.getLeftAndRightGains (gl, gr);
++            if (inverted) { gl = -gl; gr = -gr; }
++            if (src.audio.getNumChannels() == 0) return;
++            auto l = src.audio.getChannel (0);
++            auto r = src.audio.getChannel (src.audio.getNumChannels() > 1 ? 1 : 0);
++            auto dl = pc.buffers.audio.getChannel (0), dr = pc.buffers.audio.getChannel (1);
++            for (choc::buffer::FrameCount i = 0; i < pc.buffers.audio.getNumFrames(); ++i)
++            {
++                float a = l.getSample (0, i), b = r.getSample (0, i);
++                if (mode == "left") b = a;
++                else if (mode == "right") a = b;
++                else if (mode == "mono") a = b = (a + b) * 0.5f;
++                else if (mode == "swap") std::swap (a, b);
++                dl.getSample (0, i) = a * gl; dr.getSample (0, i) = b * gr;
++            }
++        }
++    private:
++        std::unique_ptr<Node> input;
++        LiveClipLevel level;
++        juce::String mode;
++        bool inverted;
++    };
++
+     enum class ClipRole
+     {
+         arranger,
+@@ -529,7 +570,7 @@
+                                                                   toTime (clipTimeRangeToUse, clip.edit.tempoSequence),
+                                                                   nodeOffset,
+                                                                   loopRange,
+-                                                                  clip.getLiveClipLevel(),
++                                                                  LiveClipLevel{},
+                                                                   speed,
+                                                                   channelConfig,
+                                                                   ChannelConfiguration::discreteChannels (channelConfig.getNumChannels()),
+@@ -544,7 +585,7 @@
+                                                          toTime (clipTimeRangeToUse, clip.edit.tempoSequence),
+                                                          nodeOffset,
+                                                          loopRange,
+-                                                         clip.getLiveClipLevel(),
++                                                         LiveClipLevel{},
+                                                          speed,
+                                                          channelConfig,
+                                                          ChannelConfiguration::discreteChannels (channelConfig.getNumChannels()),
+@@ -639,14 +680,14 @@
+                     .editTime = role == ClipRole::launcher ? getLauncherContentRange (clip)
+                                                           : toBeats (clipTimeRangeToUse, clip.edit.tempoSequence),
+                     .offset = clip.getOffsetInBeats(),
+-                    .liveClipLevel = clip.getLiveClipLevel(),
++                    .liveClipLevel = LiveClipLevel{},
+                     .sourceChannelsToUse = channels,
+                     .destChannelsToFill = ChannelConfiguration::discreteChannels (channels.getNumChannels()),
+                     .itemID = idToUse,
+                     .isOfflineRender = params.forRendering,
+                     .sourceFileTempoMap = std::move (seq),
+                     .syncTempo = syncTempo,
+-                    .pitchChangeSemitones = 0.0f,
++                    .pitchChangeSemitones = clip.getPitchChange(),
+                     .playhead = params.forRendering ? nullptr : clip.getPlayhead(),
+                     .warpEditTempo = clip.edit.tempoSequence.getInternalSequence(),
+                     .launcherFades = fades
+@@ -664,7 +705,7 @@
+                     .editTime = getLauncherContentRange (clip),
+                     .offset = clip.getOffsetInBeats(),
+                     .loopSection = clip.getLoopRangeBeats(),
+-                    .liveClipLevel = clip.getLiveClipLevel(),
++                    .liveClipLevel = LiveClipLevel{},
+                     .sourceChannelsToUse = clip.getActiveChannelConfiguration(),
+                     .destChannelsToFill = ChannelConfiguration::discreteChannels (clip.getActiveChannelConfiguration().getNumChannels()),
+                     .itemID = idToUse,
+@@ -690,7 +731,7 @@
+                                                    toBeats (clipTimeRangeToUse, clip.edit.tempoSequence),
+                                                    clip.getOffsetInBeats(),
+                                                    BeatRange (clip.getLoopStartBeats(), clip.getLoopLengthBeats()),
+-                                                   clip.getLiveClipLevel(),
++                                                   LiveClipLevel{},
+                                                    clip.getActiveChannelConfiguration(),
+                                                    ChannelConfiguration::discreteChannels (clip.getActiveChannelConfiguration().getNumChannels()),
+                                                    params.processState,
+@@ -714,7 +755,7 @@
+                                                toTime (clipTimeRangeToUse, clip.edit.tempoSequence),
+                                                clip.getPosition().getOffset(),
+                                                clip.getLoopRange(),
+-                                               clip.getLiveClipLevel(),
++                                               LiveClipLevel{},
+                                                clip.getSpeedRatio(),
+                                                clip.getActiveChannelConfiguration(),
+                                                ChannelConfiguration::discreteChannels (clip.getActiveChannelConfiguration().getNumChannels()),
+@@ -729,6 +770,8 @@
+                                                params.forRendering ? nullptr : clip.getPlayhead());
+         }
+     }
++
++    node = makeNode<AFMClipProcessNode> (std::move (node), clip);
+ 
+     // Plugins
+     if (params.includePlugins)
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -2576,6 +2576,7 @@
+             || id == IDs::fadeIn || id == IDs::fadeOut
+             || id == IDs::loopStart || id == IDs::loopLength
+             || id == IDs::loopStartBeats || id == IDs::loopLengthBeats
++            || id == juce::Identifier ("AFM_CHANNELS") || id == juce::Identifier ("AFM_POLARITY")
+             || id == IDs::transpose || id == IDs::pitchChange
+             || id == IDs::elastiqueMode || id == IDs::autoPitch
+             || id == IDs::elastiqueOptions || id == IDs::warpTime
+--- a/modules/tracktion_engine/model/clips/tracktion_WaveAudioClip.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_WaveAudioClip.cpp
+@@ -101,7 +101,7 @@
+ 
+ bool WaveAudioClip::needsRender() const
+ {
+-    if (! edit.shouldPlay())
++    if (! edit.shouldPlay() && ! getIsReversed())
+         return false;
+ 
+     return ! isUsingARA()
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -491,6 +491,7 @@
+                                                                 bool includeARA, const CreateNodeParams& params, ClipRole role)
+ {
+     auto& playHeadState = params.processState.playHeadState;
++    if (clip.getIsReversed() && ! params.forRendering) clip.updateSourceFile();
+     const AudioFile playFile (clip.getPlaybackFile());
+ 
+     if (playFile.isNull())
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+@@ -1428,7 +1428,7 @@
+ public:
+     AnchoredWarpReader (std::unique_ptr<AudioReader> input, std::shared_ptr<const tempo::Sequence> edit,
+                         std::shared_ptr<const tempo::Sequence> file, BeatRange clip, BeatDuration offset,
+-                        std::shared_ptr<BeatDuration> launchOffset, WaveNodeRealTime::LauncherFades fades)
++                        std::shared_ptr<BeatDuration> launchOffset, WaveNodeRealTime::LauncherFades fades, float pitchSemitones)
+         : source (std::move (input)), editTempo (std::move (edit)), fileTempo (std::move (file)),
+           editPosition (*editTempo), sourcePosition (*fileTempo),
+           clipRange (clip), origin (clip.getStart() - offset),
+@@ -1440,6 +1440,7 @@
+         // pitched material several periods of overlap at typical frequencies.
+         stretch.configure (channels, juce::roundToInt (sampleRate * 0.036),
+                            juce::roundToInt (sampleRate * 0.009));
++        stretch.setTransposeSemitones (pitchSemitones);
+         inputBuffer.setSize (channels, std::max (chunkSize * 32, stretch.seekLength()));
+         discard.setSize (channels, stretch.outputLatency() * 2);
+     }
+@@ -2419,7 +2420,7 @@
+             reader = std::make_unique<HighQualityResamplerReader> (std::move (reader), outputSampleRate, ResamplingQuality::sincFast);
+         auto warpReader = std::make_unique<AnchoredWarpReader> (std::move (reader), warpEditTempo,
+                                                                fileTempoSequence, editPositionBeats, offsetBeats,
+-                                                               dynamicOffsetBeats, launcherFades);
++                                                               dynamicOffsetBeats, launcherFades, pitchChangeSemitones);
+         editReader = std::make_shared<SpeedFadeEditReader> (std::make_unique<EditReader> (std::move (warpReader)),
+                                                           SpeedFadeDescription(), std::nullopt);
+         if (! channelState)

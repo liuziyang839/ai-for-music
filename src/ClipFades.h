@@ -9,6 +9,8 @@ struct SourceFade {
 SourceFade sourceClipFade(const te::AudioClipBase&, bool incoming);
 void setClipFadeSpans(te::AudioClipBase&, SourceFade in, SourceFade out, double shift);
 void describeAudioFades(te::AudioClipBase&, juce::DynamicObject&);
+void describeAudioProcess(te::AudioClipBase&, juce::DynamicObject&);
+var normalizeAudioClip(te::AudioClipBase&, const var&);
 void setAudioClip(te::AudioClipBase&, const var&);
 var crossfadeClips(te::Clip&, te::Clip&, const var&, bool apply);
 }

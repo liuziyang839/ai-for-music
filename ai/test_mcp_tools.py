@@ -738,7 +738,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 248)
+        self.assertEqual(len(tools), 249)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1056,7 +1056,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 248)
+                self.assertEqual(len(tools), 249)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1663,6 +1663,19 @@ class ToolTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ToolError):
                 self.tool(name, **args)
         self.assertEqual(self.mutations(), [])
+
+    def test_audio_processing_fields_and_normalize(self):
+        self.tool("set_audio_clip", clip_id="a1", transpose=0.5, reversed=True,
+                  polarity_inverted=True, channels="swap", pan=-1)
+        self.assert_request("clip.audio_set", {"clipId": "a1", "transpose": 0.5, "reversed": True,
+                            "polarityInverted": True, "channels": "swap", "pan": -1})
+        self.tool("clip_normalize", clip_id="a1", target_db=-1)
+        self.assert_request("clip.normalize", {"clipId": "a1", "targetDb": -1, "mode": "peak"})
+        for tool, args in [("set_audio_clip", {"transpose": 25}), ("set_audio_clip", {"pan": 2}),
+                           ("set_audio_clip", {"channels": "bad"}), ("clip_normalize", {"target_db": 1})]:
+            with self.subTest(tool=tool, args=args), self.assertRaises(ToolError):
+                self.tool(tool, clip_id="a1", **args)
+        self.assertEqual(len(self.mutations()), 2)
 
     def test_clip_gain_fades_and_midi_steps_use_one_native_edit_each(self):
         self.tool("set_audio_clip", clip_id="a1", gain_db=-3, fade_in_ms=0, fade_out_ms=120)
@@ -2985,7 +2998,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 248)
+                self.assertEqual(len(tools.tools), 249)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
