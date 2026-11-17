@@ -1215,6 +1215,8 @@ export interface Backend {
   request<T = any>(method: string, params?: Record<string, unknown>, expectedRevision?: number): Promise<Response<T>>;
   dialog(kind: DialogKind, title?: string): Promise<string | null>;
   revealExport(jobId: string): Promise<boolean>;
+  /** Interface size (zoom factor 0.5–2). Without a factor, returns the current one. */
+  uiZoom?(factor?: number): Promise<number>;
   on(event: "afm_state_patch", fn: (p: import("./sync").StatePatch) => void): () => void;
   on(event: "afm_state", fn: (s: Session) => void): () => void;
   on(event: "afm_transport", fn: (t: Transport) => void): () => void;

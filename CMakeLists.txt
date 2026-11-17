@@ -64,14 +64,18 @@ foreach(AFM_PATCH IN LISTS AFM_PENDING_PATCHES)
 endforeach()
 # JUCE's browser bridge also serialises native function replies, including large project snapshots.
 set(AFM_JUCE_DIR "${AFM_ENGINE_DIR}/modules/juce")
-set(AFM_JUCE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-webview-linear-escaping.patch")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_JUCE_PATCH}")
-execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change --reverse --check "${AFM_JUCE_PATCH}"
-    WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_JUCE_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
-if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
-    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change "${AFM_JUCE_PATCH}"
-        WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
-endif()
+# The WebView2 zoom patch turns off the browser's own Ctrl+wheel / Ctrl+plus zoom; the app sets
+# the zoom factor from its interface-size setting instead (setWebView2ZoomFactor).
+foreach(AFM_JUCE_PATCH IN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-webview-linear-escaping.patch"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-webview-zoom.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_JUCE_PATCH}")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change --reverse --check "${AFM_JUCE_PATCH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_JUCE_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
+    if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-space-change "${AFM_JUCE_PATCH}"
+            WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endforeach()
 add_subdirectory(.deps/tracktion_engine)
 set(AFM_MESSAGE_OBSERVER_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/juce-message-thread-observer.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_MESSAGE_OBSERVER_PATCH}")

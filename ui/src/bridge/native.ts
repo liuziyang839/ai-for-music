@@ -54,6 +54,10 @@ export function createNativeBackend(): Backend {
     async revealExport(jobId: string) {
       return await call("afm_window", { action: "reveal_export", jobId }) === true;
     },
+    async uiZoom(factor?: number) {
+      const r = await call("afm_window", factor === undefined ? { action: "get_zoom" } : { action: "zoom", factor });
+      return typeof r === "number" ? r : 1;
+    },
     on(event: string, fn: (p: any) => void) {
       const token = juce.addEventListener(event, fn);
       return () => juce.removeEventListener(token);

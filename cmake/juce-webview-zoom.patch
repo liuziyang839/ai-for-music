@@ -1,0 +1,54 @@
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
+index 9caca30..f32f86e 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
+@@ -441,6 +441,25 @@ window.__JUCE__ = {
+ };
+ )";
+ 
++// AFM: app-controlled zoom. The built-in zoom gestures are disabled above; the host sets
++// one zoom factor for every live WebView2 (message thread only).
++struct AfmWebViewZoom
++{
++    double factor = 1.0;
++    std::vector<ICoreWebView2Controller*> controllers;
++    void add (ICoreWebView2Controller* c)    { controllers.push_back (c); c->put_ZoomFactor (factor); }
++    void remove (ICoreWebView2Controller* c) { controllers.erase (std::remove (controllers.begin(), controllers.end(), c), controllers.end()); }
++};
++static AfmWebViewZoom& afmWebViewZoom() { static AfmWebViewZoom z; return z; }
++
++void setWebView2ZoomFactor (double factor)
++{
++    JUCE_ASSERT_MESSAGE_THREAD
++    auto& z = afmWebViewZoom();
++    z.factor = jlimit (0.5, 3.0, factor);
++    for (auto* c : z.controllers) c->put_ZoomFactor (z.factor);
++}
++
+ class WebBrowserComponent::Impl::Platform::WebView2 final : public WebBrowserComponent::Impl::PlatformInterface,
+                                                             public Component,
+                                                             public ComponentMovementWatcher,
+@@ -1025,6 +1044,7 @@ private:
+ 
+             settings->put_IsStatusBarEnabled (! preferences.getWinWebView2BackendOptions().getIsStatusBarDisabled());
+             settings->put_IsBuiltInErrorPageEnabled (! preferences.getWinWebView2BackendOptions().getIsBuiltInErrorPageDisabled());
++            settings->put_IsZoomControlEnabled (FALSE); // AFM: the app owns zoom (interface size setting)
+ 
+             if (userAgent.isNotEmpty())
+             {
+@@ -1069,6 +1089,7 @@ private:
+                             if (controller != nullptr)
+                             {
+                                 weakThis->webViewController = ComSmartPtr (controller, IncrementRef::yes);
++                                afmWebViewZoom().add (controller);
+                                 controller->get_CoreWebView2 (weakThis->webView.resetAndGetPointerAddress());
+ 
+                                 auto allUserScripts = weakThis->userScripts;
+@@ -1150,6 +1171,7 @@ private:
+ 
+         if (webViewController != nullptr)
+         {
++            afmWebViewZoom().remove (webViewController.get());
+             webViewController->Close();
+             webViewController = nullptr;
+             webView = nullptr;

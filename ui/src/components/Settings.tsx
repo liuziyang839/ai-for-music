@@ -3,7 +3,8 @@ import { Recovery } from "./Recovery";
 import { PluginScanSettings } from "./PluginScanSettings";
 import { PRESETS, useTheme, type ThemeBase } from "../lib/theme";
 import { updatePreferences, usePreferences } from "../lib/preferences";
-import { useStore } from "../store";
+import { useEffect, useState } from "react";
+import { backend, useStore } from "../store";
 import * as I from "./Icons";
 import { AnalysisNotices } from "./AudioAnalysis";
 import { SmartTempoSettings } from "./SmartTempo";
@@ -12,6 +13,24 @@ const EDITABLE: [keyof ThemeBase, string][] = [
   ["accent", "强调色"], ["bg", "背景"], ["panel", "面板"], ["text", "文字"],
   ["playhead", "播放头"], ["cycle", "循环区"], ["mute", "静音按钮"], ["solo", "独奏按钮"],
 ];
+
+const UI_SIZES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+
+/** Interface size, like the zoom setting in Live/Bitwig preferences: one fixed choice, not a gesture. */
+function InterfaceSize() {
+  const [zoom, setZoom] = useState<number | null>(null);
+  useEffect(() => { void backend.uiZoom?.().then(setZoom); }, []);
+  if (!backend.uiZoom) return null;
+  const pick = (f: number) => { setZoom(f); void backend.uiZoom?.(f).then(setZoom); };
+  return <div>
+    <div className="label" style={{ marginBottom: 8 }}>界面大小</div>
+    <div className="seg ui-size" role="radiogroup" aria-label="界面大小">
+      {UI_SIZES.map((f) => <button key={f} role="radio" aria-checked={zoom !== null && Math.abs(zoom - f) < 0.001}
+        className={"btn small" + (zoom !== null && Math.abs(zoom - f) < 0.001 ? " on" : "")} onClick={() => pick(f)}>{Math.round(f * 100)}%</button>)}
+    </div>
+    <div className="settings-hint">100% 跟随 Windows 显示缩放。Ctrl+滚轮只缩放鼠标下的时间轴，不改变界面大小。</div>
+  </div>;
+}
 
 export function Settings() {
   const show = useStore((s) => s.showSettings);
@@ -25,7 +44,7 @@ export function Settings() {
       <div className="modal" role="dialog" aria-modal="true" aria-label="播放与外观设置"
         style={{ width: "min(720px, calc(100vw - 32px))" }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="phead"><span className="title">设置</span><button className="btn flat icon small" aria-label="关闭设置" onClick={() => set({ showSettings: false })}><I.X size={13} /></button></div>
-        <div className="settings"><Recovery settings /><PluginScanSettings /><MidiMappingSettings />
+        <div className="settings"><InterfaceSize /><Recovery settings /><PluginScanSettings /><MidiMappingSettings />
           <div>
             <div className="label" style={{ marginBottom: 8 }}>播放</div>
             <label className="addtrack-check">

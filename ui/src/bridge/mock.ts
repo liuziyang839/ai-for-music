@@ -955,6 +955,14 @@ export function createMockBackend(): Backend {
       return null;
     },
     async revealExport() { return false; },
+    async uiZoom(factor?: number) {
+      // Browser preview only: approximate the host's WebView zoom with CSS zoom.
+      let z = 1;
+      try { z = Number(localStorage.getItem("afm.mock.zoom")) || 1; } catch { /* storage blocked */ }
+      if (factor !== undefined) { z = factor; try { localStorage.setItem("afm.mock.zoom", String(z)); } catch { /* storage blocked */ } }
+      (document.documentElement.style as any).zoom = z === 1 ? "" : String(z);
+      return z;
+    },
     on(event: string, fn: (p: any) => void) {
       (listeners[event] ??= new Set()).add(fn);
       return () => listeners[event].delete(fn);

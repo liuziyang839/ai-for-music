@@ -8,6 +8,8 @@
 #include <windows.h>
 #endif
 
+namespace juce { void setWebView2ZoomFactor(double); } // defined by cmake/juce-webview-zoom.patch
+
 namespace afm {
 using namespace juce;
 namespace {
@@ -55,11 +57,16 @@ WebHost::WebHost(Session& s, const String& url) : session(s), devUrl(url),
     uiFolder(File::getSpecialLocation(File::currentExecutableFile).getSiblingFile("ui")) {
     session.root.getChildFile(".runtime/webview").createDirectory();
     setOpaque(true);
+    juce::setWebView2ZoomFactor(uiZoom());
     browser = std::make_unique<Browser>(*this, options());
     addAndMakeVisible(*browser);
     session.onActivity = [this](const var& event) { browser->emitEventIfBrowserIsVisible("afm_activity", event); };
     browser->goToURL(devUrl.isEmpty() ? WebBrowserComponent::getResourceProviderRoot() : devUrl);
     startTimerHz(30);
+}
+double WebHost::uiZoom() const {
+    const double v = session.engine.getPropertyStorage().getPropertiesFile().getDoubleValue("AFM_UI_ZOOM", 1.0);
+    return v >= 0.5 && v <= 2.0 ? v : 1.0;
 }
 WebHost::~WebHost() { stopTimer(); session.onActivity = {}; chooser.reset(); browser.reset(); }
 void WebHost::resized() { if (browser) browser->setBounds(getLocalBounds()); }
@@ -185,6 +192,19 @@ void WebHost::dialog(const Array<var>& args, Completion complete) {
 }
 void WebHost::windowAction(const Array<var>& args, Completion complete) {
     auto action = args.size() == 1 ? args[0]["action"].toString() : String();
+    if (action == "zoom" || action == "get_zoom") {
+        // Interface size (WebView2 zoom factor), stored with the engine settings so it applies at startup.
+        if (action == "zoom") {
+            const double factor = (double)args[0]["factor"];
+            if (!(factor >= 0.5 && factor <= 2.0)) { complete(uiZoom()); return; }
+            auto& props = session.engine.getPropertyStorage().getPropertiesFile();
+            props.setValue("AFM_UI_ZOOM", factor);
+            props.saveIfNeeded();
+            juce::setWebView2ZoomFactor(factor);
+        }
+        complete(uiZoom());
+        return;
+    }
     if (action == "reveal_export") {
         try {
             const auto job = session.jobStatus(args[0]["jobId"].toString());
