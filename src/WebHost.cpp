@@ -182,7 +182,7 @@ void WebHost::saveText(const var& request, Completion complete) {
         chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
             [safe, p, reply](const FileChooser& fc) {
                 if (!safe) return;
-                try { reply(true, fc.getResult() == File() ? object({{"cancelled", true}}) : saveTextFile(safe->session, p, fc.getResult())); }
+                try { reply(true, fc.getResult() == File() ? object({{"cancelled", true}}) : saveTextFile(safe->session, p, fc.getResult(), true)); }
                 catch (const std::exception& e) { reply(false, var(), e.what()); }
                 MessageManager::callAsync([safe] { if (safe) safe->chooser.reset(); });
             });

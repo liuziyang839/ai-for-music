@@ -295,6 +295,12 @@ export async function togglePlayback() {
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
     [/Factory preset cannot be overwritten/i, "内置预设不能覆盖，请换个名字"],
+    [/pitches must be/i, "试听的音高无效"],
+    [/Choose an instrument track to audition harmony/i, "选一条乐器轨来试听和弦"],
+    [/Choose a folder outside Windows and Program Files/i, "请选择系统文件夹以外的位置保存"],
+    [/Choose a project or personal document folder/i, "请保存到工程文件夹、文档、桌面或音乐文件夹"],
+    [/Another file dialog is open/i, "已经有一个保存窗口打开了"],
+    [/Cannot (write|publish) text export/i, "无法写入文件，请检查权限或换个位置"],
     [/Factory preset cannot be deleted/i, "内置预设不能删除"],
     [/Maximum of 200 user logical presets/i, "我的预设最多 200 个"],
     [/^Logical preset not found/i, "这个预设已不存在，请刷新"],
