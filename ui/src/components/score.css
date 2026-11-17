@@ -1,0 +1,45 @@
+/* Score editor dock: toolbar, an engraved page on a soft paper-dark surface, status line. */
+.score { --score-ink: #e4e6ea; --score-dim: #8a8f97; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.score-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam);
+  overflow-x: auto; scrollbar-width: none; }
+.score-bar::-webkit-scrollbar { display: none; }
+.score-bar > * { flex: none; }
+.score-bar .btn { display: inline-flex; align-items: center; gap: 5px; }
+.score-clip { display: inline-flex; align-items: center; gap: 6px; max-width: 170px; padding: 0 8px; height: 22px; border-radius: 5px; background: var(--inset);
+  font-size: 11.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.score-dot { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--accent); }
+.score-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
+.score-label { font-size: 11px; color: var(--text-3); }
+.score-grid { width: 88px; }
+.score-staves { width: 92px; }
+.score-key { font: 11px var(--font); color: var(--text-2); padding: 2px 7px; border-radius: 4px; background: var(--inset); }
+.score-fill { flex: 1 1 0 !important; min-width: 6px; }
+.smufl { font-family: Bravura, var(--font); font-size: 17px; line-height: 1; display: inline-block; transform: translateY(3px); }
+.score-values { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 5px; background: var(--inset); }
+.score-values button { width: 24px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-2); cursor: pointer; display: grid; place-items: center; overflow: hidden; }
+.score-values button:hover { color: var(--text); background: var(--hover); }
+.score-values button.on { color: var(--text); background: var(--raised); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.score-zoom { display: inline-flex; align-items: center; gap: 2px; background: var(--inset); border-radius: 5px; padding: 1px; }
+.score-zoom span { min-width: 38px; text-align: center; font: 10.5px var(--mono); color: var(--text-2); }
+
+.score-page { flex: 1; min-height: 0; overflow: auto; position: relative;
+  background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--text) 3%, var(--lane)), var(--lane)); }
+.score-page.input .score-canvas { cursor: crosshair; }
+.score-canvas { position: relative; min-height: 100%; padding: 4px 2px 24px; }
+.score-svg svg { display: block; overflow: visible; }
+.score-svg svg text { user-select: none; }
+.score-playhead { position: absolute; left: 2px; top: 4px; width: 2px; border-radius: 1px; display: none; pointer-events: none;
+  background: var(--playhead); box-shadow: 0 0 8px color-mix(in srgb, var(--playhead) 50%, transparent); }
+.score-ghost { position: absolute; left: 2px; top: 4px; pointer-events: none; }
+.score-ghost-head { position: absolute; left: 0; top: 0; translate: -1px -50%; rotate: -20deg; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 1px var(--accent); }
+.score-ghost em { position: absolute; left: 16px; top: -22px; font: normal 10.5px var(--font); color: var(--text); white-space: nowrap;
+  padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--panel-3) 94%, transparent); box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.score-ghost-ledger { position: absolute; left: 2px; top: 4px; height: 1px; pointer-events: none; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.score-loading, .score-error { margin: 16px; font-size: 12px; color: var(--text-3); }
+.score-status { flex: none; display: flex; align-items: center; gap: 12px; height: 22px; padding: 0 10px; border-top: 1px solid var(--seam);
+  background: var(--panel-2); font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.score-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.score-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center;
+  color: var(--text-3); font-size: 12px; }
+.score-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }

@@ -7,7 +7,7 @@ import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./compon
 import { Recovery } from "./components/Recovery";
 import { PluginIsolationSuggestion } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
 import { Browser } from "./components/Browser";
 import * as I from "./components/Icons";
@@ -26,6 +26,7 @@ import { LogicalEditorDialog } from "./components/LogicalEditor";
 import { ModulatorsDialog } from "./components/Modulators";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { ChordPads } from "./components/ChordPads";
+const Score = lazy(() => import("./components/Score"));
 import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { TrackVersionsDialog } from "./components/TrackVersions";
 import { TrackMacrosDialog } from "./components/TrackMacros";
@@ -93,6 +94,7 @@ function Dock() {
         <div className="seg">
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
           <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
+          <button className={"btn" + (dock === "score" ? " on" : "")} onClick={() => set({ dock: "score" })} title="乐谱：把 MIDI 片段显示成五线谱，可直接编辑并导出 MusicXML"><I.Note size={13} />乐谱</button>
           <button className={"btn" + (dock === "takes" ? " on" : "")} onClick={() => set({ dock: "takes", editClipId: null })} title="录音录次与选段"><I.Wave size={13} />录次</button>
           <button className={"btn" + (dock === "warp" ? " on" : "")} onClick={() => set({ dock: "warp", editClipId: null })} title="对齐音频到拍点并保持音高"><I.Wave size={13} />Warp</button>
           <button className={"btn" + (dock === "pitch" ? " on" : "")} onClick={() => set({ dock: "pitch", editClipId: null })}><I.Note size={13} />人声音高</button>
@@ -110,7 +112,7 @@ function Dock() {
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body"><PanelBoundary key={dock} name={dock}>{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
+        dock === "steps" ? <Steps /> : dock === "score" ? <Suspense fallback={<div className="score-empty">正在载入乐谱…</div>}><Score /></Suspense> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
           dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</PanelBoundary></div>
     </div>
   );
