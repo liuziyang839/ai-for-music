@@ -184,6 +184,14 @@ def main():
         heard = wait_until(lambda: h.metrics().get("pulses"), "audition did not reach the audio device")
         check(cue["pitches"] == [64, 67, 71, 72] and heard[-1]["peak"] > .01 and h.read()["revision"] == revision,
               "audition sounds through the instrument and preserves the project revision", heard)
+        # Chord assistant: explicit voice-led pitches, and stop.
+        voiced = h.edit("harmony.audition", {"trackId": track, "pitches": [48, 64, 67, 71]})
+        check(voiced["pitches"] == [48, 64, 67, 71] and h.read()["revision"] == revision, "audition plays explicit pitches", voiced)
+        stopped = h.edit("harmony.audition", {"trackId": track, "stop": True})
+        check(stopped["pitches"] == [] and h.read()["revision"] == revision, "audition stop silences guide notes", stopped)
+        reject(h, "harmony.audition", {"trackId": track, "pitches": []}, "pitches must be an array of 1 to 12 MIDI notes")
+        reject(h, "harmony.audition", {"trackId": track, "pitches": [60, 128]}, "pitches must be MIDI note numbers 0 to 127")
+        reject(h, "harmony.audition", {"trackId": track, "pitches": [60.5]}, "pitches must be MIDI note numbers 0 to 127")
         made = h.edit("harmony.replace", {"chords": [chord(0, 2, 0, "major"), chord(2, 4, 5, "major")]})
         part = h.edit("harmony.generate", {"trackId": track, "startBeat": 0, "endBeat": 4, "style": "bass", "octave": 4,
                                            "stepBeats": 2, "gate": 1})["clipId"]

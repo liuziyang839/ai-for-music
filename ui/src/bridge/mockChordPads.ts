@@ -51,7 +51,7 @@ export function mockChordPadHandlers(ctx: Ctx) {
     },
     "chordpads.activity": (p: any) => {
       const m = voices(p.trackId);
-      return { active: [...m.keys()].sort((a, b) => a - b), notes: [...new Set([...m.values()].flat())].sort((a, b) => a - b) };
+      return { active: [...m.keys()].filter((k) => k >= 0).sort((a, b) => a - b), notes: [...new Set([...m.values()].flat())].sort((a, b) => a - b) };
     },
   };
 
@@ -78,7 +78,7 @@ export function mockChordPadHandlers(ctx: Ctx) {
     },
   };
 
-  const live = {
+  const live: Record<string, (p: any) => unknown> = {
     "chordpads.trigger": (p: any) => {
       const t = track(p.trackId);
       const s = settingsOf(t);
@@ -90,6 +90,17 @@ export function mockChordPadHandlers(ctx: Ctx) {
       m.set(p.pad, notes);
       return { pad: p.pad, notes };
     },
+  };
+  // harmony.audition (explicit pitches or stop) — mirrored here so the chord assistant shows what it plays.
+  live["harmony.audition"] = (p: any) => {
+    const t = track(p.trackId);
+    if (t.kind !== "instrument") throw new Error("Choose an instrument track to audition harmony");
+    const m = voices(t.id);
+    if (p.stop) { m.delete(-1); return { pitches: [] }; }
+    if (!Array.isArray(p.pitches) || !p.pitches.length || p.pitches.length > 12) throw new Error("pitches must be an array of 1 to 12 MIDI notes");
+    if (!p.pitches.every((n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 127)) throw new Error("pitches must be MIDI note numbers 0 to 127");
+    m.set(-1, [...p.pitches]);
+    return { pitches: p.pitches };
   };
   return { read, edit, live };
 }

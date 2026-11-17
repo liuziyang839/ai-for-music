@@ -1,7 +1,9 @@
 #include "Harmony.h"
 #include "DrumPattern.h"
 #include "MultiPattern.h"
+#include <cmath>
 #include <string_view>
+#include <vector>
 
 namespace afm {
 using namespace juce;
@@ -384,9 +386,27 @@ var Session::executeHarmony(const String& method, const var& p) {
         auto* target = track(stringField(p, "trackId"));
         require(!isMixerTrack(*target) && isInstrumentTrack(*target), "Choose an instrument track to audition harmony");
         requireEditableClips(*target);
-        const auto chord = readVoicing(p);
+        // {stop: true} silences the previous audition; {pitches: [...]} plays an explicit voicing
+        // (the chord assistant voice-leads its ideas so auditioning a progression sounds connected).
+        if (p.hasProperty("stop") && boolField(p, "stop")) {
+            target->turnOffGuideNotes(te::MidiChannel(1));
+            return object({{"pitches", Array<var>()}});
+        }
         const auto part = parsePart(p);
-        const auto pitches = voicing(chord, 12 * (part.octave + 1) + chord.root);
+        std::vector<int> pitches;
+        if (p.hasProperty("pitches")) {
+            const auto* items = p["pitches"].getArray();
+            require(items != nullptr && !items->isEmpty() && items->size() <= 12, "pitches must be an array of 1 to 12 MIDI notes");
+            for (const auto& item : *items) {
+                require(item.isInt() || item.isDouble(), "pitches must be MIDI note numbers");
+                const auto value = static_cast<double>(item);
+                require(value >= 0 && value <= 127 && value == std::floor(value), "pitches must be MIDI note numbers 0 to 127");
+                pitches.push_back(static_cast<int>(value));
+            }
+        } else {
+            const auto chord = readVoicing(p);
+            for (const auto pitch : voicing(chord, 12 * (part.octave + 1) + chord.root)) pitches.push_back(pitch);
+        }
         stopTakePreview();
         edit->getTransport().ensureContextAllocated();
         target->turnOffGuideNotes(te::MidiChannel(1));
