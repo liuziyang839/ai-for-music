@@ -3,6 +3,7 @@ import type { Session, Track } from "../bridge/types";
 import { formatBBT } from "../lib/music";
 import { backend, cmd, useStore, type TrackRenderAction } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 function sourceClips(track: Track, session: Session) {
   if (track.kind !== "instrument_output") return track.clips;
@@ -77,23 +78,23 @@ function RenderDialog({ action, session, track }: { action: TrackRenderAction; s
           {freeze ? <>
             <label className="stem-field">
               <span className="label">冻结内容</span>
-              <select className="input" value={mode} autoFocus onChange={(e) => setMode(e.target.value as typeof mode)}>
+              <Select className="input" value={mode} autoFocus onChange={(e) => setMode(e.target.value as typeof mode)}>
                 <option value="pre_fader">片段、音源和插入效果</option>
                 <option value="instrument" disabled={!hasInstrument}>只冻结音源，效果仍可调</option>
-              </select>
+              </Select>
             </label>
             <p className="stem-explainer">原轨改为播放渲染好的音频，推子、声像和发送可以继续调。解冻时恢复原来的片段和设备。</p>
           </> : <>
             <label className="stem-field">
               <span className="label">渲染范围</span>
-              <select className="input" value={activeRange} autoFocus onChange={(e) => {
+              <Select className="input" value={activeRange} autoFocus onChange={(e) => {
                 setRange(e.target.value as typeof range);
                 if (e.target.value !== "track") setMuteSource(false);
               }}>
                 <option value="track">整条轨道</option>
                 <option value="selection" disabled={!selected.length}>所选片段的时间范围</option>
                 <option value="loop" disabled={!canLoop}>循环标记之间</option>
-              </select>
+              </Select>
             </label>
             <p className="stem-explainer">把插入效果写进音频，新轨沿用源轨的混音设置和分组。生成的片段可以直接裁剪、拆分和淡变。</p>
             <label className="stem-reference"><input type="checkbox" disabled={!full || track.armed} checked={full && !track.armed && muteSource}
@@ -101,10 +102,10 @@ function RenderDialog({ action, session, track }: { action: TrackRenderAction; s
           </>}
           <label className="stem-field">
             <span className="label">追加尾音</span>
-            <select className="input" disabled={!canAddTail} value={canAddTail ? tailSeconds : 0}
+            <Select className="input" disabled={!canAddTail} value={canAddTail ? tailSeconds : 0}
               onChange={(e) => setTailSeconds(Number(e.target.value))}>
               {[0, 2, 5, 10, 20].map((n) => <option key={n} value={n}>{n} 秒</option>)}
-            </select>
+            </Select>
           </label>
         </div>
         <div className="stem-footer">

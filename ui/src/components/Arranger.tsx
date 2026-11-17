@@ -40,6 +40,7 @@ import { TrackListHeader, type Band } from "./TrackListHeader";
 import { crossfadePair, openCrossfade } from "./Crossfade";
 import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
+import { Select } from "./Select";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -1261,10 +1262,10 @@ const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
   const cur = track.automation?.find((a) => a.param === lane);
   return (
     <div className="autolane" style={{ ["--lane-h" as any]: LANE_H + "px" }}>
-      <select className="input" value={lane} onChange={(e) => toggleLane(track, e.target.value)} title="选择要自动化的参数">
+      <Select className="input" value={lane} onChange={(e) => toggleLane(track, e.target.value)} title="选择要自动化的参数">
         {!params.some((p) => p.param === lane) && <option value={lane}>{cur?.name ?? lane}</option>}
         {params.map((p) => <option key={p.param} value={p.param} title={p.restriction}>{has.has(p.param) ? "● " : ""}{p.name}{p.writable === false ? "（受限）" : ""}</option>)}
-      </select>
+      </Select>
       {cur && <button className="btn flat icon small" disabled={params.find((p) => p.param === lane)?.writable === false}
         title={params.find((p) => p.param === lane)?.restriction || "清除这条自动化曲线"} onClick={() => cmd("automation.set", { trackId: track.id, param: lane, points: [] })}><I.Trash size={12} /></button>}
       <button className="btn flat icon small" title="收起自动化" onClick={() => toggleLane(track)}><I.X size={12} /></button>

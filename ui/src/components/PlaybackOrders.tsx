@@ -5,6 +5,7 @@ import { backend, cmd, translateError, useStore } from "../store";
 import { openStemExport } from "./StemExport";
 import { openMixExport } from "./FileExchange";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 interface Draft {
   id?: string;
@@ -112,10 +113,10 @@ export function PlaybackOrders({ session, initialChainId, initialMarkerId }: {
   return <div className="order-content">
     <div className="order-fields">
       <label className="order-field">选择方案
-        <select className="input" value={draft.id ?? ""} onChange={(e) => select(e.target.value)} disabled={busy}>
+        <Select className="input" value={draft.id ?? ""} onChange={(e) => select(e.target.value)} disabled={busy}>
           <option value="">新建方案</option>
           {chains.map((chain) => <option key={chain.id} value={chain.id}>{chain.name}</option>)}
-        </select>
+        </Select>
       </label>
       <label className="order-field">方案名称
         <input className="input" value={draft.name} maxLength={100} placeholder="例如 演出版"
@@ -133,13 +134,13 @@ export function PlaybackOrders({ session, initialChainId, initialMarkerId }: {
             onDragStart={(e) => { dragging.current = index; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(index)); }}
             onDragEnd={() => { dragging.current = null; }}>{String(index + 1).padStart(2, "0")}</span>
           <i className="order-color" style={{ backgroundColor: marker?.color }} />
-          <select className="input" aria-label={`第 ${index + 1} 步段落`} value={step.markerId}
+          <Select className="input" aria-label={`第 ${index + 1} 步段落`} value={step.markerId}
             onChange={(e) => updateStep(index, { markerId: e.target.value })} disabled={locked}>
             {!marker && <option value={step.markerId}>原段落已删除或改为定位点</option>}
             {ranges.map((range) => <option key={range.id} value={range.id}>
               {range.name} · {formatBBT(range.startBeat, session)}
             </option>)}
-          </select>
+          </Select>
           <label className="order-repeat">遍
             <input className="input" aria-label={`第 ${index + 1} 步重复次数`} type="number" min={1} max={32}
               value={step.repeats || ""} disabled={locked} onChange={(e) => updateStep(index, { repeats: Number(e.target.value) })} />

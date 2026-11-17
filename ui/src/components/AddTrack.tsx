@@ -12,6 +12,7 @@ import { scanFolder, usePluginList } from "./Browser";
 import * as I from "./Icons";
 import { PluginGrouping } from "./PluginGrouping";
 import { choosePluginIsolation } from "./PluginIsolation";
+import { Select } from "./Select";
 
 type DialogKind = "instrument" | "audio" | "group" | "return";
 
@@ -203,25 +204,25 @@ function Dialog({ initial }: { initial: DialogKind }) {
               </label>
               {recordable && (
                 <label>{kind === "instrument" ? "MIDI 输入" : "音频输入"}
-                  <select className="input" value={selectedInput} onChange={(e) => setInput(e.target.value)}>
+                  <Select className="input" value={selectedInput} onChange={(e) => setInput(e.target.value)}>
                     <option value="">{inputs.length ? "无" : kind === "instrument" ? "未检测到 MIDI 键盘" : "未检测到音频输入"}</option>
                     {inputs.map((i) => <option key={i.id} value={i.id} title={i.name}>{inputLabel(i)}</option>)}
-                  </select>
+                  </Select>
                 </label>
               )}
               {kind !== "return" && (
                 <label>输出
-                  <select className="input" value={output} onChange={(e) => setOutput(e.target.value)}>
+                  <Select className="input" value={output} onChange={(e) => setOutput(e.target.value)}>
                     <option value="master">主输出</option>
                     {groups.map((g) => <option key={g.id} value={g.id}>分组：{g.name}</option>)}
-                  </select>
+                  </Select>
                 </label>
               )}
               <label>插入位置
-                <select className="input" value={placeAfterSelection ? "after" : "end"} onChange={(e) => setPlaceAfterSelection(e.target.value === "after")}>
+                <Select className="input" value={placeAfterSelection ? "after" : "end"} onChange={(e) => setPlaceAfterSelection(e.target.value === "after")}>
                   {selectedIndex >= 0 && <option value="after">所选轨道「{tracks[selectedIndex].name}」下方</option>}
                   <option value="end">末尾</option>
-                </select>
+                </Select>
               </label>
               <div className="addtrack-colors">颜色
                 <div className="swatches">

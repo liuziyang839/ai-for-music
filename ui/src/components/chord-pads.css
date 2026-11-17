@@ -64,7 +64,7 @@
 .cpad-side-head span { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; }
 .cpad-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-2); }
 .cpad-field > span { flex: none; width: 40px; color: var(--text-3); }
-.cpad-field select { flex: 1; min-width: 0; }
+.cpad-field .sel { flex: 1; min-width: 0; }
 .cpad-side > .cpad-field:first-of-type { align-items: flex-start; }
 .cpad-roots { flex: 1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
 .cpad-roots button { height: 20px; padding: 0; border: 0; border-radius: 3px; background: var(--inset); color: var(--text-3); font: 10.5px var(--font); cursor: pointer; }

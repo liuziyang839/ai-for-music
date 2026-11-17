@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { backend, cmd, useStore } from "../store";
+import { Select } from "./Select";
 
 export interface Controller {
   id: string; name: string; input: string; output: string; enabled: boolean; extender: boolean;
@@ -36,15 +37,15 @@ export function MidiControllerSettings() {
   return <section className="midi-controller-settings" aria-label="控制器设置">
     <h4>内置模板</h4>
     <p className="settings-hint">选择已启用的 MIDI 输入，应用后可在 MIDI 映射列表中编辑全局映射。8 推子对应当前组的轨道音量。</p>
-    <label>模板输入<select className="input" aria-label="模板输入" value={input} onChange={(e) => setInput(e.target.value)}>{ports(data.inputs.filter((p) => p.enabled), input)}</select></label>
+    <label>模板输入<Select className="input" aria-label="模板输入" value={input} onChange={(e) => setInput(e.target.value)}>{ports(data.inputs.filter((p) => p.enabled), input)}</Select></label>
     <div className="controller-actions">{data.templates.map((t) => <button key={t.id} className="btn small" disabled={!input || busy}
       onClick={() => { void cmd("midi_controller.apply_template", { templateId: t.id, input }).then((ok) => ok && useStore.getState().toast("全局模板已应用，可在映射列表修改")); }}>{t.name}</button>)}</div>
     <h4>Mackie Control（MCU）</h4>
     <p className="settings-hint">设备设为 MCU 模式。每台使用独立输入、输出，按列表顺序排列 8 通道；扩展器共享换组。当前起始通道：{data.bank + 1}。</p>
     {controllers.map((row, index) => <div className="controller-card" key={row.id}>
       <label>名称<input className="input" aria-label={`控制器 ${index+1} 名称`} value={row.name} onChange={(e) => change(index, { name: e.target.value })} /></label>
-      <label>输入端口<select className="input" aria-label={`控制器 ${index+1} 输入`} value={row.input} onChange={(e) => change(index, { input: e.target.value })}>{ports(data.inputs, row.input)}</select></label>
-      <label>输出端口<select className="input" aria-label={`控制器 ${index+1} 输出`} value={row.output} onChange={(e) => change(index, { output: e.target.value })}>{ports(data.outputs, row.output)}</select></label>
+      <label>输入端口<Select className="input" aria-label={`控制器 ${index+1} 输入`} value={row.input} onChange={(e) => change(index, { input: e.target.value })}>{ports(data.inputs, row.input)}</Select></label>
+      <label>输出端口<Select className="input" aria-label={`控制器 ${index+1} 输出`} value={row.output} onChange={(e) => change(index, { output: e.target.value })}>{ports(data.outputs, row.output)}</Select></label>
       <div className="controller-actions">
         <label><input type="checkbox" checked={row.enabled} onChange={(e) => change(index, { enabled: e.target.checked })} />启用</label>
         <label><input type="checkbox" checked={row.extender} onChange={(e) => change(index, { extender: e.target.checked })} />扩展器</label>

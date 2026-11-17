@@ -15,6 +15,7 @@ import { ValueKnob } from "./device/kit";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import "./modulators.css";
+import { Select } from "./Select";
 
 type Parameter = { id: string; name: string; normalized: number; text: string; macroId?: string };
 type Seed = { instanceId: string; parameterId: string };
@@ -369,10 +370,10 @@ function LfoControls({ s, set, editable }: { s: ModulatorSettings; set: (v: Part
         onChange={(v) => set({ sync: v })}
         title="跟随节拍时导出与播放完全一致，改速度也保持同步" />
       {s.sync === "tempo"
-        ? <select className="input mod-rate" aria-label="一圈的长度" value={closest.beats} disabled={!editable}
+        ? <Select className="input mod-rate" aria-label="一圈的长度" value={closest.beats} disabled={!editable}
             onChange={(e) => set({ rate: Number(e.target.value) })}>
             {BEAT_RATES.map((r) => <option key={r.label} value={r.beats}>{r.label}</option>)}
-          </select>
+          </Select>
         : <ValueKnob label="频率" size="s" value={Math.log(s.rate / RANGES.rateHz[0]) / Math.log(RANGES.rateHz[1] / RANGES.rateHz[0])}
             format={(p) => hzLabel(RANGES.rateHz[0] * (RANGES.rateHz[1] / RANGES.rateHz[0]) ** p)} disabled={!editable}
             defaultValue={Math.log(1 / RANGES.rateHz[0]) / Math.log(RANGES.rateHz[1] / RANGES.rateHz[0])}
@@ -398,13 +399,13 @@ function EnvelopeControls({ s, set, editable, track }: { s: ModulatorSettings; s
   const atk = logMs(...RANGES.attackMs), rel = logMs(...RANGES.releaseMs);
   return <div className="mod-controls">
     <div className="mod-field"><span className="mod-label">跟随</span>
-      <select className="input mod-source" aria-label="跟随的音频" value={s.source} disabled={!editable}
+      <Select className="input mod-source" aria-label="跟随的音频" value={s.source} disabled={!editable}
         onChange={(e) => set({ source: e.target.value })}>
         <option value="">本轨道（效果之后）</option>
         <optgroup label="侧链：其他轨道">
           {tracks.filter((t) => t.id !== track.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </optgroup>
-      </select>
+      </Select>
     </div>
     <ValueKnob label="起音" size="s" value={atk.to(s.attackMs)} defaultValue={atk.to(10)} disabled={!editable}
       format={(p) => msLabel(atk.from(p))} onCommit={(p) => set({ attackMs: atk.from(p) })} />
@@ -430,10 +431,10 @@ function StepControls({ s, set, editable }: { s: ModulatorSettings; set: (v: Par
       </div>
     </div>
     <div className="mod-field"><span className="mod-label">每步</span>
-      <select className="input mod-rate" aria-label="每步长度" value={STEP_LENGTHS.find((r) => Math.abs(r.beats - s.stepBeats) < 1e-6)?.beats ?? .25}
+      <Select className="input mod-rate" aria-label="每步长度" value={STEP_LENGTHS.find((r) => Math.abs(r.beats - s.stepBeats) < 1e-6)?.beats ?? .25}
         disabled={!editable} onChange={(e) => set({ stepBeats: Number(e.target.value) })}>
         {STEP_LENGTHS.map((r) => <option key={r.label} value={r.beats}>{r.label}</option>)}
-      </select>
+      </Select>
     </div>
     <ValueKnob label="滑音" size="s" value={s.glide} defaultValue={0} disabled={!editable} onCommit={(v) => set({ glide: +v.toFixed(3) })} />
     <div className="mod-field"><span className="mod-label">快速</span>
@@ -604,19 +605,19 @@ function TargetPicker({ track, m, macros, add, disabled }: { track: Track; m: Mo
   const chosen = choosable.find((o) => o.id === id) ?? choosable[0];
   return <div className="mod-picker">
     <I.Plus size={12} />
-    <select className="input" aria-label="目标设备" value={macroMode ? "macro" : selected?.id ?? ""} disabled={disabled || (!ready.length && !macros.length)}
+    <Select className="input" aria-label="目标设备" value={macroMode ? "macro" : selected?.id ?? ""} disabled={disabled || (!ready.length && !macros.length)}
       onChange={(e) => { setDevice(e.target.value); setQuery(""); }}>
       {!ready.length && !macros.length && <option value="">这条轨道没有设备</option>}
       {ready.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       {!!macros.length && <option value="macro">宏控（{macros.length}）</option>}
-    </select>
+    </Select>
     <input className="input" aria-label="搜索参数" placeholder="搜索参数" value={query} disabled={disabled}
       onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-    <select className="input mod-picker-param" aria-label="目标参数" value={chosen?.id ?? ""} disabled={disabled || !choosable.length}
+    <Select className="input mod-picker-param" aria-label="目标参数" value={chosen?.id ?? ""} disabled={disabled || !choosable.length}
       onChange={(e) => setId(e.target.value)}>
       {!options.length && <option value="">无匹配参数</option>}
       {options.map((o) => <option key={o.id} value={o.id} disabled={o.locked}>{o.name}{o.note}</option>)}
-    </select>
+    </Select>
     <button className="btn small primary" disabled={disabled || !chosen}
       onClick={() => { if (!chosen) return; add(macroMode ? { macroId: chosen.id, depth: .25 } : { instanceId: selected!.id, parameterId: chosen.id, depth: .25 }); setQuery(""); }}>
       连接</button>

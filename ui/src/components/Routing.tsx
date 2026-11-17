@@ -3,6 +3,7 @@ import { cmd, useStore } from "../store";
 import { addTrack, toggleLane } from "./Arranger";
 import { Knob } from "./Controls";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 type RoutingTarget = Pick<Track, "id" | "name" | "kind">;
 const emptyTargets: RoutingTarget[] = [];
@@ -30,13 +31,13 @@ export function OutputPicker({ track }: { track: Track }) {
   const groups = tracks?.filter((t) => t.kind === "group" && t.id !== track.id) ?? [];
   const destination = tracks?.find((t) => t.id === track.outputId);
   return (
-    <select className="input route-output" aria-label={`${track.name} 输出`}
+    <Select className="input route-output" aria-label={`${track.name} 输出`}
       title={`输出到 ${destination?.name ?? "主输出"}`} value={track.outputId ?? "master"} disabled={track.kind === "return"}
       onChange={(e) => cmd("routing.output_set", { trackIds: [track.id], outputId: e.target.value })}>
       <option value="master">主输出</option>
       {destination && destination.kind !== "group" && <option value={destination.id}>{destination.name}</option>}
       {groups.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-    </select>
+    </Select>
   );
 }
 
@@ -51,12 +52,12 @@ export function SidechainPicker({ plugin, trackId, compact = false }: { plugin: 
     <label className={compact ? "slot-sidechain" + (sourceId ? " on" : "") : "device-sidechain"}
       title={`侧链来源：${source?.name ?? "无"}。使用来源轨推子后的信号触发此效果器。`}>
       <span aria-hidden="true">{compact ? "SC" : "侧链来源"}</span>
-      <select className="input" aria-label={`${plugin.name} 的侧链来源`} value={sourceId} disabled={recording}
+      <Select className="input" aria-label={`${plugin.name} 的侧链来源`} value={sourceId} disabled={recording}
         onChange={(e) => cmd("routing.sidechain_set", { instanceId: plugin.id, sourceTrackId: e.target.value || null })}>
         <option value="">无外部侧链</option>
         {sourceId && !source && <option value={sourceId}>来源不可用</option>}
         {candidates.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-      </select>
+      </Select>
     </label>
   );
 }
@@ -95,13 +96,13 @@ function SendRow({ track, send, name }: { track: Track; send: Send; name: string
             }} />
           <span className="label">dB</span>
         </label>
-        <select className="input" aria-label={`发送到 ${name} 的取样位置`}
+        <Select className="input" aria-label={`发送到 ${name} 的取样位置`}
           title="推子前独立于轨道音量和声像。推子后随轨道音量和声像变化。"
           value={send.preFader ? "pre" : "post"}
           onChange={(e) => cmd("routing.send_set", { ...ids, preFader: e.target.value === "pre" })}>
           <option value="post">推子后</option>
           <option value="pre">推子前</option>
-        </select>
+        </Select>
       </div>
     </div>
   );
@@ -125,11 +126,11 @@ export function RoutingPanel({ track }: { track: Track }) {
       {sends.map((send) => <SendRow key={send.id} track={track} send={send}
         name={tracks?.find((t) => t.id === send.returnId)?.name ?? "返回轨"} />)}
       {available.length > 0 ? (
-        <select className="input" aria-label="添加发送" value=""
+        <Select className="input" aria-label="添加发送" value=""
           onChange={(e) => cmd("routing.send_set", { trackId: track.id, returnId: e.target.value })}>
           <option value="" disabled>＋ 添加发送</option>
           {available.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+        </Select>
       ) : !sends.length && <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>}
     </div>
   );

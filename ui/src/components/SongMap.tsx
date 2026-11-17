@@ -12,6 +12,7 @@ import { openMixExport } from "./FileExchange";
 import { PlaybackOrders } from "./PlaybackOrders";
 import { BeatField } from "./Controls";
 import { HarmonyBands, HarmonyEditor, openHarmony } from "./Harmony";
+import { Select } from "./Select";
 
 export const MARKER_BAND = 20;
 export const SIGNATURE_BAND = 18;
@@ -196,8 +197,8 @@ function MarkerForm({ draft, marker, session, done }: { draft: MarkerDraft; mark
         <input className="input" autoFocus onFocus={(e) => e.currentTarget.select()} maxLength={100}
           value={name} disabled={locked} onChange={(e) => setName(e.target.value)} />
       </label>
-      <label className="stem-field">类型<select className="input" value={range ? "range" : "point"} disabled={locked}
-        onChange={(e) => setRange(e.target.value === "range")}><option value="point">定位点</option><option value="range">范围段落</option></select></label>
+      <label className="stem-field">类型<Select className="input" value={range ? "range" : "point"} disabled={locked}
+        onChange={(e) => setRange(e.target.value === "range")}><option value="point">定位点</option><option value="range">范围段落</option></Select></label>
       <label className="stem-field">颜色<input className="input map-color" type="color" value={color} disabled={locked}
         onChange={(e) => setColor(e.target.value)} /></label>
     </div>
@@ -309,14 +310,14 @@ function SectionForm({ session, marker, operation }: { session: Session; marker:
     <div className="map-fields section-fields">
       <BeatField label="插在原时间轴的这一拍之前" value={position} setValue={setPosition} session={session} locked={busy} />
       <label className="stem-field">选用已有位置
-        <select className="input" value="" disabled={busy} onChange={(e) => setPosition(e.target.value)}>
+        <Select className="input" value="" disabled={busy} onChange={(e) => setPosition(e.target.value)}>
           <option value="" disabled>歌曲位置或标记…</option>
           <option value="0" disabled={!canInsert(0)}>歌曲开头</option>
           <option value={songEnd} disabled={!canInsert(songEnd)}>歌曲末尾</option>
           {markers.filter((m) => m.id !== marker.id).map((m) => <option key={m.id} value={m.startBeat} disabled={!canInsert(m.startBeat)}>
             在「{m.name}」之前
           </option>)}
-        </select>
+        </Select>
       </label>
     </div>
     <p className="stem-explainer">{copying
@@ -357,9 +358,9 @@ function MeterForm({ session, beat, existing, done }: { session: Session; beat: 
       <BeatField label="生效位置（四分音符拍）" value={start} setValue={setStart} session={session} locked={locked || existing?.beat === 0} />
       <label className="stem-field">每小节拍数<input className="input" type="number" min={1} max={32} step={1} required
         value={numerator} onChange={(e) => setNumerator(e.target.value)} disabled={locked} /></label>
-      <label className="stem-field">以几分音符为一拍<select className="input" value={denominator} onChange={(e) => setDenominator(Number(e.target.value))} disabled={locked}>
+      <label className="stem-field">以几分音符为一拍<Select className="input" value={denominator} onChange={(e) => setDenominator(Number(e.target.value))} disabled={locked}>
         {[1, 2, 4, 8, 16].map((den) => <option key={den} value={den}>{den}</option>)}
-      </select></label>
+      </Select></label>
     </div>
     <p className="stem-explainer">新拍号从这个位置开始一个小节。它会改变小节线和节拍器重音。</p>
     <div className="map-actions">
@@ -435,11 +436,11 @@ function TempoForm({ session, beat, point, done }: { session: Session; beat: num
           onFocus={(e) => e.currentTarget.select()} onChange={(e) => setBpm(e.target.value)} disabled={locked} />
       </label>
       <label className="stem-field">至下一点
-        <select className="input" value={transition} onChange={(e) => setTransition(e.target.value as TempoPoint["transition"])} disabled={locked}>
+        <Select className="input" value={transition} onChange={(e) => setTransition(e.target.value as TempoPoint["transition"])} disabled={locked}>
           {point?.transition === "custom" && <option value="custom">保留原曲线</option>}
           <option value="step">保持速度</option>
           <option value="linear">线性渐变</option>
-        </select>
+        </Select>
       </label>
       {transition === "linear" && <label className="stem-field">渐变终速（可留空）
         <input className="input" type="number" min={20} max={300} step="any" value={endBpm} placeholder="采用下一点 BPM"

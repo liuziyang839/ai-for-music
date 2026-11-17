@@ -5,6 +5,7 @@ import { noteName } from "../lib/music";
 import { cmd, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
+import { Select } from "./Select";
 
 const kindNames: Record<ArticulationKind, string> = { key: "键位切换", cc: "MIDI CC", program: "音色编号" };
 const integer = (v: number, low: number, high: number) => Number.isInteger(v) && v >= low && v <= high;
@@ -53,15 +54,15 @@ function MapEditor({ track, close }: { track: Track; close: () => void }) {
             {rows.map((slot, i) => <div className="articulation-map-row" key={slot.row}>
               <label>奏法名<input className="input" aria-label={`奏法名 ${i + 1}`} maxLength={64} value={slot.name}
                 onChange={(e) => update(slot.row, { name: e.target.value })} /></label>
-              <label>发送方式<select className="input" aria-label={`发送方式 ${i + 1}`} value={slot.kind} onChange={(e) => {
+              <label>发送方式<Select className="input" aria-label={`发送方式 ${i + 1}`} value={slot.kind} onChange={(e) => {
                 const kind = e.target.value as ArticulationKind;
                 update(slot.row, { kind, number: kind === "key" ? 24 : kind === "cc" ? 1 : 0, value: kind === "key" ? 96 : 0 });
-              }}>{Object.entries(kindNames).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label>
-              <label>通道<select className="input" aria-label={`MIDI 通道 ${i + 1}`} value={slot.channel}
+              }}>{Object.entries(kindNames).map(([key, name]) => <option value={key} key={key}>{name}</option>)}</Select></label>
+              <label>通道<Select className="input" aria-label={`MIDI 通道 ${i + 1}`} value={slot.channel}
                 onChange={(e) => update(slot.row, { channel: Number(e.target.value) })}>
                 <option value={0}>随片段</option>
                 {Array.from({ length: 16 }, (_, ch) => <option value={ch + 1} key={ch}>{ch + 1}</option>)}
-              </select></label>
+              </Select></label>
               <label>{slot.kind === "key" && integer(slot.number, 0, 127) ? `键位 ${noteName(slot.number)}` : "编号"}
                 <input className="input" aria-label={`MIDI 编号 ${i + 1}`} type="number" min={0} max={slot.kind === "cc" ? 119 : 127}
                   value={Number.isFinite(slot.number) ? slot.number : ""} onChange={(e) => update(slot.row, { number: e.target.valueAsNumber })} /></label>

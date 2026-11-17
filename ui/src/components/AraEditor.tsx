@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { backend, cmd, translateError, useStore } from "../store";
+import { Select } from "./Select";
 
 type AraPlugin = { id: string; name: string; version: string };
 type AraState = { enabled: boolean; ready: boolean; pluginId: string; name: string; version: string;
@@ -70,13 +71,13 @@ function AraPanel({ clipId }: { clipId: string }) {
   return <div className="ara-panel" data-testid="ara-editor">
     <p role="note">ARA 插件在主进程中运行</p>
     <div className="ara-controls">
-      <label>ARA 插件 <select aria-label="ARA 插件" value={pluginId} disabled={busy || data?.enabled}
+      <label>ARA 插件 <Select aria-label="ARA 插件" value={pluginId} disabled={busy || data?.enabled}
         onChange={(event) => setPluginId(event.target.value)}>
         {!plugins.length && <option value="">尚未扫描到 ARA 插件</option>}
         {data?.pluginId && !plugins.some((plugin) => plugin.id === data.pluginId)
           && <option value={data.pluginId}>{data.name}（未扫描）</option>}
         {plugins.map((plugin) => <option key={plugin.id} value={plugin.id}>{plugin.name} {plugin.version}</option>)}
-      </select></label>
+      </Select></label>
       {!data?.enabled && <button className="btn" disabled={busy || !available}
         onClick={() => void submit("ara.enable", { pluginId })}>启用 ARA</button>}
       {data?.enabled && <>

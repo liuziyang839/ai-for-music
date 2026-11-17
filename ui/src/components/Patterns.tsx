@@ -10,6 +10,7 @@ import * as I from "./Icons";
 import { openMenu } from "./Menu";
 import { drumName } from "./DrumSteps";
 import "./patterns.css";
+import { Select } from "./Select";
 
 const GRIDS = [{ v: 0.25, label: "1/16" }, { v: 0.5, label: "1/8" }, { v: 1, label: "1/4" }];
 const CELL = 20;
@@ -224,11 +225,11 @@ function Editor({ pattern, instances, grid, setGrid, bpb, locked, draft, setDraf
       <button className="btn small" disabled={locked || !pattern.lanes.length} onClick={() => placeAtPlayhead(pattern.id)} title="在播放头所在小节放一处">
         <I.Plus size={12} />放到播放头
       </button>
-      {scenes.length > 0 && <select className="pat-scene" disabled={locked || !pattern.lanes.length} value=""
+      {scenes.length > 0 && <Select className="pat-scene" disabled={locked || !pattern.lanes.length} value=""
         onChange={(e) => { if (e.target.value) void cmd("pattern.place", { patternId: pattern.id, sceneId: e.target.value }); }} aria-label="放到场景">
         <option value="">放到场景…</option>
         {scenes.map((r) => <option key={r.id} value={r.id} disabled={pattern.lanes.some((l) => r.cells.some((c) => c.trackId === l.trackId))}>{r.name}</option>)}
-      </select>}
+      </Select>}
       <button className="btn small flat icon" title="更多" onClick={(e) => openMenu(e, libraryMenu(pattern.id, pattern.instanceCount, choose))}>⋯</button>
     </div>
 
@@ -284,11 +285,11 @@ function Editor({ pattern, instances, grid, setGrid, bpb, locked, draft, setDraf
           </div>;
         })}
         <div className="pat-row pat-row-add">
-          <select className="pat-add" value="" disabled={locked || !free.length} aria-label="添加轨道"
+          <Select className="pat-add" value="" disabled={locked || !free.length} aria-label="添加轨道"
             onChange={(e) => { if (e.target.value) void laneSet(e.target.value, []); }}>
             <option value="">{free.length ? "+ 添加轨道…" : "没有可添加的乐器轨"}</option>
             {free.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          </Select>
         </div>
       </div>
     </div>

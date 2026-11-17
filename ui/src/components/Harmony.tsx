@@ -4,6 +4,7 @@ import { barAt, formatBBT, noteName, snapBeat } from "../lib/music";
 import { arrangerApi, backend, cmd, transportRef, useStore, type SongMapView } from "../store";
 import { BeatField } from "./Controls";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 const CHORD_BAND = 22;
 const KEY_BAND = 18;
@@ -72,10 +73,10 @@ export function HarmonyBands({ session, top, scroll, ppb }: { session: Session; 
 
 function PitchSelect({ value, change, label = "根音", off }: { value: number; change: (value: number) => void; label?: string; off?: boolean }) {
   return <label className="stem-field">{label}
-    <select className="input" value={value} onChange={(e) => change(Number(e.target.value))}>
+    <Select className="input" value={value} onChange={(e) => change(Number(e.target.value))}>
       {off && <option value={-1}>按转位</option>}
       {TONES.map((tone, i) => <option value={i} key={tone}>{tone}</option>)}
-    </select>
+    </Select>
   </label>;
 }
 
@@ -115,21 +116,21 @@ function ChordEditor({ session, catalog, initial, beat }: { session: Session; ca
     <div className="harmony-hero"><strong>{symbol}</strong><span>{initial ? "编辑和弦" : "新和弦"}</span></div>
     <div className="harmony-fields">
       <PitchSelect value={root} change={setRoot} />
-      <label className="stem-field">类型<select className="input" value={quality} onChange={(e) => { setQuality(e.target.value); setInversion(0); }}>
+      <label className="stem-field">类型<Select className="input" value={quality} onChange={(e) => { setQuality(e.target.value); setInversion(0); }}>
         {catalog.qualities.map(({ id, suffix }) => <option key={id} value={id}>{QUALITY[id] ?? id}{suffix ? " · " + suffix : ""}</option>)}
-      </select></label>
-      <label className="stem-field">转位<select className="input" value={inversion} onChange={(e) => setInversion(Number(e.target.value))}>
+      </Select></label>
+      <label className="stem-field">转位<Select className="input" value={inversion} onChange={(e) => setInversion(Number(e.target.value))}>
         {Array.from({ length: def.toneCount }, (_, i) => <option key={i} value={i}>{i ? "转位 " + i : "原位"}</option>)}
-      </select></label>
+      </Select></label>
       <PitchSelect label="指定低音" value={bass} change={setBass} off />
       <BeatField label="起点（四分音符拍）" value={start} setValue={setStart} session={session} locked={locked} />
       <BeatField label="终点（四分音符拍）" value={end} setValue={setEnd} session={session} locked={locked} />
     </div>
     <div className="harmony-audition">
-      <select className="input" aria-label="试听乐器轨" value={auditionTrack} onChange={(e) => setAuditionTrack(e.target.value)}>
+      <Select className="input" aria-label="试听乐器轨" value={auditionTrack} onChange={(e) => setAuditionTrack(e.target.value)}>
         <option value="" disabled>选择试听乐器轨</option>
         {available.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-      </select>
+      </Select>
       <button className="btn small" type="button" disabled={!auditionTrack || locked} onClick={async () => {
         const result = await cmd<{ pitches: number[] }>("harmony.audition", { trackId: auditionTrack, ...voicing });
         if (result) setPlayed(result.pitches);
@@ -162,9 +163,9 @@ function KeyEditor({ session, catalog, beat }: { session: Session; catalog: Harm
     <div className="harmony-hero"><strong>{TONES[root]} {SCALES[mode]}</strong><span>用于钢琴卷帘的调号高亮</span></div>
     <div className="harmony-fields">
       <PitchSelect label="主音" value={root} change={setRoot} />
-      <label className="stem-field">音阶<select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
+      <label className="stem-field">音阶<Select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
         {catalog.scales.map((id) => <option value={id} key={id}>{SCALES[id] ?? id}</option>)}
-      </select></label>
+      </Select></label>
       <BeatField label="生效拍点" value={position} setValue={setPosition} session={session} locked={locked} />
     </div>
     <div className="harmony-actions">
@@ -229,23 +230,23 @@ function PartEditor({ session, clipId }: { session: Session; clipId?: string }) 
     <div className="harmony-hero"><strong>{editing ? editing.name : "生成和声声部"}</strong>
       <span>从和弦轨生成标准 MIDI，经选定乐器轨播放</span></div>
     <div className="harmony-fields">
-      <label className="stem-field">目标乐器轨<select className="input" value={trackId} disabled={!!editing} onChange={(e) => setTrack(e.target.value)}>
+      <label className="stem-field">目标乐器轨<Select className="input" value={trackId} disabled={!!editing} onChange={(e) => setTrack(e.target.value)}>
         <option value="" disabled>请选择乐器轨</option>
         {available.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-      </select></label>
-      <label className="stem-field">声部<select className="input" value={part.style} onChange={(e) => {
+      </Select></label>
+      <label className="stem-field">声部<Select className="input" value={part.style} onChange={(e) => {
         const style = e.target.value as HarmonyPart["style"];
         update({ style, octave: style === "bass" ? 2 : 4 });
-      }}>{Object.entries(STYLES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      }}>{Object.entries(STYLES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
       <label className="stem-field">八度<input type="number" className="input" min={0} max={6} step={1}
         value={part.octave} onChange={(e) => update({ octave: Number(e.target.value) })} /></label>
       <label className="stem-field">力度<input type="number" className="input" min={1} max={127} step={1}
         value={part.velocity} onChange={(e) => update({ velocity: Number(e.target.value) })} /></label>
       {part.style !== "chords" && <>
-        <label className="stem-field">步长<select className="input" value={part.stepBeats} onChange={(e) => update({ stepBeats: Number(e.target.value) })}>
+        <label className="stem-field">步长<Select className="input" value={part.stepBeats} onChange={(e) => update({ stepBeats: Number(e.target.value) })}>
           {[[2, "二分"], [1, "四分"], [0.5, "八分"], [0.25, "十六分"], [0.125, "三十二分"]].map(([value, label]) =>
             <option key={value} value={value}>{label}</option>)}
-        </select></label>
+        </Select></label>
         <label className="stem-field">发音比例<input type="number" className="input" min={0.1} max={1} step={0.01}
           value={part.gate} onChange={(e) => update({ gate: Number(e.target.value) })} /></label>
       </>}

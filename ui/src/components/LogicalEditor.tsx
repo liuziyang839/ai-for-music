@@ -10,6 +10,7 @@ import {
 } from "../lib/logical";
 import { backend, cmd, translateError, useStore } from "../store";
 import "./logical.css";
+import { Select } from "./Select";
 
 export function openLogicalEditor(focusClipId: string, clipIds: string[] = [focusClipId], noteIndices?: number[]) {
   const s = useStore.getState();
@@ -294,8 +295,8 @@ function CondRow({ index, c, error, onChange, onRemove }: { index: number; c: Lo
     <button className="lg-key-preset" onClick={() => onChange({ ...c, values: [1, 3, 6, 8, 10] })} title="只选黑键">黑键</button>
     <button className="lg-key-preset" onClick={() => onChange({ ...c, values: [0, 2, 4, 5, 7, 9, 11] })} title="只选白键">白键</button>
   </div>;
-  else if (m.kind === "rank") body = <select className="input lg-sel" aria-label={`${label} 位置`} value={num(c.value) ?? -1} onChange={(e) => onChange({ ...c, value: Number(e.target.value) })}>
-    {RANKS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>;
+  else if (m.kind === "rank") body = <Select className="input lg-sel" aria-label={`${label} 位置`} value={num(c.value) ?? -1} onChange={(e) => onChange({ ...c, value: Number(e.target.value) })}>
+    {RANKS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</Select>;
   else if (c.op === "every") body = <span className="lg-inline">每 <NumField value={num(c.value)} onChange={(v) => onChange({ ...c, value: v })} min={1} max={64} step={1} width={48} label={`${label} N`} />
     个中的第 <NumField value={c.value2 === undefined ? 1 : c.value2 + 1} onChange={(v) => onChange({ ...c, value2: v - 1 })} min={1} max={1024} step={1} width={48} label={`${label} M`} /> 个</span>;
   else if (c.op === "inside" || c.op === "outside") body = <span className="lg-inline">{value(num(c.value), (v) => onChange({ ...c, value: v }), "下限")}<span className="lg-to">到</span>{value(c.value2, (v) => onChange({ ...c, value2: v }), "上限")}</span>;
@@ -312,15 +313,15 @@ function CondRow({ index, c, error, onChange, onRemove }: { index: number; c: Lo
   };
   return <div className={"lg-row" + (c.not ? " not" : "") + (error ? " error" : "")}>
     <span className="lg-idx">{index + 1}</span>
-    <select className="input lg-sel lg-prop" aria-label={`${label} 属性`} value={c.property} onChange={(e) => changeProp(e.target.value as CondProperty)}>
+    <Select className="input lg-sel lg-prop" aria-label={`${label} 属性`} value={c.property} onChange={(e) => changeProp(e.target.value as CondProperty)}>
       {(Object.keys(COND_PROPS) as CondProperty[]).map((p) => <option key={p} value={p}>{COND_PROPS[p].label}</option>)}
-    </select>
-    {m.ops.length > 1 && <select className="input lg-sel lg-op" aria-label={`${label} 比较`} value={c.op} onChange={(e) => changeOp(e.target.value as CondOp)}>
+    </Select>
+    {m.ops.length > 1 && <Select className="input lg-sel lg-op" aria-label={`${label} 比较`} value={c.op} onChange={(e) => changeOp(e.target.value as CondOp)}>
       {m.ops.map((op) => <option key={op} value={op}>{OP_LABELS[op]}</option>)}
-    </select>}
+    </Select>}
     <div className="lg-val">{body}
-      {c.property === "beatPosition" && <select className="input lg-sel" aria-label={`${label} 网格`} value={c.grid ?? 1} onChange={(e) => onChange({ ...c, grid: Number(e.target.value) })} title="在多长的一格里看位置">
-        {GRIDS.map(([g, t]) => <option key={g} value={g}>每格 {t}</option>)}</select>}
+      {c.property === "beatPosition" && <Select className="input lg-sel" aria-label={`${label} 网格`} value={c.grid ?? 1} onChange={(e) => onChange({ ...c, grid: Number(e.target.value) })} title="在多长的一格里看位置">
+        {GRIDS.map(([g, t]) => <option key={g} value={g}>每格 {t}</option>)}</Select>}
     </div>
     <button className={"lg-not" + (c.not ? " on" : "")} aria-pressed={!!c.not} onClick={() => onChange({ ...c, not: !c.not })} title="取反：找不满足这一条的音符">非</button>
     <button className="lg-x" onClick={onRemove} aria-label={`删除${label}`} title="删除这一条">×</button>
@@ -347,12 +348,12 @@ function ActRow({ index, a, error, onChange, onRemove }: { index: number; a: Log
   else body = field(num(a.value), (v) => onChange({ ...a, value: v }), "数值", f.unit);
   return <div className={"lg-row act" + (error ? " error" : "")}>
     <span className="lg-idx">{index + 1}</span>
-    <select className="input lg-sel lg-prop" aria-label={`${label} 属性`} value={a.property} onChange={(e) => onChange(defaultAction(e.target.value as ActProperty))}>
+    <Select className="input lg-sel lg-prop" aria-label={`${label} 属性`} value={a.property} onChange={(e) => onChange(defaultAction(e.target.value as ActProperty))}>
       {(Object.keys(ACT_PROPS) as ActProperty[]).map((p) => <option key={p} value={p}>{ACT_PROPS[p].label}</option>)}
-    </select>
-    <select className="input lg-sel lg-op" aria-label={`${label} 操作`} value={a.op} onChange={(e) => onChange(defaultAction(a.property, e.target.value as ActOp))}>
+    </Select>
+    <Select className="input lg-sel lg-op" aria-label={`${label} 操作`} value={a.op} onChange={(e) => onChange(defaultAction(a.property, e.target.value as ActOp))}>
       {ACT_PROPS[a.property].ops.map((op) => <option key={op} value={op}>{ACT_OP_LABELS[op]}</option>)}
-    </select>
+    </Select>
     <div className="lg-val">{body}</div>
     <span className="lg-not-spacer" />
     <button className="lg-x" onClick={onRemove} aria-label={`删除${label}`} title="删除这一条">×</button>

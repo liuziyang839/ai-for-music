@@ -3,6 +3,7 @@ import type { PlaybackPlan, Session, StemMode } from "../bridge/types";
 import { formatBBT, formatTime, isMixTrack, trackKindNames } from "../lib/music";
 import { backend, cmd, translateError, useStore } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 export function openStemExport(markerId?: string, chainId?: string) {
   useStore.getState().set({ showStemExport: true, stemMarkerId: markerId ?? null, stemChainId: chainId ?? null });
@@ -93,12 +94,12 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
         <div className="stem-options">
           <div className="stem-field">
             <label htmlFor="stem-mode" className="label">导出内容</label>
-            <select id="stem-mode" className="input" autoFocus value={mode} onChange={(e) => {
+            <Select id="stem-mode" className="input" autoFocus value={mode} onChange={(e) => {
               setMode(e.target.value as StemMode); setExcluded(new Set());
             }}>
               <option value="mix_stems">主输出前分轨</option>
               <option value="tracks">逐轨重混</option>
-            </select>
+            </Select>
           </div>
           <p className="stem-explainer">{mode === "mix_stems"
             ? "每条直通主输出的通道各写一份音频。分组包含其源轨，返回包含发送效果。保留当前静音和独奏，省略主输出处理。"
@@ -106,36 +107,36 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
           <div className="stem-settings">
             <div className="stem-field">
               <label className="label" htmlFor="stem-range">范围</label>
-              <select id="stem-range" className="input" value={rangeMarkerId || rangeChainId ? range : useLoop ? "loop" : "song"} onChange={(e) => setRange(e.target.value)}>
+              <Select id="stem-range" className="input" value={rangeMarkerId || rangeChainId ? range : useLoop ? "loop" : "song"} onChange={(e) => setRange(e.target.value)}>
                 <option value="song">整首</option><option value="loop" disabled={!canUseLoop}>循环标记之间</option>
                 {missingMarker && <option value={range} disabled>原段落范围已移除</option>}
                 {markers.map((m) => <option key={m.id} value={`marker:${m.id}`}>段落 · {m.name}</option>)}
                 {missingChain && <option value={range} disabled>播放顺序已移除</option>}
                 {session.chains?.map((order) => <option key={order.id} value={`chain:${order.id}`}>播放顺序 · {order.name}</option>)}
-              </select>
+              </Select>
             </div>
             <div className="stem-field">
               <label className="label" htmlFor="stem-rate">采样率</label>
-              <select id="stem-rate" className="input" value={sampleRate} onChange={(e) => setSampleRate(Number(e.target.value))}>
+              <Select id="stem-rate" className="input" value={sampleRate} onChange={(e) => setSampleRate(Number(e.target.value))}>
                 <option value={44100}>44.1 kHz</option><option value={48000}>48 kHz</option><option value={96000}>96 kHz</option>
-              </select>
+              </Select>
             </div>
             <div className="stem-field">
               <label className="label" htmlFor="stem-bits">位深</label>
-              <select id="stem-bits" className="input" value={bitDepth} onChange={(e) => setBitDepth(Number(e.target.value))}>
+              <Select id="stem-bits" className="input" value={bitDepth} onChange={(e) => setBitDepth(Number(e.target.value))}>
                 {format === "wav" && <option value={32}>32 位浮点</option>}<option value={24}>24 位 PCM</option>
-              </select>
+              </Select>
             </div>
             <div className="stem-field">
               <label className="label" htmlFor="stem-tail">尾音</label>
-              <select id="stem-tail" className="input" disabled={useLoop || !!marker} value={tail} onChange={(e) => setTailSeconds(Number(e.target.value))}>
+              <Select id="stem-tail" className="input" disabled={useLoop || !!marker} value={tail} onChange={(e) => setTailSeconds(Number(e.target.value))}>
                 {[0, 2, 5, 10].map((seconds) => <option key={seconds} value={seconds}>{seconds} 秒</option>)}
-              </select>
+              </Select>
             </div>
             <div className="stem-field"><label className="label" htmlFor="stem-format">格式</label>
-              <select id="stem-format" className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBitDepth(24); }}>
+              <Select id="stem-format" className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBitDepth(24); }}>
                 <option value="wav">WAV</option><option value="flac">FLAC（无损）</option>
-              </select>
+              </Select>
             </div>
           </div>
           <div className="stem-tracks-head">

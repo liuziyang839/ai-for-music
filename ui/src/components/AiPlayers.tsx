@@ -5,6 +5,7 @@ import { barAt } from "../lib/music";
 import { backend, cmd, transportRef, useStore } from "../store";
 import { Group, ValueKnob } from "./device/kit";
 import "./ai-players.css";
+import { Select } from "./Select";
 
 export function openPlayer(clipId?: string, trackId?: string) {
   const state = useStore.getState();
@@ -200,20 +201,20 @@ function PlayerEditor({ clip, player, trackId }: { clip: Clip; player: PlayerSet
         </div></Group>}
         {player.kind === "bass" && <Group title="底鼓跟随"><div className="player-follow">
           <button className="dev-toggle" aria-pressed={player.followKick} onClick={() => void set({ followKick: !player.followKick })}>跟随底鼓</button>
-          <select className="input" aria-label="底鼓参考轨" value={player.kickTrackId} onChange={(event) => void set({ kickTrackId: event.target.value })}>
+          <Select className="input" aria-label="底鼓参考轨" value={player.kickTrackId} onChange={(event) => void set({ kickTrackId: event.target.value })}>
             <option value="">自动选择鼓手</option>{references.filter((track) => track.kind === "instrument").map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-          </select>
+          </Select>
         </div></Group>}
       </div>
       <div className="player-column">
         <Group title="律动参考"><div className="dev-col">
-          <select className="input" aria-label="律动参考轨" title="从另一条轨道提取律动，让演奏贴合它" value={player.grooveTrackId}
+          <Select className="input" aria-label="律动参考轨" title="从另一条轨道提取律动，让演奏贴合它" value={player.grooveTrackId}
             onChange={(event) => void set({ grooveTrackId: event.target.value, grooveId: "" })}>
             <option value="">无参考轨</option>{references.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-          </select>
-          <select className="input" aria-label="律动模板" value={player.grooveId} onChange={(event) => void set({ grooveId: event.target.value, grooveTrackId: "" })}>
+          </Select>
+          <Select className="input" aria-label="律动模板" value={player.grooveId} onChange={(event) => void set({ grooveId: event.target.value, grooveTrackId: "" })}>
             <option value="">无模板</option>{(session.grooves ?? []).map((groove) => <option key={groove.id} value={groove.id}>{groove.name}</option>)}
-          </select>
+          </Select>
         </div></Group>
         <Group title="随机种子"><div className="player-seed-row">
           <input className="input player-seed" aria-label="随机种子" type="number" min={0} max={4294967295} step={1}

@@ -3,6 +3,7 @@ import type { GrooveClipPreview, GroovePhase, GroovePreview, GrooveSummary, Groo
 import { noteName } from "../lib/music";
 import { backend, cmd, findSceneCell, translateError, useStore, type GrooveView } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 const divisions = [["1/4", 1], ["1/8", .5], ["1/16", .25], ["1/32", .125], ["1/64", .0625],
   ["1/8 三连音", 1 / 3], ["1/16 三连音", 1 / 6]] as const;
@@ -80,9 +81,9 @@ function Capture({ session, view }: { session: Session; view: Extract<GrooveView
       <div className="groove-fields">
         <label>名称<input className="input" value={name} maxLength={100} autoFocus disabled={busy}
           onChange={(e) => setName(e.target.value)} /></label>
-        <label>参考网格<select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
+        <label>参考网格<Select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
           {divisions.map(([label, value]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
+        </Select></label>
         <label>周期格数<input type="number" min={1} max={256} className="input" placeholder={String(count)}
           value={steps} disabled={busy} onChange={(e) => setSteps(e.target.value)} /></label>
       </div>
@@ -136,13 +137,13 @@ function Apply({ session, view }: { session: Session; view: Extract<GrooveView, 
   return <>
     <div className="groove-body">
       <div className="groove-fields">
-        <label>律动<select className="input" value={chosen} disabled={busy || !grooves.length} onChange={(e) => setChosen(e.target.value)}>
+        <label>律动<Select className="input" value={chosen} disabled={busy || !grooves.length} onChange={(e) => setChosen(e.target.value)}>
           <option value="" disabled>选择模板</option>
           {grooves.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
-        <label>起算点<select className="input" value={phase} disabled={busy} onChange={(e) => setPhase(e.target.value as GroovePhase)}>
+        </Select></label>
+        <label>起算点<Select className="input" value={phase} disabled={busy} onChange={(e) => setPhase(e.target.value as GroovePhase)}>
           <option value="clip">片段起点</option><option value="bar">所在小节起点</option>
-        </select></label>
+        </Select></label>
       </div>
       <div className="groove-fields groove-sliders">
         <label>时序 <input type="range" min={0} max={100} value={timing} disabled={busy} onChange={(e) => setTiming(Number(e.target.value))} /><output>{timing}%</output></label>
@@ -151,9 +152,9 @@ function Apply({ session, view }: { session: Session; view: Extract<GrooveView, 
       </div>
       {clip && <>
         <div className="groove-fields">
-          {view.targets.length > 1 && <label>预览片段<select className="input" value={clipIndex} onChange={(e) => setClipIndex(Number(e.target.value))}>
+          {view.targets.length > 1 && <label>预览片段<Select className="input" value={clipIndex} onChange={(e) => setClipIndex(Number(e.target.value))}>
             {displayed!.clips.map((item, index) => <option key={item.clipId} value={index}>{item.name}</option>)}
-          </select></label>}
+          </Select></label>}
           <span className="label">{clip.moved} 个移位 · {clip.accented} 个力度变化 · {clip.blocked} 个保留时序</span>
         </div>
         <NoteGraph clip={clip} />
@@ -190,9 +191,9 @@ function Library({ session, initial }: { session: Session; initial?: string }) {
   return <div className="groove-body">
     {!groove ? <p className="label">右键一个 MIDI 片段，或者在音频起音面板保存律动。</p> : <>
       <div className="groove-fields">
-        <label>工程模板<select className="input" value={groove.id} onChange={(e) => setChosen(e.target.value)}>
+        <label>工程模板<Select className="input" value={groove.id} onChange={(e) => setChosen(e.target.value)}>
           {grooves.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        </Select></label>
         <span className="label">来自{groove.sourceType === "audio" ? "音频起音" : " MIDI 音符"}</span>
       </div>
       {detail?.data && <TemplateGraph groove={detail.data} />}

@@ -7,6 +7,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { selectShim } from "./select-shim.mjs";
 
 const require = createRequire(import.meta.url);
 const uiDir = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -289,7 +290,7 @@ async function runHarness(endpointFile, fixtureDir) {
     format: "cjs",
     jsx: "automatic",
     loader: { ".css": "empty" },
-    plugins: [{
+    plugins: [selectShim, {
       name: "mix-assistant-node-shim",
       setup(builder) {
         builder.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "shim" }));

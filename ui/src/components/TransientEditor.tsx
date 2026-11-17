@@ -3,6 +3,7 @@ import type { AudioWarp, Clip, GroovePhase, Session, TransientAnalysis, Transien
 import { barsBetween, formatBBT, noteName } from "../lib/music";
 import { backend, cmd, openDrums, translateError, useStore } from "../store";
 import { openGroove } from "./Groove";
+import { Select } from "./Select";
 
 const noMarkers: TransientMarker[] = [];
 const divisions = [["1/4", 1], ["1/8", .5], ["1/16", .25], ["1/32", .125], ["1/8 三连音", 1 / 3], ["1/16 三连音", 1 / 6]] as const;
@@ -205,13 +206,13 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
       <div className="warp-wave"><PositionPreview warp={warp} session={session} plan={plan} /></div>
     </div>
     <div className="warp-controls transient-controls">
-      <label className="warp-field">操作<select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as TransientMode)}>
+      <label className="warp-field">操作<Select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as TransientMode)}>
         <option value="quantize">对齐网格</option><option value="slice">按起音切片</option>
-        <option value="pads">切到鼓垫</option><option value="groove">律动</option></select></label>
+        <option value="pads">切到鼓垫</option><option value="groove">律动</option></Select></label>
       {mode === "quantize" && <>
-        <label className="warp-field">网格<select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
+        <label className="warp-field">网格<Select className="input" value={grid} disabled={busy} onChange={(e) => setGrid(Number(e.target.value))}>
           {divisions.map(([label, value]) => <option value={value} key={value}>{label}</option>)}
-        </select></label>
+        </Select></label>
         <label className="warp-field">力度 <input className="input" type="range" min={0} max={100} value={strength}
           aria-label="起音对齐力度" disabled={busy} onChange={(e) => setStrength(Number(e.target.value))} />{strength}%</label>
       </>}
@@ -221,10 +222,10 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
       {mode === "groove" && <>
         <button className="btn small" disabled={busy || detection?.status !== "ready" || !captureMarks.length || captureMarks.length > 512}
           onClick={capture}>保存律动…</button>
-        {grooves.length > 0 && <label className="warp-field">模板<select className="input groove-choice" value={groove?.id ?? ""} disabled={busy}
+        {grooves.length > 0 && <label className="warp-field">模板<Select className="input groove-choice" value={groove?.id ?? ""} disabled={busy}
           onChange={(e) => setGrooveId(e.target.value)}>
           {grooves.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>}
+        </Select></label>}
       </>}
       {mode === "pads" && <>
         <label className="warp-field">起始音符<input className="input pad-first-note" type="number" min={0} max={127} value={firstNote}
@@ -237,9 +238,9 @@ export function TransientEditor({ clip, session, warp, warpRevision, renderWave,
     {mode === "groove" && groove && <div className="warp-controls transient-controls transient-groove-settings">
       <label className="warp-field">时序 <input className="input" type="range" min={0} max={100} value={grooveTiming}
         aria-label="音频律动时序" disabled={busy} onChange={(e) => setGrooveTiming(Number(e.target.value))} />{grooveTiming}%</label>
-      <label className="warp-field">起算点<select className="input" value={groovePhase} disabled={busy}
+      <label className="warp-field">起算点<Select className="input" value={groovePhase} disabled={busy}
         onChange={(e) => setGroovePhase(e.target.value as GroovePhase)}><option value="clip">片段起点</option>
-        <option value="bar">所在小节起点</option></select></label>
+        <option value="bar">所在小节起点</option></Select></label>
     </div>}
     <div className="transient-message" aria-live="polite">
       {!valid ? "请输入有效分析范围及 12–500 ms 间隔" : currentScan?.error ? currentScan.error : detection?.status !== "ready"

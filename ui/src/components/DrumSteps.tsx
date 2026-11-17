@@ -10,6 +10,7 @@ import { noteName, snapBeat } from "../lib/music";
 import { arrangerApi, backend, cmd, openDrums, transportRef, useStore } from "../store";
 import { openMenu } from "./Menu";
 import { ValueKnob } from "./device/kit";
+import { Select } from "./Select";
 
 export const DRUM_NAMES: Record<number, string> = { 35: "底鼓 2", 36: "底鼓", 37: "鼓边", 38: "军鼓", 39: "拍手", 40: "电子军鼓",
   41: "低通鼓", 42: "闭镲", 43: "落地通鼓", 44: "脚踏镲", 45: "中通鼓", 46: "开镲", 47: "中高通鼓", 48: "高通鼓",
@@ -277,12 +278,12 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
           </div>;
         })}
         <div className="drum-row drum-row-add">
-          <select className="input drum-add-lane" aria-label="添加鼓行" value="" disabled={disabled || pattern.lanes.length >= 32}
+          <Select className="input drum-add-lane" aria-label="添加鼓行" value="" disabled={disabled || pattern.lanes.length >= 32}
             onChange={(e) => { const note = Number(e.target.value); void update({ lanes: [...pattern.lanes, { note, cycle: 0, steps: [] }] }); setCursor({ note, index: 0 }); }}>
             <option value="" disabled>＋ 添加鼓行</option>
             {Array.from({ length: 128 }, (_, note) => note).filter((note) => !pattern.lanes.some((row) => row.note === note))
               .map((note) => <option key={note} value={note}>{drumName(note, track)} · {note}</option>)}
-          </select>
+          </Select>
         </div>
       </div>
     </div>
@@ -296,10 +297,10 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
     </div>
     <form className="drum-placement" onSubmit={place}>
       <span className="dev-group-title">放置</span>
-      <select className="input" aria-label="去向" value={sceneId} onChange={(e) => setSceneId(e.target.value)}>
+      <Select className="input" aria-label="去向" value={sceneId} onChange={(e) => setSceneId(e.target.value)}>
         <option value="">编曲时间线</option>
         {(session.scenes ?? []).map((scene) => <option value={scene.id} key={scene.id}>{scene.name}</option>)}
-      </select>
+      </Select>
       {!sceneId && <label>起点 <input className="input drum-num" type="number" min={0} max={1000000} step="any" placeholder="播放头"
         value={start} onChange={(e) => setStart(e.target.value)} /> 拍</label>}
       <button type="button" className="dev-toggle" aria-pressed={linked} title="开启后，编辑共享节奏会同步更新这里"
@@ -358,10 +359,10 @@ function PatternFields({ pattern, disabled, save }: {
       onChange={(e) => setName(e.target.value)} onBlur={commitName} onKeyDown={enter} />
     <label className="drum-field" title="节奏总步数（按节奏的步进速率计）">步数<input className="input drum-num" type="number" min={1} max={128} step={1} value={stepCount} disabled={disabled}
       onChange={(e) => setCount(e.target.value)} onBlur={() => commitNumber(stepCount, pattern.stepCount, 1, 128, "stepCount", setCount)} onKeyDown={enter} /></label>
-    <label className="drum-field" title="默认步进速率；每一行可以在鼓名右侧单独设置">速率<select className="input" value={pattern.stepBeats} disabled={disabled} onChange={(e) => void save({ stepBeats: Number(e.target.value) })}>
+    <label className="drum-field" title="默认步进速率；每一行可以在鼓名右侧单独设置">速率<Select className="input" value={pattern.stepBeats} disabled={disabled} onChange={(e) => void save({ stepBeats: Number(e.target.value) })}>
       {!RATES.some(([value]) => Math.abs(value - pattern.stepBeats) < 1e-6) && <option value={pattern.stepBeats}>{pattern.stepBeats.toFixed(4)} 拍</option>}
       {RATES.filter(([value]) => value >= 0.125).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
+    </Select></label>
     <label className="drum-field" title="延后每对步进的第二格，百分比相对一步长度，0–40">摇摆<input className="input drum-num" type="number" min={0} max={40} step="any" value={swing} disabled={disabled}
       onChange={(e) => setSwing(e.target.value)} onKeyDown={enter} onBlur={() => {
         const next = Number(swing);

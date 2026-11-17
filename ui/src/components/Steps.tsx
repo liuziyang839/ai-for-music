@@ -6,6 +6,7 @@ import { createClipAt, useSelectedTrack } from "./Arranger";
 import { Drums } from "./Drums";
 import { MidiScaleControls, MidiToolsButton } from "./MidiTools";
 import { effectiveScale, snapPitch } from "../lib/midiTools";
+import { Select } from "./Select";
 
 const STEPS_PER_PAGE = 16;
 const DEFAULT_PITCHES = [36, 38, 42, 46, 49, 51];
@@ -64,20 +65,20 @@ const StepGrid = memo(function StepGrid({ clip, scene }: { clip: Clip; scene: bo
         {scene && <button className="btn small" onClick={() => useStore.setState({ dock: "scenes" })}>返回场景</button>}
         <strong>{clip.name}</strong>
         <MidiScaleControls clip={clip} /><MidiToolsButton clip={clip} />
-        <label>分辨率 <select className="input" value={grid} onChange={(e) => { setGrid(Number(e.target.value)); setPage(0); }}>
+        <label>分辨率 <Select className="input" value={grid} onChange={(e) => { setGrid(Number(e.target.value)); setPage(0); }}>
           {GRID_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
+        </Select></label>
         <label title="新建音符的力度">力度 <input className="input" type="number" min={1} max={127} value={velocity}
           onChange={(e) => setVelocity(Math.min(127, Math.max(1, Math.round(Number(e.target.value)))))} /></label>
         <button className="btn small" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</button>
         <span className="label">{shownPage + 1} / {pages}</span>
         <button className="btn small" disabled={shownPage >= pages - 1} onClick={() => setPage(shownPage + 1)}>下一页</button>
-        <select className="input" value="" aria-label="显示更多音高"
+        <Select className="input" value="" aria-label="显示更多音高"
           onChange={(e) => setPitches((ps) => [...ps, Number(e.target.value)].sort((a, b) => a - b))}>
           <option value="" disabled>＋音高</option>
           {Array.from({ length: 128 }, (_, n) => n).filter((n) => !pitches.includes(n))
             .map((n) => <option key={n} value={n}>{noteName(n)} ({n})</option>)}
-        </select>
+        </Select>
       </div>
       <div className="steps-grid" style={{ gridTemplateColumns: `70px repeat(${Math.max(1, steps.length)}, minmax(26px, 1fr))` }}>
         <span className="label">音高</span>

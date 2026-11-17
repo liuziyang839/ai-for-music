@@ -14,6 +14,7 @@ import { openCueExport } from "./FileExchange";
 import { openMenu, type MenuItem } from "./Menu";
 import * as I from "./Icons";
 import "./cues.css";
+import { Select } from "./Select";
 
 const MAX_DB = 6;
 const css = (vars: Record<string, string | number>) => vars as React.CSSProperties;
@@ -140,14 +141,14 @@ function CueHead({ cue, cues, channels, listening, recording }: { cue: Cue; cues
         <button className={"cue-listen" + (listening ? " on" : "")} aria-pressed={listening}
           title={listening ? "回到主混音" : "在主输出临时听这个耳返（不改工程，不影响导出）"}
           onClick={() => cmd("cue.listen", { cueId: listening ? null : cue.id })}><I.Headphones size={12} />{listening ? "监听中" : "监听"}</button>
-        <select className="input cue-out" value={value} disabled={recording} aria-label={`${cue.name} 输出声道`}
+        <Select className="input cue-out" value={value} disabled={recording} aria-label={`${cue.name} 输出声道`}
           title={recording ? "录音中不能改输出声道" : channels.length <= 2 ? "当前声卡只有 1/2 两个输出声道" : "耳返从声卡的哪一对声道出去"}
           onChange={(e) => set({ output: e.target.value ? { channels: e.target.value.split("/").map(Number) } : null })}>
           <option value="">不接声卡</option>
           {pairs.map((p) => <option key={p.label} value={p.channels.join("/")} disabled={!!p.takenBy}>
             {p.label}{p.takenBy ? ` · ${p.takenBy} 在用` : ""}</option>)}
           {cue.output && !pairs.some((p) => p.channels.join("/") === value) && <option value={value}>{value} · 当前声卡没有</option>}
-        </select>
+        </Select>
         <button className={"toggle m" + (cue.muted ? " on" : "")} aria-pressed={cue.muted} title="静音这个耳返" onClick={() => set({ muted: !cue.muted })}>M</button>
       </div>
       <div className="cue-head-sub">

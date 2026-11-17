@@ -17,7 +17,7 @@
 .fa-switch:disabled { opacity: .5; cursor: default; }
 
 .fa-body { padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 6px; }
-.fa-body.idle .fa-branch.none select { color: var(--text-2); }
+.fa-body.idle .fa-branch.none .sel { color: var(--text-2); }
 .fa-label { margin-top: 6px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; }
 .fa-row { display: flex; align-items: center; gap: 8px; min-height: 26px; }
 .fa-sub { width: 52px; flex: none; color: var(--text-2); }
@@ -44,7 +44,7 @@
 .fa-b .fa-tag { background: var(--fa-b); }
 .fa-branch.none .fa-tag { background: var(--raised); color: var(--text-3); }
 .fa-glyph { width: 16px; text-align: center; color: var(--text-2); font-size: 13px; }
-.fa-branch select { flex: 1; min-width: 0; height: 26px; }
+.fa-branch .sel { flex: 1; min-width: 0; height: 26px; }
 .fa-branch .fa-jump { flex: 1.2; }
 
 .fa-split { position: relative; height: 22px; margin: 0 0 0 24px; border-radius: 5px; overflow: hidden; cursor: ew-resize; touch-action: none;

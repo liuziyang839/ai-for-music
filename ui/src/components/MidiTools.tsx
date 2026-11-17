@@ -5,6 +5,7 @@ import { cmd, findSceneCell, transportRef, useStore } from "../store";
 import { openGroove } from "./Groove";
 import { openLogicalEditor } from "./LogicalEditor";
 import { openMenu, type MenuItem } from "./Menu";
+import { Select } from "./Select";
 
 export function openMidiTools(clipId: string, page = "quantize", noteIndices?: number[]) {
   const state = useStore.getState();
@@ -49,12 +50,12 @@ export function MidiScaleControls({ clip }: { clip: Clip }) {
     return cmd("project.key", { ...(clip.scale && !clip.scale.inherited ? { clipId: clip.id } : {}), ...value });
   };
   return <>
-    <select className="input" style={{ height: 22, width: 48 }} aria-label="音阶主音" value={scale.root} onChange={e => update({ root: Number(e.target.value) })}>
+    <Select className="input" style={{ height: 22, width: 48 }} aria-label="音阶主音" value={scale.root} onChange={e => update({ root: Number(e.target.value) })}>
       {ROOTS.map((root, i) => <option key={root} value={i}>{root}</option>)}
-    </select>
-    <select className="input" style={{ height: 22, width: 100 }} aria-label="音阶调式" value={scale.mode} onChange={e => update({ mode: e.target.value })}>
+    </Select>
+    <Select className="input" style={{ height: 22, width: 100 }} aria-label="音阶调式" value={scale.mode} onChange={e => update({ mode: e.target.value })}>
       {Object.entries(SCALES).map(([id, [name]]) => <option key={id} value={id}>{name}</option>)}
-    </select>
+    </Select>
     <button className={"btn small" + (scale.fold ? " on" : "")} aria-pressed={scale.fold} onClick={() => update({ fold: !scale.fold })} title="折叠到音阶 (Ctrl+Alt+F)">折叠</button>
     <button className={"btn small" + (scale.snap ? " on" : "")} aria-pressed={scale.snap} onClick={() => update({ snap: !scale.snap })} title="吸附到音阶 (Ctrl+Alt+N)">音阶吸附</button>
   </>;
@@ -119,7 +120,7 @@ function ToolDialog({ clip, track }: { clip: Clip; track: Track }) {
   const num = (label: string, val: number, change: (v: number) => void, min: number, max: number, step = 1) =>
     <label>{label}<input className="input" aria-label={label} type="number" min={min} max={max} step={step} value={val} onChange={e => change(Number(e.target.value))} /></label>;
   const select = (label: string, val: string, change: (v: string) => void, options: [string, string][]) =>
-    <label>{label}<select className="input" aria-label={label} value={val} onChange={e => change(e.target.value)}>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label>;
+    <label>{label}<Select className="input" aria-label={label} value={val} onChange={e => change(e.target.value)}>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</Select></label>;
   const scale = effectiveScale(session, clip);
   const keyTarget = clip.scale && !clip.scale.inherited ? { clipId: clip.id } : {};
   const apply = () => {
@@ -216,21 +217,21 @@ function ArpControls({ track, clip }: { track: Track; clip: Clip }) {
   return <>
     <div className="midi-tools-fields">
       <label><input type="checkbox" checked={settings.enabled} onChange={e => update({ enabled: e.target.checked })} />启用轨道琶音器</label>
-      <label>模式<select className="input" aria-label="琶音模式" value={settings.mode} onChange={e => update({ mode: e.target.value as ArpeggiatorSettings["mode"] })}>
+      <label>模式<Select className="input" aria-label="琶音模式" value={settings.mode} onChange={e => update({ mode: e.target.value as ArpeggiatorSettings["mode"] })}>
         {[["up", "上行"], ["down", "下行"], ["up_down", "上下行"], ["played", "演奏顺序"], ["random", "随机"], ["chord", "和弦"]].map(([id, text]) => <option key={id} value={id}>{text}</option>)}
-      </select></label>
+      </Select></label>
       <label><input type="checkbox" checked={settings.sync} onChange={e => update({ sync: e.target.checked })} />同步到节拍</label>
       {settings.sync ? <>
         {number("速率（拍）", "rate", 1/64, 16, 1/96)}
-        <label>速率类型<select className="input" aria-label="琶音速率类型" value={settings.rateType} onChange={e => update({ rateType: e.target.value as ArpeggiatorSettings["rateType"] })}>
+        <label>速率类型<Select className="input" aria-label="琶音速率类型" value={settings.rateType} onChange={e => update({ rateType: e.target.value as ArpeggiatorSettings["rateType"] })}>
           <option value="straight">等分</option><option value="triplet">三连音</option><option value="dotted">附点</option>
-        </select></label>
+        </Select></label>
       </> : number("速率（Hz）", "rateHz", .1, 100, .1)}
       {number("门长（%）", "gate", 1, 100, 1, 100)}{number("八度范围", "octaves", 1, 4)}{number("琶音摇摆（%）", "swing", 50, 75, 1, 100)}
       <label><input type="checkbox" checked={settings.latch} onChange={e => update({ latch: e.target.checked })} />Latch 保持和弦</label>
-      <label>力度<select className="input" aria-label="琶音力度" value={settings.velocity} onChange={e => update({ velocity: e.target.value as ArpeggiatorSettings["velocity"] })}>
+      <label>力度<Select className="input" aria-label="琶音力度" value={settings.velocity} onChange={e => update({ velocity: e.target.value as ArpeggiatorSettings["velocity"] })}>
         <option value="original">原始力度</option><option value="fixed">固定力度</option>
-      </select></label>
+      </Select></label>
       {settings.velocity === "fixed" && number("固定力度", "fixedVelocity", 1, 127)}
       {settings.mode === "random" && number("琶音随机种子", "seed", 0, 4294967295)}
     </div>

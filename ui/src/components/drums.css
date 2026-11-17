@@ -5,7 +5,7 @@
 .drum-bar { background: var(--panel-2); border-bottom: 1px solid var(--seam); }
 .drum-bar::-webkit-scrollbar, .drum-subbar::-webkit-scrollbar { display: none; }
 .drum-bar > *, .drum-subbar > * { flex: none; }
-.drum-bar select { width: 150px; }
+.drum-bar .sel { width: 150px; }
 .drum-bar-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
 .drum-bar-fill { flex: 1 1 0 !important; min-width: 4px; }
 .drum-lock { font-size: 11px; color: var(--cycle); padding: 0 6px; }
@@ -72,11 +72,11 @@
 .drum-field { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); white-space: nowrap; }
 .drum-subbar .input { height: 22px; }
 .drum-subbar .drum-name { width: 120px; }
-.drum-subbar select { width: 96px; }
+.drum-subbar .sel { width: 96px; }
 .drum-placement { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--seam); background: var(--panel-2); overflow-x: auto; }
 .drum-placement > * { flex: none; }
 .drum-placement label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); }
-.drum-placement select { width: 140px; }
+.drum-placement .sel { width: 140px; }
 
 /* Short dock: keep the grid usable first, then the step knobs; settings and placement go. */
 @container drums (max-height: 300px) { .drum-placement { display: none; } }

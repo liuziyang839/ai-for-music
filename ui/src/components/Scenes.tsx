@@ -7,6 +7,7 @@ import { EditableText } from "./Controls";
 import { FollowEditor, type FollowTarget } from "./FollowActions";
 import * as I from "./Icons";
 import { openMenu, type MenuItem } from "./Menu";
+import { Select } from "./Select";
 
 type OpenFollow = (sceneId: string, trackId: string | undefined, anchor: Element) => void;
 
@@ -140,10 +141,10 @@ export function Scenes() {
           onClick={() => cmd("scene.save", { name: "场景 " + (rows.length + 1), color: trackColors()[rows.length % trackColors().length] })}>
           <I.Plus size={13} />新建场景
         </button>
-        <label title="播放中使用的启动和停止拍点">对齐 <select className="input" aria-label="场景对齐" value={quantize}
+        <label title="播放中使用的启动和停止拍点">对齐 <Select className="input" aria-label="场景对齐" value={quantize}
           onChange={(e) => useStore.setState({ sceneQuantize: e.target.value as SceneQuantize })}>
           <option value="bar">下一小节</option><option value="beat">下一拍</option><option value="half">下一半拍</option><option value="immediate">即时</option>
-        </select></label>
+        </Select></label>
         <button className="btn" disabled={!canPlay} onClick={() => cmd("scene.stop", { quantize })} title="停止场景片段，保持当前轨道来源"><I.Stop size={13} />停止片段</button>
         <button className="btn" onClick={() => cmd("scene.return")} title="所有轨道切回时间线"><I.Follow size={13} />返回编曲</button>
         <div className="scene-capture">

@@ -10,6 +10,7 @@ import type { Param } from "./Devices";
 import { Knob } from "./Knob";
 import { DeviceKnob, Group, Segmented, Toggle, valueOf, type DeviceContext } from "./device/kit";
 import { bandVar, token } from "./device/theme";
+import { Select } from "./Select";
 
 export const isSamplerType = (type?: string) => type === "afm_sampler" || type === "afm_drum_machine";
 const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error), "error");
@@ -178,10 +179,10 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
             <button className="btn small" onClick={() => useStore.setState({ selectedTrackId: trackId, dock: "drums", dockOpen: true, drumTab: "patterns" })}>步进音序</button>
             <button className="btn small" disabled={busy || playing} onClick={() => void work(() => cmd("drum.outputs_activate", { trackId }))}>展开鼓垫输出</button></div>
         </> : <div className="sampler-zones">
-          <label>区域 <select className="input" aria-label="采样区域" value={slot} onChange={(event) => select(Number(event.target.value))}>
+          <label>区域 <Select className="input" aria-label="采样区域" value={slot} onChange={(event) => select(Number(event.target.value))}>
             {pads.map((entry) => <option value={entry.slot} key={entry.slot}>{entry.name}</option>)}
             {!pad && <option value={slot}>{pads.length ? "新区域" : "空采样器"}</option>}
-          </select></label>
+          </Select></label>
           <button className="btn small" disabled={busy || playing || pads.length >= 32} onClick={() => {
             let next = 0; while (pads.some((entry) => entry.slot === next)) ++next; select(next);
           }}>添加区域</button>
@@ -225,7 +226,7 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
         <DeviceKnob ctx={ctx} param={global("glide")} label="滑音" scale="log" size="s" /></div>
         <Toggle ctx={ctx} param={global("mono")} label="单音" /></Group>
       {machine && returns.length > 0 && <Group title="发送"><div className="dev-row">
-        <select className="input" aria-label="鼓垫发送目标" value={destination} onChange={(event) => setReturn(event.target.value)}>{returns.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}</select>
+        <Select className="input" aria-label="鼓垫发送目标" value={destination} onChange={(event) => setReturn(event.target.value)}>{returns.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}</Select>
         <button className="btn small" disabled={playing || busy} onClick={() => void work(() => cmd("drum.pad_send_set", { trackId, note: pad.note, returnId: destination, db: -12 }))}>添加</button></div>
         <div className="dev-row">{output?.sends?.map((send) => <label key={send.id} className="sampler-send">{returns.find((track) => track.id === send.returnId)?.name}
           <Knob value={send.db} min={-100} max={6} size={26} automated={send.automated} live={{ method: "routing.send_set", params: { trackId: output.id, returnId: send.returnId } }}

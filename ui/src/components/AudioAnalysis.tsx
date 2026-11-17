@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { backend, cmd, useStore } from "../store";
+import { Select } from "./Select";
 
 type Mode = "melody" | "harmony" | "drums";
 type Result = { ok: boolean; error?: string; recommendedMode?: Mode; notes?: unknown[];
@@ -71,9 +72,9 @@ function AnalysisPanel({ clipId, name }: { clipId: string; name: string }) {
       <button className="btn small" disabled={busy} onClick={() => panel.setState({ clipId: null })}>关闭</button></div>
     <div className="settings">
       <p>选择转换模式，结果将放入新的 MIDI 轨道。每次应用可以一步撤销。</p>
-      <label>转换模式 <select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as Mode)}>
+      <label>转换模式 <Select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as Mode)}>
         <option value="melody">旋律（单音）</option><option value="harmony">和声（复音）</option><option value="drums">鼓</option>
-      </select></label>
+      </Select></label>
       {mode === "harmony" && <label>灵敏度 {Math.round(sensitivity * 100)}%
         <input type="range" aria-label="灵敏度" min={0} max={1} step={.01} value={sensitivity}
           disabled={busy} onChange={(e) => setSensitivity(Number(e.target.value))} />

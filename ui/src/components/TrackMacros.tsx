@@ -6,6 +6,7 @@ import { toggleLane } from "./Arranger";
 import { Knob } from "./Controls";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
+import { Select } from "./Select";
 
 type View = NonNullable<ReturnType<typeof useStore.getState>["macroView"]>;
 type Shape = "linear" | "ease_in" | "ease_out";
@@ -103,18 +104,18 @@ function MappingPicker({ track, draft, disabled, add }: { track: Track; draft: D
     && !draft.mappings.some((m) => m.instanceId === selected?.id && m.parameterId === p.id));
   const chosen = filtered.find((p) => p.id === id) ?? filtered[0];
   return <div className="macro-picker">
-    <select aria-label="映射设备" value={selected?.id ?? ""} disabled={disabled || !ready.length}
+    <Select aria-label="映射设备" value={selected?.id ?? ""} disabled={disabled || !ready.length}
       onChange={(e) => { setDevice(e.target.value); setQuery(""); }}>
       {!ready.length && <option value="">没有可用设备</option>}
       {ready.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-    </select>
+    </Select>
     <input aria-label="搜索设备参数" placeholder="搜索参数" value={query} disabled={disabled || !selected}
       onChange={(e) => setQuery(e.target.value)} />
-    <select aria-label="映射参数" value={chosen?.id ?? ""} disabled={disabled || !filtered.length}
+    <Select aria-label="映射参数" value={chosen?.id ?? ""} disabled={disabled || !filtered.length}
       onChange={(e) => setId(e.target.value)}>
       {!filtered.length && <option value="">无匹配参数</option>}
       {filtered.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}
-    </select>
+    </Select>
     <button className="btn small" disabled={disabled || !chosen || draft.mappings.length >= 32}
       onClick={() => { if (chosen && selected) add(chosen, selected.id, selected.name); }}><I.Plus size={12} />加入映射</button>
   </div>;
@@ -192,10 +193,10 @@ function MacroEditor({ track, view }: { track: Track; view: View }) {
         <button className="btn small flat" title="反转范围" disabled={!canMap} onClick={() => editMap(i, { from: m.to, to: m.from })}>⇄</button>
         <input aria-label={`${m.name} 终点百分比`} type="number" min="0" max="100" value={percent(m.to)} disabled={!canMap}
           onChange={(e) => editMap(i, { to: Math.max(0, Math.min(100, Number(e.target.value))) / 100 })} />
-        <select aria-label={`${m.name} 映射曲线`} value={m.curve} disabled={!canMap}
+        <Select aria-label={`${m.name} 映射曲线`} value={m.curve} disabled={!canMap}
           onChange={(e) => editMap(i, { curve: e.target.value as Shape })}>
           <option value="linear">线性</option><option value="ease_in">慢起</option><option value="ease_out">快起</option>
-        </select>
+        </Select>
         <button className="btn icon flat" title="移除映射" disabled={!canMap}
           onClick={() => setDraft({ ...draft, mappings: draft.mappings.filter((_, j) => j !== i) })}><I.X size={12} /></button>
       </div>)}
@@ -209,10 +210,10 @@ function MacroEditor({ track, view }: { track: Track; view: View }) {
     </div>
     <div className="macro-variations">
       <strong>旋钮快照</strong>
-      <select aria-label="选择旋钮快照" value={variationId} onChange={(e) => setVariationId(e.target.value)}>
+      <Select aria-label="选择旋钮快照" value={variationId} onChange={(e) => setVariationId(e.target.value)}>
         <option value="">选择已保存的位置</option>
         {bank.variations.map((v) => <option value={v.id} key={v.id}>{v.name} · {v.macros} 个旋钮</option>)}
-      </select>
+      </Select>
       <button className="btn small" disabled={!canChange || !variation?.macros}
         onClick={() => void change("recall_variation", { variationId })}>调用</button>
       <button className="btn icon flat" title="删除旋钮快照" disabled={!canChange || !variation}

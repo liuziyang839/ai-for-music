@@ -7,6 +7,7 @@ import * as I from "./Icons";
 import { Group, ValueKnob } from "./device/kit";
 import { auditionDrum, DRUM_NAMES, drumName, laneColor, PatternEditor } from "./DrumSteps";
 import "./drums.css";
+import { Select } from "./Select";
 
 const PAD_NAMES = DRUM_NAMES;
 const padName = drumName;
@@ -82,16 +83,16 @@ export function Drums() {
         <button aria-pressed={tab === "patterns"} onClick={() => setTab("patterns")}>节奏</button>
         <button aria-pressed={tab === "pads"} onClick={() => setTab("pads")}>鼓垫</button>
       </div>
-      <select className="input" aria-label="目标乐器轨" value={track?.id ?? ""} onChange={(e) => useStore.getState().selectTrack(e.target.value)}>
+      <Select className="input" aria-label="目标乐器轨" value={track?.id ?? ""} onChange={(e) => useStore.getState().selectTrack(e.target.value)}>
         <option value="" disabled>选择乐器轨</option>
         {available.map((t) => <option value={t.id} key={t.id}>{t.name}</option>)}
-      </select>
+      </Select>
       {tab === "patterns" && <>
         <span className="drum-bar-sep" />
-        <select className="input" aria-label="共享节奏" value={patternId ?? ""} onChange={(e) => choose(e.target.value)}>
+        <Select className="input" aria-label="共享节奏" value={patternId ?? ""} onChange={(e) => choose(e.target.value)}>
           <option value="" disabled>选择节奏</option>
           {patterns.map((p) => <option value={p.id} key={p.id}>{p.name} · {p.references} 处</option>)}
-        </select>
+        </Select>
         <button className="btn primary small" disabled={locked} onClick={create}><I.Plus size={12} />新建节奏</button>
         <button className="btn small" disabled={!ready} onClick={() => clone(false)}>复制到库</button>
         {referenceId === patternId && referenceId && <button className="btn small" disabled={!ready} onClick={() => clone(true)}>仅此片段另存</button>}
@@ -206,11 +207,11 @@ function PadFields({ pad, disabled, save }: { pad: DrumPad; disabled: boolean; s
       </Group>
       <Group title="播放">
         <div className="dev-col">
-          <select className="input drum-choke" aria-label="互斥组" title="同组鼓垫相互截断，例如闭镲截断开镲" value={pad.choke} disabled={disabled}
+          <Select className="input drum-choke" aria-label="互斥组" title="同组鼓垫相互截断，例如闭镲截断开镲" value={pad.choke} disabled={disabled}
             onChange={(e) => void save({ choke: Number(e.target.value) })}>
             <option value={0}>互斥组：关闭</option>
             {Array.from({ length: 16 }, (_, i) => i + 1).map((group) => <option key={group} value={group}>互斥组 {group}</option>)}
-          </select>
+          </Select>
           <div className="dev-row">
             <button type="button" className="dev-toggle" aria-pressed={pad.gated} disabled={disabled} title="开启后，MIDI 音符结束时截断采样"
               onClick={() => void save({ gated: !pad.gated })}>跟随音符时值</button>

@@ -5,6 +5,7 @@ import { formatTime, snapBeat } from "../lib/music";
 import { backend, cmd, useStore } from "../store";
 import { Group, Readout } from "./device/kit";
 import "./smart-tempo.css";
+import { Select } from "./Select";
 
 type Preview = { clipId: string; curve?: TempoCurve; duration: number; expectedRevision: number;
   affectedClips: { clipId: string; name: string; trackName: string }[] };
@@ -163,10 +164,10 @@ function TempoPanel({ clipId }: { clipId: string }) {
               }
             }}>{index + 1}</button>)}
         </div></div>
-        <div className="smart-tempo-actions"><label>第一拍位置 <select aria-label="第一拍位置" className="input" value={curve.downbeatIndex} disabled={!editable}
+        <div className="smart-tempo-actions"><label>第一拍位置 <Select aria-label="第一拍位置" className="input" value={curve.downbeatIndex} disabled={!editable}
           onChange={(event) => void correctCurve(clipId, { ...curve, downbeatIndex: Number(event.target.value) }, curveRevision)}>
           {Array.from({ length: curve.beatsPerBar }, (_, index) => <option key={index} value={index}>拍点 {index + 1}</option>)}
-        </select></label><small>拖动拍点或用方向键微调，Shift 加大步长。</small></div>
+        </Select></label><small>拖动拍点或用方向键微调，Shift 加大步长。</small></div>
       </>}
       {mode === "adapt" && <Group title="其他内容"><div className="dev-seg vertical" role="group" aria-label="其他内容位置">
         <button aria-pressed={policy === "time"} disabled={busy} onClick={() => setPolicy("time")}>保持时间位置（不变声）</button>

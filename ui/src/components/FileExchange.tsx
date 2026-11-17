@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { backend, cmd, transportRef, useStore } from "../store";
+import { Select } from "./Select";
 
 export async function openMidiImport(startBeat = 0) {
   const path = await backend.dialog("import_midi", "导入 MIDI 文件");
@@ -47,15 +48,15 @@ export function AudioFormatOptions({ format, setFormat, rate, setRate, bits, set
   bits: number; setBits: (bits: number) => void;
 }) {
   return <>
-    <label>格式 <select className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBits(24); }}>
+    <label>格式 <Select className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBits(24); }}>
       <option value="wav">WAV</option><option value="flac">FLAC（无损）</option>
-    </select></label>
-    <label>采样率 <select className="input" value={rate} onChange={e => setRate(Number(e.target.value))}>
+    </Select></label>
+    <label>采样率 <Select className="input" value={rate} onChange={e => setRate(Number(e.target.value))}>
       <option value={44100}>44.1 kHz</option><option value={48000}>48 kHz</option><option value={96000}>96 kHz</option>
-    </select></label>
-    <label>位深 <select className="input" value={bits} onChange={e => setBits(Number(e.target.value))}>
+    </Select></label>
+    <label>位深 <Select className="input" value={bits} onChange={e => setBits(Number(e.target.value))}>
       <option value={24}>24 位 PCM</option>{format === "wav" && <option value={32}>32 位浮点</option>}
-    </select></label>
+    </Select></label>
   </>;
 }
 
@@ -110,10 +111,10 @@ function MidiExportDialog() {
     setBusy(false);
   };
   return <Shell title="导出标准 MIDI" close={close}>
-    <label>范围 <select className="input" value={scope} onChange={e => setScope(e.target.value)}>
+    <label>范围 <Select className="input" value={scope} onChange={e => setScope(e.target.value)}>
       <option value="project">整个工程</option><option value="track" disabled={!trackId}>当前轨道</option>
       <option value="clips" disabled={!midiIds.length}>所选 MIDI 片段</option>
-    </select></label>
+    </Select></label>
     <p>保留工程绝对拍位置，带完整速度图和拍号。循环与裁剪会展开为可见音符。文件不会覆盖已有 MIDI。</p>
     <button className="btn primary" disabled={busy || scope === "clips" && !midiIds.length || scope === "track" && !trackId} onClick={apply}>选择文件并导出</button>
   </Shell>;

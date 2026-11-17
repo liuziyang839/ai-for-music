@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 export interface AudioCurrent {
   type: string; output: string; input: string; sampleRate: number; bufferSize: number;
@@ -95,34 +96,34 @@ function Dialog() {
           {data && cur && (
             <div className="audio-grid">
               <label>驱动类型
-                <select className="input" value={cur.type} disabled={busy} onChange={(e) => apply({ type: e.target.value })}>
+                <Select className="input" value={cur.type} disabled={busy} onChange={(e) => apply({ type: e.target.value })}>
                   {data.types.map((t) => <option key={t.name} value={t.name}>{TYPE_NAMES[t.name] ?? t.name}</option>)}
-                </select>
+                </Select>
               </label>
               <label>输出设备（声音从这里出来）
-                <select className="input" value={cur.output} disabled={busy} onChange={(e) => apply({ output: e.target.value })}>
+                <Select className="input" value={cur.output} disabled={busy} onChange={(e) => apply({ output: e.target.value })}>
                   {(type?.outputs ?? [cur.output]).map((o) => (
                     <option key={o} value={o}>{o}{o === cur.systemDefaultOutput ? "（系统默认）" : ""}{looksVirtual(o) ? " · 虚拟设备" : ""}</option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label>输入设备（录音用）
-                <select className="input" value={cur.input} disabled={busy} onChange={(e) => apply({ input: e.target.value })}>
+                <Select className="input" value={cur.input} disabled={busy} onChange={(e) => apply({ input: e.target.value })}>
                   <option value="">无</option>
                   {(type?.inputs ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
-                </select>
+                </Select>
               </label>
               <label>采样率
-                <select className="input" value={cur.sampleRate} disabled={busy} onChange={(e) => apply({ sampleRate: Number(e.target.value) })}>
+                <Select className="input" value={cur.sampleRate} disabled={busy} onChange={(e) => apply({ sampleRate: Number(e.target.value) })}>
                   {(cur.availableSampleRates?.length ? cur.availableSampleRates : [cur.sampleRate]).map((r) => <option key={r} value={r}>{(r / 1000).toFixed(1)} kHz</option>)}
-                </select>
+                </Select>
               </label>
               <label>缓冲区（越小延迟越低，越大越不容易爆音）
-                <select className="input" value={cur.bufferSize} disabled={busy} onChange={(e) => apply({ bufferSize: Number(e.target.value) })}>
+                <Select className="input" value={cur.bufferSize} disabled={busy} onChange={(e) => apply({ bufferSize: Number(e.target.value) })}>
                   {(cur.availableBufferSizes?.length ? cur.availableBufferSizes : [cur.bufferSize]).map((b) => (
                     <option key={b} value={b}>{b} 采样 · {(b / cur.sampleRate * 1000).toFixed(1)} ms</option>
                   ))}
-                </select>
+                </Select>
               </label>
               <div className="audio-latency">
                 <span className="label">延迟</span>

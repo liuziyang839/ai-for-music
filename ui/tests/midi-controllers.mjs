@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { selectShim } from "./select-shim.mjs";
 const require = createRequire(import.meta.url);
 const data = { bank: 16, controllers: [
   { id: "main", name: "MCU", input: "in1", output: "out1", enabled: true, extender: false, inputConnected: true, outputConnected: true },
@@ -20,7 +21,7 @@ globalThis.controllerCalls = calls;
 globalThis.controllerData = data;
 const built = await build({ entryPoints: [fileURLToPath(new URL("../src/components/MidiControllers.tsx", import.meta.url))],
   bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic", external: ["react/jsx-runtime"],
-  plugins: [{ name: "controller-fixture", setup(b) {
+  plugins: [selectShim, { name: "controller-fixture", setup(b) {
     b.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "fixture" }));
     b.onResolve({ filter: /^\.\.\/store$/ }, () => ({ path: "store", namespace: "fixture" }));
     b.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: path === "react"

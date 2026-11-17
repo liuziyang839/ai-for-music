@@ -46,8 +46,8 @@
 }
 
 .mix-inline-fields input[type="number"],
-.mix-inline-fields select,
-.mix-role-grid select {
+.mix-inline-fields .sel,
+.mix-role-grid .sel {
   background: var(--inset);
   color: var(--text);
   border: 1px solid var(--edge);

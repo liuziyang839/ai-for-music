@@ -3,6 +3,7 @@ import type { Session, Track } from "../bridge/types";
 import { formatBBT } from "../lib/music";
 import { cmd, useStore } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 type Mode = "cursor" | "timeline" | "cycle";
 type Phrase = { id: string; mode: Mode; noteCount: number; ageSeconds: number };
@@ -67,11 +68,11 @@ function RecallPreview({ session, track }: { session: Session; track: Track }) {
       <p className="recall-track">{track.name}<span>保留最近约 3 分钟的 MIDI 输入</span></p>
       {preview?.performances.length ? <>
         <label className="recall-picker">演奏
-          <select value={preview.selectedId} disabled={busy} onChange={(e) => void refresh(e.target.value)}>
+          <Select value={preview.selectedId} disabled={busy} onChange={(e) => void refresh(e.target.value)}>
             {preview.performances.map((phrase) => <option key={phrase.id} value={phrase.id}>
               {modeLabel[phrase.mode]} · {phrase.noteCount} 个音符 · {Math.floor(phrase.ageSeconds)} 秒前
             </option>)}
-          </select>
+          </Select>
         </label>
         <div className="recall-lanes">
           {lanes.map((lane) => <div className="recall-lane" key={lane.channel}>

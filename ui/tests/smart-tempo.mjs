@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { selectShim } from "./select-shim.mjs";
 
 const require = createRequire(import.meta.url);
 const uiDir = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -250,7 +251,7 @@ async function runHarness(endpointFile) {
     format: "cjs",
     jsx: "automatic",
     loader: { ".css": "empty" },
-    plugins: [{
+    plugins: [selectShim, {
       name: "smart-tempo-node-shim",
       setup(builder) {
         builder.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "shim" }));

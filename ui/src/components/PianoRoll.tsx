@@ -16,6 +16,7 @@ import { openGroove } from "./Groove";
 import { ArticulationLane } from "./Articulations";
 import { applyMidiTool, MidiScaleControls, MidiToolsButton, midiToolItems, openMidiTools } from "./MidiTools";
 import { openLogicalEditor } from "./LogicalEditor";
+import { Select } from "./Select";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -768,10 +769,10 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       {!scene && <button className="btn small" disabled={linked} onClick={() => openLogicalEditor(clip.id, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices())}
         title="逻辑编辑器：按条件查找音符并批量修改 (Ctrl+Alt+E)">逻辑</button>}
       {!scene && <button className="btn small" onClick={() => openMidiTools(clip.id, "scale")} title="选择只读参考轨道 (Ctrl+Alt+G)">参考 {references.length}</button>}
-      {openedClipIds.length > 1 && <select className="input" aria-label="当前可编辑片段" value={clip.id} onChange={e => {
+      {openedClipIds.length > 1 && <Select className="input" aria-label="当前可编辑片段" value={clip.id} onChange={e => {
         const owner = session?.tracks.find(t => t.clips.some(c => c.id === e.target.value));
         useStore.setState({ editClipId: e.target.value, selectedTrackId: owner?.id ?? track.id });
-      }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</select>}
+      }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</Select>}
       <span className="label">{notes.length} 音符</span>
       {clip.patternId && <button className="btn on small" onClick={() => openPattern(clip.patternId)}
         title="这是跨轨 Pattern 的一处放置：在这里改音符，所有放置处一起变">
@@ -785,13 +786,13 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       </> : linked ? <>
         <button className="btn on small" onClick={() => openHarmony({ tab: "parts", clipId: clip.id })} title="编辑联动声部设置">和弦联动</button>
         <button className="btn small" onClick={() => cmd("harmony.detach", { clipId: clip.id })} title="保留当前音符并解除联动">解除</button>
-      </> : <select className="input roll-stamp" aria-label="和弦印章" title="选好类型后点击空白钢琴卷帘印入和弦" value={stamp}
+      </> : <Select className="input roll-stamp" aria-label="和弦印章" title="选好类型后点击空白钢琴卷帘印入和弦" value={stamp}
         onChange={(e) => setStamp(e.target.value)}>
         <option value="off">印章关闭</option>
         {!scene && <option value="track">印和弦轨</option>}
         <option value="major">印大三</option><option value="minor">印小三</option><option value="dominant7">印属七</option>
         <option value="major7">印大七</option><option value="minor7">印小七</option><option value="sus4">印挂四</option>
-      </select>}
+      </Select>}
       {guideAvailable && <button className={"btn small" + (harmonyGuide ? " on" : "")} aria-pressed={harmonyGuide}
         onClick={() => useStore.setState({ harmonyGuide: !harmonyGuide })} title="按编曲位置高亮调内音与当前和弦音">和弦高亮</button>}
       <div style={{ flex: 1 }} />

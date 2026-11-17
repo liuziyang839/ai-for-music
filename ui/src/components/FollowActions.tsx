@@ -7,6 +7,7 @@ import type { CellFollowAction, FollowActionType, FollowQuantize, Scene, SceneFo
 import { DEFAULT_CELL_FOLLOW, DEFAULT_SCENE_FOLLOW, FOLLOW_ACTIONS, FOLLOW_QUANTIZE, SCENE_ACTIONS, actionInfo, cellFollowBeats, followSummary } from "../lib/follow";
 import { cmd, useStore } from "../store";
 import "./follow.css";
+import { Select } from "./Select";
 
 export type FollowTarget = { sceneId: string; trackId?: string; anchor: DOMRect };
 
@@ -139,14 +140,14 @@ function Branch({ name, value, jump, actions, scenes, disabled, onAction, onJump
   return <div className={"fa-branch fa-" + name.toLowerCase() + (value === "none" ? " none" : "")}>
     <span className="fa-tag">{name}</span>
     <span className="fa-glyph" aria-hidden>{info.glyph || "·"}</span>
-    <select className="input" aria-label={"动作 " + name} value={value} disabled={disabled}
+    <Select className="input" aria-label={"动作 " + name} value={value} disabled={disabled}
       title={actions.find((a) => a.value === value)?.note} onChange={(e) => onAction(e.target.value as FollowActionType)}>
       {actions.map((a) => <option key={a.value} value={a.value} title={a.note}>{a.label}</option>)}
-    </select>
-    {value === "jump" && <select className="input fa-jump" aria-label={"跳转目标 " + name} value={Math.min(jump, Math.max(0, scenes.length - 1))}
+    </Select>
+    {value === "jump" && <Select className="input fa-jump" aria-label={"跳转目标 " + name} value={Math.min(jump, Math.max(0, scenes.length - 1))}
       disabled={disabled} onChange={(e) => onJump(Number(e.target.value))}>
       {scenes.map((row, i) => <option key={row.id} value={i}>{i + 1} · {row.name}</option>)}
-    </select>}
+    </Select>}
   </div>;
 }
 

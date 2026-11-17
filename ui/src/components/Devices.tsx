@@ -25,6 +25,7 @@ import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
 import { SamplerPanel, isSamplerType } from "./Sampler";
 import { DynamicsPanel, DYNAMICS_WIDTH, isDynamicsType } from "./device/DynamicsPanels";
 import type { DeviceContext } from "./device/kit";
+import { Select } from "./Select";
 
 export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; modulatorIds?: string[]; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[]; defaultValue?: number; step?: number; unit?: string }
@@ -205,12 +206,12 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
         {!fault && shown.map((x) => (
           <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
             onContextMenu={(e) => paramMenu(e, x)}>
-            {x.choices?.length ? <select className="input builtin-choice" aria-label={x.name} disabled={!!x.macroId}
+            {x.choices?.length ? <Select className="input builtin-choice" aria-label={x.name} disabled={!!x.macroId}
               data-midi-target={JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id } })}
               value={Math.round(x.normalized * (x.choices.length - 1))}
               onChange={(e) => void set(x, Number(e.target.value) / Math.max(1, x.choices!.length - 1))}>
               {x.choices.map((option, index) => <option value={index} key={option}>{option}</option>)}
-            </select> : <ParamKnob p={p} x={x} load={load} set={set} />}
+            </Select> : <ParamKnob p={p} x={x} load={load} set={set} />}
             <span className="pn">{sampler ? x.name.replace(/^第 \d+ 垫 /, "") : x.name}</span>
             <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
           </div>

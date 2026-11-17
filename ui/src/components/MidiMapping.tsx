@@ -4,6 +4,7 @@ import { backend, cmd, useStore } from "../store";
 import { sourceLabel, targetKey, type MidiMap, type MidiTarget } from "../lib/midiMapping";
 import { openMenu, setContextMenuExtension, type MenuItem } from "./Menu";
 import { MidiControllerSettings } from "./MidiControllers";
+import { Select } from "./Select";
 
 type MappingState = { mode: boolean; rows: MidiMap[]; learning: boolean; learnedId: string; selectionSerial: number; inputs: { id: string; enabled: boolean }[] };
 export const useMidiMapping = create<MappingState>(() => ({ mode: false, rows: [], learning: false, learnedId: "", selectionSerial: 0, inputs: [] }));
@@ -155,18 +156,18 @@ export function MidiMappingSettings() {
       </div>)}
       {!rows.length && <p className="settings-hint">尚无映射</p>}
     </div>
-    <div className="midi-map-add"><select className="input" aria-label="选择学习目标" defaultValue="" onChange={(e) => { if (e.target.value) void learnMidi(JSON.parse(e.target.value)); e.target.value = ""; }}><option value="">选择焦点或走带目标并学习…</option>{choices.map(([label, t]) => <option key={targetKey(t)} value={JSON.stringify(t)}>{label}</option>)}</select></div>
+    <div className="midi-map-add"><Select className="input" aria-label="选择学习目标" defaultValue="" onChange={(e) => { if (e.target.value) void learnMidi(JSON.parse(e.target.value)); e.target.value = ""; }}><option value="">选择焦点或走带目标并学习…</option>{choices.map(([label, t]) => <option key={targetKey(t)} value={JSON.stringify(t)}>{label}</option>)}</Select></div>
     {editing && <form className="midi-map-editor" onSubmit={(e) => { e.preventDefault(); void change("midi_map.update", { ...editing, id: editing.id }); }}>
       <label>名称<input className="input" value={editing.name} onChange={(e) => field("name", e.target.value)} /></label>
-      <label>目标<select className="input" value={JSON.stringify(editing.target)} onChange={(e) => field("target", JSON.parse(e.target.value))}>{choices.map(([name, t]) => <option key={targetKey(t)} value={JSON.stringify(t)}>{name}</option>)}</select></label>
-      <label>输入端口<select className="input" value={editing.source.device} onChange={(e) => source("device", e.target.value)}><option value="*">所有已启用端口</option>{Array.from(new Set([editing.source.device, ...inputs.map((p) => p.id)])).filter((p) => p !== "*").map((p) => <option key={p}>{p}</option>)}</select></label>
-      <label>消息<select className="input" value={editing.source.type} onChange={(e) => source("type", e.target.value)}>{[["cc", "CC"], ["cc14", "14 位 CC"], ["nrpn", "NRPN"], ["pitch", "弯音"], ["pressure", "通道触后"], ["note", "音符"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label>目标<Select className="input" value={JSON.stringify(editing.target)} onChange={(e) => field("target", JSON.parse(e.target.value))}>{choices.map(([name, t]) => <option key={targetKey(t)} value={JSON.stringify(t)}>{name}</option>)}</Select></label>
+      <label>输入端口<Select className="input" value={editing.source.device} onChange={(e) => source("device", e.target.value)}><option value="*">所有已启用端口</option>{Array.from(new Set([editing.source.device, ...inputs.map((p) => p.id)])).filter((p) => p !== "*").map((p) => <option key={p}>{p}</option>)}</Select></label>
+      <label>消息<Select className="input" value={editing.source.type} onChange={(e) => source("type", e.target.value)}>{[["cc", "CC"], ["cc14", "14 位 CC"], ["nrpn", "NRPN"], ["pitch", "弯音"], ["pressure", "通道触后"], ["note", "音符"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
       <label>通道<input className="input" type="number" min={1} max={16} value={editing.source.channel} onChange={(e) => source("channel", +e.target.value)} /></label>
       <label>编号<input className="input" type="number" min={0} max={editing.source.type === "nrpn" ? 16383 : 127} value={editing.source.number} onChange={(e) => source("number", +e.target.value)} /></label>
-      <label>编码<select className="input" value={editing.source.encoding} onChange={(e) => source("encoding", e.target.value)}>{[["absolute", "绝对值"], ["twos_complement", "二进制补码"], ["offset_64", "偏移 64"], ["sign_magnitude", "符号位"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <label>接管<select className="input" value={editing.takeover} onChange={(e) => field("takeover", e.target.value)}>{[["pickup", "拾取（默认）"], ["jump", "跳变"], ["scaling", "按比例"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <label>按钮<select className="input" value={editing.buttonMode} onChange={(e) => field("buttonMode", e.target.value)}>{[["toggle", "切换"], ["momentary", "瞬时"], ["trigger", "触发"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <label>曲线<select className="input" value={editing.curve} onChange={(e) => field("curve", e.target.value)}><option value="linear">线性（音量为 dB 线性）</option><option value="log">对数</option></select></label>
+      <label>编码<Select className="input" value={editing.source.encoding} onChange={(e) => source("encoding", e.target.value)}>{[["absolute", "绝对值"], ["twos_complement", "二进制补码"], ["offset_64", "偏移 64"], ["sign_magnitude", "符号位"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+      <label>接管<Select className="input" value={editing.takeover} onChange={(e) => field("takeover", e.target.value)}>{[["pickup", "拾取（默认）"], ["jump", "跳变"], ["scaling", "按比例"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+      <label>按钮<Select className="input" value={editing.buttonMode} onChange={(e) => field("buttonMode", e.target.value)}>{[["toggle", "切换"], ["momentary", "瞬时"], ["trigger", "触发"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
+      <label>曲线<Select className="input" value={editing.curve} onChange={(e) => field("curve", e.target.value)}><option value="linear">线性（音量为 dB 线性）</option><option value="log">对数</option></Select></label>
       {(["min", "max", "timeoutMs"] as const).map((k) => <label key={k}>{{ min: "最小值", max: "最大值", timeoutMs: "松手超时（毫秒）" }[k]}<input className="input" type="number" step="any" value={editing[k]} onChange={(e) => field(k, +e.target.value)} /></label>)}
       <label><input type="checkbox" checked={editing.invert} onChange={(e) => field("invert", e.target.checked)} />反向</label>
       <label><input type="checkbox" checked={editing.forward} onChange={(e) => field("forward", e.target.checked)} />同时送到轨道</label>

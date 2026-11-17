@@ -21,6 +21,7 @@ import { openPresetSave } from "./Presets";
 import { openTrackVersions } from "./TrackVersions";
 import { openTrackMacros } from "./TrackMacros";
 import { SideResize, useSideWidth } from "./SideResize";
+import { Select } from "./Select";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -138,13 +139,13 @@ function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; 
   return (
     <div className="kv" style={{ gridTemplateColumns: "34px 1fr" }}>
       <span className="label">输入</span>
-      <select className="input" value={input ?? ""} disabled={recording}
+      <Select className="input" value={input ?? ""} disabled={recording}
         title={kind === "instrument" ? "MIDI 输入（键盘）" : "音频输入（麦克风 / 声卡）"}
         onChange={(e) => cmd("track.input", { trackId, inputId: e.target.value || null })}>
         <option value="">{usable.length ? "无" : kind === "instrument" ? "未检测到 MIDI 设备" : "未检测到音频输入"}</option>
         {input && !usable.some((i) => i.id === input) && <option value={input} disabled>已分配的输入不可用</option>}
         {usable.map((i) => <option key={i.id} value={i.id} title={i.name}>{inputLabel(i)}</option>)}
-      </select>
+      </Select>
     </div>
   );
 }
@@ -196,10 +197,10 @@ function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolea
             const key = `fade${side}Curve` as const;
             return <label className="clip-setting" key={key}>
               <span className="label">{side === "In" ? "淡入曲线" : "淡出曲线"}</span>
-              <select className="input" value={clip[key] ?? "linear"}
+              <Select className="input" value={clip[key] ?? "linear"}
                 onChange={(e) => void cmd("clip.audio_set", { clipId: clip.id, [key]: e.target.value })}>
                 {Object.entries(fadeNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
+              </Select>
             </label>;
           })}
         </div>
@@ -238,10 +239,10 @@ export function Inspector() {
             <button className="btn small" onClick={() => openTakes(selectedClip.id)}><I.Piano size={12} />MIDI 录次 · {selectedClip.midiTakeStack.takes.length} 遍</button>
           </div>}<div className="kv route-pick">
             <span className="label">通道</span>
-            <select className="input" aria-label="片段 MIDI 通道" value={selectedClip.midiChannel ?? 1}
+            <Select className="input" aria-label="片段 MIDI 通道" value={selectedClip.midiChannel ?? 1}
               onChange={(e) => cmd("midi.channel_set", { clipId: selectedClip.id, midiChannel: Number(e.target.value) })}>
               {Array.from({ length: 16 }, (_, i) => <option value={i + 1} key={i}>MIDI {i + 1}</option>)}
-            </select>
+            </Select>
           </div></div>
         </Section>}
         {t ? (

@@ -3,6 +3,7 @@ import type { Clip, CrossfadeCurve, CrossfadePlan, Session } from "../bridge/typ
 import { fadeGain } from "../lib/fades";
 import { backend, cmd, translateError, useStore } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 export function crossfadePair(session: Session | null, ids: string[]): [Clip, Clip] | null {
   if (!session || ids.length !== 2) return null;
@@ -91,9 +92,9 @@ function CrossfadeForm({ ids, pair, session }: { ids: [string, string]; pair: [C
         <div className="crossfade-settings">
           <label>长度 (ms)<input className="input" type="number" min={0} max={86400000} step="any" autoFocus
             placeholder="按当前接缝" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} /></label>
-          <label>曲线<select className="input" value={curve} disabled={busy} onChange={(e) => setCurve(e.target.value as CrossfadeCurve)}>
+          <label>曲线<Select className="input" value={curve} disabled={busy} onChange={(e) => setCurve(e.target.value as CrossfadeCurve)}>
             <option value="equal_power">等功率</option><option value="linear">等增益</option>
-          </select></label>
+          </Select></label>
         </div>
         <div className="crossfade-result" aria-live="polite">
           {!pair ? "所选片段已移除或不可编辑" : !valid ? "请输入有效的毫秒数" : shown?.error ? shown.error : !plan ? "正在计算接缝…"

@@ -9,6 +9,7 @@ import { backend, cmd, transportRef, useStore } from "../store";
 import { ValueKnob } from "./device/kit";
 import * as I from "./Icons";
 import "./chord-pads.css";
+import { Select } from "./Select";
 
 const KEYS_STORAGE = "afm.chordpads.keys";
 const readKeysPref = () => { try { return localStorage.getItem(KEYS_STORAGE) === "1"; } catch { return false; } };
@@ -170,19 +171,19 @@ export function ChordPads() {
 
   return <div className="cpad">
     <div className="cpad-bar">
-      <select className="input cpad-track" aria-label="和弦板轨道" value={track.id}
+      <Select className="input cpad-track" aria-label="和弦板轨道" value={track.id}
         onChange={(e) => useStore.getState().selectTrack(e.target.value)}>
         {list.map((t) => <option key={t.id} value={t.id}>{t.name}{t.frozen ? "（已冻结）" : ""}</option>)}
-      </select>
+      </Select>
       <button className={"btn small" + (state?.enabled ? " on" : "")} disabled={!editable} aria-pressed={!!state?.enabled}
         title="启用后，MIDI 键盘触发区内的键会弹出整个和弦" onClick={() => save({ enabled: !state?.enabled })}>
         <span className={"cpad-led" + (state?.enabled ? " on" : "")} />{state?.enabled ? "已启用" : "已关闭"}
       </button>
       <span className="cpad-sep" />
       <span className="cpad-label">调性</span>
-      <select className="input cpad-key" aria-label="调性主音" value={activeKey.root} onChange={(e) => setKey({ ...activeKey, root: Number(e.target.value) })}>
+      <Select className="input cpad-key" aria-label="调性主音" value={activeKey.root} onChange={(e) => setKey({ ...activeKey, root: Number(e.target.value) })}>
         {TONES.map((t, i) => <option key={t} value={i}>{t}</option>)}
-      </select>
+      </Select>
       <div className="seg" role="group" aria-label="大小调">
         {(["major", "minor"] as const).map((sc) => <button key={sc} className={"btn" + (activeKey.scale === sc ? " on" : "")}
           aria-pressed={activeKey.scale === sc} onClick={() => setKey({ ...activeKey, scale: sc })}>{sc === "major" ? "大调" : "小调"}</button>)}
@@ -243,21 +244,21 @@ export function ChordPads() {
           </div>
         </div>
         <label className="cpad-field"><span>品质</span>
-          <select className="input" aria-label="和弦品质" value={pad.quality} disabled={!editable} onChange={(e) => setPad(selected, { quality: e.target.value })}>
+          <Select className="input" aria-label="和弦品质" value={pad.quality} disabled={!editable} onChange={(e) => setPad(selected, { quality: e.target.value })}>
             {Object.entries(QUALITIES).map(([id, q]) => <option key={id} value={id}>{q.label}{q.suffix ? " · " + q.suffix : ""}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="cpad-field"><span>转位</span>
-          <select className="input" aria-label="转位" value={pad.inversion} disabled={!editable} onChange={(e) => setPad(selected, { inversion: Number(e.target.value) })}>
+          <Select className="input" aria-label="转位" value={pad.inversion} disabled={!editable} onChange={(e) => setPad(selected, { inversion: Number(e.target.value) })}>
             {Array.from({ length: toneCount(pad.quality) }, (_, i) => <option key={i} value={i}>{INVERSION_LABELS[i]}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="cpad-field"><span>低音</span>
-          <select className="input" aria-label="斜线低音" value={pad.bass ?? -1} disabled={!editable}
+          <Select className="input" aria-label="斜线低音" value={pad.bass ?? -1} disabled={!editable}
             onChange={(e) => setPad(selected, { bass: Number(e.target.value) < 0 ? null : Number(e.target.value) })}>
             <option value={-1}>跟随和弦</option>
             {TONES.map((t, i) => <option key={t} value={i}>/{t}</option>)}
-          </select>
+          </Select>
         </label>
         <button className="btn small" disabled={!editable || !!session.recording} title="在播放头所在小节写入这个和弦，覆盖这一小节原有的和弦"
           onClick={() => writeToChordTrack(pad)}>写入和弦轨（当前小节）</button>
@@ -283,15 +284,15 @@ export function ChordPads() {
         <ValueKnob label="扫弦" value={state.strumMs} min={0} max={200} defaultValue={0} size="s" disabled={!editable}
           format={(v) => v < 1 ? "同时" : Math.round(v) + " ms"} onCommit={(v) => save({ strumMs: Math.round(v) })} />
         <label className="cpad-field cpad-count"><span>格子数</span>
-          <select className="input" aria-label="格子数" value={pads.length} disabled={!editable} onChange={(e) => resize(Number(e.target.value))}>
+          <Select className="input" aria-label="格子数" value={pads.length} disabled={!editable} onChange={(e) => resize(Number(e.target.value))}>
             {[4, 6, 7, 8, 12, 16].map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="cpad-field cpad-count"><span>触发起点</span>
-          <select className="input" aria-label="触发起始键" value={triggerLow} disabled={!editable} onChange={(e) => save({ triggerNote: Number(e.target.value) })}>
+          <Select className="input" aria-label="触发起始键" value={triggerLow} disabled={!editable} onChange={(e) => save({ triggerNote: Number(e.target.value) })}>
             {Array.from({ length: 128 - Math.max(1, pads.length) + 1 }, (_, n) => n).filter((n) => n % 12 === 0 || n === triggerLow)
               .map((n) => <option key={n} value={n}>{noteLabel(n)}</option>)}
-          </select>
+          </Select>
         </label>
       </aside>}
     </div>}

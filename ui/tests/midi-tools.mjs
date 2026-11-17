@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { selectShim } from "./select-shim.mjs";
 const require = createRequire(import.meta.url);
 const compile = async (relative, plugins = []) => {
   const result = await build({ entryPoints: [fileURLToPath(new URL(relative, import.meta.url))], bundle: true, write: false,
-    format: "cjs", platform: "node", jsx: "automatic", external: ["react/jsx-runtime"], plugins });
+    format: "cjs", platform: "node", jsx: "automatic", external: ["react/jsx-runtime"], plugins: [selectShim, ...plugins] });
   const module = { exports: {} };
   new Function("require", "module", "exports", result.outputFiles[0].text)(require, module, module.exports);
   return module.exports;

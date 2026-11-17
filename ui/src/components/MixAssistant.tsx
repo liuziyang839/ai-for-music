@@ -4,6 +4,7 @@ import type { MixAuditionState, MixGoal, MixParameterChange, MixPlanResponse, Mi
 import { backend, cmd, useStore } from "../store";
 import { Group, Readout } from "./device/kit";
 import "./mix-assistant.css";
+import { Select } from "./Select";
 
 const GOALS: [MixGoal, string, string][] = [
   ["balanced", "均衡通透", "频谱自然衔接，保留原始动态余量与空间层次"],
@@ -404,7 +405,7 @@ function MixAssistantModal() {
               <div className="mix-inline-fields" style={{ marginTop: 6 }}>
                 <label>
                   参考源
-                  <select
+                  <Select
                     aria-label="参考音频来源"
                     disabled={busy}
                     value={refMode}
@@ -413,7 +414,7 @@ function MixAssistantModal() {
                     <option value="none">不使用参考曲（按风格目标求解）</option>
                     <option value="file">外部参考音频文件</option>
                     {audioClips.length > 0 && <option value="clip">工程内音频片段</option>}
-                  </select>
+                  </Select>
                 </label>
                 {refMode === "file" && (
                   <>
@@ -426,7 +427,7 @@ function MixAssistantModal() {
                   </>
                 )}
                 {refMode === "clip" && (
-                  <select
+                  <Select
                     aria-label="参考音频片段"
                     disabled={busy}
                     value={referenceClipId}
@@ -434,7 +435,7 @@ function MixAssistantModal() {
                   >
                     <option value="">请选择音频片段…</option>
                     {audioClips.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-                  </select>
+                  </Select>
                 )}
               </div>
             </Group>
@@ -474,14 +475,14 @@ function MixAssistantModal() {
                       <i className="mix-role-dot" style={{ background: t.color }} />
                       {t.name}
                     </span>
-                    <select
+                    <Select
                       aria-label={`${t.name} 角色`}
                       disabled={busy}
                       value={roles[t.id] ?? "auto"}
                       onChange={(e) => setRoles({ ...roles, [t.id]: e.currentTarget.value as MixTrackRole })}
                     >
                       {ROLE_OPTIONS.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
-                    </select>
+                    </Select>
                   </div>
                 ))}
               </div>
