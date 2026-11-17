@@ -89,8 +89,48 @@ check('key-dependent chromatic spelling and minor signatures',()=>{
  for(const [root,fifths] of [[0,-3],[2,-1],[4,1],[6,3],[7,-2],[11,2]]) assert.equal(N.keyFifths({root,mode:'minor'}),fifths);
 });
 check('half-grid cleaning can be disabled',()=>{
- const ns=[note('a',60,0,1/3),note('b',62,1/3,1/3),note('c',64,2/3,.5),note('d',65,1.5,.5)];
+ const ns=[note('a',60,0,1/3),note('b',62,1/3,1/3),note('c',64,2/3,2/3),note('d',65,1.5,.5),note('end-grid',67,1+5/6,1/6)];
+ // A sixteenth-triplet onset in beat two keeps c's end on that beat's triplet grid.
  const total=(s,id)=>s.staves[0].measures.flatMap(m=>m.voices.flatMap(v=>v.events)).filter(e=>e.sourceIds.includes(id)).reduce((n,e)=>n+e.durationTicks,0);
  assert.equal(total(score(ns,{grid:'auto',clean:false}),'c'),64);
  assert.equal(total(score(ns,{grid:'auto',clean:true}),'c'),80);
+});
+// Exact snapshots include local onset, integer duration, glyph, tuplet brackets and per-note ties.
+const eventSnapshot = v => v.events.map(e => ({
+ start:e.startTick, ticks:e.durationTicks, pitches:e.notes.map(n=>n.pitch),
+ duration:e.durations[0], tuplet:e.tuplet ?? null,
+ ties:e.notes.map(n=>[n.tieStop,n.tieStart]),
+}));
+const expectedEvent = (start,ticks,pitches,value,dots=0,triplet=null,ties=pitches.map(()=>[false,false])) =>
+ ({start,ticks,pitches,duration:{value,dots},tuplet:triplet,ties});
+const tripletMark = (group,start,stop) => ({actual:3,normal:2,group,start,stop});
+check('real clip: local triplets, independent end grid and aligned half',()=>{
+ const input=[[48,8,3.5],[52,8,3.5],[55,8,3.5],[69,8,1/3],[71,8+1/3,1/3],[72,8+2/3,1/3],[74,9,1],[76,10,2]].map(([p,s,l],i)=>note('real'+i,p,s,l));
+ const s=score(input,{grid:'auto',staves:'grand',lengthBeats:16});
+ assert.equal(s.staves[0].measures.length,4,'keep clip length rest padding');
+ assert.deepEqual(eventSnapshot(s.staves[0].measures[2].voices[0]),[
+  expectedEvent(0,32,[69],'8',0,tripletMark(8,true,false)),
+  expectedEvent(32,32,[71],'8',0,tripletMark(8,false,false)),
+  expectedEvent(64,32,[72],'8',0,tripletMark(8,false,true)),
+  expectedEvent(96,96,[74],'q'), expectedEvent(192,192,[76],'h'),
+ ]);
+ assert.deepEqual(eventSnapshot(s.staves[1].measures[2].voices[0]),[
+  expectedEvent(0,288,[55,52,48],'h',1,null,[[false,true],[false,true],[false,true]]),
+  expectedEvent(288,48,[55,52,48],'8',0,null,[[true,false],[true,false],[true,false]]),
+  expectedEvent(336,48,[],'8'),
+ ]);
+});
+check('same staff: held whole chord in voice two under triplet melody',()=>{
+ const s=score([note('lo',48,0,4),note('mid',52,0,4),note('hi',55,0,4),...Array.from({length:3},(_,i)=>note('mel'+i,72+i,i/3,1/3))],{grid:'auto'});
+ assert.deepEqual(eventSnapshot(s.staves[0].measures[0].voices[1]),[expectedEvent(0,384,[55,52,48],'w')]);
+ assert.deepEqual(eventSnapshot(s.staves[0].measures[0].voices[0]),[
+  expectedEvent(0,32,[72],'8',0,tripletMark(0,true,false)),
+  expectedEvent(32,32,[73],'8',0,tripletMark(0,false,false)),
+  expectedEvent(64,32,[74],'8',0,tripletMark(0,false,true)),
+  expectedEvent(96,96,[],'q'), expectedEvent(192,192,[],'h'),
+ ]);
+});
+check('triplet-only bar exact events',()=>{
+ const s=score(Array.from({length:12},(_,i)=>note('trip'+i,72,i/3,1/3)),{grid:'auto'});
+ assert.deepEqual(eventSnapshot(s.staves[0].measures[0].voices[0]),Array.from({length:12},(_,i)=>expectedEvent(i*32,32,[72],'8',0,tripletMark(Math.floor(i/3),i%3===0,i%3===2))));
 });

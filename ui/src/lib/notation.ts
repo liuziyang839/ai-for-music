@@ -4,7 +4,7 @@ export interface MidiScoreNote { id: string; pitch: number; startBeat: number; l
 export interface Meter { beat: number; numerator: number; denominator: number }
 export interface ScoreKey { root: number; mode: "major" | "minor" }
 export type Grid = "auto" | "1/4" | "1/8" | "1/16" | "1/32" | "1/8T" | "1/16T";
-export interface NotationOptions { grid?: Grid; staves?: "auto" | "treble" | "bass" | "grand"; split?: number; clean?: boolean }
+export interface NotationOptions { grid?: Grid; staves?: "auto" | "treble" | "bass" | "grand"; split?: number; clean?: boolean; /** Clip length in beats: bars continue (with rests) to here. */ lengthBeats?: number }
 export type Alter = -2 | -1 | 0 | 1 | 2;
 export interface Spelling { step: "C" | "D" | "E" | "F" | "G" | "A" | "B"; alter: Alter; octave: number }
 export interface ScoreNote extends Spelling { pitch: number; sourceIds: string[]; accidental?: Alter; tieStart: boolean; tieStop: boolean }
@@ -42,7 +42,7 @@ export function spellPitch(pitch: number, fifths: number): Spelling {
   return { step: steps[i], alter: alter as Alter, octave: (pitch - naturals[i] - alter) / 12 - 1 };
 }
 const grids: Record<Exclude<Grid, "auto">, number> = { "1/4": 96, "1/8": 48, "1/16": 24, "1/32": 12, "1/8T": 32, "1/16T": 16 };
-interface QNote { id: string; pitch: number; start: number; end: number; grid: number }
+interface QNote { id: string; pitch: number; start: number; end: number; grid: number; endGrid: number }
 function autoGrid(onsets: number[]): number {
   const error = (g: number) => onsets.reduce((sum, x) => sum + Math.pow(x - Math.round(x / g) * g, 2), 0) / Math.max(1, onsets.length);
   // Coarsest onset grid within 30 ms at 120 BPM; straight durations retain 16th-note resolution.
@@ -61,6 +61,7 @@ function pieces(start: number, end: number, meter: Meter, triplet: boolean): { s
       if (triplet) return c.duration.dots === 0 && start % c.ticks === 0;
       // Long notes align to their base; offbeat notes cannot hide beat boundaries.
       if (c.ticks >= unit) {
+        if (c.duration.dots === 2) return false;
         if (unit === 144) return c.ticks % unit === 0 && start % c.ticks === 0;
         if (c.duration.dots === 0) return start % c.ticks === 0;
         const base = c.ticks / (2 - 1 / 2 ** c.duration.dots);
@@ -87,15 +88,18 @@ export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[]
     const b = beatIndex(n.startBeat + offsetBeats);
     if (!beatGrids.has(b)) beatGrids.set(b, autoGrid(notes.filter(x => beatIndex(x.startBeat + offsetBeats) === b).map(x => x.startBeat * 96 + offset)));
   }
+  const gridAt = (beat: number) => options.grid && options.grid !== "auto"
+    ? grids[options.grid] : beatGrids.get(beatIndex(beat)) ?? 24;
   const quantized: QNote[] = notes.map(n => {
-    const grid = options.grid && options.grid !== "auto" ? grids[options.grid] : beatGrids.get(beatIndex(n.startBeat + offsetBeats))!;
+    const grid = gridAt(n.startBeat + offsetBeats);
+    const endGrid = gridAt(n.startBeat + n.lengthBeats + offsetBeats);
     const start = Math.max(0, Math.round((n.startBeat * 96 + offset) / grid + 1e-9) * grid);
-    return { id: n.id, pitch: n.pitch, start, end: Math.max(start + grid, Math.round(((n.startBeat + n.lengthBeats) * 96 + offset) / grid + 1e-9) * grid), grid };
+    return { id: n.id, pitch: n.pitch, start, end: Math.max(start + Math.min(grid, endGrid), Math.round(((n.startBeat + n.lengthBeats) * 96 + offset) / endGrid + 1e-9) * endGrid), grid, endGrid };
   });
   const fifths = keyFifths(key), split = options.split ?? 60;
   const clefs: ("treble" | "bass")[] = options.staves === "treble" ? ["treble"] : options.staves === "bass" ? ["bass"] : ["treble", "bass"];
   const bars: { start: number; end: number; meter: Meter }[] = [];
-  const last = Math.max(offset + 1, ...quantized.map(n => n.end));
+  const last = Math.max(offset + 1, offset + Math.round(Math.max(0, options.lengthBeats ?? 0) * 96), ...quantized.map(n => n.end));
   let start = 0;
   while (start < last) {
     const m = meters.filter(m => (m.beat === 0 ? 0 : Math.round(m.beat * 96) + offset) <= start).at(-1) ?? meters[0];
@@ -122,14 +126,19 @@ export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[]
       const durationTicks = bar.end - bar.start;
       const vs: ScoreVoice[] = voices.map((v, vi) => {
         const relevant = v.filter(n => n.start < bar.end && n.end > bar.start);
-        const tripletBoundaries: number[] = [];
-        if (relevant.some(n => n.grid === 32 || n.grid === 16)) for (let t = bar.start + 96; t < bar.end; t += 96) tripletBoundaries.push(t);
+        // Tuplet regions belong to this voice's endpoints outside the straight 32nd grid,
+        // not to a note's onset grid for its entire sustain or to the whole bar.
+        const tripletBeats = new Set<number>();
+        for (const n of relevant) for (const [tick, grid] of [[n.start, n.grid], [n.end, n.endGrid]]) {
+          if ((grid === 32 || grid === 16) && tick % 12 !== 0) tripletBeats.add(Math.floor(tick / 96));
+        }
+        const tripletBoundaries = [...tripletBeats].flatMap(beat => [beat * 96, (beat + 1) * 96]).filter(t => t > bar.start && t < bar.end);
         const boundaries = [...new Set([bar.start, bar.end, ...tripletBoundaries, ...relevant.flatMap(n => [Math.max(bar.start, n.start), Math.min(bar.end, n.end)])])].sort((a, b) => a - b);
         const events: ScoreEvent[] = [];
         for (let i = 0; i < boundaries.length - 1; i++) {
           const a = boundaries[i], b = boundaries[i + 1], active = relevant.filter(n => n.start <= a && n.end >= b);
           const wholeRest = !relevant.length;
-          const triplet = active.some(n => n.grid === 32 || n.grid === 16) || a % 12 !== 0 || b % 12 !== 0;
+          const triplet = tripletBeats.has(Math.floor(a / 96));
           const ps = wholeRest ? [{ start: 0, ticks: durationTicks, duration: { value: "w" as const, dots: 0 } }] : pieces(a - bar.start, b - bar.start, bar.meter, triplet);
           for (const p of ps) {
             const absolute = p.start + bar.start;
