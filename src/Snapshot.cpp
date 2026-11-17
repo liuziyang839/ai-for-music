@@ -22,6 +22,7 @@
 #include "Articulations.h"
 #include "MidiTools.h"
 #include "Arpeggiator.h"
+#include "ChordPads.h"
 #include "AiPlayers.h"
 #include "FollowActions.h"
 
@@ -181,6 +182,8 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
     describeFolder(*t,trackState);
     trackState.getDynamicObject()->setProperty("arpeggiator", arpeggiatorSettings(*t));
+    if (hasChordPadsPreset(*t))
+        trackState.getDynamicObject()->setProperty("chordPads", chordPadsSettings(*t));
     describeVca(*t, trackState);
     if (auto rack = drumRackSnapshot(*t); rack.isObject()) trackState.getDynamicObject()->setProperty("drumRack", rack);
     if (auto versions = trackVersionIndicator(*t); versions.isObject())

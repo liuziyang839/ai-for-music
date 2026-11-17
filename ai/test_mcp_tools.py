@@ -478,6 +478,48 @@ class ToolTests(unittest.TestCase):
                 "modulators": getattr(self, "mock_modulators", []),
                 "revision": self.state["revision"],
             }
+        elif method == "chordpads.get":
+            self.assertIsNone(expected_revision)
+            default_pads = [
+                {"root": 0, "quality": "major", "inversion": 0, "bass": None, "symbol": "C"},
+                {"root": 2, "quality": "minor", "inversion": 0, "bass": None, "symbol": "Dm"},
+                {"root": 4, "quality": "minor", "inversion": 0, "bass": None, "symbol": "Em"},
+                {"root": 5, "quality": "major", "inversion": 0, "bass": None, "symbol": "F"},
+                {"root": 7, "quality": "major", "inversion": 0, "bass": None, "symbol": "G"},
+                {"root": 9, "quality": "minor", "inversion": 0, "bass": None, "symbol": "Am"},
+                {"root": 11, "quality": "diminished", "inversion": 0, "bass": None, "symbol": "Bdim"},
+                {"root": 7, "quality": "dominant7", "inversion": 0, "bass": None, "symbol": "G7"},
+            ]
+            result = {
+                "trackId": params["trackId"],
+                "enabled": False,
+                "pads": default_pads,
+                "triggerNote": 36,
+                "octave": 4,
+                "voiceLeading": True,
+                "spread": "close",
+                "bass": True,
+                "strumMs": 0,
+                "latencySamples": 0,
+                "revision": self.state["revision"],
+                **getattr(self, "mock_chordpads", {}),
+            }
+        elif method == "chordpads.suggest":
+            self.assertIsNone(expected_revision)
+            r = params.get("root", 0)
+            sc = params.get("scale", "major")
+            st = params.get("style", "triads")
+            result = {
+                "pads": [
+                    {"root": r, "quality": "minor7" if (sc == "minor" and st == "sevenths") else ("minor" if sc == "minor" else ("major7" if st == "sevenths" else "major")), "inversion": 0, "bass": None, "symbol": "C"},
+                ] * 8
+            }
+        elif method == "chordpads.trigger":
+            self.assertIsNone(expected_revision)
+            result = {
+                "pad": params["pad"],
+                "notes": [48, 60, 64, 67] if params.get("on") else [],
+            }
         else:
             if method == "warp.set" and expected_revision != self.state["revision"]:
                 return {"id": request_id, "ok": False, "revision": self.state["revision"],
@@ -649,6 +691,19 @@ class ToolTests(unittest.TestCase):
                           "revision": self.state["revision"] + 1,
                       },
                       "modulator.remove": {"trackId": params.get("trackId", "t1"), "modulatorId": params.get("modulatorId", "mod1")},
+                      "chordpads.set": {
+                          "trackId": params.get("trackId", "t1"),
+                          "enabled": params.get("enabled", False),
+                          "pads": params.get("pads", [{"root": 0, "quality": "major", "inversion": 0, "bass": None, "symbol": "C"}]),
+                          "triggerNote": params.get("triggerNote", 36),
+                          "octave": params.get("octave", 4),
+                          "voiceLeading": params.get("voiceLeading", True),
+                          "spread": params.get("spread", "close"),
+                          "bass": params.get("bass", True),
+                          "strumMs": params.get("strumMs", 0),
+                          "latencySamples": 0,
+                          "revision": self.state["revision"] + 1,
+                      },
                       "project.save": {"path": "C:/Projects/Song"}}.get(method, True)
             if method == "routing.sidechain_set":
                 result = params.copy()
@@ -683,7 +738,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 244)
+        self.assertEqual(len(tools), 248)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -693,11 +748,16 @@ class ToolTests(unittest.TestCase):
                          'scene.follow_set', 'scene.follow_seed', 'midi.note_chance_set',
                          'midi_logical', 'midi_logical_presets', 'midi_logical_preset_save', 'midi_logical_preset_delete',
                          'modulator_get', 'modulator_configure', 'modulator_remove',
+                         'chordpads_get', 'chordpads_set', 'chordpads_suggest', 'chordpads_trigger',
                          'pattern.get', 'pattern.save', 'pattern.lane_set', 'pattern.lane_remove',
                          'pattern.place', 'pattern.move_instance', 'pattern.duplicate_instance',
                          'pattern.trim_instance', 'pattern.remove_instance', 'pattern.make_unique',
                          'pattern.detach', 'pattern.remove', 'pattern.from_clips'} <= set(tools))
         self.assertTrue(tools['modulator_get'].annotations.readOnlyHint)
+        self.assertTrue(tools['chordpads_get'].annotations.readOnlyHint)
+        self.assertTrue(tools['chordpads_suggest'].annotations.readOnlyHint)
+        self.assertFalse(tools['chordpads_set'].annotations.readOnlyHint)
+        self.assertFalse(tools['chordpads_trigger'].annotations.readOnlyHint)
         self.assertFalse(tools['modulator_configure'].annotations.readOnlyHint)
         self.assertFalse(tools['modulator_remove'].annotations.readOnlyHint)
         self.assertTrue(tools['midi_logical_presets'].annotations.readOnlyHint)
@@ -996,7 +1056,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 244)
+                self.assertEqual(len(tools), 248)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2833,6 +2893,89 @@ class ToolTests(unittest.TestCase):
                     self.tool(bad_tool, **bad_kwargs)
         self.assertEqual(len(self.calls()), before)
 
+    def test_chordpads_tools_and_validation(self):
+        got = self.tool("chordpads_get", track_id="t1")
+        self.assertEqual(got["track_id"], "t1")
+        self.assertFalse(got["enabled"])
+        self.assertEqual(len(got["pads"]), 8)
+        self.assertEqual(got["trigger_note"], 36)
+        self.assertEqual(self.mutations(), [])
+
+        suggested = self.tool("chordpads_suggest", root="D", scale="major", style="sevenths")
+        self.assertEqual(len(suggested["pads"]), 8)
+        self.assertEqual(self.calls("chordpads.suggest")[-1].args[1], {"root": 2, "scale": "major", "style": "sevenths"})
+        self.assertEqual(self.mutations(), [])
+
+        updated = self.tool(
+            "chordpads_set",
+            track_id="t1",
+            enabled=True,
+            pads=[
+                {"root": "C", "quality": "major7", "inversion": 1, "bass": "G"},
+                {"root": 9, "quality": "minor7", "inversion": 0, "bass": None},
+            ],
+            trigger_note=48,
+            octave=3,
+            voice_leading=True,
+            spread="open",
+            bass=False,
+            strum_ms=25,
+        )
+        self.assertTrue(updated["enabled"])
+        self.assertEqual(updated["octave"], 3)
+        self.assert_request("chordpads.set", {
+            "trackId": "t1",
+            "enabled": True,
+            "pads": [
+                {"root": 0, "quality": "major7", "inversion": 1, "bass": 7},
+                {"root": 9, "quality": "minor7", "inversion": 0, "bass": None},
+            ],
+            "triggerNote": 48,
+            "octave": 3,
+            "voiceLeading": True,
+            "spread": "open",
+            "bass": False,
+            "strumMs": 25,
+        })
+
+        rev_before = self.state["revision"]
+        trig_on = self.tool("chordpads_trigger", track_id="t1", pad=0, on=True, velocity=110)
+        self.assertEqual(trig_on["pad"], 0)
+        self.assertEqual(trig_on["notes"], [48, 60, 64, 67])
+        self.assertEqual(self.calls("chordpads.trigger")[-1].args[1], {"trackId": "t1", "pad": 0, "on": True, "velocity": 110})
+        trig_off = self.tool("chordpads_trigger", track_id="t1", pad=0, on=False)
+        self.assertEqual(trig_off["notes"], [])
+        self.assertEqual(self.calls("chordpads.trigger")[-1].args[1], {"trackId": "t1", "pad": 0, "on": False})
+        self.assertEqual(self.state["revision"], rev_before)
+
+        before = len(self.calls())
+        for bad_tool, bad_kwargs in [
+            ("chordpads_set", {"track_id": "t1"}),
+            ("chordpads_set", {"track_id": "t1", "pads": []}),
+            ("chordpads_set", {"track_id": "t1", "pads": [{"root": 0, "quality": "major"}] * 17}),
+            ("chordpads_set", {"track_id": "t1", "pads": [{"root": 12, "quality": "major"}]}),
+            ("chordpads_set", {"track_id": "t1", "pads": [{"root": 0, "quality": "unknown"}]}),
+            ("chordpads_set", {"track_id": "t1", "pads": [{"root": 0, "quality": "major", "inversion": 3}]}),
+            ("chordpads_set", {"track_id": "t1", "pads": [{"root": 0, "quality": "power", "inversion": 2}]}),
+            ("chordpads_set", {"track_id": "t1", "octave": 0}),
+            ("chordpads_set", {"track_id": "t1", "octave": 8}),
+            ("chordpads_set", {"track_id": "t1", "strum_ms": -1}),
+            ("chordpads_set", {"track_id": "t1", "strum_ms": 201}),
+            ("chordpads_set", {"track_id": "t1", "spread": "wide"}),
+            ("chordpads_set", {"track_id": "t1", "trigger_note": 125, "pads": [{"root": 0, "quality": "major"}] * 4}),
+            ("chordpads_suggest", {"root": 12, "scale": "major"}),
+            ("chordpads_suggest", {"root": 0, "scale": "dorian"}),
+            ("chordpads_suggest", {"root": 0, "scale": "major", "style": "fifths"}),
+            ("chordpads_trigger", {"track_id": "t1", "pad": -1, "on": True}),
+            ("chordpads_trigger", {"track_id": "t1", "pad": 16, "on": True}),
+            ("chordpads_trigger", {"track_id": "t1", "pad": 0, "on": True, "velocity": 0}),
+            ("chordpads_trigger", {"track_id": "t1", "pad": 0, "on": True, "velocity": 128}),
+        ]:
+            with self.subTest(bad_tool=bad_tool, bad_kwargs=bad_kwargs):
+                with self.assertRaises(Exception):
+                    self.tool(bad_tool, **bad_kwargs)
+        self.assertEqual(len(self.calls()), before)
+
 
 class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_official_sdk_handshake_discovery_and_validation(self):
@@ -2842,7 +2985,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 244)
+                self.assertEqual(len(tools.tools), 248)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
@@ -2852,6 +2995,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                                  "scene.follow_set", "scene.follow_seed", "midi.note_chance_set",
                                  "midi_logical", "midi_logical_presets", "midi_logical_preset_save", "midi_logical_preset_delete",
                                  "modulator_get", "modulator_configure", "modulator_remove",
+                                 "chordpads_get", "chordpads_set", "chordpads_suggest", "chordpads_trigger",
                                  "pattern.get", "pattern.save", "pattern.lane_set", "pattern.lane_remove",
                                  "pattern.place", "pattern.move_instance", "pattern.duplicate_instance",
                                  "pattern.trim_instance", "pattern.remove_instance", "pattern.make_unique",

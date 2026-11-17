@@ -1742,3 +1742,51 @@ class ModulatorSettings(InputModel):
         if self.glide is not None:
             out["glide"] = float(self.glide)
         return out
+
+
+_CHORD_TONE_COUNTS: dict[str, int] = {
+    "power": 2,
+    "major": 3, "minor": 3, "diminished": 3, "augmented": 3, "sus2": 3, "sus4": 3,
+    "sixth": 4, "minor6": 4, "dominant7": 4, "major7": 4, "minor7": 4,
+    "half_diminished7": 4, "diminished7": 4, "minor_major7": 4, "add9": 4,
+    "dominant9": 5, "major9": 5, "minor9": 5,
+}
+
+ChordPadSpread = Literal["close", "open"]
+ChordPadSuggestScale = Literal["major", "minor"]
+ChordPadSuggestStyle = Literal["triads", "sevenths"]
+ChordPadTriggerNote = Annotated[int, Field(strict=True, ge=0, le=127, description="First MIDI trigger note, 0..127 (default 36 = C1).")]
+ChordPadOctave = Annotated[int, Field(strict=True, ge=1, le=7, description="Voicing octave, 1..7 (default 4 = C4).")]
+ChordPadStrumMs = Annotated[int, Field(strict=True, ge=0, le=200, description="Low-to-high strum interval in milliseconds, 0..200 (default 0 = simultaneous).")]
+ChordPadIndex = Annotated[int, Field(strict=True, ge=0, le=15, description="Zero-based pad index, 0..(pad_count - 1).")]
+
+
+class ChordPadInput(InputModel):
+    """One chord pad specification in chordpads_set."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    root: Annotated[PitchClass, Field(description="Root pitch class 0..11 (C=0) or note name such as C, F#, Bb.")]
+    quality: Annotated[ChordQuality, Field(description=(
+        "Harmony chord quality: major, minor, diminished, augmented, sus2, sus4, power, "
+        "sixth, minor6, dominant7, major7, minor7, half_diminished7, diminished7, minor_major7, "
+        "add9, dominant9, major9, or minor9."
+    ))]
+    inversion: Annotated[int, Field(strict=True, ge=0, le=4, description="Chord inversion 0..(tone_count - 1).")] = 0
+    bass: Annotated[PitchClass | None, Field(description="Optional slash bass pitch class 0..11 (or null to follow the chord).")] = None
+    symbol: Annotated[str | None, Field(description="Optional read-only symbol from chordpads_get or chordpads_suggest (ignored on input).")] = None
+
+    @model_validator(mode="after")
+    def validate_inversion_for_quality(self) -> ChordPadInput:
+        max_inv = _CHORD_TONE_COUNTS.get(self.quality, 3) - 1
+        if self.inversion < 0 or self.inversion > max_inv:
+            raise ValueError(f"Pad inversion must be an integer between 0 and {max_inv}")
+        return self
+
+    def native(self) -> dict:
+        return {
+            "root": int(self.root),
+            "quality": self.quality,
+            "inversion": int(self.inversion),
+            "bass": int(self.bass) if self.bass is not None else None,
+        }

@@ -431,7 +431,8 @@ var arpeggiatorCommand(Session& session, const String& method, const var& p) {
     if (!existing) {
         created = session.edit->getPluginCache().createNewPlugin(arpeggiatorType, {});
         require(created, "Cannot create arpeggiator");
-        track.pluginList.insertPlugin(created, 0, nullptr);
+        const int idx = (track.pluginList.size() > 0 && track.pluginList[0]->state[te::IDs::type].toString() == "afm_chord_pads") ? 1 : 0;
+        track.pluginList.insertPlugin(created, idx, nullptr);
         existing = dynamic_cast<Arpeggiator*>(created.get());
     }
     existing->state.setProperty(settingsProperty, JSON::toString(describe(after), true), &session.edit->getUndoManager());
