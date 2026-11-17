@@ -1,4 +1,5 @@
 #include "WebHost.h"
+#include "TextSave.h"
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -105,6 +106,7 @@ WebBrowserComponent::Options WebHost::options() {
         })
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
             const auto request = args.size() == 1 ? args[0] : var();
+            if (request["method"].toString() == "file.save_text") { saveText(request, std::move(complete)); return; }
             if (request["method"].toString() == "session.sync") incrementalState = true;
             const auto response = session.request(request, Session::Source::ui);
             // A module script can complete the initial handshake before the page's
@@ -165,6 +167,26 @@ std::optional<WebBrowserComponent::Resource> WebHost::resource(const String& req
     result.data.resize(bytes.getSize());
     std::memcpy(result.data.data(), bytes.getData(), bytes.getSize());
     return result;
+}
+void WebHost::saveText(const var& request, Completion complete) {
+    const auto p = request["params"];
+    auto reply = [this, request, complete](bool ok, const var& result, const String& error = {}) {
+        complete(object({{"id", request["id"]}, {"ok", ok}, {"revision", session.snapshot()["revision"]}, {"result", result}, {"error", error}}));
+    };
+    try {
+        const auto extension = textSaveExtension(p);
+        require(!chooser, "Another file dialog is open");
+        const auto name = File::createLegalFileName(p["suggestedName"].toString());
+        chooser = std::make_unique<FileChooser>("Save text export", session.projectFolder.getChildFile(name.isEmpty() ? "Score" : name).withFileExtension(extension), "*." + extension);
+        SafePointer<WebHost> safe(this);
+        chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+            [safe, p, reply](const FileChooser& fc) {
+                if (!safe) return;
+                try { reply(true, fc.getResult() == File() ? object({{"cancelled", true}}) : saveTextFile(safe->session, p, fc.getResult())); }
+                catch (const std::exception& e) { reply(false, var(), e.what()); }
+                MessageManager::callAsync([safe] { if (safe) safe->chooser.reset(); });
+            });
+    } catch (const std::exception& e) { reply(false, var(), e.what()); }
 }
 void WebHost::dialog(const Array<var>& args, Completion complete) {
     if (args.size() != 1 || chooser) { complete(var()); return; }

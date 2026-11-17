@@ -1,0 +1,175 @@
+/** Display-only notation. All positions/durations are integer ticks, 96 per quarter. */
+export const TICKS_PER_BEAT = 96;
+export interface MidiScoreNote { id: string; pitch: number; startBeat: number; lengthBeats: number; velocity: number }
+export interface Meter { beat: number; numerator: number; denominator: number }
+export interface ScoreKey { root: number; mode: "major" | "minor" }
+export type Grid = "auto" | "1/4" | "1/8" | "1/16" | "1/32" | "1/8T" | "1/16T";
+export interface NotationOptions { grid?: Grid; staves?: "auto" | "treble" | "bass" | "grand"; split?: number; clean?: boolean }
+export type Alter = -2 | -1 | 0 | 1 | 2;
+export interface Spelling { step: "C" | "D" | "E" | "F" | "G" | "A" | "B"; alter: Alter; octave: number }
+export interface ScoreNote extends Spelling { pitch: number; sourceIds: string[]; accidental?: Alter; tieStart: boolean; tieStop: boolean }
+export interface Duration { value: "w" | "h" | "q" | "8" | "16" | "32"; dots: number }
+export interface ScoreEvent {
+  kind: "chord" | "rest"; startTick: number; durationTicks: number; durations: Duration[];
+  notes: ScoreNote[]; sourceIds: string[]; ties: string[]; measureRest?: boolean;
+  tuplet?: { actual: 3; normal: 2; group: number; start: boolean; stop: boolean };
+}
+export interface ScoreVoice { number: number; stem: "up" | "down"; events: ScoreEvent[] }
+export interface BeamGroup { voice: number; eventIndices: number[] }
+export interface ScoreMeasure { index: number; startTick: number; durationTicks: number; meter: Meter; voices: ScoreVoice[]; beams: BeamGroup[] }
+export interface Score { ticksPerBeat: number; fifths: number; key: ScoreKey; offsetTicks: number; staves: { clef: "treble" | "bass"; measures: ScoreMeasure[] }[] }
+const mod = (n: number, d: number) => (n % d + d) % d;
+export function keyFifths(key: ScoreKey): number {
+  const major = mod(key.root + (key.mode === "minor" ? 3 : 0), 12);
+  return [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][major];
+}
+const steps = ["C", "D", "E", "F", "G", "A", "B"] as const;
+const naturals = [0, 2, 4, 5, 7, 9, 11];
+function keyAlters(fifths: number): number[] {
+  const a = Array(7).fill(0); const order = fifths >= 0 ? [3, 0, 4, 1, 5, 2, 6] : [6, 2, 5, 1, 4, 0, 3];
+  order.slice(0, Math.abs(fifths)).forEach(i => a[i] = Math.sign(fifths)); return a;
+}
+export function spellPitch(pitch: number, fifths: number): Spelling {
+  const a = keyAlters(fifths), pc = mod(pitch, 12);
+  let i = a.findIndex((alter, j) => mod(naturals[j] + alter, 12) === pc), alter: number;
+  if (i >= 0) alter = a[i];
+  else if (naturals.includes(pc)) { i = naturals.indexOf(pc); alter = 0; }
+  else {
+    const preferSharp = fifths > 0 || (fifths === 0 && [1, 6].includes(pc));
+    i = naturals.findIndex(n => mod(pc - n, 12) === (preferSharp ? 1 : 11));
+    alter = preferSharp ? 1 : -1;
+  }
+  return { step: steps[i], alter: alter as Alter, octave: (pitch - naturals[i] - alter) / 12 - 1 };
+}
+const grids: Record<Exclude<Grid, "auto">, number> = { "1/4": 96, "1/8": 48, "1/16": 24, "1/32": 12, "1/8T": 32, "1/16T": 16 };
+interface QNote { id: string; pitch: number; start: number; end: number; grid: number }
+function autoGrid(onsets: number[]): number {
+  const error = (g: number) => onsets.reduce((sum, x) => sum + Math.pow(x - Math.round(x / g) * g, 2), 0) / Math.max(1, onsets.length);
+  // Coarsest onset grid within 30 ms at 120 BPM; straight durations retain 16th-note resolution.
+  const fits = (g: number) => onsets.every(x => Math.abs(x - Math.round(x / g) * g) <= 6.25);
+  const straight = [96, 48, 24, 12].find(fits) ?? 12;
+  const triplet = [32, 16].find(fits);
+  return triplet && (triplet > straight || error(triplet) + 1 < error(straight)) ? triplet : Math.min(24, straight);
+}
+function pieces(start: number, end: number, meter: Meter, triplet: boolean): { start: number; ticks: number; duration: Duration }[] {
+  const result = []; const unit = meter.numerator > 3 && meter.numerator % 3 === 0 && meter.denominator === 8 ? 144 : 96;
+  const values = [[384, "w"], [192, "h"], [96, "q"], [48, "8"], [24, "16"], [12, "32"]] as const;
+  while (start < end) {
+    const candidates = values.flatMap(([n, value]) => [0, 1, 2].map(dots => ({ ticks: n * (2 - 1 / 2 ** dots) * (triplet ? 2 / 3 : 1), duration: { value, dots } })));
+    const chosen = candidates.sort((a, b) => b.ticks - a.ticks).find(c => {
+      if (!Number.isInteger(c.ticks) || c.ticks > end - start) return false;
+      if (triplet) return c.duration.dots === 0 && start % c.ticks === 0;
+      // Long notes align to their base; offbeat notes cannot hide beat boundaries.
+      if (c.ticks >= unit) {
+        if (unit === 144) return c.ticks % unit === 0 && start % c.ticks === 0;
+        if (c.duration.dots === 0) return start % c.ticks === 0;
+        const base = c.ticks / (2 - 1 / 2 ** c.duration.dots);
+        const group = meter.numerator === 4 ? 192 : unit * meter.numerator;
+        return start % base === 0 && (start % c.ticks === 0 || Math.floor(start / group) === Math.floor((start + c.ticks - 1) / group));
+      }
+      return Math.floor(start / unit) === Math.floor((start + c.ticks - 1) / unit) && start % (c.ticks / (2 - 1 / 2 ** c.duration.dots)) === 0;
+    });
+    if (!chosen) throw new Error(`Unrepresentable tick at ${start}/${end}`);
+    result.push({ start, ticks: chosen.ticks, duration: chosen.duration }); start += chosen.ticks;
+  }
+  return result;
+}
+/** Meter beats are relative to the clip origin. offsetBeats pads the first bar before clip beat zero. */
+export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[], key: ScoreKey, offsetBeats = 0, options: NotationOptions = {}): Score {
+  if (!Number.isFinite(offsetBeats) || offsetBeats < 0) throw new Error("Invalid offset");
+  const meters = (meter.length ? [...meter] : [{ beat: 0, numerator: 4, denominator: 4 }]).sort((a, b) => a.beat - b.beat);
+  for (const m of meters) if (!Number.isFinite(m.beat) || !Number.isInteger(m.numerator) || m.numerator < 1 || ![1, 2, 4, 8, 16, 32].includes(m.denominator)) throw new Error("Invalid meter");
+  if (!Number.isInteger(key.root) || key.root < 0 || key.root > 11) throw new Error("Invalid key");
+  const beatIndex = (beat: number) => Math.abs(beat - Math.round(beat)) <= 0.065 ? Math.round(beat) : Math.floor(beat);
+  const offset = Math.round(offsetBeats * 96), beatGrids = new Map<number, number>();
+  for (const n of notes) {
+    if (!n.id || !Number.isInteger(n.pitch) || n.pitch < 0 || n.pitch > 127 || !Number.isFinite(n.startBeat) || n.startBeat < 0 || !Number.isFinite(n.lengthBeats) || n.lengthBeats <= 0) throw new Error("Invalid note");
+    const b = beatIndex(n.startBeat + offsetBeats);
+    if (!beatGrids.has(b)) beatGrids.set(b, autoGrid(notes.filter(x => beatIndex(x.startBeat + offsetBeats) === b).map(x => x.startBeat * 96 + offset)));
+  }
+  const quantized: QNote[] = notes.map(n => {
+    const grid = options.grid && options.grid !== "auto" ? grids[options.grid] : beatGrids.get(beatIndex(n.startBeat + offsetBeats))!;
+    const start = Math.max(0, Math.round((n.startBeat * 96 + offset) / grid + 1e-9) * grid);
+    return { id: n.id, pitch: n.pitch, start, end: Math.max(start + grid, Math.round(((n.startBeat + n.lengthBeats) * 96 + offset) / grid + 1e-9) * grid), grid };
+  });
+  const fifths = keyFifths(key), split = options.split ?? 60;
+  const clefs: ("treble" | "bass")[] = options.staves === "treble" ? ["treble"] : options.staves === "bass" ? ["bass"] : ["treble", "bass"];
+  const bars: { start: number; end: number; meter: Meter }[] = [];
+  const last = Math.max(offset + 1, ...quantized.map(n => n.end));
+  let start = 0;
+  while (start < last) {
+    const m = meters.filter(m => (m.beat === 0 ? 0 : Math.round(m.beat * 96) + offset) <= start).at(-1) ?? meters[0];
+    const next = meters.find(m => (m.beat === 0 ? 0 : Math.round(m.beat * 96) + offset) > start);
+    const end = Math.min(start + m.numerator * 384 / m.denominator, next ? Math.round(next.beat * 96) + offset : Infinity);
+    bars.push({ start, end, meter: m }); start = end;
+  }
+  return { ticksPerBeat: 96, fifths, key: { ...key }, offsetTicks: offset, staves: clefs.map(clef => {
+    const ns = quantized.filter(n => clefs.length === 1 || (clef === "bass" ? n.pitch < split : n.pitch >= split)).map(n => ({ ...n })).sort((a, b) => a.start - b.start || b.pitch - a.pitch);
+    if (options.clean !== false) for (let i = 0; i < ns.length; i++) {
+      const next = ns.find(n => n.start > ns[i].start && Math.abs(n.start - ns[i].end) <= ns[i].grid / 2);
+      if (next) ns[i].end = next.start;
+    }
+    const voices: QNote[][] = [[], []];
+    for (const n of ns) {
+      const same = voices.findIndex(v => v.some(x => x.start === n.start && x.end === n.end));
+      const free = voices.findIndex(v => v.every(x => x.end <= n.start || x.start >= n.end));
+      const distances = voices.map(v => Math.min(...v.map(x => Math.abs(x.pitch - n.pitch))));
+      const v = same >= 0 ? same : free >= 0 ? free : distances[0] <= distances[1] ? 0 : 1;
+      voices[v].push(n);
+    }
+    if (!voices[1].length) voices.pop();
+    return { clef, measures: bars.map((bar, index) => {
+      const durationTicks = bar.end - bar.start;
+      const vs: ScoreVoice[] = voices.map((v, vi) => {
+        const relevant = v.filter(n => n.start < bar.end && n.end > bar.start);
+        const tripletBoundaries: number[] = [];
+        if (relevant.some(n => n.grid === 32 || n.grid === 16)) for (let t = bar.start + 96; t < bar.end; t += 96) tripletBoundaries.push(t);
+        const boundaries = [...new Set([bar.start, bar.end, ...tripletBoundaries, ...relevant.flatMap(n => [Math.max(bar.start, n.start), Math.min(bar.end, n.end)])])].sort((a, b) => a - b);
+        const events: ScoreEvent[] = [];
+        for (let i = 0; i < boundaries.length - 1; i++) {
+          const a = boundaries[i], b = boundaries[i + 1], active = relevant.filter(n => n.start <= a && n.end >= b);
+          const wholeRest = !relevant.length;
+          const triplet = active.some(n => n.grid === 32 || n.grid === 16) || a % 12 !== 0 || b % 12 !== 0;
+          const ps = wholeRest ? [{ start: 0, ticks: durationTicks, duration: { value: "w" as const, dots: 0 } }] : pieces(a - bar.start, b - bar.start, bar.meter, triplet);
+          for (const p of ps) {
+            const absolute = p.start + bar.start;
+            const eventNotes = active.map(n => ({ ...spellPitch(n.pitch, fifths), pitch: n.pitch, sourceIds: [n.id], tieStart: n.end > absolute + p.ticks, tieStop: n.start < absolute }));
+            const event: ScoreEvent = { kind: active.length ? "chord" : "rest", startTick: p.start, durationTicks: p.ticks, durations: [p.duration], notes: eventNotes, sourceIds: active.map(n => n.id), ties: eventNotes.filter(n => n.tieStart).flatMap(n => n.sourceIds), ...(wholeRest ? { measureRest: true } : {}) };
+            if (triplet) event.tuplet = { actual: 3, normal: 2, group: Math.floor(absolute / 96), start: false, stop: false };
+            events.push(event);
+          }
+        }
+        for (const e of events) if (e.tuplet) {
+          const group = events.filter(x => x.tuplet?.group === e.tuplet!.group);
+          e.tuplet.start = e === group[0]; e.tuplet.stop = e === group.at(-1);
+        }
+        return { number: vi + 1, stem: vi === 0 ? "up" : "down", events };
+      });
+      const state = new Map<string, number>(), keyState = keyAlters(fifths);
+      for (const e of vs.flatMap(v => v.events).sort((a, b) => a.startTick - b.startTick)) for (const n of e.notes) {
+        const k = n.step + n.octave, expected = state.get(k) ?? keyState[steps.indexOf(n.step)];
+        if (!n.tieStop && n.alter !== expected) n.accidental = n.alter;
+        state.set(k, n.alter);
+      }
+      const beams: BeamGroup[] = [], beamUnit = bar.meter.denominator === 8 && bar.meter.numerator % 3 === 0 ? 144 : bar.meter.numerator === 4 && bar.meter.denominator === 4 ? 192 : 384 / bar.meter.denominator;
+      const beamBucket = (tick: number) => {
+        if (bar.meter.denominator === 8 && [5, 7].includes(bar.meter.numerator)) {
+          const boundaries = bar.meter.numerator === 5 ? [144, 240] : [96, 192, 336];
+          return boundaries.findIndex(end => tick < end);
+        }
+        return Math.floor(tick / beamUnit);
+      };
+      for (const v of vs) {
+        let group: number[] = [];
+        const flush = () => { if (group.length > 1) beams.push({ voice: v.number, eventIndices: group }); group = []; };
+        v.events.forEach((e, i) => {
+          const previous = v.events[group.at(-1) ?? i];
+          if (e.kind === "rest" || !["8", "16", "32"].includes(e.durations[0].value) || beamBucket(e.startTick) !== beamBucket(previous.startTick)) flush();
+          if (e.kind === "chord" && ["8", "16", "32"].includes(e.durations[0].value)) group.push(i);
+        }); flush();
+      }
+      return { index, startTick: bar.start, durationTicks, meter: { ...bar.meter }, voices: vs, beams };
+    }) };
+  }) };
+}
+export const buildScore = toScore;

@@ -1563,3 +1563,6 @@ MCP: existing `set_audio_clip` adds `transpose`, `reversed`, `polarity_inverted`
 `pan`; new `clip_normalize` takes `clip_id`, `target_db`, `mode`. Snake-case tool arguments map
 to the bridge fields above. The browser mock models normalization with a -12 dBFS demo peak
 and deterministic illustrative waveforms; it does not decode/render audio assets.
+
+### `file.save_text`
+`{ suggestedName: string, extension: string, text: string }` opens an asynchronous desktop save dialog and returns `{ path }` or `{ cancelled: true }` in the normal response envelope. Export does not modify session revision/history. Extension is 1–16 alphanumeric characters (optional leading dot); UTF-8 text is limited to 16 MiB. The suffix is enforced. Existing project files may be replaced after dialog confirmation; outside the project, only new files in Documents/Desktop/Music are allowed. Canonical paths are checked to prevent junction traversal to system locations. Browser mock downloads a Blob. Headless `--test-inputs` supports an absolute `testPath` (empty/omitted means cancel); ordinary API callers cannot bypass the dialog.

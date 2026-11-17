@@ -994,6 +994,15 @@ export function createMockBackend(): Backend {
   return {
     native: false,
     async request(method, params = {}, expectedRevision) {
+      if (method === "file.save_text") {
+        const extension = String(params.extension ?? "").replace(/^\./, "");
+        if (!/^[a-z0-9]{1,16}$/i.test(extension) || typeof params.text !== "string" || new TextEncoder().encode(params.text).length > 16 * 1024 * 1024) return { id: uid(), ok: false, revision: s.revision, error: "Invalid text export" };
+        const name = String(params.suggestedName ?? "Score").replace(/[<>:"/\\|?*]/g, "_").replace(/\.[^.]+$/, "") + "." + extension;
+        const url = URL.createObjectURL(new Blob([params.text], { type: "text/plain;charset=utf-8" }));
+        const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return { id: uid(), ok: true, revision: s.revision, result: { path: name } } as Response;
+      }
       await new Promise((r) => setTimeout(r, 4));
       return exec(method, params, expectedRevision);
     },

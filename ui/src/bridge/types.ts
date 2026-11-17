@@ -1229,3 +1229,7 @@ export interface Backend {
   on(event: "afm_meters", fn: (m: Meters) => void): () => void;
   on(event: "afm_activity", fn: (a: Activity) => void): () => void;
 }
+
+/** file.save_text parameters. The native host always asks for the destination. */
+export interface SaveTextParams { suggestedName: string; extension: string; text: string }
+export type SaveTextResult = { path: string } | { cancelled: true };
