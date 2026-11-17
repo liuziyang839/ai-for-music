@@ -32,10 +32,13 @@ function WarpWave({ clip, source = false, range }: { clip: Clip; source?: boolea
       .then((r) => {
         if (!live) return;
         const peaks = r.result?.peaks ?? [];
+        // Display-only normalisation so quiet recordings stay readable (at most +24 dB).
+        const peak = peaks.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+        const gain = peak > 0 ? Math.min(16, 0.92 / peak) : 1;
         const parts: string[] = [];
         for (let i = 0; i + 1 < peaks.length; i += 2) {
-          const low = 24 - Math.max(-1, Math.min(1, peaks[i])) * 23;
-          const high = 24 - Math.max(-1, Math.min(1, peaks[i + 1])) * 23;
+          const low = 24 - Math.max(-1, Math.min(1, peaks[i] * gain)) * 23;
+          const high = 24 - Math.max(-1, Math.min(1, peaks[i + 1] * gain)) * 23;
           parts.push(`M${i / 2} ${low.toFixed(2)}V${Math.min(low - 0.25, high).toFixed(2)}`);
         }
         setPath(parts.join(""));
@@ -138,41 +141,77 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
     return clamp(snapBeat(beat, free ? 0 : snap, session) - origin, lower, upper);
   }
 
+  const anchorCount = anchors.length;
   return <section className="warp-editor" style={{ "--take-color": color } as React.CSSProperties}>
     <div className="warp-toolbar">
       <span className="take-title"><I.Wave size={14} />{clip.name}</span>
-      {!transients && <button className={"btn small" + (data.enabled ? " on" : "")} disabled={!editable}
-        onClick={() => void change(data.enabled ? "warp.disable" : "warp.enable",
-          !data.enabled && bpm !== "" ? { sourceBpm: Number(bpm) } : {})}>
-        {data.enabled ? "关闭 Warp" : "启用 Warp"}
-      </button>}
-      {!transients && !data.enabled && <label className="warp-field">原速 BPM
-        <input className="input" type="number" min="10" max="600" step="0.01" placeholder="按当前长度"
-          aria-label="原速 BPM" value={bpm} disabled={!editable} onChange={(e) => setBpm(e.target.value)} />
-      </label>}
+      <span className="wv-meta">{formatTime(sourceDuration)} · {formatBBT(startBeat, session)} 起</span>
+      <span className="wv-fill" />
+      {transients && <span className="wv-meta">起音预览 · 对齐或切片</span>}
       <button className="btn small" onClick={() => void cmd("transport.seek", { beat: startBeat })}>定位到片段</button>
       <button className={"btn small" + (transients ? " on" : "")} disabled={!data.available}
         onClick={() => setTransients(!transients)}>{transients ? "返回锚点" : "检测起音"}</button>
-      <span className="warp-hint">{transients ? "起音预览 · 对齐或切片" : data.enabled ? "跟随工程速度 · 保持音高" : data.available ? "适用于节拍、人声与录音片段" : ""}</span>
     </div>
     {!data.available && <div className="warp-message">{translateError(data.reason)}</div>}
     {transients && data.available && <TransientEditor clip={clip} session={session} warp={data} warpRevision={revision}
       renderWave={(range) => <WarpWave clip={clip} source range={range} />} onApplied={() => setTransients(false)} />}
-    {!transients && sourceDuration > 0 && !clip.takeStack && <div className="warp-lanes">
-      <div className="warp-label"><strong>原始音频</strong><span>{formatTime(sourceDuration)}</span></div>
-      <div className={"warp-wave" + (data.enabled && editable ? " add-anchor" : "")} onDoubleClick={insert}
-        aria-label="原始波形，双击添加锚点">
-        <WarpWave clip={clip} source />
-        <div className="warp-window" style={{ left: percent(sourceStart, sourceDuration) + "%",
-          width: percent(Math.min(sourceDuration, sourceEnd) - sourceStart, sourceDuration) + "%" }} />
-        {anchors.map((a, i) => <button key={i} className={"warp-anchor source" + (current === i ? " selected" : "")}
-          style={{ left: `clamp(8px, ${percent(a.sourceSeconds, sourceDuration)}%, calc(100% - 8px))` }}
-          aria-label={`原始锚点 ${i + 1}`} title={`锚点 ${i + 1} · ${formatTime(a.sourceSeconds)}`}
-          onClick={() => setSelected(i)}>{i + 1}</button>)}
-      </div>
-      {data.enabled && <>
-        <div className="warp-label"><strong>工程拍点</strong><span>{formatBBT(startBeat, session)} 起</span></div>
-        <div className="warp-wave warp-target" aria-label="对齐后的波形，拖动目标锚点">
+    {!transients && sourceDuration > 0 && !clip.takeStack && <div className="wv-body">
+      <aside className="wv-side">
+        <button className={"wv-switch" + (data.enabled ? " on" : "")} disabled={!editable} aria-pressed={data.enabled}
+          onClick={() => void change(data.enabled ? "warp.disable" : "warp.enable", !data.enabled && bpm !== "" ? { sourceBpm: Number(bpm) } : {})}>
+          <i /><span><strong>Warp</strong><em>{data.enabled ? "跟随工程速度" : "按原速播放"}</em></span>
+        </button>
+        {!data.enabled ? <>
+          <label className="wv-field"><span>原速 BPM</span>
+            <input className="input" type="number" min="10" max="600" step="0.01" placeholder="按当前长度"
+              aria-label="原速 BPM" value={bpm} disabled={!editable} onChange={(e) => setBpm(e.target.value)} />
+          </label>
+          <p className="wv-note">适用于节拍、人声与录音片段。不填原速时，按片段当前长度推算。</p>
+        </> : anchor && <form className="wv-anchor" key={`${revision}:${current}`} onSubmit={(e) => {
+          e.preventDefault();
+          const fields = new FormData(e.currentTarget);
+          const source = fields.get("source"), beat = fields.get("beat");
+          const sourceSeconds = source === null || source === shownSource ? anchor.sourceSeconds : Number(source);
+          const targetBeat = beat === shownBeat ? anchor.targetBeat : Number(beat) - origin;
+          if (current > 0) void setAnchor(current, { sourceSeconds, targetBeat });
+        }}>
+          <div className="wv-anchor-head">
+            <strong>锚点 {current + 1}</strong><span>共 {anchorCount} 个</span>
+            <span className="wv-step">
+              <button type="button" className="btn flat icon small" aria-label="上一个锚点" disabled={current === 0} onClick={() => setSelected(current - 1)}>‹</button>
+              <button type="button" className="btn flat icon small" aria-label="下一个锚点" disabled={current >= anchorCount - 1} onClick={() => setSelected(current + 1)}>›</button>
+            </span>
+          </div>
+          <label className="wv-field"><span>原始秒</span>
+            <input name="source" className="input" type="number" step="any" min="0" max={sourceDuration} required
+              defaultValue={shownSource} disabled={!editable || current === 0 || current === anchorCount - 1} />
+          </label>
+          <label className="wv-field"><span>工程拍</span>
+            <input name="beat" className="input" type="number" step="any" required title="从 0 起计"
+              defaultValue={shownBeat} disabled={!editable || current === 0} />
+          </label>
+          <div className="wv-row">
+            <button type="submit" className="btn small" disabled={!editable || current === 0}>应用</button>
+            <button type="button" className="btn small" disabled={!editable || current === 0 || current === anchorCount - 1}
+              onClick={() => void apply(anchors.filter((_, i) => i !== current))}>删除</button>
+          </div>
+          <p className="wv-note">双击上方波形加锚点，拖下方编号对齐拍点，按住 Shift 不吸附。</p>
+        </form>}
+      </aside>
+      <div className={"wv-lanes" + (data.enabled ? " two" : "")}>
+        <div className={"wv-lane" + (data.enabled && editable ? " add-anchor" : "")} onDoubleClick={insert}
+          aria-label="原始波形，双击添加锚点">
+          <span className="wv-cap">原始音频</span>
+          <WarpWave clip={clip} source />
+          <div className="warp-window" style={{ left: percent(sourceStart, sourceDuration) + "%",
+            width: percent(Math.min(sourceDuration, sourceEnd) - sourceStart, sourceDuration) + "%" }} />
+          {data.enabled && anchors.map((a, i) => <button key={i} className={"warp-anchor source" + (current === i ? " selected" : "")}
+            style={{ left: `clamp(8px, ${percent(a.sourceSeconds, sourceDuration)}%, calc(100% - 8px))` }}
+            aria-label={`原始锚点 ${i + 1}`} title={`锚点 ${i + 1} · ${formatTime(a.sourceSeconds)}`}
+            onClick={() => setSelected(i)}>{i + 1}</button>)}
+        </div>
+        {data.enabled && <div className="wv-lane warp-target" aria-label="对齐后的波形，拖动目标锚点">
+          <span className="wv-cap">工程拍点</span>
           <div className="warp-target-wave" style={{ width: percent(lengthBeats, axisLength) + "%" }}><WarpWave clip={clip} /></div>
           {warpTicks(startBeat, axisLength, session).map(({ beat, major, label }) => <span key={beat}
             className={"warp-tick" + (major ? " major" : "")} style={{ left: percent(beat - startBeat, axisLength) + "%" }}>{label}</span>)}
@@ -202,30 +241,8 @@ function WarpEditor({ clip, session, color }: { clip: Clip; session: Session; co
               }}
               onPointerCancel={() => setDrag(null)}>{i + 1}</button>;
           })}
-        </div>
-      </>}
+        </div>}
+      </div>
     </div>}
-    {!transients && data.enabled && anchor && <form className="warp-controls" key={`${revision}:${current}`} onSubmit={(e) => {
-      e.preventDefault();
-      const fields = new FormData(e.currentTarget);
-      const source = fields.get("source"), beat = fields.get("beat");
-      const sourceSeconds = source === null || source === shownSource ? anchor.sourceSeconds : Number(source);
-      const targetBeat = beat === shownBeat ? anchor.targetBeat : Number(beat) - origin;
-      if (current > 0) void setAnchor(current, { sourceSeconds, targetBeat });
-    }}>
-      <strong>锚点 {current + 1}</strong>
-      <label className="warp-field">原始秒
-        <input name="source" className="input" type="number" step="any" min="0" max={sourceDuration} required
-          defaultValue={shownSource} disabled={!editable || current === 0 || current === anchors.length - 1} />
-      </label>
-      <label className="warp-field">工程拍（从 0 起）
-        <input name="beat" className="input" type="number" step="any" required
-          defaultValue={shownBeat} disabled={!editable || current === 0} />
-      </label>
-      <button type="submit" className="btn small" disabled={!editable || current === 0}>应用锚点</button>
-      <button type="button" className="btn small" disabled={!editable || current === 0 || current === anchors.length - 1}
-        onClick={() => void apply(anchors.filter((_, i) => i !== current))}>删除锚点</button>
-      <span className="warp-hint">双击原始波形添加锚点 · 拖动目标锚点，Shift 取消吸附</span>
-    </form>}
   </section>;
 }
