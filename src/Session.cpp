@@ -643,6 +643,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "file.save_text") return true;
     if (method == "logical.presets") return true;
     if (method == "cue.get") return true;
     if (method == "pattern.get") return true;

@@ -22,6 +22,7 @@ private:
     };
     juce::WebBrowserComponent::Options options();
     std::optional<juce::WebBrowserComponent::Resource> resource(const String&) const;
+    void saveText(const var&, Completion);
     void dialog(const juce::Array<var>&, Completion);
     double uiZoom() const;
     void windowAction(const juce::Array<var>&, Completion);

@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "TextSave.h"
 #include "CueMix.h"
 #include "BuiltinContinuity.h"
 #include "MultiPattern.h"
@@ -59,6 +60,14 @@ void Session::saveAs(File folder) {
 }
 
 var Session::execute(const String& method, const var& p) {
+    if (method == "file.save_text") {
+        require(juce::JUCEApplicationBase::getCommandLineParameterArray().contains("--test-inputs"), "Text save requires the desktop save dialog");
+        textSaveExtension(p);
+        if (!p.hasProperty("testPath") || p["testPath"].toString().isEmpty()) return object({{"cancelled", true}});
+        const auto path = stringField(p, "testPath");
+        require(File::isAbsolutePath(path), "Test path must be absolute");
+        return saveTextFile(*this, p, File(path));
+    }
     if (method.startsWith("mix.")) return executeMixAssistant(method, p);
     if (method.startsWith("players.")) return aiPlayers->command(method, p);
     if (method.startsWith("stems.")) return executeSeparation(method, p);
