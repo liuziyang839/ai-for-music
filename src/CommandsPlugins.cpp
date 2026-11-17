@@ -13,6 +13,7 @@
 #include "PluginCatalog.h"
 #include "Vst2Migration.h"
 #include "AraEdits.h"
+#include "ChordPads.h"
 
 namespace afm {
 using namespace juce;
@@ -443,6 +444,8 @@ var Session::executePlugins(const String& method, const var& p) {
     if (method == "plugin.remove") {
         if (auto* owner = araClipForPlugin(*edit, plug->itemID.toString()))
             return araCommand(*this, "ara.disable", object({{"clipId", owner->itemID.toString()}}));
+        if (auto* ownerTrack = deviceOwnerTrack(*plug))
+            releaseTrackChordPads(*ownerTrack, false);
         if (rack) {
             require(!edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");
             removeParallelRack(*rack);
@@ -453,7 +456,14 @@ var Session::executePlugins(const String& method, const var& p) {
         } else plug->deleteFromParent();
         return true;
     }
-    if (method == "plugin.enable") { plug->setEnabled(boolField(p, "enabled")); return true; }
+    if (method == "plugin.enable") {
+        const bool en = boolField(p, "enabled");
+        if (!en)
+            if (auto* ownerTrack = deviceOwnerTrack(*plug))
+                releaseTrackChordPads(*ownerTrack, false);
+        plug->setEnabled(en);
+        return true;
+    }
     if (method == "plugin.move") {
         require(!(bool)plug->state["AFM_ARA_INSTANCE"], "ARA processors belong to their audio clip");
         require(!rack || !edit->getTransport().isPlaying(), "Stop playback before changing parallel routing");

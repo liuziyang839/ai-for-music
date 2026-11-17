@@ -10,6 +10,7 @@
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
+#include "ChordPads.h"
 
 namespace afm {
 using namespace juce;
@@ -481,6 +482,7 @@ var Session::executePresets(const String& method, const var& p) {
             }
             if (kind == "track" && !trackMacros(*owner).isEmpty()) payload.addChild(saveMacroBank(*owner), -1, nullptr);
             if (kind == "track" && !trackModulators(*owner).isEmpty()) payload.addChild(saveModulatorBank(*owner), -1, nullptr);
+            if (kind == "track" && hasChordPadsPreset(*owner)) payload.addChild(saveChordPadsPreset(*owner), -1, nullptr);
             require(kind != "effects" || !devices.isEmpty() || hasRack, "Add an effect before saving an effects chain");
         }
         metadata->setProperty("devices", devices);
@@ -519,7 +521,8 @@ var Session::executePresets(const String& method, const var& p) {
     const auto kind = header["kind"].toString();
     auto bank = kind == "track" ? payload.getChildWithName("AFM_MACRO_BANK") : ValueTree();
     auto modBank = kind == "track" ? payload.getChildWithName("AFM_MODULATOR_BANK") : ValueTree();
-    const int expectedChildren = devices.size() + int(bank.isValid()) + int(modBank.isValid());
+    auto chordPadsBank = kind == "track" ? payload.getChildWithName("AFM_CHORD_PADS_PRESET") : ValueTree();
+    const int expectedChildren = devices.size() + int(bank.isValid()) + int(modBank.isValid()) + int(chordPadsBank.isValid());
     require(payload.hasType("PRESET_SOUND") && input.isExhausted()
         && payload.getNumChildren() == expectedChildren, "Invalid preset sound");
     const bool newTrack = p.hasProperty("newTrack") && boolField(p, "newTrack");
@@ -625,6 +628,7 @@ var Session::executePresets(const String& method, const var& p) {
         for (const auto& r : bank) if (r.hasType("AFM_MACRO_PRESET")) ++presetMacroCount;
     }
     validateModulatorBank(modBank, prepared, presetMacroCount);
+    validateChordPadsPreset(chordPadsBank);
     if (layout) validateRackLayout(*layout, prepared, trackKind, (int)header["schemaVersion"]);
     if (newTrack) {
         auto args = object({{"name", header["name"]}, {"kind", trackKind}, {"instrument", false}});
@@ -695,6 +699,7 @@ var Session::executePresets(const String& method, const var& p) {
         }
         loadMacroBank(*owner, bank, prepared);
         loadModulatorBank(*owner, modBank, prepared, warnings);
+        loadChordPadsPreset(*owner, chordPadsBank);
     }
     return result(trackId, instances);
 }

@@ -384,6 +384,7 @@ export interface Cue {
 
 export interface Track {
   arpeggiator?: ArpeggiatorSettings;
+  chordPads?: ChordPadSettings;
   automationMode?: "off" | "read" | "touch" | "latch" | "write";
   automationWriting?: boolean;
   gainAutomated?: boolean;
@@ -431,6 +432,40 @@ export interface ArpeggiatorSettings {
   rate: number; rateType: "straight" | "triplet" | "dotted"; rateHz: number;
   gate: number; octaves: number; swing: number; latch: boolean; sync: boolean;
   velocity: "original" | "fixed"; fixedVelocity: number; seed: number; latencySamples: number;
+}
+
+export interface ChordPad {
+  root: number;
+  quality: string;
+  inversion: number;
+  bass: number | null;
+  symbol?: string;
+}
+
+export type ChordPadSpread = "close" | "open";
+export type ChordPadSuggestStyle = "triads" | "sevenths";
+
+export interface ChordPadSettings {
+  enabled: boolean;
+  pads: ChordPad[];
+  triggerNote: number;
+  octave: number;
+  voiceLeading: boolean;
+  spread: ChordPadSpread;
+  bass: boolean;
+  strumMs: number;
+  latencySamples: number;
+}
+
+export interface ChordPadState extends ChordPadSettings {
+  trackId: string;
+  revision?: number;
+  inAudioGraph?: boolean;
+}
+
+export interface ChordPadActivity {
+  active: number[];
+  notes: number[];
 }
 
 export interface AutomationLane {

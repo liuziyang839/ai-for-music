@@ -391,6 +391,8 @@ private:
     };
     std::optional<PunchCapture> punchCapture;
     std::optional<te::TimePosition> punchPostRollEnd;
+    te::TimePosition chordPadsRecordStart;
+    te::Clip::Array chordPadsRecordedClips;
     String recordingNotice;
     juce::TimeSliceThread takePreviewThread{"Take preview"};
     juce::AudioTransportSource takePreview;

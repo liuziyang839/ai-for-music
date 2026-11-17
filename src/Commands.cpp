@@ -14,6 +14,7 @@
 #include "MidiTools.h"
 #include "LogicalEditor.h"
 #include "Arpeggiator.h"
+#include "ChordPads.h"
 #include "AraEdits.h"
 #include "AiPlayers.h"
 #include "FollowActions.h"
@@ -65,6 +66,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("pitch.")) return executePitch(method, p);
     if (method.startsWith("ara.")) return araCommand(*this, method, p);
     if (method.startsWith("arp.")) return arpeggiatorCommand(*this, method, p);
+    if (method.startsWith("chordpads.")) return chordPadsCommand(*this, method, p);
     if (method == "midi.logical" || method.startsWith("logical."))
         return executeLogicalEditor(*this, method, p);
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
@@ -147,6 +149,7 @@ var Session::execute(const String& method, const var& p) {
         }
         if (!play && transport.isRecording()) { stopRecordingPass(); updateSeparationPolicy(); return true; }
         if (!play) {
+            releaseEditChordPads(*edit);
             collectSceneCapture(true);
             returnSceneTracks();
         }
@@ -362,6 +365,7 @@ var Session::execute(const String& method, const var& p) {
                     require(!transport.isRecording(), "Stop recording before changing routing");
                     removeInstrumentRack(*primary);
                 }
+            releaseTrackChordPads(*t, true);
             removeTrackParallelRacks(*t);
             removeVcaReferences(*t);
             removeTrackRoutes(*t);
@@ -407,6 +411,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "edit.undo" || method == "edit.redo") {
         stopTakePreview();
         finishRecording();
+        releaseEditChordPads(*edit);
         const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
         if (method == "edit.undo") edit->undo(); else edit->redo();
         refreshAraClips(*edit);

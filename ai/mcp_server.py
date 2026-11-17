@@ -42,6 +42,8 @@ if __package__:
                               PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                               TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
                               ModulatorName, ModulatorSettings, ModulatorTarget, ModulatorType,
+                              ChordPadIndex, ChordPadInput, ChordPadOctave, ChordPadSpread, ChordPadStrumMs,
+                              ChordPadSuggestScale, ChordPadSuggestStyle, ChordPadTriggerNote,
                               parse_note_pitch, validate_logical_rule)
 else:
     from client import HostClient
@@ -60,9 +62,11 @@ else:
                              MidiGroove, MidiTakeCommand, MultiPatternId, ParallelBranchTarget, PatternBeat, PatternEndBeat,
                              PatternInstanceId, PatternLaneInput, PatternLengthBeats, PatternName, PlayerKind, PlayerLengthBeats,
                              PlayerPieces, PlayerPitch, PlayerReferenceId, PlayerSeed, PlayerStartBeat, PlayerStrictBool,
-                             PlayerStyle, PlayerSwing, PlayerTexture, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
+                             PlayerStyle, PlayerTexture, PlayerSwing, PlayerUnit, RackMidiValue, RackPitch, SourceSeconds,
                              TrackMacroCommand, TrackRackCommand, TrackVersionCommand, TrackVersionId, TransientEdit, LoadSampler,
                              ModulatorName, ModulatorSettings, ModulatorTarget, ModulatorType,
+                             ChordPadIndex, ChordPadInput, ChordPadOctave, ChordPadSpread, ChordPadStrumMs,
+                             ChordPadSuggestScale, ChordPadSuggestStyle, ChordPadTriggerNote,
                              parse_note_pitch, validate_logical_rule)
 
 mcp = FastMCP(
@@ -3765,6 +3769,167 @@ def modulator_remove(
     """Remove a track modulator and restore all targeted parameters and macros to their unmodulated base values in one undo step."""
     response = _mutate("modulator.remove", {"trackId": track_id, "modulatorId": modulator_id})
     return _result(response, "Removed track modulator.", track_id=track_id, modulator_id=modulator_id)
+
+
+_CHORDPADS_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+
+@_tool(annotations=READ_ONLY)
+def chordpads_get(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Instrument track ID from get_project.",
+    )],
+) -> dict[str, Any]:
+    """Read the chord pads configuration for a track without creating a processor if unconfigured: enabled (bool), pads (1..16 items of {root: 0..11, quality, inversion: 0..(tone_count-1), bass: 0..11|null, symbol}), triggerNote (0..127, default 36), octave (1..7, default 4), voiceLeading (bool, default True), spread ('close'|'open', default 'close'), bass (bool, default True), strumMs (0..200, default 0), latencySamples (0), and revision."""
+    data = _read("chordpads.get", {"trackId": track_id})
+    return {
+        "track_id": data["trackId"],
+        "trackId": data["trackId"],
+        "enabled": data["enabled"],
+        "pads": data["pads"],
+        "trigger_note": data["triggerNote"],
+        "triggerNote": data["triggerNote"],
+        "octave": data["octave"],
+        "voice_leading": data["voiceLeading"],
+        "voiceLeading": data["voiceLeading"],
+        "spread": data["spread"],
+        "bass": data["bass"],
+        "strum_ms": data["strumMs"],
+        "strumMs": data["strumMs"],
+        "latency_samples": data.get("latencySamples", 0),
+        "latencySamples": data.get("latencySamples", 0),
+        "revision": data.get("revision"),
+    }
+
+
+@_tool(annotations=_CHORDPADS_WRITE)
+def chordpads_set(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Unfrozen instrument track ID from get_project.",
+    )],
+    enabled: Annotated[PlayerStrictBool | None, Field(
+        description="Enable or disable live MIDI chord pad transformation (default False; omitted from the audio graph when False).",
+    )] = None,
+    pads: Annotated[list[ChordPadInput] | None, Field(
+        min_length=1, max_length=16,
+        description=(
+            "Complete replacement list of 1..16 chord pads. Each pad has root (0..11 or note name C..B), "
+            "quality ('major'|'minor'|'diminished'|'augmented'|'sus2'|'sus4'|'power'|'sixth'|'minor6'|"
+            "'dominant7'|'major7'|'minor7'|'half_diminished7'|'diminished7'|'minor_major7'|'add9'|'dominant9'|'major9'|'minor9'), "
+            "inversion (0..tone_count-1, default 0), and bass (0..11 or null, default null)."
+        ),
+    )] = None,
+    trigger_note: Annotated[ChordPadTriggerNote | None, Field(
+        validation_alias=AliasChoices("trigger_note", "triggerNote"),
+        description="Starting MIDI note for contiguous semitone pad triggers, 0..127 (default 36 = C1). triggerNote + len(pads) - 1 must be <= 127.",
+    )] = None,
+    octave: Annotated[ChordPadOctave | None, Field(
+        description="Base voicing octave, 1..7 (default 4 = C4).",
+    )] = None,
+    voice_leading: Annotated[PlayerStrictBool | None, Field(
+        validation_alias=AliasChoices("voice_leading", "voiceLeading"),
+        description="Adaptive voice leading within MIDI 48..84 minimizing voice movement from the previous chord (default True).",
+    )] = None,
+    spread: Annotated[ChordPadSpread | None, Field(
+        description="Chord spacing: 'close' (compact) or 'open' (drop-2 voicing) (default 'close').",
+    )] = None,
+    bass: Annotated[PlayerStrictBool | None, Field(
+        description="Add root or slash-bass note in the octave below the upper chord structure (default True).",
+    )] = None,
+    strum_ms: Annotated[ChordPadStrumMs | None, Field(
+        validation_alias=AliasChoices("strum_ms", "strumMs"),
+        description="Low-to-high strum interval between adjacent chord tones in milliseconds, 0..200 (default 0 = simultaneous).",
+    )] = None,
+) -> dict[str, Any]:
+    """Update chord pads settings on an instrument track in one atomic undo step. Only supplied fields are changed; supplying pads replaces the pad list. Rejects if trigger_note + len(pads) - 1 > 127."""
+    if all(v is None for v in (enabled, pads, trigger_note, octave, voice_leading, spread, bass, strum_ms)):
+        raise ValueError("Supply at least one chord pad setting to update")
+    if trigger_note is not None and pads is not None and trigger_note + len(pads) - 1 > 127:
+        raise ValueError("Trigger range must end at or below MIDI note 127")
+
+    params: dict[str, Any] = {"trackId": track_id}
+    if enabled is not None:
+        params["enabled"] = enabled
+    if pads is not None:
+        params["pads"] = [p.native() for p in pads]
+    if trigger_note is not None:
+        params["triggerNote"] = trigger_note
+    if octave is not None:
+        params["octave"] = octave
+    if voice_leading is not None:
+        params["voiceLeading"] = voice_leading
+    if spread is not None:
+        params["spread"] = spread
+    if bass is not None:
+        params["bass"] = bass
+    if strum_ms is not None:
+        params["strumMs"] = strum_ms
+
+    response = _mutate("chordpads.set", params)
+    res = response["result"]
+    return _result(
+        response,
+        "Updated chord pads.",
+        track_id=track_id,
+        enabled=res["enabled"],
+        pads=res["pads"],
+        trigger_note=res["triggerNote"],
+        octave=res["octave"],
+        voice_leading=res["voiceLeading"],
+        spread=res["spread"],
+        bass=res["bass"],
+        strum_ms=res["strumMs"],
+        latency_samples=res.get("latencySamples", 0),
+    )
+
+
+@_tool(annotations=READ_ONLY)
+def chordpads_suggest(
+    root: Annotated[PitchClass | None, Field(
+        description="Key tonic pitch class 0..11 (C=0) or note name (C, F#, Bb). Omit to use the chord track key at the playhead (default C).",
+    )] = None,
+    scale: Annotated[ChordPadSuggestScale | None, Field(
+        description="Key scale: 'major' or 'minor' (minor uses natural minor with harmonic-minor V/V7). Omit to use the chord track key at the playhead (default 'major').",
+    )] = None,
+    style: Annotated[ChordPadSuggestStyle, Field(
+        description="Diatonic pad set style: 'triads' (I..vii° + V7 on pad 8) or 'sevenths' (diatonic 7ths + tonic triad on pad 8). Default 'triads'.",
+    )] = "triads",
+) -> dict[str, Any]:
+    """Read-only diatonic 8-pad suggestion for a key ('major' or 'minor') and style ('triads' or 'sevenths'). Does not modify the project or revision; pass the returned pads to chordpads_set to apply."""
+    params: dict[str, Any] = {"style": style}
+    if root is not None:
+        params["root"] = int(root)
+    if scale is not None:
+        params["scale"] = scale
+    data = _read("chordpads.suggest", params)
+    return {"pads": data["pads"]}
+
+
+@_tool(annotations=_CHORDPADS_WRITE)
+def chordpads_trigger(
+    track_id: Annotated[TrackId, Field(
+        validation_alias=AliasChoices("track_id", "trackId"),
+        description="Unfrozen instrument track ID from get_project.",
+    )],
+    pad: Annotated[ChordPadIndex, Field(
+        description="Zero-based pad index to trigger or release, 0..(len(pads)-1).",
+    )],
+    on: Annotated[PlayerStrictBool, Field(
+        description="True to trigger the pad chord (retriggering closes any previous notes on that pad first); False to release only that pad's notes.",
+    )],
+    velocity: Annotated[MidiVelocity, Field(
+        description="MIDI note-on velocity 1..127 (default 100).",
+    )] = 100,
+) -> dict[str, Any]:
+    """Live-trigger or release a chord pad on an instrument track (auditionable while stopped and recorded as voiced chord notes during MIDI recording). Does not add an undo step or change project revision."""
+    params: dict[str, Any] = {"trackId": track_id, "pad": pad, "on": on}
+    if on:
+        params["velocity"] = velocity
+    data = _read("chordpads.trigger", params)
+    return {"track_id": track_id, "pad": data["pad"], "notes": data["notes"]}
+
 
 
 if __name__ == "__main__":

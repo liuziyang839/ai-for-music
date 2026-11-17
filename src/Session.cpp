@@ -25,6 +25,7 @@
 #include "MidiTools.h"
 #include "LogicalEditor.h"
 #include "Arpeggiator.h"
+#include "ChordPads.h"
 #include "FollowActions.h"
 #include <cmath>
 
@@ -280,6 +281,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
     registerArpeggiator(engine);
+    registerChordPads(engine);
     if (!initialiseProject) return;
     if (devices) engine.getDeviceManager().rescanMidiDeviceList();
     root.getChildFile(".runtime").createDirectory();
@@ -663,7 +665,8 @@ bool Session::isReadOnly(const String& method) {
         || method == "groove.get" || method == "groove.capture_preview" || method == "groove.midi_preview"
         || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get"
         || method == "modulator.get" || method == "modulator.values" || method == "rack.preview_note"
-        || method == "articulation.map_get" || method == "articulation.clip_get" || method == "note.preview";
+        || method == "articulation.map_get" || method == "articulation.clip_get" || method == "note.preview"
+        || method == "chordpads.get" || method == "chordpads.suggest" || method == "chordpads.activity" || method == "chordpads.trigger";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its
@@ -1018,7 +1021,7 @@ static bool editsMusicalState(const String& method) {
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
     if (method.startsWith("analysis.apply_")) return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
-    if (method == "project.key" || method.startsWith("arp.")) return true;
+    if (method == "project.key" || method.startsWith("arp.") || method == "chordpads.set") return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
@@ -1174,7 +1177,7 @@ var Session::request(const var& envelope, Source source) {
             if (transaction && editsMusicalState(method) && edit->getUndoManager().getNumActionsInCurrentTransaction() > 0)
                 endParameterEdit(*edit, {}, refreshTarget.get());
             if ((!live || liveCommit) && !startsTrackRender && !isAudition && !libraryOnly && !chainSnapshot && method != "midi.export" && method != "plugin.isolation.reload") ++revision;
-            if ((method == "midi.logical" || method == "modulator.configure") && result.isObject())
+            if ((method == "midi.logical" || method == "modulator.configure" || method == "chordpads.set") && result.isObject())
                 result.getDynamicObject()->setProperty("revision", revision);
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.

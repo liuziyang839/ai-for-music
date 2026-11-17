@@ -3,6 +3,7 @@
 #include "AudioDevices.h"
 #include "AudioDriverProbe.h"
 #include "RemotePluginInstance.h"
+#include "ChordPads.h"
 
 namespace afm {
 using namespace juce;
@@ -568,14 +569,23 @@ void Session::clearPunchPostRoll() {
 
 void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array& clips) {
     if (punchCapture) punchCapture->clips.addArray(clips);
+    chordPadsRecordedClips.addArray(clips);
     if (engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_SMART_TEMPO_AUTO", false))
         for (auto* clip : clips) pendingSmartTempo.emplace_back(edit->state, clip->itemID.toString());
 }
 
-void Session::recordingStarted(te::SyncPoint, std::optional<te::TimeRange>) { remotePlugin::setRecording(true); updateSeparationPolicy(); }
-void Session::recordingStopped(te::SyncPoint, bool discard) {
+void Session::recordingStarted(te::SyncPoint start, std::optional<te::TimeRange>) {
+    remotePlugin::setRecording(true);
+    updateSeparationPolicy();
+    chordPadsRecordStart = start.time;
+    chordPadsRecordedClips.clear();
+    beginChordPadsRecording(*edit, start.time);
+}
+void Session::recordingStopped(te::SyncPoint stop, bool discard) {
     remotePlugin::setRecording(false);
     updateSeparationPolicy();
+    const auto recordedForChordPads = std::exchange(chordPadsRecordedClips, {});
+    finalizeChordPadsRecording(*edit, chordPadsRecordStart, stop.time, recordedForChordPads, discard);
     if (auto punch = std::exchange(punchCapture, std::nullopt)) {
         edit->setClickTrackRange({});
         if (!punchPostRollEnd) startTimer(100);

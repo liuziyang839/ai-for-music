@@ -1491,3 +1491,24 @@ Cubase 13-style track-level modulators (up to 8 modulators per track, up to 32 t
 - **Persistence, Presets & Duplication**:
   - Saved in projects, duplicated on `track.duplicate` (remapping device, rack-branch device, and macro targets), and included in `kind: "track"` sound presets (`preset.save` / `preset.apply`). If an envelope sidechain `source` track is unavailable or invalid when applying a preset, `source` resets to `""` and `preset.apply` includes an explanatory entry in `warnings`. Deleting a modulated device or macro automatically removes dangling assignments and restores them on undo.
 - **MCP tools**: `modulator_get`, `modulator_configure`, and `modulator_remove`.
+
+## Chord Pads (P2)
+
+Cubase-style per-instrument-track chord pads implemented via a zero-latency pre-arpeggiator, pre-instrument MIDI processor (`afm_chord_pads`):
+
+- **Data model**:
+  - `ChordPad`: `{ root: 0..11, quality: string, inversion: 0..(toneCount-1), bass: 0..11 | null, symbol: string (read-only) }`, sharing the exact `qualities` table and `{root, quality, inversion, bass}` fields with `harmony.*`.
+  - `ChordPadSettings`: `{ enabled: boolean (default false), pads: ChordPad[] (1..16, default 8 C-major diatonic triads), triggerNote: 0..127 (default 36 = C1), octave: 1..7 (default 4 = C4), voiceLeading: boolean (default true), spread: "close" | "open" (default "close"), bass: boolean (default true), strumMs: 0..200 (default 0), latencySamples: 0 }`.
+  - In `session.get`, configured instrument tracks expose `track.chordPads: ChordPadSettings`.
+- **Commands**:
+  - `chordpads.get {trackId}` (read-only) → `{trackId, ...ChordPadSettings, inAudioGraph, revision}`. Unconfigured tracks return defaults with `enabled: false` without creating a processor.
+  - `chordpads.set {trackId, enabled?, pads?, triggerNote?, octave?, voiceLeading?, spread?, bass?, strumMs?}` → `{trackId, ...ChordPadSettings, inAudioGraph, revision}`. Updates only supplied fields (`pads` replaces the pad array); creates `afm_chord_pads` at index 0 of the track plugin list (before `afm_arpeggiator` and the instrument) on first edit; single atomic undo step. When `enabled: false`, `afm_chord_pads` is omitted from the audio graph.
+  - `chordpads.suggest {root?: 0..11, scale?: "major" | "minor", style?: "triads" | "sevenths"}` (read-only) → `{pads: ChordPad[]}` (8 pads: diatonic I–VII in major or natural minor with harmonic-minor V/V7, plus pad 8 = `V7` for `"triads"` or tonic triad `I`/`i` for `"sevenths"`; defaults `root`/`scale` to the chord track key at the playhead, or C major).
+  - `chordpads.trigger {trackId, pad: 0..(pads.length-1), on: boolean, velocity?: 1..127 (default 100)}` → `{pad, notes: number[]}`. Non-undoable live mouse/computer-keyboard trigger; works while transport is stopped or playing; retriggering the same pad closes its previous notes first; `on: false` closes only that pad's notes.
+  - `chordpads.activity {trackId}` (read-only, ~20 Hz UI poll) → `{active: number[], notes: number[]}` reporting currently sounding pad indices (both MIDI keyboard triggers and `chordpads.trigger`) and sorted sounding MIDI pitches.
+- **Realtime processing, Note-Off & Recording**:
+  - Transforms live MIDI input (from MIDI input devices and `chordpads.trigger`) while passing existing track MIDI clips through untouched. Notes outside `[triggerNote, triggerNote + pads.length - 1]` pass through unchanged.
+  - Full note-off guarantee on normal release, retrigger, editing pads/settings while held, stopping transport, disabling the processor, deleting the track or instrument, and undo/redo.
+  - During MIDI recording on an armed track, the recorded clip stores the actual emitted chord notes (including voicing and `strumMs` timing) and passthrough notes, excluding raw trigger keys, for both MIDI input and `chordpads.trigger`.
+  - Persists with the project, duplicates with `track.duplicate`, and saves/loads with `kind: "track"` sound presets (`preset.save` / `preset.apply`).
+- **MCP tools**: `chordpads_get`, `chordpads_set`, `chordpads_suggest`, and `chordpads_trigger`.
