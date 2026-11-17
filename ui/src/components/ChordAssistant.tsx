@@ -1,0 +1,349 @@
+// Chord assistant for the chord pads: ideas for the next chord after what you just played,
+// a progression sketch, and whole continuations in several flavours (safe, borrowed colour,
+// secondary dominants, modulation). Everything can be auditioned through the track's own
+// instrument (voice-led, via harmony.audition) before it goes onto the pads or the chord track.
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Session } from "../bridge/types";
+import { voicePad, type ChordPadState } from "../lib/chordPads";
+import {
+  CATEGORY_LABELS, STYLES, continueProgression, groupByCategory, keyName, roman, suggestNext, symbol, toPad,
+  type Category, type Chord, type Continuation, type Key, type Style, type Suggestion,
+} from "../lib/chordSuggest";
+import { barAt, snapBeat } from "../lib/music";
+import { backend, cmd, transportRef, translateError, useStore } from "../store";
+import * as I from "./Icons";
+import { openMenu } from "./Menu";
+import { Select } from "./Select";
+
+export type SketchItem = { chord: Chord; key: Key };
+export const MAX_SKETCH = 16;
+
+// ---------------------------------------------------------------- per-viewer state
+
+const store = {
+  get<T>(k: string, fallback: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } },
+  set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* convenience only */ } },
+};
+
+export type AssistPrefs = { style: Style; adventure: number; length: 4 | 8 };
+const PREFS = "afm.chordassist.prefs";
+export function useAssistPrefs() {
+  const [prefs, setPrefs] = useState<AssistPrefs>(() => ({ style: "pop", adventure: .35, length: 4, ...store.get<Partial<AssistPrefs>>(PREFS, {}) }));
+  const update = (patch: Partial<AssistPrefs>) => setPrefs((p) => { const next = { ...p, ...patch }; store.set(PREFS, next); return next; });
+  return [prefs, update] as const;
+}
+
+/** The progression sketch for a track (kept per viewer, survives panel switches). */
+export function useSketch(trackId: string | undefined) {
+  const k = "afm.chordassist.sketch." + (trackId ?? "");
+  const [items, setItems] = useState<SketchItem[]>(() => trackId ? store.get(k, []) : []);
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => { setItems(trackId ? store.get(k, []) : []); setCursor(null); }, [k]);
+  const save = (next: SketchItem[]) => { const v = next.slice(-MAX_SKETCH); setItems(v); store.set(k, v); };
+  /** Where new chords go: after the chosen chip, else at the end. */
+  const at = cursor == null || cursor >= items.length - 1 ? items.length : cursor + 1;
+  return {
+    items, cursor, setCursor,
+    history: items.slice(0, at),
+    insert(chords: SketchItem[]) {
+      const next = [...items.slice(0, at), ...chords, ...items.slice(at)];
+      save(next);
+      setCursor(cursor == null ? null : Math.min(next.length - 1, at + chords.length - 1));
+    },
+    /** Played chords: append unless it repeats the last one. */
+    capture(item: SketchItem) {
+      const last = items[items.length - 1];
+      if (last && last.chord.root === item.chord.root && last.chord.quality === item.chord.quality && (last.chord.bass ?? null) === (item.chord.bass ?? null)) return;
+      save([...items, item]);
+      setCursor(null);
+    },
+    remove(i: number) { save(items.filter((_, j) => j !== i)); setCursor(null); },
+    clear() { save([]); setCursor(null); },
+  };
+}
+export type Sketch = ReturnType<typeof useSketch>;
+
+// ---------------------------------------------------------------- audition
+
+/** Plays chords through the track instrument as guide notes, voice-led from one to the next. */
+export function useAudition(trackId: string | undefined, state: ChordPadState | undefined, session: Session | null) {
+  const last = useRef<{ notes: number[]; at: number }>({ notes: [], at: 0 });
+  const timers = useRef<number[]>([]);
+  const [playing, setPlaying] = useState<{ id: string; index: number } | null>(null);
+  const clear = () => { for (const t of timers.current) clearTimeout(t); timers.current = []; };
+
+  const voice = (chord: Chord) => {
+    const s = { octave: state?.octave ?? 4, voiceLeading: true, spread: state?.spread ?? "close", bass: state?.bass ?? true };
+    const fresh = performance.now() - last.current.at > 2500;
+    let notes = voicePad(toPad(chord), s, fresh ? [] : last.current.notes);
+    last.current = { notes: s.bass ? notes.slice(1) : notes, at: performance.now() };
+    // Keep guide notes out of the chord pads' trigger keys, or the pads would turn them into chords.
+    if (state?.enabled) {
+      const lo = state.triggerNote, hi = state.triggerNote + state.pads.length - 1;
+      notes = notes.map((n) => { let v = n; while (v >= lo && v <= hi && v + 12 <= 127) v += 12; return v; });
+    }
+    return [...new Set(notes)].sort((a, b) => a - b);
+  };
+  const send = async (params: Record<string, unknown>) => {
+    if (!trackId) return false;
+    const r = await backend.request("harmony.audition", { trackId, ...params });
+    if (!r.ok && !params.stop) useStore.getState().toast(translateError(r.error ?? "无法试听"), "error");
+    return r.ok;
+  };
+  const stop = () => { clear(); setPlaying(null); void send({ stop: true }); };
+
+  /** One chord; held for `ms` (or until stop). */
+  const play = (chord: Chord, ms = 1400) => {
+    if (transportRef.current.playing) { useStore.getState().toast("先停止播放，再试听和弦", "info"); return; }
+    clear();
+    setPlaying(null);
+    void send({ pitches: voice(chord), velocity: 92 });
+    timers.current.push(window.setTimeout(() => void send({ stop: true }), ms));
+  };
+
+  /** A sequence, one bar per chord at the project tempo (clamped to 0.9–2.4 s). */
+  const playSequence = (id: string, chords: Chord[], from = 0) => {
+    if (transportRef.current.playing) { useStore.getState().toast("先停止播放，再试听和弦", "info"); return; }
+    clear();
+    last.current.at = 0;
+    const beats = session?.timeSig.numerator ?? 4;
+    const bar = Math.max(900, Math.min(2400, beats * 60000 / (session?.bpm || 120)));
+    chords.forEach((c, i) => timers.current.push(window.setTimeout(() => {
+      setPlaying({ id, index: from + i });
+      void send({ pitches: voice(c), velocity: 92 });
+    }, i * bar)));
+    timers.current.push(window.setTimeout(() => { setPlaying(null); void send({ stop: true }); }, chords.length * bar));
+  };
+  useEffect(() => () => { clear(); if (trackId) void backend.request("harmony.audition", { trackId, stop: true }); }, [trackId]);
+  return { play, playSequence, stop, playing };
+}
+export type Audition = ReturnType<typeof useAudition>;
+
+// ---------------------------------------------------------------- shared bits
+
+export const padIndexOf = (pads: { root: number; quality: string; bass: number | null }[], c: Chord) =>
+  pads.findIndex((p) => p.root === c.root && p.quality === c.quality && (p.bass ?? null) === (c.bass ?? null));
+
+function Strength({ value }: { value: number }) {
+  const n = value > .66 ? 3 : value > .33 ? 2 : 1;
+  return <span className="ca-strength" aria-label={`推荐度 ${Math.round(value * 100)}%`}>{[0, 1, 2].map((i) => <i key={i} className={i < n ? "on" : ""} />)}</span>;
+}
+
+function Tag({ category }: { category: Category }) {
+  return <span className={"ca-tag cat-" + category} title={CATEGORY_LABELS[category].tip}>{CATEGORY_LABELS[category].label}</span>;
+}
+
+// ---------------------------------------------------------------- 弹奏 view: next-step strip
+
+/** Under the pads: what to try after the chord you just played. */
+export function NextStrip({ after, keyNow, prefs, pads, audition, onSelectPad, onPlace, canPlace }: {
+  after: SketchItem[]; keyNow: Key; prefs: AssistPrefs; pads: { root: number; quality: string; bass: number | null }[]; audition: Audition;
+  onSelectPad(i: number): void; onPlace(chord: Chord): void; canPlace: boolean;
+}) {
+  const ideas = useMemo(() => suggestNext(after.map((s) => s.chord), { key: keyNow, style: prefs.style, adventure: prefs.adventure }).slice(0, 6),
+    [after, keyNow, prefs.style, prefs.adventure]);
+  const prev = after[after.length - 1];
+  return <div className="ca-next" role="group" aria-label="下一步推荐">
+    <span className="ca-next-head">{prev ? <>接在 <b>{symbol(prev.chord, prev.key)}</b> 后</> : "从这里开始"}</span>
+    <div className="ca-next-list">
+      {ideas.map((s, i) => {
+        const pad = padIndexOf(pads, s.chord);
+        return <span key={i} className={"ca-next-item cat-" + s.category + (i === 0 ? " best" : "")}>
+          <button type="button" className="ca-next-chip" title={s.reason + (pad >= 0 ? `（第 ${pad + 1} 格）` : "")}
+            onClick={() => { audition.play(s.chord); if (pad >= 0) onSelectPad(pad); }}>
+            <strong>{symbol(s.chord, s.key)}</strong><em>{roman(s.chord, s.key)}</em>
+            {pad >= 0 && <span className="ca-next-pad">{pad + 1}</span>}
+          </button>
+          {pad < 0 && canPlace && <button type="button" className="ca-next-place" aria-label={`把 ${symbol(s.chord, s.key)} 放到选中的格子`}
+            title="放到选中的格子" onClick={() => onPlace(s.chord)}><I.Plus size={10} /></button>}
+        </span>;
+      })}
+    </div>
+  </div>;
+}
+
+// ---------------------------------------------------------------- 灵感 view
+
+export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, session, editable, onUsePads }: {
+  sketch: Sketch; keyNow: Key; prefs: AssistPrefs; setPrefs(p: Partial<AssistPrefs>): void; audition: Audition;
+  session: Session; editable: boolean; onUsePads(chords: Chord[]): void;
+}) {
+  const [seed, setSeed] = useState(1);
+  const history = sketch.history;
+  const chords = history.map((s) => s.chord);
+  const key = history[history.length - 1]?.key ?? keyNow;
+  const opts = { key, style: prefs.style, adventure: prefs.adventure };
+  const ideas = useMemo(() => suggestNext(chords, opts), [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure]);
+  const best = ideas[0];
+  const groups = useMemo(() => groupByCategory(ideas.slice(1), 4), [ideas]);
+  // Always write at least two chords, ending on a 4-bar boundary.
+  const length = Math.max(prefs.length, Math.ceil((chords.length + 2) / 4) * 4);
+  const continuations = useMemo(() => continueProgression(chords, { ...opts, length, seed }),
+    [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure, length, seed]);
+
+  const add = (s: { chord: Chord; key: Key }) => { sketch.insert([{ chord: s.chord, key: s.key }]); audition.play(s.chord); };
+  const take = (c: Continuation) => {
+    sketch.insert(c.chords.map((x) => ({ chord: x.chord, key: x.key })));
+    audition.playSequence("sketch", [...sketch.items.slice(0, history.length), ...c.chords].map((x) => x.chord));
+  };
+  const writeChordTrack = async () => {
+    const items = sketch.items;
+    if (!items.length) return;
+    let start = Math.max(0, snapBeat(transportRef.current.positionBeats, 4, session, true));
+    const placed: { startBeat: number; endBeat: number; root: number; quality: string; inversion: number; bass: number | null }[] = [];
+    for (const it of items) {
+      const end = barAt(start, session).end;
+      placed.push({ startBeat: start, endBeat: end, root: it.chord.root, quality: it.chord.quality, inversion: 0, bass: it.chord.bass ?? null });
+      start = end;
+    }
+    const from = placed[0].startBeat, to = placed[placed.length - 1].endBeat;
+    const kept = (session.harmony?.chords ?? []).flatMap(({ symbol: _s, pitchClasses: _p, ...c }) => {
+      if (c.endBeat <= from || c.startBeat >= to) return [c];
+      const parts = [];
+      if (c.startBeat < from) parts.push({ ...c, endBeat: from });
+      if (c.endBeat > to) parts.push({ ...c, id: undefined, startBeat: to });
+      return parts;
+    });
+    const all = [...kept, ...placed].sort((a, b) => a.startBeat - b.startBeat);
+    if (await cmd("harmony.replace", { chords: all }, session.revision)) useStore.getState().toast(`已写入和弦轨：${items.length} 个和弦，每小节一个`);
+  };
+  const sketchMenu = (e: React.MouseEvent) => openMenu(e, [
+    { label: "放到和弦板", tip: "用草稿替换全部格子", disabled: !editable || !sketch.items.length, action: () => onUsePads(sketch.items.map((s) => s.chord)) },
+    { label: "写入和弦轨", tip: "从播放头所在小节起，每小节一个", disabled: !sketch.items.length || !!session.recording, action: () => void writeChordTrack() },
+    { sep: true },
+    { label: "清空草稿", disabled: !sketch.items.length, action: () => sketch.clear() },
+  ]);
+  const playingSketch = audition.playing?.id === "sketch" ? audition.playing.index : -1;
+
+  return <div className="ca">
+    <div className="ca-sketch" role="list" aria-label="和弦草稿">
+      <span className="ca-sketch-title">草稿</span>
+      <div className="ca-sketch-row">
+        {sketch.items.map((s, i) => {
+          const prevKey = sketch.items[i - 1]?.key;
+          const turned = prevKey && (prevKey.root !== s.key.root || prevKey.scale !== s.key.scale);
+          return <span key={i} role="listitem" className={"ca-sk" + (playingSketch === i ? " playing" : "") + (sketch.cursor === i ? " cursor" : "")}>
+            {turned && <span className="ca-sk-key" title="从这里转调">→ {keyName(s.key)}</span>}
+            <button type="button" className="ca-sk-chip" title="单击试听；再次单击在它后面接和弦"
+              onClick={() => { audition.play(s.chord); sketch.setCursor(sketch.cursor === i || i === sketch.items.length - 1 ? (sketch.cursor === i ? null : i) : i); }}>
+              <em>{roman(s.chord, s.key)}</em><strong>{symbol(s.chord, s.key)}</strong>
+            </button>
+            <button type="button" className="ca-sk-x" aria-label={`删除 ${symbol(s.chord, s.key)}`} onClick={() => sketch.remove(i)}><I.X size={9} /></button>
+          </span>;
+        })}
+        {best && <button type="button" className="ca-sk-ghost" title={`下一个推荐：${symbol(best.chord, best.key)} · ${best.reason}`} onClick={() => add(best)}>
+          <em>下一个</em><strong>{symbol(best.chord, best.key)}</strong><I.Plus size={10} />
+        </button>}
+        {!sketch.items.length && <span className="ca-sk-empty">弹几个和弦，或从下面的推荐开始</span>}
+      </div>
+      <div className="ca-sketch-tools">
+        {audition.playing?.id === "sketch"
+          ? <button type="button" className="btn small on" onClick={audition.stop}><I.Stop size={11} />停止</button>
+          : <button type="button" className="btn small" disabled={!sketch.items.length} onClick={() => audition.playSequence("sketch", sketch.items.map((s) => s.chord))}><I.Play size={11} />试听整段</button>}
+        <button type="button" className="btn small icon" aria-label="草稿操作" title="放到和弦板 / 写入和弦轨 / 清空" onClick={sketchMenu}>⋯</button>
+      </div>
+    </div>
+
+    <div className="ca-body">
+      <section className="ca-ideas" aria-label="下一个和弦">
+        <header className="ca-h">
+          <strong>{chords.length ? <>接在 {symbol(chords[chords.length - 1], key)} 后面</> : "第一个和弦"}</strong>
+          <span>{keyName(key)}{sketch.cursor != null && sketch.cursor < sketch.items.length - 1 ? " · 插入到草稿中间" : ""}</span>
+        </header>
+        {best && <div className={"ca-hero cat-" + best.category}>
+          <button type="button" className="ca-hero-main" onClick={() => audition.play(best.chord)} title="试听">
+            <span className="ca-hero-label">最推荐</span>
+            <strong>{symbol(best.chord, best.key)}</strong>
+            <em>{roman(best.chord, best.key)}{best.key.root !== key.root || best.key.scale !== key.scale ? ` · → ${keyName(best.key)}` : ""}</em>
+          </button>
+          <p>{best.reason}</p>
+          <div className="ca-hero-actions">
+            <button type="button" className="btn small" onClick={() => audition.play(best.chord)}><I.Play size={11} />试听</button>
+            <button type="button" className="btn small primary" onClick={() => add(best)}><I.Plus size={11} />加入草稿</button>
+          </div>
+        </div>}
+        <div className="ca-groups">
+          {groups.map((g) => <div key={g.category} className="ca-group">
+            <Tag category={g.category} />
+            <div className="ca-cards">
+              {g.items.map((s, i) => <IdeaCard key={i} s={s} contextKey={key} onPlay={() => audition.play(s.chord)} onAdd={() => add(s)} />)}
+            </div>
+          </div>)}
+        </div>
+      </section>
+
+      <section className="ca-cont" aria-label="续写">
+        <header className="ca-h">
+          <strong>续写</strong>
+          <div className="seg" role="group" aria-label="续写长度">
+            {([4, 8] as const).map((n) => <button key={n} type="button" className={"btn" + (prefs.length === n ? " on" : "")} aria-pressed={prefs.length === n}
+              onClick={() => setPrefs({ length: n })}>{n} 个</button>)}
+          </div>
+          <button type="button" className="btn small" title="换一批续写" onClick={() => setSeed((s) => s + 1)}><I.Sparkle size={11} />换一批</button>
+        </header>
+        <div className="ca-cont-list">
+          {continuations.map((c, ci) => {
+            const id = "cont-" + c.id;
+            const on = audition.playing?.id === id;
+            return <div key={c.id + ci} className={"ca-row" + (ci === 0 ? " best" : "")}>
+              <div className="ca-row-head">
+                <span className={"ca-row-label" + (ci === 0 ? " best" : "")}>{c.label}</span>
+                <span className="ca-row-desc">{c.description}</span>
+              </div>
+              <div className="ca-row-chords">
+                {chords.slice(-2).map((h, i) => <span key={"h" + i} className="ca-mini given">{symbol(h, key)}</span>)}
+                {c.chords.map((x, i) => {
+                  const turned = i > 0 ? c.chords[i - 1].key.root !== x.key.root || c.chords[i - 1].key.scale !== x.key.scale
+                    : x.key.root !== key.root || x.key.scale !== key.scale;
+                  const idx = Math.min(2, chords.length) + i;
+                  return <span key={i} className={"ca-mini cat-" + x.category + (on && audition.playing?.index === idx ? " playing" : "")}
+                    title={`${roman(x.chord, x.key)} · ${CATEGORY_LABELS[x.category].label}${turned ? " · 转到 " + keyName(x.key) : ""}`}>
+                    {turned && <i className="ca-mini-turn" />}{symbol(x.chord, x.key)}
+                  </span>;
+                })}
+              </div>
+              <div className="ca-row-actions">
+                {on ? <button type="button" className="btn small on" onClick={audition.stop}><I.Stop size={11} />停止</button>
+                  : <button type="button" className="btn small" onClick={() => audition.playSequence(id, [...chords.slice(-2), ...c.chords.map((x) => x.chord)])}>
+                    <I.Play size={11} />试听</button>}
+                <button type="button" className="btn small" onClick={() => take(c)}>采用</button>
+              </div>
+            </div>;
+          })}
+          {!continuations.length && <p className="ca-none">这个风格和冒险度下没有新的续写，换个风格或调高冒险度试试。</p>}
+        </div>
+      </section>
+    </div>
+  </div>;
+}
+
+function IdeaCard({ s, contextKey, onPlay, onAdd }: { s: Suggestion; contextKey: Key; onPlay(): void; onAdd(): void }) {
+  const turned = s.key.root !== contextKey.root || s.key.scale !== contextKey.scale;
+  return <span className={"ca-card cat-" + s.category}>
+    <button type="button" className="ca-card-main" title={s.reason + "（单击试听，双击加入）"} onClick={onPlay} onDoubleClick={onAdd}>
+      <strong>{symbol(s.chord, s.key)}</strong>
+      <em>{turned ? "→ " + keyName(s.key) : roman(s.chord, s.key)}</em>
+      <Strength value={s.score} />
+    </button>
+    <button type="button" className="ca-card-add" aria-label={`加入 ${symbol(s.chord, s.key)}`} title="加入草稿" onClick={onAdd}><I.Plus size={10} /></button>
+  </span>;
+}
+
+// ---------------------------------------------------------------- bar controls
+
+export function AssistControls({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p: Partial<AssistPrefs>): void }) {
+  return <>
+    <span className="cpad-label">风格</span>
+    <Select className="input ca-style" aria-label="和声风格" value={prefs.style} title={STYLES.find((s) => s.id === prefs.style)?.tip}
+      onChange={(e) => setPrefs({ style: e.target.value as Style })}>
+      {STYLES.map((s) => <option key={s.id} value={s.id} title={s.tip}>{s.label}</option>)}
+    </Select>
+    <label className="ca-adv" title="越大胆，借用、离调、转调的和弦越多">
+      <span>稳</span>
+      <input type="range" min={0} max={100} step={5} value={Math.round(prefs.adventure * 100)} aria-label="冒险度"
+        style={{ ["--v" as string]: Math.round(prefs.adventure * 100) + "%" }}
+        onChange={(e) => setPrefs({ adventure: Number(e.target.value) / 100 })} />
+      <span>大胆</span>
+    </label>
+  </>;
+}

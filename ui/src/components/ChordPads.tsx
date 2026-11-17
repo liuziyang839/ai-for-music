@@ -6,6 +6,8 @@ import {
 } from "../lib/chordPads";
 import { barAt, snapBeat } from "../lib/music";
 import { backend, cmd, transportRef, useStore } from "../store";
+import { suggestNext, toPad, type Chord } from "../lib/chordSuggest";
+import { AssistControls, AssistantView, NextStrip, padIndexOf, useAssistPrefs, useAudition, useSketch } from "./ChordAssistant";
 import { ValueKnob } from "./device/kit";
 import * as I from "./Icons";
 import "./chord-pads.css";
@@ -14,6 +16,9 @@ import { Select } from "./Select";
 const KEYS_STORAGE = "afm.chordpads.keys";
 const readKeysPref = () => { try { return localStorage.getItem(KEYS_STORAGE) === "1"; } catch { return false; } };
 const writeKeysPref = (on: boolean) => { try { localStorage.setItem(KEYS_STORAGE, on ? "1" : "0"); } catch { /* convenience only */ } };
+const VIEW_STORAGE = "afm.chordpads.view";
+type View = "play" | "ideas";
+const readView = (): View => { try { return localStorage.getItem(VIEW_STORAGE) === "ideas" ? "ideas" : "play"; } catch { return "play"; } };
 
 type Key = { root: number; scale: "major" | "minor" };
 
@@ -42,11 +47,17 @@ export function ChordPads() {
   const [keysOn, setKeysOn] = useState(readKeysPref);
   const [key, setKey] = useState<Key | null>(null);
   const held = useRef(new Set<number>());
+  const [view, setViewState] = useState<View>(readView);
+  const setView = (v: View) => { setViewState(v); try { localStorage.setItem(VIEW_STORAGE, v); } catch { /* convenience only */ } };
+  const [prefs, setPrefs] = useAssistPrefs();
 
   const list = session ? instruments(session) : [];
   const track: Track | undefined = list.find((t) => t.id === selectedTrack) ?? list[0];
   const trackId = track?.id;
   const revision = session?.revision;
+  const sketch = useSketch(trackId);
+  // Chords that start sounding (mouse, keys 1–9 or MIDI keyboard) go into the sketch.
+  const onStarted = useRef<(pads: number[]) => void>(() => {});
 
   useEffect(() => {
     if (!trackId) return;
@@ -66,7 +77,12 @@ export function ChordPads() {
     const timer = setInterval(() => {
       void backend.request<ChordPadActivity>("chordpads.activity", { trackId }).then((r) => {
         if (!live || !r.ok || !r.result) return;
-        setActivity((prev) => sameActivity(prev, r.result!) ? prev : r.result!);
+        setActivity((prev) => {
+          if (sameActivity(prev, r.result!)) return prev;
+          const started = r.result!.active.filter((i) => !prev.active.includes(i));
+          if (started.length) onStarted.current(started);
+          return r.result!;
+        });
       }).catch(() => {});
     }, 50);
     return () => { live = false; clearInterval(timer); };
@@ -84,6 +100,16 @@ export function ChordPads() {
   const frozen = !!track?.frozen;
   const editable = !!state && !frozen && loaded?.revision === revision;
   const activeKey = key ?? (session ? keyFor(session) : { root: 0, scale: "major" as const });
+  const audition = useAudition(trackId, state, session);
+  onStarted.current = (started) => {
+    const p = pads[started[started.length - 1]];
+    if (p) sketch.capture({ chord: { root: p.root, quality: p.quality, bass: p.bass ?? null }, key: activeKey });
+  };
+  const recent = sketch.items.slice(-4);
+  const nextKey = recent[recent.length - 1]?.key ?? activeKey;
+  const ranked = recent.length
+    ? suggestNext(recent.map((s) => s.chord), { key: nextKey, style: prefs.style, adventure: prefs.adventure }).slice(0, 3).map((s) => padIndexOf(pads, s.chord))
+    : [];
 
   const trigger = (pad: number, on: boolean, velocity = 100) => {
     if (!trackId || frozen) return;
@@ -164,6 +190,13 @@ export function ChordPads() {
     if (await cmd("harmony.replace", { chords }, session.revision)) useStore.getState().toast(`已写入和弦轨：${chordSymbol(pad)}`);
   };
 
+  const placeChord = (c: Chord) => setPad(selected, { root: c.root, quality: c.quality, inversion: 0, bass: c.bass ?? null });
+  const usePads = (chords: Chord[]) => {
+    void save({ pads: chords.slice(0, MAX_PADS).map(toPad), ...(state?.enabled ? {} : { enabled: true }) });
+    setSelected(0);
+    setView("play");
+    useStore.getState().toast(`和弦板已换成草稿里的 ${Math.min(MAX_PADS, chords.length)} 个和弦`);
+  };
   const pad = pads[Math.min(selected, pads.length - 1)];
   const triggerLow = state?.triggerNote ?? DEFAULT_SETTINGS.triggerNote;
   const triggerRange = pads.length ? `${noteLabel(triggerLow)}–${noteLabel(triggerLow + pads.length - 1)}` : "";
@@ -179,6 +212,11 @@ export function ChordPads() {
         title="启用后，MIDI 键盘触发区内的键会弹出整个和弦" onClick={() => save({ enabled: !state?.enabled })}>
         <span className={"cpad-led" + (state?.enabled ? " on" : "")} />{state?.enabled ? "已启用" : "已关闭"}
       </button>
+      <div className="seg cpad-view" role="group" aria-label="视图">
+        <button className={"btn" + (view === "play" ? " on" : "")} aria-pressed={view === "play"} onClick={() => setView("play")} title="弹奏和编辑格子">弹奏</button>
+        <button className={"btn" + (view === "ideas" ? " on" : "")} aria-pressed={view === "ideas"} onClick={() => setView("ideas")}
+          title="作曲助手：推荐下一个和弦、续写整段进行"><I.Sparkle size={12} />灵感</button>
+      </div>
       <span className="cpad-sep" />
       <span className="cpad-label">调性</span>
       <Select className="input cpad-key" aria-label="调性主音" value={activeKey.root} onChange={(e) => setKey({ ...activeKey, root: Number(e.target.value) })}>
@@ -188,8 +226,13 @@ export function ChordPads() {
         {(["major", "minor"] as const).map((sc) => <button key={sc} className={"btn" + (activeKey.scale === sc ? " on" : "")}
           aria-pressed={activeKey.scale === sc} onClick={() => setKey({ ...activeKey, scale: sc })}>{sc === "major" ? "大调" : "小调"}</button>)}
       </div>
-      <button className="btn small" disabled={!editable} title="按调性填入顺阶三和弦" onClick={() => fill("triads")}>填入三和弦</button>
-      <button className="btn small" disabled={!editable} title="按调性填入顺阶七和弦" onClick={() => fill("sevenths")}>填入七和弦</button>
+      <span className="cpad-sep" />
+      <AssistControls prefs={prefs} setPrefs={setPrefs} />
+      {view === "play" && <>
+        <span className="cpad-sep" />
+        <button className="btn small" disabled={!editable} title="按调性填入顺阶三和弦" onClick={() => fill("triads")}>填入三和弦</button>
+        <button className="btn small" disabled={!editable} title="按调性填入顺阶七和弦" onClick={() => fill("sevenths")}>填入七和弦</button>
+      </>}
       <span className="cpad-fill" />
       <span className="cpad-chip" title="MIDI 键盘上这段键弹和弦，其余键照常发声">触发键 {triggerRange}</span>
       <button className={"btn small" + (keysOn ? " on" : "")} aria-pressed={keysOn}
@@ -197,13 +240,17 @@ export function ChordPads() {
         onClick={() => { setKeysOn(!keysOn); writeKeysPref(!keysOn); }}><I.Keyboard size={13} />键盘演奏</button>
     </div>
 
-    {error && !state ? <div className="cpad-empty"><span>{error}</span></div> : <div className="cpad-body">
+    {error && !state ? <div className="cpad-empty"><span>{error}</span></div> : view === "ideas"
+      ? <AssistantView sketch={sketch} keyNow={activeKey} prefs={prefs} setPrefs={setPrefs} audition={audition} session={session}
+        editable={editable} onUsePads={usePads} />
+      : <div className="cpad-body">
       <div className="cpad-main">
         <div className="cpad-grid" style={{ ["--cols" as string]: Math.min(8, Math.max(1, pads.length)), ["--cols-narrow" as string]: Math.max(1, Math.ceil(Math.min(8, pads.length) / 2)) }} role="group" aria-label="和弦板">
           {pads.map((p, i) => {
             const active = activity.active.includes(i);
+            const rank = ranked.indexOf(i);
             return <button key={i} type="button"
-              className={"cpad-pad" + (active ? " active" : "") + (i === selected ? " selected" : "")}
+              className={"cpad-pad" + (active ? " active" : "") + (i === selected ? " selected" : "") + (rank >= 0 && !active ? " rec rec-" + (rank + 1) : "")}
               disabled={!state || frozen}
               aria-label={`和弦 ${i + 1}：${p.symbol ?? chordSymbol(p)}`}
               onPointerDown={(e) => {
@@ -219,6 +266,7 @@ export function ChordPads() {
               onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); e.stopPropagation(); trigger(i, true); } }}
               onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); trigger(i, false); } }}>
               <span className="cpad-roman">{romanNumeral(p, activeKey.root, activeKey.scale)}</span>
+              {rank >= 0 && !active && <span className="cpad-rec" title={rank === 0 ? "最推荐的下一个和弦" : `推荐第 ${rank + 1}`}>{rank === 0 ? "推荐" : rank + 1}</span>}
               <strong className="cpad-symbol">{p.symbol ?? chordSymbol(p)}</strong>
               <span className="cpad-foot">
                 {i < 9 && <kbd className={keysOn ? "on" : ""}>{i + 1}</kbd>}
@@ -227,6 +275,8 @@ export function ChordPads() {
             </button>;
           })}
         </div>
+        <NextStrip after={recent} keyNow={nextKey} prefs={prefs} pads={pads} audition={audition} canPlace={editable && !!pad}
+          onSelectPad={setSelected} onPlace={placeChord} />
         <Keys notes={activity.notes} />
         {disabledReason && <p className="cpad-hint">{disabledReason}</p>}
       </div>
