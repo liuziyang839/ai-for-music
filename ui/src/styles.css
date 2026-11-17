@@ -1222,3 +1222,16 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 .sel-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sel-group { height: 22px; padding: 4px 10px 0 22px; font-size: 11px; font-weight: 600; color: var(--text-3); }
 .sel-group:not(:first-child) { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
+
+/* Audio clip processing (components/AudioProcess.tsx) */
+.aproc { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--seam); }
+.aproc-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.aproc-row > .label { width: 34px; flex: none; }
+.aproc-stepper { display: inline-flex; align-items: center; gap: 2px; padding: 1px; border-radius: 6px; background: var(--inset); }
+.aproc-stepper button { width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); cursor: pointer; }
+.aproc-stepper button:hover:not(:disabled) { background: var(--hover-2); color: var(--text); }
+.aproc-stepper span { min-width: 28px; text-align: center; font: 600 11.5px var(--mono); color: var(--text); }
+.aproc-unit { font-size: 11px; color: var(--text-3); }
+.aproc-channels { flex: 1; min-width: 0; }
+.aproc-knobs { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; }
+.aproc-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }

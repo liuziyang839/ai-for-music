@@ -40,6 +40,7 @@ import { TrackListHeader, type Band } from "./TrackListHeader";
 import { crossfadePair, openCrossfade } from "./Crossfade";
 import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
+import { audioProcessItems } from "./AudioProcess";
 import { Select } from "./Select";
 
 const BASE_RULER = 28;
@@ -988,6 +989,7 @@ export function Arranger() {
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
+          ...audioProcessItems(h.clip, !!session?.recording),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
           { label: "分离音轨…", icon: <I.Wave />, action: () => openStemSeparation(h.clip.id) },
           { label: "编辑人声音高", icon: <I.Note />, action: () => openPitch(h.clip.id, h.track.id) },

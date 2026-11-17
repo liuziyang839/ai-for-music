@@ -21,6 +21,7 @@ import { openPresetSave } from "./Presets";
 import { openTrackVersions } from "./TrackVersions";
 import { openTrackMacros } from "./TrackMacros";
 import { SideResize, useSideWidth } from "./SideResize";
+import { AudioProcess } from "./AudioProcess";
 import { Select } from "./Select";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
@@ -204,6 +205,7 @@ function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolea
             </label>;
           })}
         </div>
+        <AudioProcess clip={clip} locked={!!useStore.getState().session?.recording} />
       </div>
     </Section>
   );
