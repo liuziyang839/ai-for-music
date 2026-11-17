@@ -139,6 +139,12 @@
 - **Ableton Live** 用鼓垫把采样映射到 MIDI 音符，同组鼓垫可互相截断。本项目采用相同的演奏关系，支持原轨试听、替换采样、非破坏性裁剪、声像和移调。工程保存采样副本。逐垫效果链、多个采样层和逐垫独立输出仍待实现。 [Drum Racks](https://www.ableton.com/en/live-manual/12/instrument-drum-and-effect-racks/)
 - **Logic Pro** 的行循环长度和单步参数使短镲型、底鼓和切分可以各自变化。本项目按每行长度循环生成原生 MIDI，支持三连音分辨率、摇摆、连打和发音比例。现场捕捉会把演奏写成独立片段。 [Step Sequencer](https://support.apple.com/en-gb/guide/logicpro/lgcp39acefc9/mac)
 
+鼓格可以按住拖过一串格子一次点亮，右键拖过则关闭，和 FL Studio 的通道架、Logic 的步进编辑器一样；一次拖动是一步撤销，拖得再快也不会漏格。镲片常见的一重一轻不用逐格调：「力度型」一键给当前行套用拍位重音（正拍重、反拍中、其余轻）、重轻交替、每拍首下重、渐强、渐弱、人性化或统一力度，思路接近 Ableton Live 12 的力度塑形和 TR 鼓机的重音行，之后仍可用滚轮逐格微调。
+
+### 界面大小与 Ctrl+滚轮
+
+Cubase、Ableton Live、FL Studio、Logic Pro 和 Bitwig Studio 都让修饰键加滚轮缩放鼠标下的内容（通常是时间轴），界面整体大小则在设置里单独调整，不会被误触改掉。我们关闭了内嵌浏览器自带的 Ctrl+滚轮、Ctrl+加减号网页缩放：编曲区和钢琴卷帘里 Ctrl+滚轮只横向缩放时间轴，其他区域不做反应。界面大小在设置的「界面大小」里选 80%–150%，100% 跟随 Windows 显示缩放，下次启动沿用。
+
 ### 波形淡变与音频接缝
 
 - **Cubase Pro** 可选中相邻事件按 X，用等增益或等功率控制接缝的能量变化。本项目沿用选两段后按 X 的入口，窗口先显示预计重叠和两条曲线，应用后整次接缝编辑可撤销。更细的控制点和专门的接缝试听仍待补齐。 [创建交叉淡变](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_creating_t.html) · [交叉淡变编辑器](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/fades_crossfades_and_envelopes/fades_crossfades_editor_r.html)
