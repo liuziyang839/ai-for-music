@@ -1,8 +1,10 @@
 // Step rack for shared drum patterns. Modeled on FL's channel rack and Logic's
 // step sequencer: one row per drum, compact square steps grouped by beat, a
 // colour per instrument family, horizontal scrolling instead of pages, click the
-// row name to hear it, mouse wheel over a lit step to change its velocity.
+// row name to hear it, mouse wheel over a lit step to change its velocity, drag across
+// steps to paint (right-drag erases), and a velocity-shape menu for accents.
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ACCENT_SHAPES, paintStep, shapeVelocities } from "../lib/drumAccents";
 import type { Clip, DrumLane, DrumPattern, DrumStep, Session, Track } from "../bridge/types";
 import { noteName, snapBeat } from "../lib/music";
 import { arrangerApi, backend, cmd, openDrums, transportRef, useStore } from "../store";
@@ -84,7 +86,11 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
   latest.current = pattern;
   const wheelTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(wheelTimer.current), []);
-  useEffect(() => { setDraft({}); }, [revision]);
+  // Paint stroke: lanes edited by the current drag, saved once on release (one undo step).
+  const [stroke, setStroke] = useState<Record<number, DrumLane> | null>(null);
+  const strokeRef = useRef<Record<number, DrumLane> | null>(null);
+  const paint = useRef<{ on: boolean; note: number; last: number } | null>(null);
+  useEffect(() => { setDraft({}); setStroke(null); strokeRef.current = null; }, [revision]);
   const lane = pattern.lanes.find((row) => row.note === cursor?.note);
   const hit = lane?.steps.find((step) => step.index === cursor?.index);
   const ownReference = reference?.drumPatternId === pattern.id;
@@ -147,9 +153,58 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
       ...(perRowRates ? RATES.map(([value, label]) => ({ label: `这一行用 ${label}`, checked: Math.abs(value - rate) < 1e-6,
         action: () => void updateLane(retime(row, rate, value, beats), row.note) })) : []),
       ...(perRowRates ? [{ sep: true as const }] : []),
+      { header: "力度型" },
+      ...accentItems(row),
+      { sep: true as const },
       { label: "清空这一行", disabled: !row.steps.length, action: () => void updateLane({ ...row, steps: [] }, row.note) },
       { label: "移除这一行", danger: true, action: () => { setCursor(undefined); void updateLane(null, row.note); } },
     ]);
+  };
+  // Fill every step between the previous and current pointer position, so fast drags never skip cells.
+  const paintAt = (row: DrumLane, index: number, cycle: number) => {
+    const p = paint.current;
+    if (!p) return;
+    const current = strokeRef.current ?? {};
+    let lane = current[row.note] ?? row;
+    const from = p.note === row.note && p.last >= 0 ? p.last : index;
+    for (let i = Math.min(from, index); i <= Math.max(from, index); i++) lane = paintStep(lane, i % cycle, p.on, defaultHit);
+    p.note = row.note; p.last = index;
+    strokeRef.current = { ...current, [row.note]: lane };
+    setStroke(strokeRef.current);
+  };
+  const startPaint = (row: DrumLane, index: number, cycle: number, lit: boolean, event: React.PointerEvent) => {
+    if (disabled || (event.button !== 0 && event.button !== 2)) return;
+    setCursor({ note: row.note, index: index % cycle });
+    if (event.button === 0 && lit) return;            // left on a lit step selects it for the inspector
+    paint.current = { on: event.button === 0, note: row.note, last: -1 };
+    strokeRef.current = {};
+    paintAt(row, index, cycle);
+  };
+  const movePaint = (row: DrumLane, count: number, cycle: number, cellBeats: number, event: React.PointerEvent<HTMLElement>) => {
+    const p = paint.current;
+    if (!p || !(event.buttons & (p.on ? 1 : 2))) return;
+    const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    const index = Math.floor(x / (cellBeats * pxPerBeat));
+    if (index < 0 || index >= count || (p.note === row.note && p.last === index)) return;
+    paintAt(row, index, cycle);
+  };
+  useEffect(() => {
+    const end = () => {
+      if (!paint.current) return;
+      paint.current = null;
+      const edited = strokeRef.current;
+      if (!edited || !Object.keys(edited).length) { setStroke(null); return; }
+      const lanes = latest.current.lanes.map((row) => edited[row.note] ?? row);
+      void update({ lanes }).then(() => { if (strokeRef.current === edited) { strokeRef.current = null; setStroke(null); } });
+    };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("blur", end);
+    return () => { window.removeEventListener("pointerup", end); window.removeEventListener("blur", end); };
+  });
+  const accentItems = (row: DrumLane | undefined) => {
+    const rate = row ? row.stepBeats ?? pattern.stepBeats : pattern.stepBeats;
+    return ACCENT_SHAPES.map((shape) => ({ label: shape.label, note: shape.note, disabled: !row || !row.steps.length || disabled,
+      action: () => { if (row) void updateLane(shapeVelocities(row, rate, shape.id), row.note); } }));
   };
   const beatLines = Array.from({ length: Math.ceil(beats) + 1 }, (_, beat) => beat);
 
@@ -158,6 +213,9 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
       <PatternFields key={revision} pattern={pattern} disabled={disabled} save={update} />
       <span className="drum-chip" title="节奏长度">{Number(beats.toFixed(3))} 拍 · {pattern.references} 处引用</span>
       <span className="drum-bar-fill" />
+      <button className="btn small" disabled={disabled || !lane?.steps.length}
+        title={lane ? `给「${drumName(lane.note, track)}」这一行套用力度型` : "先点一下要调整的鼓行"}
+        onClick={(event) => openMenu(event, [{ header: lane ? `${drumName(lane.note, track)} · 力度型` : "力度型" }, ...accentItems(lane)])}>力度型 ▾</button>
       <div className="dev-seg" role="group" aria-label="格子大小">
         {ZOOMS.map((_, index) => <button key={index} aria-pressed={zoom === index} title="格子大小" onClick={() => setZoom(index)}>{["小", "中", "大"][index]}</button>)}
       </div>
@@ -173,7 +231,8 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
               {beat % 4 === 0 ? `${beat / 4 + 1}` : `${Math.floor(beat / 4) + 1}.${(beat % 4) + 1}`}</span>)}
           </div>
         </div>
-        {pattern.lanes.map((row) => {
+        {pattern.lanes.map((saved) => {
+          const row = stroke?.[saved.note] ?? saved;
           const name = drumName(row.note, track);
           const color = laneColor(row.note, name);
           const rate = row.stepBeats ?? pattern.stepBeats;
@@ -192,7 +251,7 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
                 title={perRowRates ? "这一行的步进速率：点击更改" : "步进速率（整个节奏）"} disabled={!perRowRates || disabled}
                 onClick={(event) => rowMenu(row, event)}>{rateName(rate)}{row.cycle ? ` · ${row.cycle}` : ""}</button>
             </div>
-            <div className="drum-row-steps">
+            <div className="drum-row-steps" onPointerMove={(event) => movePaint(saved, count, cycle, rate, event)}>
               {Array.from({ length: count }, (_, index) => {
                 const local = index % cycle;
                 const step = row.steps.find((entry) => entry.index === local);
@@ -205,13 +264,11 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
                   className={"drum-step" + (group ? " alt" : "") + (step ? " on" : "") + (index >= cycle ? " repeated" : "")
                     + (chance < 1 ? " chance" : "") + (active && cursor?.index === local ? " selected" : "")}
                   disabled={disabled} aria-label={label} aria-pressed={!!step}
-                  title={step ? `${label} · 力度 ${velocity}${step.repeats > 1 ? ` · ${step.repeats} 连打` : ""}${chance < 1 ? ` · 概率 ${Math.round(chance * 100)}%` : ""} · 滚轮调力度 · 右键关闭` : label + " · 点击点亮"}
-                  onClick={() => { setCursor({ note: row.note, index: local }); if (!step) void updateHit(row, defaultHit(local), local); }}
+                  title={step ? `${label} · 力度 ${velocity}${step.repeats > 1 ? ` · ${step.repeats} 连打` : ""}${chance < 1 ? ` · 概率 ${Math.round(chance * 100)}%` : ""} · 滚轮调力度 · 右键关闭` : label + " · 点击或拖过点亮"}
+                  onPointerDown={(event) => startPaint(saved, index, cycle, !!step, event)}
+                  onClick={(event) => { if (event.detail === 0) { setCursor({ note: row.note, index: local }); if (!step) void updateHit(row, defaultHit(local), local); } }}
                   onWheel={step ? (event) => wheel(row, step, event) : undefined}
-                  onContextMenu={(event) => {
-                    event.preventDefault(); setCursor({ note: row.note, index: local });
-                    if (step) void updateHit(row, null, local);
-                  }}>
+                  onContextMenu={(event) => event.preventDefault()}>
                   {step && <i className="drum-vel" style={{ height: `${Math.max(18, velocity / 127 * 100)}%` }} />}
                   {step && step.repeats > 1 && <b className="drum-rep">{step.repeats}</b>}
                 </button>;
@@ -235,7 +292,7 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
         count={lane.stepCount ?? pattern.stepCount} locked={disabled}
         save={(cycle, step) => updateLane({ ...lane, cycle, steps: [...lane.steps.filter((item) => item.index !== cursor.index), ...(step ? [step] : [])] }, lane.note)}
         remove={() => { setCursor(undefined); void updateLane(null, lane.note); }} />
-        : <div className="drum-step-fields"><span className="drum-hint"><b>点格子</b>点亮鼓点 · <b>右键</b>关闭 · 鼠标停在亮格上<b>滚轮</b>调力度 · <b>点鼓名</b>试听 · 右键鼓名可以改这一行的速率</span></div>}
+        : <div className="drum-step-fields"><span className="drum-hint"><b>点或拖过格子</b>点亮 · <b>右键拖</b>关闭 · 亮格上<b>滚轮</b>调力度 · <b>力度型</b>一键做重音 · <b>点鼓名</b>试听</span></div>}
     </div>
     <form className="drum-placement" onSubmit={place}>
       <span className="dev-group-title">放置</span>
