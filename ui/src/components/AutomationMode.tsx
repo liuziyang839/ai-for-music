@@ -16,7 +16,7 @@ export function automationModeItems(track: Track): MenuItem[] {
   return [
     { header: `${track.name} · 自动化模式` },
     ...AUTOMATION_MODES.map((entry) => ({
-      label: entry.label, note: entry.note, color: entry.color, checked: entry.id === mode,
+      label: entry.label, tip: entry.note, color: entry.color, checked: entry.id === mode,
       action: () => { if (entry.id !== mode) void cmd("track.automation_mode", { trackId: track.id, mode: entry.id }); },
     })),
   ];

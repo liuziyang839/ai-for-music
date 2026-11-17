@@ -604,7 +604,16 @@ select.input { padding: 0 4px; }
 .menu .mi-check { width: 12px; flex: none; color: var(--accent); font-weight: 700; text-align: center; }
 .menu .mi:hover .mi-check { color: var(--accent-text); }
 .menu .mi.checked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.menu .mi-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.menu .mi-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+/* Colour-dot choices (e.g. automation modes): the dot is the selection mark, no check column. */
+.menu .mi-dot.on { box-shadow: 0 0 0 2px var(--panel-3), 0 0 0 3.5px var(--dot); }
+.menu .mi:has(.mi-dot).checked { background: color-mix(in srgb, var(--text) 8%, transparent); font-weight: 600; }
+.menu .mi:has(.mi-dot):hover { background: var(--hover); color: var(--text); }
+.menu:has(.mi-dot) .mh { padding-left: 26px; }
+.menu-tip { position: fixed; z-index: 101; max-width: 240px; padding: 6px 9px; border-radius: 5px; background: var(--raised); color: var(--text-2);
+  font-size: 11px; line-height: 1.45; box-shadow: var(--shadow); pointer-events: none; transform: translateY(-50%); animation: menu-tip-in .12s ease-out; }
+.menu-tip.left { transform: translate(-100%, -50%); }
+@keyframes menu-tip-in { from { opacity: 0; } to { opacity: 1; } }
 .menu .mi.danger { color: var(--rec); }
 .menu .mi.danger:hover { background: var(--rec); color: #fff; }
 .menu .sep { height: 1px; background: var(--seam); margin: 4px 2px; }
