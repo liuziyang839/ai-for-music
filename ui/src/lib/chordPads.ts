@@ -2,22 +2,9 @@
 // browser mock. The host's voicing is authoritative; the UI only shows what the
 // host reports (chordpads.activity) when sounding notes matter.
 
-export type ChordPad = { root: number; quality: string; inversion: number; bass: number | null; symbol?: string };
-export type ChordPadSpread = "close" | "open";
-export interface ChordPadSettings {
-  enabled: boolean;
-  pads: ChordPad[];
-  triggerNote: number;
-  octave: number;
-  voiceLeading: boolean;
-  spread: ChordPadSpread;
-  bass: boolean;
-  strumMs: number;
-  latencySamples: number;
-}
-export interface ChordPadState extends ChordPadSettings { trackId: string }
-export type ChordPadActivity = { active: number[]; notes: number[] };
-export type SuggestStyle = "triads" | "sevenths";
+import type { ChordPad, ChordPadSettings, ChordPadSuggestStyle as SuggestStyle } from "../bridge/types";
+export type { ChordPad, ChordPadSettings, ChordPadSpread, ChordPadState, ChordPadActivity } from "../bridge/types";
+export type { ChordPadSuggestStyle as SuggestStyle } from "../bridge/types";
 
 export const TONES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export const MAX_PADS = 16;

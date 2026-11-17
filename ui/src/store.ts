@@ -298,6 +298,7 @@ export function translateError(e: string): string {
     [/^Logical preset not found/i, "这个预设已不存在，请刷新"],
     [/Chord pads need an instrument track/i, "和弦板只能用在乐器轨上"],
     [/Unfreeze the track before editing chord pads/i, "先解冻轨道，再编辑和弦板"],
+    [/Unfreeze the track before triggering chord pads/i, "先解冻轨道，再弹奏和弦板"],
     [/between 1 and 16 pads/i, "和弦板要有 1 到 16 格"],
     [/Trigger range must end at or below MIDI note 127/i, "触发键超出了 MIDI 音域，请把起点调低"],
     [/^Pad index out of range/i, "没有这一格和弦"],
