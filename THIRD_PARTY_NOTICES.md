@@ -125,3 +125,11 @@ https://zenodo.org/records/3338373 . Those dataset terms are distinct from the
 author's explicit MIT grant for the released pretrained weights. No dataset is
 included or downloaded by this implementation. See the model cards and retained
 provenance for the unresolved downstream reach of dataset terms.
+
+## Score engraving (VexFlow)
+
+The score editor draws notation with VexFlow 5.2.0 (`vexflow` on npm, pinned exactly in
+`ui/package.json`), MIT License; the full text is in [third_party/vexflow/LICENSE](third_party/vexflow/LICENSE).
+The `vexflow/bravura` entry embeds two fonts as data URIs: Bravura (Steinberg Media
+Technologies GmbH) and Academico (VexFlow's text font), both under the SIL Open Font
+License 1.1. The fonts are used unmodified and are only loaded when the score tab opens.

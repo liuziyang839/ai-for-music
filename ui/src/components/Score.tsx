@@ -7,6 +7,7 @@ import type { Clip, Note, Session } from "../bridge/types";
 import { barAt } from "../lib/music";
 import { toMusicXml } from "../lib/musicxml";
 import { keyFifths, spellPitch, toScore, TICKS_PER_BEAT, type Grid, type MidiScoreNote, type Score as ScoreModel, type ScoreKey } from "../lib/notation";
+import { moveSteps, pitchOfStep } from "../lib/scoreEdit";
 import { renderScore, tickToX, xToTick, type MeasureBox, type ScoreLayout } from "../lib/scoreRender";
 import { backend, cmd, findSceneCell, transportRef, useStore } from "../store";
 import * as I from "./Icons";
@@ -37,8 +38,6 @@ const readPrefs = (): Prefs => {
   try { return { ...base, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") }; } catch { return base; }
 };
 
-const NOTE_NAMES = ["C", "D", "E", "F", "G", "A", "B"];
-const NATURALS = [0, 2, 4, 5, 7, 9, 11];
 const pitchName = (pitch: number, fifths: number) => {
   const s = spellPitch(pitch, fifths);
   return s.step + (s.alter > 0 ? "♯".repeat(s.alter) : "♭".repeat(-s.alter)) + s.octave;
@@ -54,25 +53,6 @@ function keyAt(session: Session, beat: number): ScoreKey {
   const m = session.midiEditor;
   if (m && m.mode !== "off") return { root: m.root, mode: /minor|dorian|phrygian|locrian/.test(m.mode) ? "minor" : "major" };
   return { root: 0, mode: "major" };
-}
-
-/** Diatonic step of a pitch in a key signature (C0 = 0), choosing the spelling the score uses. */
-function diatonic(pitch: number, fifths: number) {
-  const s = spellPitch(pitch, fifths);
-  return s.octave * 7 + NOTE_NAMES.indexOf(s.step);
-}
-/** Pitch of a diatonic step under a key signature. */
-function pitchOfStep(step: number, fifths: number) {
-  const octave = Math.floor(step / 7), idx = ((step % 7) + 7) % 7;
-  const sharps = [3, 0, 4, 1, 5, 2, 6], flats = [6, 2, 5, 1, 4, 0, 3];
-  const alter = fifths > 0 && sharps.slice(0, fifths).includes(idx) ? 1 : fifths < 0 && flats.slice(0, -fifths).includes(idx) ? -1 : 0;
-  return (octave + 1) * 12 + NATURALS[idx] + alter;
-}
-/** Move a pitch by scale steps in the key (keeps chromatic notes chromatic by moving the step and keeping the offset). */
-function moveSteps(pitch: number, steps: number, fifths: number) {
-  const d = diatonic(pitch, fifths);
-  const offset = pitch - pitchOfStep(d, fifths);
-  return pitchOfStep(d + steps, fifths) + offset;
 }
 
 const noteKey = (n: { pitch: number; startBeat: number }) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
@@ -109,6 +89,7 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
   const locked = linked || !!session.recording;
 
   useEffect(() => { void fontsReady.then(() => setReady(true)); }, []);
+  useEffect(() => { if (tool !== "input") setGhost(null); }, [tool]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
