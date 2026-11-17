@@ -5,8 +5,15 @@
 namespace afm {
 using namespace juce;
 var Session::audioPeaks(const var& p) {
-    auto* c = dynamic_cast<te::AudioClipBase*>(clip(stringField(p, "clipId")));
+    const auto id = stringField(p, "clipId");
+    auto* cell = sceneClip(id);
+    auto* c = dynamic_cast<te::AudioClipBase*>(cell ? cell : clip(id));
     require(c != nullptr, "Audio clip required");
+    const auto processedPeaks = [&](const File& file, double from, double speed, const std::vector<double>& edges,
+                                    const String& key, std::optional<te::TimeRange> range = {}) {
+        return filePeaks(c->getIsReversed() ? c->getOriginalFile() : file, from, speed, edges, key, range,
+            c->state.getProperty("AFM_CHANNELS", "stereo").toString(), c->getIsReversed(), (bool)c->state["AFM_POLARITY"]);
+    };
     const int points = integerField(p, "points", 16, 4096);
     const auto position = c->getPosition();
     const auto length = position.getLength().inSeconds();
@@ -26,7 +33,7 @@ var Session::audioPeaks(const var& p) {
         const auto end = p.hasProperty("endSeconds") ? numberField(p, "endSeconds", from, duration) : duration;
         require(end > from, "Choose a nonempty source waveform range");
         for (int i = 0; i <= points; ++i) edges[(size_t)i] = (end - from) * i / points;
-        return filePeaks(source, from, 1, edges, {});
+        return processedPeaks(source, from, 1, edges, {});
     }
     if (const auto state = warpState(*c); state.isValid()) {
         require(!p.hasProperty("takeId"), "This clip has no take stack");
@@ -36,7 +43,7 @@ var Session::audioPeaks(const var& p) {
         for (int i = 0; i <= points; ++i)
             edges[(size_t)i] = warpSourceAtBeat(anchors, offsetBeats + beats * i / points);
         const auto key = state["version"].toString() + ":" + String(offsetBeats, 12) + ":" + String(beats, 12);
-        return filePeaks(c->getCurrentSourceFile(), 0, 1, edges, key);
+        return processedPeaks(c->getCurrentSourceFile(), 0, 1, edges, key);
     }
     const auto& sequence = edit->tempoSequence;
     const bool variableTempo = sequence.getNumTempos() > 1;
@@ -54,7 +61,7 @@ var Session::audioPeaks(const var& p) {
                 const double sourceOffset = take["offset"];
                 const auto valid = te::TimeRange(te::TimePosition::fromSeconds(sourceOffset + (double)take["start"]),
                     te::TimePosition::fromSeconds(sourceOffset + (double)take["length"]));
-                if (file.existsAsFile()) return filePeaks(file, sourceOffset + offset, 1.0, edges, gridKey, valid);
+                if (file.existsAsFile()) return processedPeaks(file, sourceOffset + offset, 1.0, edges, gridKey, valid);
             }
             return {};
         };
@@ -88,16 +95,25 @@ var Session::audioPeaks(const var& p) {
     }
     require(!p.hasProperty("takeId"), "This clip has no take stack");
     const auto speed = c->getSpeedRatio();
-    return filePeaks(c->getCurrentSourceFile(), offset * speed, speed, edges, gridKey);
+    return processedPeaks(c->getCurrentSourceFile(), offset * speed, speed, edges, gridKey);
 }
 
 var Session::filePeaks(const File& file, double fromSeconds, double speed, const std::vector<double>& edges,
-                       const String& gridKey, std::optional<te::TimeRange> sourceRange) {
+                       const String& gridKey, std::optional<te::TimeRange> sourceRange, const String& channels, bool reversed, bool inverted) {
     require(file.existsAsFile(), "Audio source file not found");
     AudioFormatManager formats; formats.registerBasicFormats();
     std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(file));
     require(reader != nullptr && reader->sampleRate > 0, "Cannot read audio source");
-    auto key = file.getFullPathName();
+    const auto transform = [&](AudioBuffer<float>& buffer, int n) {
+        for (int i = 0; i < n; ++i) {
+            const auto l = buffer.getSample(0, i), r = buffer.getSample(buffer.getNumChannels() > 1 ? 1 : 0, i);
+            const auto a = channels == "right" ? r : channels == "mono" ? (l + r) * 0.5f : channels == "swap" ? r : l;
+            const auto b = channels == "left" ? l : channels == "mono" ? (l + r) * 0.5f : channels == "swap" ? l : r;
+            buffer.setSample(0, i, inverted ? -a : a);
+            if (buffer.getNumChannels() > 1) buffer.setSample(1, i, inverted ? -b : b);
+        }
+    };
+    auto key = file.getFullPathName() + ":" + channels + ":" + String((int)inverted);
     if (peakCache.size() >= 8 && peakCache.find(key) == peakCache.end()) peakCache.erase(peakCache.begin());
     auto& cache = peakCache[key];
     const auto modified = file.getLastModificationTime().toMilliseconds();
@@ -111,6 +127,7 @@ var Session::filePeaks(const File& file, double fromSeconds, double speed, const
         for (int64 frame = 0; frame < cache.frames; frame += buffer.getNumSamples()) {
             int n = (int)jmin((int64)buffer.getNumSamples(), cache.frames - frame);
             require(reader->read(&buffer, 0, n, frame, true, true), "Could not decode audio source");
+            transform(buffer, n);
             for (int b = 0; b < n; b += binSize) {
                 float low = std::numeric_limits<float>::infinity(), high = -low;
                 for (int ch = 0; ch < cache.channels; ++ch) for (int i = b; i < jmin(b + binSize, n); ++i) {
@@ -127,7 +144,7 @@ var Session::filePeaks(const File& file, double fromSeconds, double speed, const
     const auto minFrame = sourceRange ? jlimit((int64)0, cache.frames, (int64)std::llround(sourceRange->getStart().inSeconds() * cache.sampleRate)) : 0;
     const auto maxFrame = sourceRange ? jlimit(minFrame, cache.frames, (int64)std::llround(sourceRange->getEnd().inSeconds() * cache.sampleRate)) : cache.frames;
     auto rangeKey = String(from, 9) + ":" + String(edges.back(), 12) + ":" + String(speed, 12) + ":"
-        + String(points) + ":" + String(minFrame) + ":" + String(maxFrame) + ":" + gridKey;
+        + String((int)reversed) + ":" + String(points) + ":" + String(minFrame) + ":" + String(maxFrame) + ":" + gridKey;
     if (auto found = cache.ranges.find(rangeKey); found != cache.ranges.end()) return found->second;
     Array<var> peaks;
     peaks.ensureStorageAllocated(points * 2);
@@ -136,6 +153,7 @@ var Session::filePeaks(const File& file, double fromSeconds, double speed, const
         auto first = (int64)std::floor(from + edges[(size_t)point] * framesPerSecond);
         auto last = (int64)std::floor(from + edges[(size_t)point + 1] * framesPerSecond);
         if (last <= first) last = first + 1;
+        if (reversed) { const auto saved = first; first = cache.frames - last; last = cache.frames - saved; }
         float low = std::numeric_limits<float>::infinity(), high = -low;
         if (first < minFrame || last > maxFrame) { low = high = 0; }
         first = jlimit(minFrame, maxFrame, first); last = jlimit(minFrame, maxFrame, last);
@@ -146,6 +164,7 @@ var Session::filePeaks(const File& file, double fromSeconds, double speed, const
             } else {
                 int n = (int)jmin(last - frame, (int64)(binSize - frame % binSize));
                 require(reader->read(&edge, 0, n, frame, true, true), "Could not decode waveform edge");
+                transform(edge, n);
                 for (int ch = 0; ch < cache.channels; ++ch) for (int i = 0; i < n; ++i) {
                     auto v = edge.getSample(ch, i);
                     if (std::isfinite(v)) { low = jmin(low, v); high = jmax(high, v); }

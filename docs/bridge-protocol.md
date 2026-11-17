@@ -1512,3 +1512,54 @@ Cubase-style per-instrument-track chord pads implemented via a zero-latency pre-
   - During MIDI recording on an armed track, the recorded clip stores the actual emitted chord notes (including voicing and `strumMs` timing) and passthrough notes, excluding raw trigger keys, for both MIDI input and `chordpads.trigger`.
   - Persists with the project, duplicates with `track.duplicate`, and saves/loads with `kind: "track"` sound presets (`preset.save` / `preset.apply`).
 - **MCP tools**: `chordpads_get`, `chordpads_set`, `chordpads_suggest`, and `chordpads_trigger`.
+
+### Audio clip processing (audio-process lane)
+
+`clip.audio_set` additionally accepts optional `transpose`, `reversed`, `polarityInverted`,
+`channels`, `pan`. Only supplied fields change. All fields (including gain/fades) validate
+before mutation; one request is one undo step. Timeline and stopped scene clip IDs are accepted.
+Existing recording, frozen-track and track-edit guards still apply.
+
+| Field | Values | Snapshot default |
+|---|---|---|
+| transpose | finite number -24..24 semitones, rounded to 0.01 | 0 |
+| reversed | boolean | false |
+| polarityInverted | boolean | false |
+| channels | stereo, left, right, mono, swap | stereo |
+| pan | finite number -1..1 | 0 |
+| sourceChannels | read-only 1 or 2 | decoded source count |
+
+Every audio clip snapshot emits all six fields, including defaults. Pitch uses independent
+pitch shifting, retaining timeline length; Warp's source tempo mapping also retains this shift.
+Channel processing precedes clip gain/pan: left/right duplicate the selected channel to both
+outputs, mono averages (L+R)/2, swap exchanges L/R. Mono sources only accept stereo.
+Polarity negates both outputs. These are saved in the clip state, and copy/split retain them.
+
+`clip.normalize {clipId, targetDb?: number = -0.1, mode?: "peak" = "peak"}` returns
+`{gainDb, peakDb}`. It scans the currently visible source interval (offset/length/speed,
+reverse, Warp map and selected channels), ignoring existing gain/pan/fades/polarity;
+transpose peaks approximate source peaks. It replaces gainDb with clamp(targetDb - peakDb,
+-60, 24), in one undo step. A clamp may prevent reaching the requested target. It never
+rewrites the source file. Scanning currently executes synchronously on the command thread.
+
+Exact processing validation errors:
+- `transpose must be between -24 and 24 semitones`
+- `pan must be between -1 and 1`
+- `channels must be stereo, left, right, mono or swap`
+- `This audio file is mono`
+- `Cannot normalize a silent clip`
+- `targetDb must be between -24 and 0`
+- `mode must be peak`
+
+`audio.peaks` computes min/max pairs after channel selection and polarity, with source
+bins mirrored for reversal. It excludes gain, pan and fades; transpose leaves its shape
+unchanged. It reads the original source when reversed, so it returns the requested reversed
+waveform immediately while Tracktion creates its playback proxy in the background. It does
+not wait for the proxy or return stale forward peaks. Playback/export readiness remains
+Tracktion's proxy readiness; waveform availability does not mean playback proxy readiness.
+The source-view and take-view requests use the same processing flags.
+
+MCP: existing `set_audio_clip` adds `transpose`, `reversed`, `polarity_inverted`, `channels`,
+`pan`; new `clip_normalize` takes `clip_id`, `target_db`, `mode`. Snake-case tool arguments map
+to the bridge fields above. The browser mock models normalization with a -12 dBFS demo peak
+and deterministic illustrative waveforms; it does not decode/render audio assets.

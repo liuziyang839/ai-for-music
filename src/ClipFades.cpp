@@ -160,12 +160,75 @@ void describeAudioFades(Audio& audio, DynamicObject& item) {
     if (audio.getFadeOutBehaviour() != Audio::gainFade) item.setProperty("fadeOutEditable", false);
 }
 
+static double processNumber(const var& p, const char* key, double lo, double hi, const char* error) {
+    const auto v = p[key];
+    require((v.isDouble() || v.isInt() || v.isInt64()) && std::isfinite((double)v)
+        && (double)v >= lo && (double)v <= hi, error);
+    return (double)v;
+}
+void describeAudioProcess(Audio& audio, DynamicObject& item) {
+    item.setProperty("transpose", audio.getPitchChange());
+    item.setProperty("reversed", audio.getIsReversed());
+    item.setProperty("polarityInverted", (bool)audio.state["AFM_POLARITY"]);
+    item.setProperty("channels", audio.state.getProperty("AFM_CHANNELS", "stereo"));
+    item.setProperty("pan", audio.getPan());
+    item.setProperty("sourceChannels", te::AudioFile(audio.edit.engine, audio.getOriginalFile()).getNumChannels() > 1 ? 2 : 1);
+}
+var normalizeAudioClip(Audio& audio, const var& p) {
+    const auto target = p.hasProperty("targetDb") ? processNumber(p, "targetDb", -24, 0, "targetDb must be between -24 and 0") : -0.1;
+    require(!p.hasProperty("mode") || p["mode"].toString() == "peak", "mode must be peak");
+    AudioFormatManager formats; formats.registerBasicFormats();
+    std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(audio.getOriginalFile()));
+    require(reader != nullptr, "Cannot read audio source");
+    auto first = audio.getPosition().offset.inSeconds() * audio.getSpeedRatio();
+    auto last = first + audio.getPosition().getLength().inSeconds() * audio.getSpeedRatio();
+    if (const auto state = warpState(audio); state.isValid()) {
+        const auto map = readWarp(state);
+        first = warpSourceAtBeat(map, audio.getOffsetInBeats().inBeats());
+        last = warpSourceAtBeat(map, audio.getOffsetInBeats().inBeats() + clipLength(audio));
+    }
+    if (audio.getIsReversed()) {
+        const auto duration = reader->lengthInSamples / reader->sampleRate;
+        const auto saved = first; first = duration - last; last = duration - saved;
+    }
+    const auto start = std::clamp((int64)std::llround(first * reader->sampleRate), (int64)0, reader->lengthInSamples);
+    const auto end = std::clamp((int64)std::llround(last * reader->sampleRate), start, reader->lengthInSamples);
+    AudioBuffer<float> buffer(2, 65536);
+    const auto channels = audio.state.getProperty("AFM_CHANNELS", "stereo").toString();
+    float peak = 0;
+    for (int64 frame = start; frame < end; frame += buffer.getNumSamples()) {
+        const auto n = (int)std::min((int64)buffer.getNumSamples(), end - frame);
+        require(reader->read(&buffer, 0, n, frame, true, true), "Cannot read audio source");
+        for (int i = 0; i < n; ++i) {
+            const auto l = buffer.getSample(0, i), r = buffer.getSample(reader->numChannels > 1 ? 1 : 0, i);
+            const auto v = channels == "left" ? std::abs(l) : channels == "right" ? std::abs(r)
+                : channels == "mono" ? std::abs((l + r) * 0.5f) : std::max(std::abs(l), std::abs(r));
+            if (std::isfinite(v)) peak = std::max(peak, v);
+        }
+    }
+    require(peak > 0, "Cannot normalize a silent clip");
+    const auto peakDb = 20.0 * std::log10(peak);
+    const auto gain = std::clamp(target - peakDb, -60.0, 24.0);
+    audio.setGainDB((float)gain); setTakeCompGain(audio, (float)gain);
+    return object({{"gainDb", gain}, {"peakDb", peakDb}});
+}
+
 void setAudioClip(Audio& audio, const var& p) {
+    // Parse the entire request before making the first undoable mutation.
+    const auto transpose = p.hasProperty("transpose") ? std::optional(processNumber(p, "transpose", -24, 24, "transpose must be between -24 and 24 semitones")) : std::nullopt;
+    const auto pan = p.hasProperty("pan") ? std::optional(processNumber(p, "pan", -1, 1, "pan must be between -1 and 1")) : std::nullopt;
+    const auto reversed = p.hasProperty("reversed") ? std::optional(boolField(p, "reversed")) : std::nullopt;
+    const auto polarity = p.hasProperty("polarityInverted") ? std::optional(boolField(p, "polarityInverted")) : std::nullopt;
+    const auto channels = p.hasProperty("channels") ? std::optional(p["channels"].toString()) : std::nullopt;
+    if (channels) {
+        require(*channels == "stereo" || *channels == "left" || *channels == "right" || *channels == "mono" || *channels == "swap", "channels must be stereo, left, right, mono or swap");
+        require(*channels == "stereo" || te::AudioFile(audio.edit.engine, audio.getOriginalFile()).getNumChannels() > 1, "This audio file is mono");
+    }
     const auto gain = p.hasProperty("gainDb") ? std::optional((float)numberField(p, "gainDb", -100, 12)) : std::nullopt;
     const auto fadeIn = readLength(audio, p, in, true), fadeOut = readLength(audio, p, out, false);
     const auto inCurve = p.hasProperty(in.curve) ? std::optional(parseCurve(stringField(p, in.curve))) : std::nullopt;
     const auto outCurve = p.hasProperty(out.curve) ? std::optional(parseCurve(stringField(p, out.curve))) : std::nullopt;
-    require(gain || fadeIn || fadeOut || inCurve || outCurve, "Provide gain, a fade length or a fade curve");
+    require(transpose || pan || reversed || polarity || channels || gain || fadeIn || fadeOut || inCurve || outCurve, "Provide gain, a fade length or a fade curve");
     if (fadeIn || fadeOut) {
         const auto first = fadeIn.value_or(audio.getFadeIn()), last = fadeOut.value_or(audio.getFadeOut());
         require((first + last - audio.getPosition().getLength()).inSeconds() <= 1e-9, "Fades cannot overlap inside the clip");
@@ -174,6 +237,18 @@ void setAudioClip(Audio& audio, const var& p) {
         if (audio.getAutoCrossfade()) audio.setAutoCrossfade(false);
         writeLengths(audio, first, last);
     }
+    if (transpose) {
+        // Use the same real-time stretcher for playback and export; offline
+        // rendering cannot service deferred pitch-proxy timers.
+        if (*transpose != 0) audio.setUsesProxy(false);
+        if (*transpose != 0 && audio.getTimeStretchMode() == te::TimeStretcher::disabled)
+            audio.setTimeStretchMode(te::TimeStretcher::defaultMode);
+        audio.setPitchChange((float)(std::round(*transpose * 100.0) / 100.0));
+    }
+    if (pan) audio.setPan((float)*pan);
+    if (reversed) audio.setIsReversed(*reversed);
+    if (polarity) audio.state.setProperty("AFM_POLARITY", *polarity, audio.getUndoManager());
+    if (channels) audio.state.setProperty("AFM_CHANNELS", *channels, audio.getUndoManager());
     if (inCurve && *inCurve != audio.getFadeInType()) audio.setFadeInType(*inCurve);
     if (outCurve && *outCurve != audio.getFadeOutType()) audio.setFadeOutType(*outCurve);
     if (gain) {

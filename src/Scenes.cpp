@@ -87,12 +87,12 @@ ValueTree makeCellState(te::Clip& source, bool loop) {
         require(audio && !takeStack(source).isValid() && !audio->hasAnyTakes(),
             "Bounce the audio comp before adding it to a scene");
         const auto warped = warpState(source).isValid();
-        require(!audio->getIsReversed() && !audio->isLooping() && !audio->effectsEnabled() && !audio->isUsingARA()
+        require(!audio->isLooping() && !audio->effectsEnabled() && !audio->isUsingARA()
             && !audio->getAutoPitch() && !audio->getWarpTime() && std::abs(audio->getSpeedRatio() - 1) < timelineEpsilon
-            && audio->getPitchChange() == 0 && audio->getTransposeSemiTones(false) == 0
+            && audio->getTransposeSemiTones(false) == 0
             && audio->getFadeInBehaviour() == te::AudioClipBase::gainFade && audio->getFadeOutBehaviour() == te::AudioClipBase::gainFade
             && (warped || !audio->getAutoTempo()), "Bounce the processed audio before adding it to a scene");
-        const auto duration = te::AudioFile(source.edit.engine, source.getCurrentSourceFile()).getLength();
+        const auto duration = te::AudioFile(source.edit.engine, audio->getOriginalFile()).getLength();
         require(duration > 0, "Scene audio source is unavailable");
         if (!warped) {
             const auto position = source.getPosition();

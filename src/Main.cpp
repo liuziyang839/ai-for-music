@@ -392,6 +392,22 @@ private:
                     require(Time::getMillisecondCounterHiRes() - started < 120000, "Plugin initialization timed out"); return;
                 }
             }
+            // Source proxies must finish while the message loop can dispatch their jobs.
+            // RenderTask runs synchronously below and cannot service proxy timers itself.
+            bool pendingAudio = false;
+            for (auto* track : te::getAudioTracks(*worker->edit)) for (auto* item : track->getClips())
+                if (auto* audio = dynamic_cast<te::AudioClipBase*>(item); audio && audio->getIsReversed()) {
+                    const auto before = audio->getAudioFile();
+                    if (!before.getFile().existsAsFile()) worker->engine.getAudioFileManager().validateFile(before, true);
+                    audio->updateSourceFile();
+                    const auto ready = audio->getAudioFile();
+                    pendingAudio |= !ready.getFile().existsAsFile() || !ready.isValid();
+                }
+            pendingAudio |= worker->engine.getRenderManager().getNumJobs() > 0;
+            if (pendingAudio) {
+                require(Time::getMillisecondCounterHiRes() - started < 120000, "Audio proxy generation timed out");
+                return;
+            }
             stopTimer();
             // A plugin that isn't installed/licensed on this machine must not block the export:
             // bypass it in this throwaway render snapshot (as live playback does) and report it.
