@@ -19,7 +19,7 @@ function clipIdsFor(track: Session["tracks"][number]) {
 let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
-export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players";
+export type DockTab = "editor" | "steps" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players" | "chordpads";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
@@ -296,6 +296,11 @@ export function translateError(e: string): string {
     [/Factory preset cannot be deleted/i, "内置预设不能删除"],
     [/Maximum of 200 user logical presets/i, "我的预设最多 200 个"],
     [/^Logical preset not found/i, "这个预设已不存在，请刷新"],
+    [/Chord pads need an instrument track/i, "和弦板只能用在乐器轨上"],
+    [/Unfreeze the track before editing chord pads/i, "先解冻轨道，再编辑和弦板"],
+    [/between 1 and 16 pads/i, "和弦板要有 1 到 16 格"],
+    [/Trigger range must end at or below MIDI note 127/i, "触发键超出了 MIDI 音域，请把起点调低"],
+    [/^Pad index out of range/i, "没有这一格和弦"],
     [/already has 8 modulators/i, "每条轨道最多 8 个调制器"],
     [/up to 32 modulator targets/i, "每个调制器最多连接 32 个目标"],
     [/controlled by a track macro; modulate that macro/i, "这个参数由宏控制，请调制对应的宏"],

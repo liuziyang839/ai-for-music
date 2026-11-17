@@ -11,6 +11,7 @@ import { mockPatternHandlers } from "./mockPatterns";
 import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
 import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
+import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -868,6 +869,9 @@ export function createMockBackend(): Backend {
     }),
   });
   Object.assign(write, modulators.write);
+  const chordPads = mockChordPadHandlers({ state: () => s });
+  Object.assign(read, chordPads.read, chordPads.live);
+  Object.assign(write, chordPads.edit);
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

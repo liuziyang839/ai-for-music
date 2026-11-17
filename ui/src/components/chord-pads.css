@@ -1,0 +1,92 @@
+/* Chord pads dock: a performable row of chord pads (Cubase-style), pad editor and voicing.
+   Built on the shared tokens (device.css / styles.css). */
+.cpad { height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; container: cpad / size; }
+.cpad-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam);
+  overflow-x: auto; scrollbar-width: none; }
+.cpad-bar::-webkit-scrollbar { display: none; }
+.cpad-bar > * { flex: none; }
+.cpad-bar .btn { display: inline-flex; align-items: center; gap: 5px; }
+.cpad-track { width: 150px; }
+.cpad-key { width: 62px; }
+.cpad-sep { width: 1px; height: 18px; background: var(--seam); margin: 0 2px; }
+.cpad-fill { flex: 1 1 0 !important; min-width: 4px; }
+.cpad-label { font-size: 11px; color: var(--text-3); }
+.cpad-chip { font: 10.5px var(--mono); color: var(--text-3); padding: 2px 6px; border-radius: 3px; background: var(--inset); white-space: nowrap; }
+.cpad-led { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); opacity: .5; }
+.cpad-led.on { background: var(--accent); opacity: 1; box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+.cpad-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--text-3); font-size: 12px; }
+.cpad-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+
+.cpad-body { flex: 1; min-height: 0; display: flex; gap: 0; overflow: auto; }
+.cpad-main { flex: 1 1 auto; min-width: 280px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-height: 0; }
+
+/* ---------- pads ---------- */
+.cpad-grid { flex: 1 1 auto; min-height: 64px; display: grid; grid-template-columns: repeat(var(--cols, 8), minmax(0, 1fr)); grid-auto-rows: minmax(56px, 1fr); gap: 6px; }
+.cpad-pad {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 6px 4px;
+  border: 0; border-radius: 6px; cursor: pointer; touch-action: none; user-select: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--text) 5%, var(--panel-3)), var(--panel-3));
+  box-shadow: inset 0 -3px 0 rgba(0,0,0,.22), inset 0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2); transition: background .06s, box-shadow .06s, transform .04s;
+}
+.cpad-pad:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.cpad-pad.selected { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent), inset 0 -3px 0 rgba(0,0,0,.22); color: var(--text); }
+.cpad-pad.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 46%, var(--panel-3)), color-mix(in srgb, var(--accent) 30%, var(--panel-3)));
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 14px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text); transform: translateY(1px);
+}
+.cpad-pad:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cpad-pad:disabled { cursor: default; opacity: .5; }
+.cpad-symbol { font: 600 clamp(13px, 2.4cqw, 19px) var(--font); letter-spacing: -.01em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpad-roman { position: absolute; top: 5px; left: 7px; font: 600 10px var(--mono); color: var(--text-3); }
+.cpad-pad.active .cpad-roman { color: var(--text-2); }
+.cpad-foot { position: absolute; bottom: 6px; left: 7px; right: 7px; display: flex; align-items: center; justify-content: space-between; font: 9.5px var(--mono); color: var(--text-3); }
+.cpad-foot kbd { font: 600 9.5px var(--mono); min-width: 14px; padding: 0 3px; border-radius: 3px; text-align: center; background: var(--inset); color: var(--text-3); }
+.cpad-foot kbd.on { color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
+.cpad-hint { margin: 0; font-size: 11px; color: var(--text-3); }
+
+/* ---------- sounding-notes keyboard ---------- */
+.cpad-keys { position: relative; flex: none; height: 30px; border-radius: 4px; overflow: hidden; background: var(--inset); }
+.cpad-keys span { position: absolute; top: 0; }
+.cpad-keys .w { bottom: 0; background: color-mix(in srgb, var(--text) 52%, var(--panel)); border-right: 1px solid color-mix(in srgb, var(--panel) 70%, transparent); }
+.cpad-keys .w em { position: absolute; bottom: 2px; left: 2px; font: normal 8px var(--mono); color: color-mix(in srgb, var(--panel) 80%, transparent); }
+.cpad-keys .b { height: 60%; z-index: 1; border-radius: 0 0 2px 2px; background: color-mix(in srgb, var(--panel) 85%, black); }
+.cpad-keys .on { background: var(--accent); }
+
+/* ---------- pad editor & voicing ---------- */
+.cpad-side, .cpad-voicing { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 1px solid var(--seam); background: var(--panel-2); overflow-y: auto; }
+.cpad-side { width: 230px; }
+.cpad-voicing { width: 170px; align-items: stretch; }
+.cpad-side-head { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--seam); min-width: 0; }
+.cpad-side-head strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpad-side-head span { font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+.cpad-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-2); }
+.cpad-field > span { flex: none; width: 40px; color: var(--text-3); }
+.cpad-field select { flex: 1; min-width: 0; }
+.cpad-side > .cpad-field:first-of-type { align-items: flex-start; }
+.cpad-roots { flex: 1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.cpad-roots button { height: 20px; padding: 0; border: 0; border-radius: 3px; background: var(--inset); color: var(--text-3); font: 10.5px var(--font); cursor: pointer; }
+.cpad-roots button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.cpad-roots button.on { color: var(--text); background: color-mix(in srgb, var(--accent) 35%, var(--panel-3)); }
+.cpad-roots button:disabled { cursor: default; }
+.cpad-voicing-row { display: flex; align-items: center; justify-content: space-between; }
+.cpad-stepper { display: inline-flex; align-items: center; gap: 2px; background: var(--inset); border-radius: 5px; padding: 1px; }
+.cpad-stepper span { min-width: 26px; text-align: center; font: 11px var(--mono); color: var(--text); }
+.cpad-voicing .seg { align-self: stretch; }
+.cpad-voicing .seg .btn { flex: 1; }
+.cpad-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-2); cursor: pointer; }
+.cpad-voicing .dev-knob { align-self: center; }
+.cpad-count > span { width: 52px; }
+
+/* Medium docks: two rows of pads so chord names stay readable. */
+@container cpad (max-width: 1100px) {
+  .cpad-grid { grid-template-columns: repeat(var(--cols-narrow, 4), minmax(0, 1fr)); }
+}
+/* Narrow docks: stack the editors under the pads. */
+@container cpad (max-width: 760px) {
+  .cpad-body { flex-wrap: wrap; }
+  .cpad-main { flex-basis: 100%; }
+  .cpad-side, .cpad-voicing { flex: 1 1 200px; width: auto; border-left: 0; border-top: 1px solid var(--seam); }
+}
