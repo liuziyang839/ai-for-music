@@ -24,6 +24,7 @@ import { GrooveDialog } from "./components/Groove";
 import { MidiToolsDialog, openMidiTools } from "./components/MidiTools";
 import { LogicalEditorDialog } from "./components/LogicalEditor";
 import { ModulatorsDialog } from "./components/Modulators";
+import { PanelBoundary } from "./components/PanelBoundary";
 import { ChordPads } from "./components/ChordPads";
 import { MidiRecallDialog, openMidiRecall } from "./components/MidiRecall";
 import { TrackVersionsDialog } from "./components/TrackVersions";
@@ -108,9 +109,9 @@ function Dock() {
         <div ref={setToolbar} className="dock-toolbar" />
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
       </div>
-      <div className="dock-body">{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
+      <div className="dock-body"><PanelBoundary key={dock} name={dock}>{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
         dock === "steps" ? <Steps /> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
-          dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</div>
+          dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</PanelBoundary></div>
     </div>
   );
 }

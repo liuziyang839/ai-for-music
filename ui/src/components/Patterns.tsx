@@ -41,7 +41,7 @@ export function Patterns() {
 
   if (!session) return null;
   const bpb = beatsPerBar(session);
-  const pattern = loaded?.value.id === patternId ? loaded.value : undefined;
+  const pattern = patternId && loaded && loaded.value.id === patternId ? loaded.value : undefined;
   const instances = patternId ? patternInstances(session, patternId) : [];
   const blocker = synthesizeBlocker(session, selectedClipIds);
   const choose = (id: string | null) => useStore.setState({ patternEditId: id });
