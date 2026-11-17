@@ -8,8 +8,7 @@ import type { MenuItem } from "./Menu";
 import { ValueKnob } from "./device/kit";
 import { Select } from "./Select";
 
-export type ChannelMode = "stereo" | "left" | "right" | "mono" | "swap";
-type Processed = Clip & { transpose?: number; reversed?: boolean; polarityInverted?: boolean; channels?: ChannelMode; pan?: number; sourceChannels?: 1 | 2 };
+export type ChannelMode = NonNullable<Clip["channels"]>;
 
 export const CHANNEL_MODES: { id: ChannelMode; label: string; tip: string }[] = [
   { id: "stereo", label: "立体声", tip: "保持原样" },
@@ -37,8 +36,7 @@ export const transposeText = (value: number) => {
 };
 const clampSemis = (v: number) => Math.max(-24, Math.min(24, v));
 
-export function audioProcessItems(raw: Clip, locked = false): MenuItem[] {
-  const clip = raw as Processed;
+export function audioProcessItems(clip: Clip, locked = false): MenuItem[] {
   const t = clip.transpose ?? 0;
   return [
     { header: "音频处理" },
@@ -51,8 +49,7 @@ export function audioProcessItems(raw: Clip, locked = false): MenuItem[] {
   ];
 }
 
-export function AudioProcess({ clip: raw, locked }: { clip: Clip; locked: boolean }) {
-  const clip = raw as Processed;
+export function AudioProcess({ clip, locked }: { clip: Clip; locked: boolean }) {
   const t = clip.transpose ?? 0;
   const { semis, cents } = splitTranspose(t);
   const mono = clip.sourceChannels === 1;
