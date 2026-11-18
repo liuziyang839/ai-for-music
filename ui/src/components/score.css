@@ -40,6 +40,7 @@
 .score-status { flex: none; display: flex; align-items: center; gap: 12px; height: 22px; padding: 0 10px; border-top: 1px solid var(--seam);
   background: var(--panel-2); font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .score-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.score-status-warn { color: var(--warn, #f0b04a); }
 .score-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center;
   color: var(--text-3); font-size: 12px; }
 .score-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }

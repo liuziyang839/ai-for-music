@@ -113,12 +113,15 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
     return list;
   }, [session.timeSignatureMap, clip.startBeat, clip.lengthBeats, bar.numerator, bar.denominator, offsetBeats]);
   const ids = useMemo(() => notes.map((n, i) => (n.noteId ?? "n" + i) + "|" + noteKey(n)), [notes]);
-  const score: ScoreModel = useMemo(() => {
-    const input: MidiScoreNote[] = notes.flatMap((n, i) => n.muted || n.startBeat < 0 ? [] : [{ id: ids[i], pitch: n.pitch, startBeat: n.startBeat, lengthBeats: n.lengthBeats, velocity: n.velocity }]);
+  const { score, scoreError } = useMemo((): { score: ScoreModel; scoreError: string } => {
+    const input: MidiScoreNote[] = notes.flatMap((n, i) => n.muted || n.startBeat < 0 || !(n.lengthBeats > 0) ? [] : [{ id: ids[i], pitch: n.pitch, startBeat: n.startBeat, lengthBeats: n.lengthBeats, velocity: n.velocity }]);
     // "Auto" staves: one staff when the part sits in one register, a grand staff when it spans both.
     const lo = Math.min(...input.map((n) => n.pitch)), hi = Math.max(...input.map((n) => n.pitch));
     const staves = prefs.staves !== "auto" || !input.length ? (prefs.staves === "auto" ? "treble" : prefs.staves) : lo >= 55 ? "treble" : hi < 60 ? "bass" : "grand";
-    return toScore(input, meter, key, offsetBeats, { grid: prefs.grid, staves, lengthBeats: clip.lengthBeats });
+    const options = { grid: prefs.grid, staves, lengthBeats: clip.lengthBeats } as const;
+    // A notation failure stays inside the page (empty bars plus a notice), never crashes the panel.
+    try { return { score: toScore(input, meter, key, offsetBeats, options), scoreError: "" }; }
+    catch (e) { return { score: toScore([], meter, key, offsetBeats, options), scoreError: (e as Error).message }; }
   }, [notes, ids, meter, key.root, key.mode, offsetBeats, prefs.grid, prefs.staves, clip.lengthBeats]);
   const selectedIds = useMemo(() => new Set(ids.filter((id) => selected.has(id.split("|")[1]))), [ids, selected]);
 
@@ -128,13 +131,17 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
     const css = getComputedStyle(host.current);
     const colors = { ink: css.getPropertyValue("--score-ink").trim() || "#e6e8eb", dim: css.getPropertyValue("--score-dim").trim() || "#7c8088",
       accent: css.getPropertyValue("--accent").trim() || "#4d8dff", ghost: "#4d8dff" };
+    const fail = (message: string) => {
+      const p = document.createElement("p"); p.className = "score-error"; p.textContent = `乐谱有部分无法显示：${message}`;
+      return p;
+    };
     try {
       layout.current = renderScore(host.current, score, { width: width - 4, zoom: prefs.zoom, selected: selectedIds, colors });
     } catch (e) {
-      host.current.innerHTML = `<p class="score-error">乐谱绘制失败：${(e as Error).message}</p>`;
+      host.current.replaceChildren(fail((e as Error).message));
       layout.current = null;
     }
-  }, [ready, score, width, prefs.zoom, selectedIds]);
+  }, [ready, score, scoreError, width, prefs.zoom, selectedIds]);
 
   // Playhead: a thin line over the bar being played.
   useEffect(() => {
@@ -397,7 +404,8 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
       </div>
     </div>
     <div className="score-status">
-      {linked ? <span>这个片段由{clip.player ? "演奏员" : "和弦轨或鼓组"}生成，先转为普通 MIDI 才能在谱上编辑</span>
+      {scoreError ? <span className="score-status-warn">这个片段有些音暂时无法记谱（{scoreError}），音符本身没有改动</span>
+        : linked ?<span>这个片段由{clip.player ? "演奏员" : "和弦轨或鼓组"}生成，先转为普通 MIDI 才能在谱上编辑</span>
         : selNotes.length ? <span>已选 {selNotes.length} 个音：{selNotes.slice(0, 6).map((n) => pitchName(n.pitch, fifths)).join("  ")}{selNotes.length > 6 ? " …" : ""}</span>
         : <span>{tool === "input" ? "点击谱表放入音符 · Esc 回到选择" : "点音符选中 · 上下拖动或 ↑↓ 按音阶移动 · Shift 半音 · Ctrl 八度 · 3–7 改时值 · N 输入"}</span>}
       <span className="score-fill" />

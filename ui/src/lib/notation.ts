@@ -70,8 +70,11 @@ function pieces(start: number, end: number, meter: Meter, triplet: boolean): { s
       }
       return Math.floor(start / unit) === Math.floor((start + c.ticks - 1) / unit) && start % (c.ticks / (2 - 1 / 2 ** c.duration.dots)) === 0;
     });
-    if (!chosen) throw new Error(`Unrepresentable tick at ${start}/${end}`);
-    result.push({ start, ticks: chosen.ticks, duration: chosen.duration }); start += chosen.ticks;
+    // Display must never fail: fall back to the largest plain value that fits, and let a
+    // sliver below the smallest value merge into what is already written.
+    const fallback = chosen ?? candidates.find(c => c.duration.dots === 0 && Number.isInteger(c.ticks) && c.ticks <= end - start);
+    if (!fallback) { if (result.length) result[result.length - 1].ticks += end - start; else result.push({ start, ticks: end - start, duration: { value: "32" as const, dots: 0 } }); break; }
+    result.push({ start, ticks: fallback.ticks, duration: fallback.duration }); start += fallback.ticks;
   }
   return result;
 }
@@ -125,13 +128,25 @@ export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[]
     return { clef, measures: bars.map((bar, index) => {
       const durationTicks = bar.end - bar.start;
       const vs: ScoreVoice[] = voices.map((v, vi) => {
-        const relevant = v.filter(n => n.start < bar.end && n.end > bar.start);
+        const touching = v.filter(n => n.start < bar.end && n.end > bar.start);
         // Tuplet regions belong to this voice's endpoints outside the straight 32nd grid,
         // not to a note's onset grid for its entire sustain or to the whole bar.
         const tripletBeats = new Set<number>();
-        for (const n of relevant) for (const [tick, grid] of [[n.start, n.grid], [n.end, n.endGrid]]) {
+        for (const n of touching) for (const [tick, grid] of [[n.start, n.grid], [n.end, n.endGrid]]) {
           if ((grid === 32 || grid === 16) && tick % 12 !== 0) tripletBeats.add(Math.floor(tick / 96));
         }
+        // Every endpoint must be writable: a 32nd grid in straight beats, a 16th-triplet grid in
+        // triplet beats. Mixed grids (a triplet onset ending in a straight beat, cleaned or
+        // overlapping notes in one voice) otherwise leave ticks no note value can spell.
+        const writable = (tick: number) => {
+          const beat = Math.floor(tick / 96), unit = tripletBeats.has(beat) ? 16 : 12;
+          const snapped = beat * 96 + Math.round((tick - beat * 96) / unit) * unit;
+          return Math.min(bar.end, Math.max(bar.start, snapped));
+        };
+        const relevant = touching.flatMap(n => {
+          const start = n.start < bar.start ? n.start : writable(n.start), end = n.end > bar.end ? n.end : writable(n.end);
+          return Math.min(end, bar.end) > Math.max(start, bar.start) ? [{ ...n, start, end }] : [];
+        });
         const tripletBoundaries = [...tripletBeats].flatMap(beat => [beat * 96, (beat + 1) * 96]).filter(t => t > bar.start && t < bar.end);
         const boundaries = [...new Set([bar.start, bar.end, ...tripletBoundaries, ...relevant.flatMap(n => [Math.max(bar.start, n.start), Math.min(bar.end, n.end)])])].sort((a, b) => a - b);
         const events: ScoreEvent[] = [];

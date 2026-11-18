@@ -134,3 +134,22 @@ check('triplet-only bar exact events',()=>{
  const s=score(Array.from({length:12},(_,i)=>note('trip'+i,72,i/3,1/3)),{grid:'auto'});
  assert.deepEqual(eventSnapshot(s.staves[0].measures[0].voices[0]),Array.from({length:12},(_,i)=>expectedEvent(i*32,32,[72],'8',0,tripletMark(Math.floor(i/3),i%3===0,i%3===2))));
 });
+check('recorded and overlapping notes never fail and fill every bar',()=>{
+ // Regression: humanised timing, triplet onsets ending in straight beats and overlapping
+ // notes in one voice used to throw "Unrepresentable tick" and crash the score panel.
+ let seed=7; const rnd=()=>{seed=(seed*16807)%2147483647; return seed/2147483647;};
+ const meters=[[{beat:0,numerator:4,denominator:4}],[{beat:0,numerator:3,denominator:4}],[{beat:0,numerator:6,denominator:8}],[{beat:0,numerator:7,denominator:8}],[{beat:0,numerator:4,denominator:4},{beat:9,numerator:5,denominator:4}]];
+ const fixed=[[note('a',60,0,7.3),note('b',64,.37,.2),note('c',67,1.01,5)],[note('a',60,0,1),note('b',60,0,2),note('c',60,.5,1)]];
+ for (let k=0;k<400;k++) {
+  const dense=k%3===0;
+  const notes=k<fixed.length?fixed[k]:Array.from({length:dense?120:40},(_,i)=>note('n'+i,30+Math.floor(rnd()*70),Math.max(0,(dense?rnd()*16:Math.floor(rnd()*64)/4+(rnd()-.5)*.08)),dense?rnd()*2+.001:.04+rnd()*3));
+  for (const grid of ['auto','1/16','1/8T']) {
+   const s=N.toScore(notes,meters[k%meters.length],{root:k%12,mode:k%2?'minor':'major'},(k%4)/2,{staves:'grand',grid,lengthBeats:16});
+   for (const st of s.staves) for (const m of st.measures) for (const v of m.voices) {
+    const total=v.events.reduce((t,e)=>t+e.durationTicks,0);
+    assert.equal(total,m.durationTicks,`case ${k} ${grid}: voice fills its bar`);
+    for (const e of v.events) assert.ok(e.durationTicks>0,`case ${k}: no empty events`);
+   }
+  }
+ }
+});
