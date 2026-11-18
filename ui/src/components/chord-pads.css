@@ -228,3 +228,12 @@
   .ca-body { grid-template-columns: 1fr; }
   .ca-cont { border-left: 0; border-top: 1px solid var(--seam); }
 }
+
+/* Suggestions you can hold with Q–Y, and drop targets for dragging a suggestion onto a pad. */
+.ca-next-key { font: 600 9px var(--mono); min-width: 14px; height: 15px; padding: 0 3px; align-self: center; display: inline-grid; place-items: center;
+  border-radius: 3px; color: var(--text-2); background: var(--inset); box-shadow: inset 0 -1px 0 rgba(0,0,0,.35); }
+.ca-next-item.held { background: color-mix(in srgb, var(--accent) 22%, var(--panel-3)); box-shadow: inset 0 0 0 1px var(--accent); }
+.ca-next-item.held .ca-next-key { color: var(--accent-text); background: var(--accent); box-shadow: none; }
+.ca-next-chip[draggable="true"] { cursor: grab; }
+.ca-next-chip[draggable="true"]:active { cursor: grabbing; }
+.cpad-pad.drop { outline: 2px dashed var(--accent); outline-offset: -3px; background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }

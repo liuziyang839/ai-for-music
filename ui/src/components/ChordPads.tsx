@@ -7,7 +7,7 @@ import {
 import { barAt, snapBeat } from "../lib/music";
 import { backend, cmd, transportRef, useStore } from "../store";
 import { suggestNext, toPad, type Chord } from "../lib/chordSuggest";
-import { AssistControls, AssistantView, NextStrip, padIndexOf, useAssistPrefs, useAudition, useSketch } from "./ChordAssistant";
+import { AssistControls, AssistantView, NextStrip, padIndexOf, SUGGESTION_DRAG, SUGGESTION_KEYS, useAssistPrefs, useAudition, useNextIdeas, useSketch } from "./ChordAssistant";
 import { ValueKnob } from "./device/kit";
 import * as I from "./Icons";
 import "./chord-pads.css";
@@ -107,6 +107,10 @@ export function ChordPads() {
   };
   const recent = sketch.items.slice(-4);
   const nextKey = recent[recent.length - 1]?.key ?? activeKey;
+  const ideas = useNextIdeas(recent, nextKey, prefs);
+  const [heldIdea, setHeldIdea] = useState<number | null>(null);
+  const live = useRef({ ideas, audition, heldCode: "" });
+  live.current.ideas = ideas; live.current.audition = audition;
   const ranked = recent.length
     ? suggestNext(recent.map((s) => s.chord), { key: nextKey, style: prefs.style, adventure: prefs.adventure }).slice(0, 3).map((s) => padIndexOf(pads, s.chord))
     : [];
@@ -120,7 +124,7 @@ export function ChordPads() {
     });
   };
 
-  // Computer keyboard: 1–9 play pads while "键盘演奏" is on (it takes over the tool shortcuts 1–5).
+  // Computer keyboard while "键盘演奏" is on: 1–9 play pads, Q–Y hold suggestions (takes over those shortcuts).
   useEffect(() => {
     if (!keysOn || !trackId) return;
     const pick = (e: KeyboardEvent) => {
@@ -129,19 +133,34 @@ export function ChordPads() {
       const n = /^Digit([1-9])$/.exec(e.code);
       return n ? Number(n[1]) - 1 : -1;
     };
+    // Q–Y: hold to hear suggestion 1–6 without touching any pad (comparing them does not advance the suggestions).
+    const idea = (e: KeyboardEvent) => {
+      const t = e.target;
+      if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof HTMLElement && t.matches("input, textarea, select, [contenteditable=true]"))) return -1;
+      return (SUGGESTION_KEYS as readonly string[]).indexOf(e.code);
+    };
+    const releaseIdea = () => { if (live.current.heldCode) { live.current.heldCode = ""; live.current.audition.release(); setHeldIdea(null); } };
     const down = (e: KeyboardEvent) => {
+      const s = idea(e);
+      if (s >= 0) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const chord = live.current.ideas[s]?.chord;
+        if (!e.repeat && chord) { live.current.heldCode = e.code; live.current.audition.hold(chord); setHeldIdea(s); }
+        return;
+      }
       const pad = pick(e);
       if (pad < 0 || pad >= pads.length) return;
       e.preventDefault(); e.stopImmediatePropagation();
       if (!e.repeat) { setSelected(pad); trigger(pad, true); }
     };
     const up = (e: KeyboardEvent) => {
+      if (idea(e) >= 0) { e.preventDefault(); e.stopImmediatePropagation(); if (live.current.heldCode === e.code) releaseIdea(); return; }
       const pad = pick(e);
       if (pad < 0) return;
       e.preventDefault(); e.stopImmediatePropagation();
       trigger(pad, false);
     };
-    const blur = () => { for (const pad of [...held.current]) trigger(pad, false); };
+    const blur = () => { for (const pad of [...held.current]) trigger(pad, false); releaseIdea(); };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", blur);
@@ -190,7 +209,17 @@ export function ChordPads() {
     if (await cmd("harmony.replace", { chords }, session.revision)) useStore.getState().toast(`已写入和弦轨：${chordSymbol(pad)}`);
   };
 
-  const placeChord = (c: Chord) => setPad(selected, { root: c.root, quality: c.quality, inversion: 0, bass: c.bass ?? null });
+  // "+" never overwrites the chord you just played: it adds a pad at the end, and only when the board is full
+  // replaces the pad after the current one. Dragging a suggestion onto a pad replaces exactly that pad.
+  const placeChord = (c: Chord, at?: number) => {
+    const plain = pads.map(({ symbol: _s, ...p }) => p);
+    const chord = { root: c.root, quality: c.quality, inversion: 0, bass: c.bass ?? null };
+    const index = at ?? (plain.length < MAX_PADS ? plain.length : (selected + 1) % plain.length);
+    const next = index >= plain.length ? [...plain, chord] : plain.map((p, i) => (i === index ? chord : p));
+    void save({ pads: next, ...(state?.enabled ? {} : { enabled: true }) });
+    useStore.getState().toast(`${chordSymbol(chord)} ${index >= plain.length ? "已加到" : "已放到"}第 ${index + 1} 格${index < 9 ? `（键 ${index + 1}）` : ""} · Ctrl+Z 撤销`);
+  };
+  const [dropAt, setDropAt] = useState<number | null>(null);
   const usePads = (chords: Chord[]) => {
     void save({ pads: chords.slice(0, MAX_PADS).map(toPad), ...(state?.enabled ? {} : { enabled: true }) });
     setSelected(0);
@@ -236,7 +265,7 @@ export function ChordPads() {
       <span className="cpad-fill" />
       <span className="cpad-chip" title="MIDI 键盘上这段键弹和弦，其余键照常发声">触发键 {triggerRange}</span>
       <button className={"btn small" + (keysOn ? " on" : "")} aria-pressed={keysOn}
-        title="打开后，电脑键盘 1–9 弹对应的格子（期间数字键不再切换工具）"
+        title="打开后，电脑键盘 1–9 弹对应的格子，Q W E R T Y 按住试听推荐的和弦（期间这些键不再作为快捷键）"
         onClick={() => { setKeysOn(!keysOn); writeKeysPref(!keysOn); }}><I.Keyboard size={13} />键盘演奏</button>
     </div>
 
@@ -250,7 +279,7 @@ export function ChordPads() {
             const active = activity.active.includes(i);
             const rank = ranked.indexOf(i);
             return <button key={i} type="button"
-              className={"cpad-pad" + (active ? " active" : "") + (i === selected ? " selected" : "") + (rank >= 0 && !active ? " rec rec-" + (rank + 1) : "")}
+              className={"cpad-pad" + (active ? " active" : "") + (i === selected ? " selected" : "") + (rank >= 0 && !active ? " rec rec-" + (rank + 1) : "") + (dropAt === i ? " drop" : "")}
               disabled={!state || frozen}
               aria-label={`和弦 ${i + 1}：${p.symbol ?? chordSymbol(p)}`}
               onPointerDown={(e) => {
@@ -264,7 +293,16 @@ export function ChordPads() {
               onPointerCancel={() => trigger(i, false)}
               onLostPointerCapture={() => trigger(i, false)}
               onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); e.stopPropagation(); trigger(i, true); } }}
-              onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); trigger(i, false); } }}>
+              onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); trigger(i, false); } }}
+              onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(SUGGESTION_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (dropAt !== i) setDropAt(i); } }}
+              onDragLeave={() => setDropAt((d) => (d === i ? null : d))}
+              onDrop={(e) => {
+                setDropAt(null);
+                const raw = e.dataTransfer.getData(SUGGESTION_DRAG);
+                if (!raw || !editable) return;
+                e.preventDefault();
+                try { placeChord(JSON.parse(raw) as Chord, i); } catch { /* not a chord */ }
+              }}>
               <span className="cpad-roman">{romanNumeral(p, activeKey.root, activeKey.scale)}</span>
               {rank >= 0 && !active && <span className="cpad-rec" title={rank === 0 ? "最推荐的下一个和弦" : `推荐第 ${rank + 1}`}>{rank === 0 ? "推荐" : rank + 1}</span>}
               <strong className="cpad-symbol">{p.symbol ?? chordSymbol(p)}</strong>
@@ -275,8 +313,8 @@ export function ChordPads() {
             </button>;
           })}
         </div>
-        <NextStrip after={recent} keyNow={nextKey} prefs={prefs} pads={pads} audition={audition} canPlace={editable && !!pad}
-          onSelectPad={setSelected} onPlace={placeChord} />
+        <NextStrip after={recent} ideas={ideas} pads={pads} audition={audition} canPlace={editable && !!pad}
+          onSelectPad={setSelected} onPlace={(c) => placeChord(c)} keys={keysOn} held={heldIdea} />
         <Keys notes={activity.notes} />
         {disabledReason && <p className="cpad-hint">{disabledReason}</p>}
       </div>

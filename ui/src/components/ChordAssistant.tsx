@@ -4,7 +4,7 @@
 // instrument (voice-led, via harmony.audition) before it goes onto the pads or the chord track.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../bridge/types";
-import { voicePad, type ChordPadState } from "../lib/chordPads";
+import { MAX_PADS, voicePad, type ChordPadState } from "../lib/chordPads";
 import {
   CATEGORY_LABELS, STYLES, continueProgression, groupByCategory, keyName, roman, suggestNext, symbol, toPad,
   type Category, type Chord, type Continuation, type Key, type Style, type Suggestion,
@@ -114,8 +114,15 @@ export function useAudition(trackId: string | undefined, state: ChordPadState | 
     }, i * bar)));
     timers.current.push(window.setTimeout(() => { setPlaying(null); void send({ stop: true }); }, chords.length * bar));
   };
+  /** Sound a chord until release(): for keys held down, like a pad. Works during playback too, as pads do. */
+  const hold = (chord: Chord) => {
+    clear();
+    setPlaying(null);
+    void send({ pitches: voice(chord), velocity: 96 });
+  };
+  const release = () => { clear(); void send({ stop: true }); };
   useEffect(() => () => { clear(); if (trackId) void backend.request("harmony.audition", { trackId, stop: true }); }, [trackId]);
-  return { play, playSequence, stop, playing };
+  return { play, playSequence, stop, playing, hold, release };
 }
 export type Audition = ReturnType<typeof useAudition>;
 
@@ -136,26 +143,39 @@ function Tag({ category }: { category: Category }) {
 // ---------------------------------------------------------------- 弹奏 view: next-step strip
 
 /** Under the pads: what to try after the chord you just played. */
-export function NextStrip({ after, keyNow, prefs, pads, audition, onSelectPad, onPlace, canPlace }: {
-  after: SketchItem[]; keyNow: Key; prefs: AssistPrefs; pads: { root: number; quality: string; bass: number | null }[]; audition: Audition;
-  onSelectPad(i: number): void; onPlace(chord: Chord): void; canPlace: boolean;
-}) {
-  const ideas = useMemo(() => suggestNext(after.map((s) => s.chord), { key: keyNow, style: prefs.style, adventure: prefs.adventure }).slice(0, 6),
+/** Computer keys that play the suggestions (one row above the pads' 1–9). */
+export const SUGGESTION_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY"] as const;
+export const SUGGESTION_DRAG = "application/x-afm-chord";
+
+export function useNextIdeas(after: SketchItem[], keyNow: Key, prefs: AssistPrefs) {
+  return useMemo(() => suggestNext(after.map((s) => s.chord), { key: keyNow, style: prefs.style, adventure: prefs.adventure }).slice(0, SUGGESTION_KEYS.length),
     [after, keyNow, prefs.style, prefs.adventure]);
+}
+
+export function NextStrip({ after, ideas, pads, audition, onSelectPad, onPlace, canPlace, keys, held }: {
+  after: SketchItem[]; ideas: ReturnType<typeof suggestNext>; pads: { root: number; quality: string; bass: number | null }[]; audition: Audition;
+  onSelectPad(i: number): void; onPlace(chord: Chord): void; canPlace: boolean;
+  /** Show the Q–Y key caps (keyboard playing is on). */ keys: boolean; /** Suggestion currently held down by its key. */ held: number | null;
+}) {
   const prev = after[after.length - 1];
   return <div className="ca-next" role="group" aria-label="下一步推荐">
     <span className="ca-next-head">{prev ? <>接在 <b>{symbol(prev.chord, prev.key)}</b> 后</> : "从这里开始"}</span>
     <div className="ca-next-list">
       {ideas.map((s, i) => {
         const pad = padIndexOf(pads, s.chord);
-        return <span key={i} className={"ca-next-item cat-" + s.category + (i === 0 ? " best" : "")}>
-          <button type="button" className="ca-next-chip" title={s.reason + (pad >= 0 ? `（第 ${pad + 1} 格）` : "")}
+        const cap = SUGGESTION_KEYS[i]?.slice(3);
+        return <span key={i} className={"ca-next-item cat-" + s.category + (i === 0 ? " best" : "") + (held === i ? " held" : "")}>
+          <button type="button" className="ca-next-chip" draggable={canPlace}
+            title={`${s.reason}${pad >= 0 ? `（第 ${pad + 1} 格）` : ""}\n点击试听${keys && cap ? `，或按住 ${cap}` : ""}${canPlace ? " · 拖到任意格子替换它" : ""}`}
+            onDragStart={(e) => { e.dataTransfer.setData(SUGGESTION_DRAG, JSON.stringify(s.chord)); e.dataTransfer.effectAllowed = "copy"; }}
             onClick={() => { audition.play(s.chord); if (pad >= 0) onSelectPad(pad); }}>
+            {keys && cap && <kbd className="ca-next-key">{cap}</kbd>}
             <strong>{symbol(s.chord, s.key)}</strong><em>{roman(s.chord, s.key)}</em>
             {pad >= 0 && <span className="ca-next-pad">{pad + 1}</span>}
           </button>
-          {pad < 0 && canPlace && <button type="button" className="ca-next-place" aria-label={`把 ${symbol(s.chord, s.key)} 放到选中的格子`}
-            title="放到选中的格子" onClick={() => onPlace(s.chord)}><I.Plus size={10} /></button>}
+          {pad < 0 && canPlace && <button type="button" className="ca-next-place" aria-label={`把 ${symbol(s.chord, s.key)} 加到和弦板`}
+            title={pads.length < MAX_PADS ? "加到和弦板末尾的新格子（不会替换已有和弦）" : "和弦板已满：替换当前格子的下一格"}
+            onClick={() => onPlace(s.chord)}><I.Plus size={10} /></button>}
         </span>;
       })}
     </div>
