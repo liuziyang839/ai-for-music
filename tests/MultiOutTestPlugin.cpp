@@ -1,6 +1,10 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
 
 namespace {
 class MultiOutTestPlugin final : public juce::AudioProcessor {
@@ -12,6 +16,8 @@ public:
             .withOutput("Mono Aux", juce::AudioChannelSet::mono(), false)) {
         addParameter(level);
         addParameter(impulseMode);
+        addParameter(fault);
+        addParameter(trigger);
     }
 
     const juce::String getName() const override { return "AFM Multi Out Test"; }
@@ -46,6 +52,7 @@ public:
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
         buffer.clear();
         int start = 0;
+        bool playingNote = false;
         for (const auto message : midi) {
             const auto event = message.getMessage();
             const int end = juce::jlimit(start, buffer.getNumSamples(), message.samplePosition);
@@ -61,6 +68,7 @@ public:
             }
             if (bus >= 0 && bus < (int)notes.size()) {
                 if (event.isNoteOn()) {
+                    playingNote = true;
                     notes[bus] = event.getNoteNumber();
                     phase[bus] = 0;
                     pendingImpulse[bus] = true;
@@ -72,6 +80,17 @@ public:
         }
         render(buffer, start, buffer.getNumSamples());
         midi.clear();
+        if (playingNote && trigger->get()) {
+            if (fault->getIndex() == 1) {
+               #if JUCE_WINDOWS
+                RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+               #else
+                std::abort();
+               #endif
+            } else if (fault->getIndex() == 2) {
+                for (;;) juce::Thread::sleep(250);
+            }
+        }
     }
 
     void getStateInformation(juce::MemoryBlock& state) override {
@@ -84,6 +103,8 @@ public:
             juce::MemoryInputStream input(data, (size_t)size, false);
             level->setValueNotifyingHost(input.readFloat());
             impulseMode->setValueNotifyingHost(size == 8 && input.readInt() != 0 ? 1.0f : 0.0f);
+            fault->setValueNotifyingHost(0);
+            trigger->setValueNotifyingHost(0);
         }
     }
 
@@ -109,6 +130,9 @@ private:
 
     juce::AudioParameterFloat* level = new juce::AudioParameterFloat({"level", 1}, "Tone Level", {0.0f, 1.0f}, 0.24f);
     juce::AudioParameterBool* impulseMode = new juce::AudioParameterBool({"impulse_mode", 1}, "Impulse Mode", false);
+    juce::AudioParameterChoice* fault = new juce::AudioParameterChoice({"fault", 1}, "Fault",
+        {"None", "Access violation", "Infinite loop"}, 0);
+    juce::AudioParameterBool* trigger = new juce::AudioParameterBool({"trigger", 1}, "Trigger", false);
     std::array<bool, 3> pendingImpulse{};
     double sampleRate = 48000;
     int articulation = 0, noteArticulation = 0;

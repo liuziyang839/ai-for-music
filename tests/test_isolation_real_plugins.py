@@ -436,6 +436,7 @@ def load_template(host, description, path, source_id, record, mode_name="per_ins
     replacement.set("filename", description["path"])
     replacement.set("name", description["name"])
     replacement.set("manufacturer", description["manufacturer"])
+    replacement.attrib.pop("AFM_ISOLATION_ROUTING_MODE", None)
     replacement.set("AFM_ISOLATION_MODE", mode_name)
     replacement.set("enabled", "1")
     for key in list(replacement.attrib):
@@ -472,7 +473,7 @@ def saved_state(host, instance_id):
     state = plugin.get("state", "")
     evidence = component_state(state) if state else {"componentStateBytes": 0, "componentStateSha256": None}
     native = plugin.find("AFM_NATIVE_PARAMETERS")
-    return {"project": str(manifest), "mode": plugin.get("AFM_ISOLATION_MODE", "in_process"),
+    return {"project": str(manifest), "mode": plugin.get("AFM_ISOLATION_ROUTING_MODE", plugin.get("AFM_ISOLATION_MODE", "in_process")),
             "stateCharacters": len(state), "stateSha256": hashlib.sha256(state.encode()).hexdigest(),
             "nativeParameterCount": len(native) if native is not None else 0, **evidence}
 

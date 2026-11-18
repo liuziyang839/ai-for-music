@@ -12,14 +12,8 @@ REPORT = ROOT/'.runtime/midi-learn.json'
 
 
 def validate_pdc(report, digest, exit_code, *, expected_cases=None):
-    from test_pdc import BUILTIN_PDC_CONFIGURATIONS
-    expected = {f'insert_{n}' for n in (0, 1, 37, 64, 256, 1000, 4096)} | {
-        'serial', 'bypass', 'master', 'groups', 'send_pre', 'send_post', 'sidechain', 'parallel', 'multiout', 'midi',
-        'automation', 'dynamic', 'recording_zero', 'recording_driver', 'recording_plugin', 'renders', 'instrument_freeze',
-        'isolated_insert', 'isolated_groups', 'isolated_send_pre', 'isolated_send_post', 'isolated_renders',
-        'isolated_dynamic', 'isolated_automation'}
-    expected.update(BUILTIN_PDC_CONFIGURATIONS)
-    expected.update({'builtin_sampler_zero', 'builtin_drum_machine_zero'})
+    from regression_suites import CASE_NAMES
+    expected = set(CASE_NAMES['pdc'])
     if expected_cases is not None:
         selected = set(expected_cases)
         if not selected or not selected <= expected:

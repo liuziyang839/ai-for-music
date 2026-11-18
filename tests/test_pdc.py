@@ -15,9 +15,10 @@ import traceback
 import wave
 
 from integration import wait_for_job
-from test_isolation_phase1 import parameter, scan
+from test_isolation_phase1 import isolation, mode, parameter, scan
 from test_stems import float_wav
 from test_v3 import ROOT, native_host, wait_until
+from realtime_lock import realtime_suite
 
 CRASH = ROOT / "build/AFMCrashTest_artefacts/Release/VST3/AFM Crash Test.vst3"
 MULTI = ROOT / "build/AFMMultiOutTest_artefacts/Release/VST3/AFM Multi Out Test.vst3"
@@ -537,6 +538,310 @@ def recording_case(exe, plugin_latency=1000, input_latency=1000, output_latency=
         return result
 
 
+PHASE2_MARKERS = [24000, 36337, 60037, 82501]
+PHASE2_END = 4
+PRO_Q = Path(r"C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3")
+
+
+def phase2_capture(h, frames=96000, inject=None):
+    """Keep every hosted sample at its PDC-adjusted timeline address."""
+    h.edit("transport.seek", {"beat": 0})
+    h.edit("transport.play")
+    time.sleep(.18)
+    h.edit("transport.stop")
+    h.edit("transport.seek", {"beat": 0})
+    first = metrics(h)["frames"]
+    h.edit("transport.play")
+    if inject:
+        wait_until(lambda: h.read()["positionBeats"] > .25, "Playback did not reach the fault point")
+        inject()
+    limit = first + frames + 9600
+    wait_until(lambda: metrics(h)["frames"] >= limit, "Hosted playback stalled", timeout=12)
+    h.edit("transport.stop")
+    wait_until(lambda: metrics(h)["capturedFrames"] >= limit, "Hosted capture stalled")
+    info = metrics(h)
+    assert info["captureOverflows"] == 0, info
+    blocks = capture_blocks(h, first)
+    audio = [[0.0] * frames for _ in range(2)]
+    for block in blocks:
+        if not block[3]:
+            continue
+        base = block[1] - block[2] - info["outputLatencySamples"]
+        low, high = max(0, -base), min(480, frames - base)
+        if low < high:
+            for channel in range(2):
+                audio[channel][base+low:base+high] = block[4+2*low+channel:4+2*high+channel:2]
+    return audio, blocks, info
+
+
+def phase2_project(h, feature, backend="in_process"):
+    desc = setup(h)
+    markers = PHASE2_MARKERS
+    targets, arrivals_by_track, delay = [], {}, {}
+    if feature == "sidechain":
+        target = add_track(h, "Main", 1, markers=[m+389 for m in markers])
+        key = add_track(h, "Detector", 0, markers=markers)
+        source_instance = effect(h, desc, mode=backend, trackId=target)
+        parameter(h, source_instance, "Sidechain Probe", 1)
+        h.edit("routing.sidechain_set", {"instanceId": source_instance, "sourceTrackId": key})
+        h.edit("track.mute", {"trackId": key, "enabled": True})
+        targets = [target]
+        arrivals_by_track[target] = markers
+        delay = {effect(h, desc, trackId=key): 1000, source_instance: 37}
+    elif feature == "multiout":
+        identifier = scan(h, MULTI, "AFM Multi Out Test")["id"]
+        loaded = h.edit("plugin.load", {"newTrack": True, "pluginId": identifier, "isolationMode": backend})
+        target, source_instance = loaded["trackId"], loaded["instanceId"]
+        wait_until(lambda: isolation(h, source_instance).get("status") == "running", "Multi-output fixture loading")
+        parameter(h, source_instance, "Impulse Mode", 1)
+        parameter(h, source_instance, "Tone Level", .125)
+        buses = h.edit("routing.instrument_outputs_set", {"instanceId": source_instance, "busIndices": [1, 2]})["outputBuses"]
+        assert [(b["index"], b["channels"], b["enabled"]) for b in buses] == [(0, 2, True), (1, 2, True), (2, 1, True)], buses
+        targets = [b["trackId"] for b in buses]
+        for channel, bus in enumerate(targets, 1):
+            notes = [m + 19 * (channel - 1) for m in markers]
+            midi_part(h, target, channel, markers=notes)
+            arrivals_by_track[bus] = notes
+        delay = {effect(h, desc, trackId=bus): samples for bus, samples in zip(targets, (37, 256, 1000))}
+    else:
+        target = h.edit("track.add", {"kind": "instrument", "instrument": False, "name": "MIDI generator"})["trackId"]
+        source_instance = effect(h, desc, mode=backend, trackId=target)
+        decoder = effect(h, desc, trackId=target)
+        parameter(h, source_instance, "MIDI Probe", 1/3)
+        parameter(h, decoder, "MIDI Probe", 2/3)
+        midi_part(h, target, markers=markers)
+        targets = [target]
+        arrivals_by_track[target] = markers
+        delay = {effect(h, desc, trackId=target): 1000}
+    onsets = sorted(s for values in arrivals_by_track.values() for s in values)
+    add_track(h, "Arrival reference", 0, markers=onsets)
+    for track in targets:
+        h.edit("track.pan", {"trackId": track, "pan": 1})
+        h.edit("track.gain", {"trackId": track, "db": 0})
+    return source_instance, targets, arrivals_by_track, onsets, delay
+
+
+def phase2_wave(path):
+    rate, samples = float_wav(path)
+    assert rate == RATE, rate
+    return [samples[::2], samples[1::2]]
+
+
+def phase2_renders(h, targets, onsets_by_track, reference):
+    signals, checks = {}, {}
+    for stem_mode in ("tracks", "mix_stems"):
+        result = wait_for_job(h.client, h.edit("render.stems", {
+            "mode": stem_mode, "trackIds": targets, "includeMix": True,
+            "startBeat": 0, "endBeat": PHASE2_END, "sampleRate": RATE, "bitDepth": 32,
+        })["jobId"])
+        assert result.get("ok"), result
+        by_track = {f["trackId"]: phase2_wave(f["path"]) for f in result["files"]}
+        assert set(by_track) == {"master", *targets}, result
+        checks[f"{stem_mode}_mix"] = equality(reference, by_track.pop("master"))
+        for target, signal in by_track.items():
+            onsets = set(onsets_by_track[target])
+            expected = [[0.0] * len(reference[0]),
+                        [value if i in onsets else 0.0 for i, value in enumerate(reference[1])]]
+            checks[f"{stem_mode}_{target}"] = {
+                "arrivals": measurement(onsets_by_track[target], arrivals(signal[1])),
+                "waveform": equality(expected, signal),
+            }
+            signals[(stem_mode, target)] = signal
+    for target in targets:
+        result = wait_for_job(h.client, h.edit("track.bounce", {"trackId": target, "muteSource": False})["jobId"])
+        assert result.get("ok"), result
+        signal = phase2_wave(result["path"])
+        checks[f"bounce_{target}"] = measurement(onsets_by_track[target], arrivals(signal[1]))
+        signals[("bounce", target)] = signal
+        h.edit("track.delete", {"trackId": result["trackId"]})
+    result = wait_for_job(h.client, h.edit("track.freeze", {"trackId": targets[0]})["jobId"])
+    assert result.get("ok"), result
+    files = {f["trackId"]: f for f in result.get("files", [result])}
+    assert set(files) == set(targets), result
+    for target, file in files.items():
+        signal = phase2_wave(file["path"])
+        checks[f"freeze_{target}"] = measurement(onsets_by_track[target], arrivals(signal[1]))
+        checks[f"bounce_freeze_{target}"] = equality(signals[("bounce", target)], signal)
+        signals[("freeze", target)] = signal
+    checks["frozenOffline"] = equality(reference, offline(h))
+    checks["frozenRealtime"] = equality(reference, phase2_capture(h)[0])
+    h.edit("track.unfreeze", {"trackId": targets[0]})
+    checks["unfrozenOffline"] = equality(reference, offline(h))
+    return signals, checks
+
+
+def phase2_case(exe, feature):
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        source_instance, targets, by_track, onsets, delays = phase2_project(h, feature)
+        baseline = offline(h)
+        assert [arrivals(c) for c in baseline] == [onsets, onsets], [arrivals(c) for c in baseline]
+        if feature == "midi_out":
+            assert all(baseline[1][i] == baseline[1][onsets[0]] > 0 for i in onsets)
+        for instance, samples in delays.items():
+            parameter(h, instance, "Sample Latency", samples / 8192)
+        results, native_assets = {"workspace": str(h.workspace)}, {}
+        for backend in ("in_process", "per_instance"):
+            mode(h, source_instance, backend)
+            live, _, _ = phase2_capture(h)
+            rendered = offline(h)
+            assets, checks = phase2_renders(h, targets, by_track, baseline)
+            state = isolation(h, source_instance)
+            for input_signal in (live, rendered):
+                assert len(input_signal[1]) == len(baseline[1])
+            results[backend] = {
+                "arrivals": [measurement(onsets, arrivals(c)) for c in live + rendered],
+                "realtimeOffline": equality(rendered, live), "zeroLatencyReference": equality(baseline, rendered),
+                "renderOutputs": checks, "isolation": {"acceptanceRequired": False, **state},
+            }
+            if backend == "in_process":
+                native_assets = assets
+            else:
+                assert state["status"] == "running", state
+                assert state["audioDiagnostics"]["midiOutputDropped"] == 0, state
+                results["backendRenderEquality"] = {
+                    f"{kind}_{target}": equality(native_assets[(kind, target)], asset)
+                    for (kind, target), asset in assets.items()
+                }
+        return results
+
+
+def phase2_faults(exe):
+    results = {}
+    for feature in ("sidechain", "multiout", "midi_out"):
+        for label, fraction in (("access_violation", .5 if feature == "multiout" else .2),
+                                ("infinite_loop", 1 if feature == "multiout" else .4)):
+            with native_host(exe, inputs=True, audio_config={}) as h:
+                instance, _, _, _, _ = phase2_project(h, feature, "per_instance")
+                reference = offline(h)
+                h.edit("project.save")
+                initial = isolation(h, instance)
+                parameter(h, instance, "Fault", fraction)
+                fault_audio, _, _ = phase2_capture(h, inject=lambda: parameter(h, instance, "Trigger", 1))
+                expected = "process_exited" if label == "access_violation" else "deadline_exceeded"
+                fault = isolation(h, instance)
+                assert h.process.poll() is None and fault["crashCount"] > initial["crashCount"], fault
+                assert fault["lastFault"]["reason"] == expected, fault
+                h.edit("plugin.isolation.reload", {"instanceId": instance})
+                wait_until(lambda: isolation(h, instance)["status"] == "running", "Reload did not recover", timeout=30)
+                recovered, _, _ = phase2_capture(h)
+                results[f"{feature}_{label}"] = {
+                    "unaffectedRealtime": equality([reference[0]], [fault_audio[0]]),
+                    "recoveredRealtime": equality(reference, recovered),
+                    "recoveredOffline": equality(reference, offline(h)),
+                    "fault": {"acceptanceRequired": False, **fault}, "workspace": str(h.workspace),
+                }
+    return results
+
+
+def phase2_commercial_sidechain(exe):
+    from test_routing import amplitude, sine
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        h.edit("tempo.set", {"bpm": 120})
+        h.edit("track.gain", {"trackId": "master", "db": 0})
+        bass, key = add_track(h, "Bass"), add_track(h, "Key")
+        for track, frequency, beat in ((bass, 220, 0), (key, 330, 2)):
+            path = h.workspace / f"{frequency}.wav"
+            sine(path, frequency)
+            h.edit("audio.import", {"trackId": track, "path": str(path), "startBeat": beat})
+        h.edit("track.gain", {"trackId": key, "db": 12})
+        h.edit("track.mute", {"trackId": key, "enabled": True})
+        clean = offline(h, end=6)
+        desc = scan(h, PRO_Q, "Pro-Q 3")
+        instance = h.edit("plugin.load", {"trackId": bass, "pluginId": desc["id"]})["instanceId"]
+        for name, value in {"Band 1 Used": 1, "Band 1 Frequency": .4, "Band 1 Dynamic Range": 0,
+                            "Band 1 Threshold": .6, "Band 1 Q": .25, "Band 1 External Side Chain": 1}.items():
+            parameter(h, instance, name, value)
+        h.edit("routing.sidechain_set", {"instanceId": instance, "sourceTrackId": key})
+        native = offline(h, end=6)
+        assert amplitude(native[0], RATE, 220, 1.35, .2) < .4 * amplitude(clean[0], RATE, 220, 1.35, .2)
+        native_rt, _, _ = phase2_capture(h, len(native[0]))
+        mode(h, instance, "per_instance")
+        isolated = offline(h, end=6)
+        isolated_rt, _, _ = phase2_capture(h, len(native[0]))
+        return {"offlineBackendParity": equality(native, isolated), "realtimeBackendParity": equality(native_rt, isolated_rt),
+                "plugin": desc["name"], "version": desc["version"], "workspace": str(h.workspace)}
+
+
+def phase2_midi_offsets(exe):
+    observed = {}
+    with native_host(exe, inputs=True, capture_midi_output=True,
+                     midi_script={"clock": "playing", "events": []}, audio_config={}) as h:
+        desc = setup(h)
+        track = h.edit("track.add", {"kind": "instrument", "instrument": False, "name": "Encoded MIDI"})["trackId"]
+        instance = effect(h, desc, trackId=track)
+        parameter(h, instance, "MIDI Probe", 1/3)
+        midi_part(h, track, markers=PHASE2_MARKERS)
+        (h.workspace / ".runtime/test-midi-output").write_text(track, encoding="utf8")
+        wait_until(lambda: metrics(h).get("midiOutputTrack") == track, "MIDI output route not ready")
+        for backend in ("in_process", "per_instance"):
+            mode(h, instance, backend)
+            _, capture, info = phase2_capture(h)
+            events = []
+            for event in info["midiOutput"]:
+                if event["status"] not in (0x9f, 0x8f) or event["frame"] < capture[0][0]:
+                    continue
+                block = next(b for b in capture if b[0] <= event["frame"] < b[0] + 480)
+                offset = event["frame"] - block[0]
+                events.append((block[1] + offset, offset, event["status"], event["number"], event["value"]))
+            # The device converts note-off timestamps from seconds to
+            # samples. Use its in-process positions as the exact reference.
+            assert len(events) == 2 * len(PHASE2_MARKERS), events
+            assert [event[0] for event in events[::2]] == PHASE2_MARKERS, events
+            for (_, offset, on, note, velocity), off in zip(events[::2], events[1::2]):
+                assert on == 0x9f and offset == note + 128 * (velocity - 1), events
+                assert off[2:] == (0x8f, note, 0), events
+            observed[backend] = events
+        assert observed["in_process"] == observed["per_instance"], observed
+        parameter(h, instance, "MIDI Probe", 1)
+        phase2_capture(h)
+        state = isolation(h, instance)
+        drops = state["audioDiagnostics"]["midiOutputDropped"]
+        assert state["status"] == "running" and drops == len(PHASE2_MARKERS), state
+        h.edit("plugin.isolation.reload", {"instanceId": instance})
+        reloaded = wait_until(lambda: isolation(h, instance)["generation"] > state["generation"], "MIDI generator did not reload")
+        assert reloaded and isolation(h, instance)["audioDiagnostics"]["midiOutputDropped"] == drops
+        return {"events": observed, "midiOutputDropped": drops, "workspace": str(h.workspace)}
+
+
+def phase2_compatibility(exe, old):
+    import shutil
+    from test_isolation_real_plugins import read_edit
+
+    def open_copy(host, project, name):
+        scan(host, CRASH, "AFM Crash Test")
+        target = host.workspace / name
+        shutil.copytree(project.parent, target, ignore=shutil.ignore_patterns(".autosave", "Exports"))
+        host.edit("project.open", {"path": str(target / project.name)})
+
+    with native_host(old, inputs=True) as legacy:
+        desc = setup(legacy)
+        target = add_track(legacy, "Phase one", 1, markers=PHASE2_MARKERS)
+        instance = effect(legacy, desc, mode="per_instance", trackId=target)
+        legacy_audio = offline(legacy)
+        legacy.edit("project.save")
+        project = Path(legacy.read()["projectPath"])
+        attrs = next(p.attrib for p in read_edit(project.parent / "session.tracktionedit").iter("PLUGIN") if p.get("id") == instance)
+        assert attrs.get("AFM_ISOLATION_MODE") == "per_instance" and "AFM_ISOLATION_ROUTING_MODE" not in attrs
+    with native_host(exe, inputs=True) as current:
+        open_copy(current, project, "PhaseOne")
+        wait_until(lambda: isolation(current, instance)["status"] == "running", "Phase 1 project failed")
+        assert isolation(current, instance)["mode"] == "per_instance"
+        old_project = equality(legacy_audio, offline(current))
+        current.edit("project.new")
+        instance, _, _, _, _ = phase2_project(current, "sidechain", "per_instance")
+        reference = offline(current)
+        current.edit("project.save")
+        project = Path(current.read()["projectPath"])
+        attrs = next(p.attrib for p in read_edit(project.parent / "session.tracktionedit").iter("PLUGIN") if p.get("id") == instance)
+        assert attrs.get("AFM_ISOLATION_MODE") == "in_process" and attrs.get("AFM_ISOLATION_ROUTING_MODE") == "per_instance"
+    with native_host(old, inputs=True) as legacy:
+        open_copy(legacy, project, "PhaseTwo")
+        wait_until(lambda: isolation(legacy, instance)["status"] == "running", "Older host failed to load phase 2 project")
+        assert isolation(legacy, instance)["mode"] == "in_process"
+        return {"phaseOneOnCurrent": old_project, "phaseTwoOnPhaseOne": equality(reference, offline(legacy)),
+                "phaseOneSha256": hashlib.sha256(old.read_bytes()).hexdigest(), "workspace": str(legacy.workspace)}
+
+
 def publish(data):
     temporary = REPORT.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -556,11 +861,13 @@ def statuses(value):
             yield from statuses(child)
 
 
+@realtime_suite()
 def main():
     global REPORT
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
     parser.add_argument("--only", help="Comma-separated case names")
+    parser.add_argument("--legacy-exe", type=Path, help="Phase 1 executable for project format compatibility")
     parser.add_argument("--report", type=Path, default=REPORT)
     args = parser.parse_args()
     REPORT = args.report
@@ -583,6 +890,14 @@ def main():
              "isolated_send_post": lambda: send_case(args.exe, False, "per_instance"),
              "isolated_renders": lambda: render_case(args.exe, "per_instance"),
              "isolated_dynamic": lambda: dynamic_case(args.exe, "per_instance")}
+    cases.update({f"isolated_{name}": lambda name=name: phase2_case(args.exe, name)
+                  for name in ("sidechain", "multiout", "midi_out")})
+    cases["isolated_midi_offsets"] = lambda: phase2_midi_offsets(args.exe)
+    if args.legacy_exe:
+        cases["isolation_format_compatibility"] = lambda: phase2_compatibility(args.exe, args.legacy_exe)
+    cases["isolated_routing_faults"] = lambda: phase2_faults(args.exe)
+    if PRO_Q.exists():
+        cases["isolated_pro_q_sidechain"] = lambda: phase2_commercial_sidechain(args.exe)
     cases["isolated_automation"] = lambda: automation_case(args.exe, "per_instance")
     cases['builtin_sampler_zero'] = lambda: sampler_case(args.exe)
     cases['builtin_drum_machine_zero'] = lambda: sampler_case(args.exe, True)

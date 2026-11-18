@@ -75,6 +75,10 @@ CASE_NAMES = {
     'mix_assistant': 'polarity diagnostics_and_solver reference_and_audition apply_undo_stale cancel_and_isolation realtime_performance mcp ui_node',
 }
 CASE_NAMES = {name: tuple(value.split()) for name, value in CASE_NAMES.items()}
+CASE_NAMES['pdc'] += ('isolated_sidechain', 'isolated_multiout', 'isolated_midi_out',
+                      'isolated_midi_offsets', 'isolated_routing_faults')
+if Path(r'C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3').exists():
+    CASE_NAMES['pdc'] += ('isolated_pro_q_sidechain',)
 CASE_NAMES['pdc'] += ('isolated_automation', 'builtin_sampler_zero', 'builtin_drum_machine_zero', 'builtin_limiter_short', 'builtin_limiter_long', 'builtin_limiter_true_peak', 'builtin_gate_zero', 'builtin_gate_lookahead', 'builtin_saturator_off', 'builtin_saturator_2x', 'builtin_saturator_4x', 'builtin_limiter_bypass', 'builtin_saturator_bypass', 'builtin_eq_zero', 'builtin_lufs_zero', 'builtin_spectrum_zero')
 
 MATRIX_CASES = {
@@ -115,6 +119,7 @@ REALTIME = {
     'pitch_edit': ('realtime',),
     'analysis': ('foundation',),
     'webhost': ('*',),
+    'pdc': ('*',),
     'fader': ('realtime', 'automation', 'benchmark'),
     'automation': ('*',),
     'vca': ('positive_live', 'realtime'),
