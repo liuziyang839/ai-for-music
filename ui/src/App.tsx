@@ -64,8 +64,12 @@ function useViewportHeight() {
   return height;
 }
 
+const DOCK_NAMES: Record<string, string> = { editor: "钢琴卷帘", steps: "步进", score: "乐谱", takes: "录次", warp: "Warp", pitch: "人声音高", ara: "ARA",
+  mixer: "混音台", devices: "设备", scenes: "场景", drums: "鼓组", chordpads: "和弦板", patterns: "Pattern", cues: "耳返", players: "演奏员" };
+
 function Dock() {
   const dock = useStore((s) => s.dock);
+  const max = useStore((s) => s.dockMax);
   const sizes = useStore((s) => s.panelSizes);
   const set = useStore((s) => s.set);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -81,16 +85,19 @@ function Dock() {
     saveSizes(next);
   };
   return (
-    <div className="dock" style={{ height: h }}>
-      <div className="dock-resize" title="拖动调整面板高度 · 双击恢复默认" onPointerDown={(e) => {
+    <div className={"dock" + (max ? " max" : "")} style={max ? undefined : { height: h }}>
+      {!max && <div className="dock-resize" title="拖动调整面板高度 · 双击恢复默认" onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         const h0 = h;
         document.body.classList.add("resizing-rows");
         dragPointer(e, (_dx, dy) => resize(Math.max(DOCK_MIN, Math.min(dockMax(window.innerHeight), h0 - dy))),
           () => document.body.classList.remove("resizing-rows"), () => document.body.classList.remove("resizing-rows"));
-      }} onDoubleClick={() => resize(dock === "mixer" ? 480 : DOCK_DEFAULT)} />
-      <div className="dock-head">
+      }} onDoubleClick={() => resize(dock === "mixer" ? 480 : DOCK_DEFAULT)} />}
+      <div className="dock-head" onDoubleClick={(e) => {
+        // Double-click on empty header space toggles full screen, like a window title bar.
+        if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("dock-toolbar")) set({ dockMax: !max });
+      }}>
         <div className="seg">
           <button className={"btn" + (dock === "editor" ? " on" : "")} onClick={() => set({ dock: "editor" })} title="钢琴卷帘 (F7)"><I.Piano size={13} />钢琴卷帘</button>
           <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
@@ -109,7 +116,11 @@ function Dock() {
           <button className={"btn" + (dock === "players" ? " on" : "")} onClick={() => set({ dock: "players" })}>演奏员</button>
         </div>
         <div ref={setToolbar} className="dock-toolbar" />
-        <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false })}><I.X size={13} /></button>
+        <button className={"btn flat icon small dock-max-btn" + (max ? " on" : "")} aria-pressed={max}
+          aria-label={max ? "退出全屏" : `全屏${DOCK_NAMES[dock] ?? ""}`}
+          title={max ? "退出全屏 (Ctrl+Shift+F / Esc)" : `全屏编辑${DOCK_NAMES[dock] ?? ""} (Ctrl+Shift+F) · 双击标题栏空白处也可以`}
+          onClick={() => set({ dockMax: !max })}>{max ? <I.Restore size={13} /> : <I.Maximize size={13} />}</button>
+        <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false, dockMax: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body"><PanelBoundary key={dock} name={dock}>{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
         dock === "steps" ? <Steps /> : dock === "score" ? <Suspense fallback={<div className="score-empty">正在载入乐谱…</div>}><Score /></Suspense> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
@@ -202,7 +213,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
   ["MIDI 工具", [["Ctrl+Alt+Q / R", "量化设置 / 恢复原始时值"], ["Ctrl+Alt+K / G", "调式与参考轨道"], ["Ctrl+Alt+F / N", "音阶折叠 / 音阶吸附"], ["Ctrl+Alt+J / X", "合并 / 按范围切分"], ["Ctrl+Alt+A / H", "琶音器 / 人性化"], ["Ctrl+Alt+L / V / U", "长度 / 力度 / 扫弦"]]],
-  ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
+  ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["Ctrl+Shift+F", "底部编辑器全屏 / 还原（Esc 退出）"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
   ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
   ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["拖动波形上方方块", "编辑淡入或淡出，Shift 吸附到网格"], ["X", "为同轨选中的两段音频设置交叉淡变"]]],
   ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出混音"], ["Ctrl+Shift+E", "分轨导出"], ["Ctrl+T", "新建乐器轨"]]],
@@ -310,6 +321,8 @@ function useShortcuts() {
       if (k === "f9") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "steps"), dock: "steps" }));
       if (k === "f10") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "scenes"), dock: "scenes" }));
       if (k === "f11") return go(() => openHarmony());
+      if (ctrl && e.shiftKey && k === "f") return go(() => st.set(st.dockOpen ? { dockMax: !st.dockMax } : { dockOpen: true, dockMax: true }));
+      if (e.key === "Escape" && st.dockMax && st.dockOpen && !e.defaultPrevented) return go(() => st.set({ dockMax: false }));
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);
@@ -386,6 +399,7 @@ export function App() {
   const browser = useStore((s) => s.browserOpen);
   const inspector = useStore((s) => s.inspectorOpen);
   const dockOpen = useStore((s) => s.dockOpen);
+  const dockMax = useStore((s) => s.dockMax && s.dockOpen);
   useShortcuts();
   useEffect(() => {
     const block = (e: MouseEvent) => e.preventDefault();
@@ -397,7 +411,7 @@ export function App() {
     <div className="app">
       <MidiMappingLayer />
       <TopBar />
-      <div className="workspace">
+      <div className={"workspace" + (dockMax ? " dock-max" : "")}>
         {browser && <Browser />}
         <div className="center">
           <Arranger />

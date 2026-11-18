@@ -24,6 +24,8 @@ export const FileNew = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path 
 export const Export = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 2.5v7.5M5 5.5l3-3 3 3" /><path d="M3 9.5v3h10v-3" /></svg>;
 export const Power = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 2.5v5" /><path d="M4.8 4.6a4.5 4.5 0 1 0 6.4 0" /></svg>;
 export const X = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>;
+export const Maximize = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" /></svg>;
+export const Restore = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" /></svg>;
 export const Window = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path d="M2.5 6h11" /></svg>;
 export const Piano = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="2.5" y="3" width="11" height="10" rx="1" /><path d="M5.5 3v6M8 3v6M10.5 3v6M5.5 9v4M8 9v4M10.5 9v4" /></svg>;
 export const Sliders = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4 2.5v11M8 2.5v11M12 2.5v11" /><rect x="2.5" y="8.5" width="3" height="2" rx=".5" fill="currentColor" /><rect x="6.5" y="4.5" width="3" height="2" rx=".5" fill="currentColor" /><rect x="10.5" y="9.5" width="3" height="2" rx=".5" fill="currentColor" /></svg>;

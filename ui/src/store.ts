@@ -54,6 +54,8 @@ interface State {
 
   dock: DockTab;
   dockOpen: boolean;
+  /** The dock fills the whole work area (arranger, browser and inspector hidden), like a maximized lower zone. */
+  dockMax: boolean;
   dockHeight: number;
   /** Remembered height of each dock panel, and the sidebar widths. */
   panelSizes: PanelSizes;
@@ -130,6 +132,7 @@ export const useStore = create<State>((set, get) => ({
 
   dock: "editor",
   dockOpen: true,
+  dockMax: false,
   dockHeight: 300,
   panelSizes: loadSizes(),
   warpPage: "anchors",

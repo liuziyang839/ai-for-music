@@ -277,10 +277,24 @@ select.input { padding: 0 4px; }
 .dock { flex: none; display: flex; flex-direction: column; background: var(--panel); position: relative; }
 .dock-resize { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: ns-resize; z-index: 5; }
 .dock-head { height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 6px; flex: none; background: var(--panel); border-bottom: 1px solid var(--seam); }
+/* Tabs scroll sideways when the window is narrow; the full-screen and close buttons never get squeezed. */
+.dock-head > .seg { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dock-head > .seg::-webkit-scrollbar { display: none; }
+.dock-head > .seg > .btn { flex: none; }
+.dock-head > .btn { flex: none; }
 .dock-toolbar { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .dock-toolbar > * { flex-shrink: 0; }
 .dock-toolbar .roll-tool-hint { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .dock-body { flex: 1; min-height: 0; position: relative; background: var(--lane); }
+/* Full-screen dock (Cubase lower zone maximized / Bitwig maximize panel): the editor takes the whole work area,
+   transport and hint bar stay. Arranger, browser and inspector stay mounted but hidden so their state survives. */
+.workspace.dock-max > :not(.center), .workspace.dock-max .center > :not(.dock) { display: none !important; }
+.workspace.dock-max .center { gap: 0; }
+.dock.max { flex: 1 1 auto; min-height: 0; animation: dock-max-in .16s ease-out; }
+.dock.max .dock-head { box-shadow: 0 1px 0 var(--seam), 0 6px 14px -10px rgba(0,0,0,.5); position: relative; z-index: 2; }
+.dock-max-btn.on { color: var(--accent); background: var(--accent-soft); }
+@keyframes dock-max-in { from { opacity: .6; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dock.max { animation: none; } }
 
 /* Scene launcher */
 .scene-dock { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
