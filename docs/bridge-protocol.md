@@ -854,7 +854,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 
 - `edit.undo` · `edit.redo`
 - `render.start` {seconds | ★startBeat+endBeat | markerId} · `jobs.get` {jobId}. A range marker supplies both bounds and labels the output file.
-- `track.freeze` {trackId, mode?: "pre_fader" | "instrument", tailSeconds?} → {jobId}. Queues the entire track while transport is stopped and the track disarmed. The default `pre_fader` commits clips, the instrument and inserts. `instrument` commits clips through the instrument and keeps following inserts live. Either preserves the live fader, pan, sends, routing and their automation. Channels associated with a multi-output instrument rack can be bounced individually. Frozen clips and archived devices stay locked. Tempo changes require thawing.
+- `track.freeze` {trackId, mode?: "pre_fader" | "instrument", tailSeconds?} → {jobId}. Queues the entire track while transport is stopped and the track disarmed. The default `pre_fader` commits clips, the instrument and inserts. `instrument` commits clips through the instrument and keeps following inserts live. Either preserves the live fader, pan, sends, routing and their automation. Freeze from the primary track of a shared instrument to commit its active outputs together. The job result includes `files` with one asset per track, and unfreezing any member restores the group. Output channels can also be bounced individually. Frozen clips and archived devices stay locked. Tempo changes require thawing.
 - `track.unfreeze` {trackId} restores the archived source clips, IDs, device states and insert automation in one edit. It remains available if the managed cache WAV is missing.
 - `track.bounce` {trackId, startBeat?, endBeat?, tailSeconds?, muteSource?} → {jobId}. Creates an editable audio track after the source's inserts and before its mixer, with a copy of its mixer settings and automation. Supply both beats for an explicit range. Omission renders from the first source clip through its end and defaults to muting the source track. Partial bounces keep the source. A positive tail requires the range to reach the last clip. Includes active individual instrument outputs.
 - Freeze and bounce produce stereo 32-bit float WAVs in project `Assets` at the current device rate (48 kHz when headless). Tails accept 0–30 seconds. The render must end within 30 minutes of project start. The worker plays preroll before an in-song range so the audio retains note, automation and detector history. The `track_render` job reports `operation`, `trackName`, and on success the target track and clip IDs, WAV path, sample rate, frame count and start seconds.
@@ -1059,8 +1059,11 @@ MCP exposes `get_audio_devices`, `set_audio_device` (`device_type`, `output`,
 Native VST2 extends these same commands and transport. The catalog reports
 `format:"VST2"` for JUCE's saved `VST` format, `architecture:64`, and
 `defaultIsolationMode:"per_instance"`. VST3 still defaults to `in_process`.
-A missing `AFM_ISOLATION_MODE` is resolved by the original saved format; an explicit
-value always wins. VST2 descriptions and presets remain VST2 when reloading projects.
+Stage 2 saves per-instance hosting as `AFM_ISOLATION_ROUTING_MODE="per_instance"`
+with `AFM_ISOLATION_MODE="in_process"` as the older-host fallback. This host
+honours the original property for phase-1 projects and uses the original
+format's default if neither property exists. ARA always uses in-process hosting.
+VST2 descriptions and presets remain VST2 when reloading projects.
 Ildaeil projects are not rewritten. Both formats can switch modes using the commands below.
 
 `plugins.scan {path}` also accepts a VST2 `.dll`. `plugins.scan_folder {path?}`
@@ -1114,12 +1117,15 @@ original, so older hosts ignore the optional setting and load the native plugin.
   by the main application window. `open:false` closes that child editor. No extra
   host plugin-editor wrapper is created for an isolated instance.
 
-The first product transport carries the main stereo input/output and MIDI.
-Descriptor totals alone do not prohibit plugins advertising auxiliary buses.
-Switching to isolated mode rejects a connected external sidechain or enabled
-additional instrument outputs before changing state. Connecting a new sidechain
-or enabling additional outputs likewise requires main-process hosting. Native
-routing remains available for those configurations.
+The proxy carries the prepared native input and output buses in native channel
+order. Connected sidechains and active shared-rack outputs keep their routing
+when hosting mode changes. MIDI returned by the plugin replaces the callback's
+input MIDI and keeps each event's block-relative sample position. In
+`plugin.isolation.status`, `nativeInputChannels` and `nativeOutputChannels` show
+the prepared totals. `audioDiagnostics.midiOutputDropped` counts output events
+dropped by the 64 KiB shared ring or the receiving buffer's reserved capacity.
+The count belongs to the proxy and survives a child reload. Render workers
+restore the saved hosting preference for mixes, both stem modes, bounce and freeze.
 
 The host automatically retries the first two observed crashes of the same plugin
 binary during a run, using an idle control-operation boundary. The third crash
@@ -1328,7 +1334,7 @@ an ordered, bounded queue. Child playhead holds extend the touched interval whil
 input edits determine interpolation knots. Parameter notifications and non-parameter
 state refreshes have separate delivery paths. Timestamped native gestures use source
 edits as writing input. `plugin.isolation.status.audioDiagnostics.parameterEventsDropped`
-reports queue overflow. The same-executable IPC version is 3.
+reports queue overflow. The same-executable IPC version is 4.
 
 In-process message-thread editor callbacks sample the plugin playhead and deliver
 their values synchronously. Held intervals sample that playhead as well. Bulk
