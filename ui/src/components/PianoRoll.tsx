@@ -6,7 +6,7 @@ import { barAt, barsBetween, beatsPerBar, hexToRgba, isBlackKey, mix, noteName, 
 import { rgba } from "../lib/color";
 import { T } from "../lib/theme";
 
-import { effectiveScale, inScale, movePitch, pitchRows, referenceNotes, snapPitch, SCALES } from "../lib/midiTools";
+import { clipPlayedNotes, effectiveScale, inScale, movePitch, pitchRows, referenceNotes, snapPitch, SCALES, type PlacedNote } from "../lib/midiTools";
 export { SCALES } from "../lib/midiTools";
 import { backend, cmd, findSceneCell, openDrums, openPattern, transportRef, useStore } from "../store";
 import * as I from "./Icons";
@@ -19,6 +19,14 @@ import { openLogicalEditor } from "./LogicalEditor";
 import { Select } from "./Select";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
+
+/** View handed from one clip's editor to the next when you click into a neighbouring clip, so nothing jumps. */
+let carriedView: { trackId: string; ppb: number; rowH: number; absX: number; scrollY: number } | null = null;
+const SIBLINGS_KEY = "afm.roll.siblings";
+const readSiblings = () => { try { return localStorage.getItem(SIBLINGS_KEY) !== "0"; } catch { return true; } };
+
+/** Another MIDI clip on the same track, placed in the open clip's local beats. */
+interface Sibling { clip: Clip; start: number; end: number; notes: PlacedNote[]; locked: boolean }
 
 type Gesture =
   | { kind: "move"; dBeat: number; dPitch: number; copy: boolean }
@@ -57,7 +65,22 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const openedClipIds = useStore(s => s.selectedClipIds);
   const scale = effectiveScale(session, clip);
   const rows = useMemo(() => pitchRows(scale), [scale.root, scale.mode, scale.fold]);
-  const references = useMemo(() => scene ? [] : referenceNotes(session, clip, track.id, openedClipIds), [session, clip, track.id, openedClipIds, scene]);
+  // Cubase-style: every MIDI clip on this track is shown in place; clicking one makes it the clip being edited.
+  const [showSiblings, setShowSiblings] = useState(readSiblings);
+  const siblings = useMemo((): Sibling[] => scene || !showSiblings ? [] : track.clips
+    .filter((c) => c.type === "midi" && c.id !== clip.id)
+    .map((c) => {
+      const start = c.startBeat - clip.startBeat;
+      return { clip: c, start, end: start + c.lengthBeats, locked: !!c.harmonyPart || !!c.drumPatternId || !!c.player,
+        notes: clipPlayedNotes(c).map((n) => ({ ...n, startBeat: n.startBeat + start })) };
+    }), [scene, showSiblings, track.clips, clip.id, clip.startBeat]);
+  const references = useMemo(() => {
+    const all = scene ? [] : referenceNotes(session, clip, track.id, openedClipIds);
+    return showSiblings ? all.filter((n) => n.trackId !== track.id) : all;
+  }, [session, clip, track.id, openedClipIds, scene, showSiblings]);
+  const [carried] = useState(() => { const c = carriedView && carriedView.trackId === track.id ? carriedView : null; carriedView = null; return c; });
+  const minScrollX = scene ? 0 : -clip.startBeat;
+  const clampX = (sx: number) => Math.max(minScrollX, sx);
   const playhead = () => scene
     ? transportRef.current.scenePlayback?.cells[clip.id]?.phaseBeat ?? -1
     : transportRef.current.positionBeats - clip.startBeat;
@@ -65,10 +88,11 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const grid = snap || 0.0625;
   const globalTool = useStore((s) => s.tool);
   const tool: "draw" | "select" | "erase" = globalTool === "draw" ? "draw" : globalTool === "erase" ? "erase" : "select";
-  const [ppb, setPpb] = useState(() => Math.max(40, Math.min(160, 900 / Math.max(4, clip.lengthBeats))));
-  const [rowH, setRowH] = useState(14);
-  const [scrollX, setScrollX] = useState(0);
+  const [ppb, setPpb] = useState(() => carried?.ppb ?? Math.max(40, Math.min(160, 900 / Math.max(4, clip.lengthBeats))));
+  const [rowH, setRowH] = useState(() => carried?.rowH ?? 14);
+  const [scrollX, setScrollX] = useState(() => carried ? Math.max(-clip.startBeat, carried.absX - clip.startBeat) : 0);
   const [scrollY, setScrollY] = useState(() => {
+    if (carried) return carried.scrollY;
     const ps = clip.notes?.map((n) => n.pitch) ?? [];
     const center = ps.length ? (Math.max(...ps) + Math.min(...ps)) / 2 : 62;
     return Math.max(0, (127 - center) * 14 - 120);
@@ -125,7 +149,9 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const y2p = (y: number) => rows[Math.max(0, Math.min(rows.length - 1, Math.floor((y + v.current.scrollY) / v.current.rowH)))] ?? 0;
   const drawPitch = (pitch: number) => scale.fold ? snapPitch(pitch, scale) : pitch;
   const inputPitch = (pitch: number) => scale.snap ? snapPitch(pitch, scale) : pitch;
+  const keepCarriedY = useRef(!!carried);
   useEffect(() => {
+    if (keepCarriedY.current) { keepCarriedY.current = false; return; }
     const ps = clip.notes?.map(n => n.pitch) ?? [];
     const center = ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 62;
     const row = rows.indexOf(drawPitch(Math.round(center)));
@@ -243,9 +269,24 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       ctx.fillStyle = rgba("#000000", T.dark ? 0.1 : 0.04);
       ctx.fillRect(b2x(bar.start - clip.startBeat), 0, (bar.end - bar.start) * p, h);
     }
-    // beyond clip end
-    const endX = b2x(clip.lengthBeats);
-    if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
+    // Outside the open clip: neighbouring clips lightly dimmed, empty timeline dimmed more.
+    const shadeRange = (from: number, to: number, alpha: number) => {
+      const a = Math.max(0, b2x(from)), b = Math.min(w, b2x(to));
+      if (b > a) { ctx.fillStyle = rgba(T.laneEnd, alpha); ctx.fillRect(a, 0, b - a, h); }
+    };
+    const viewFrom = sx, viewTo = sx + w / p;
+    shadeRange(viewFrom, 0, 0.42); shadeRange(clip.lengthBeats, viewTo, 0.42);
+    let cursor = viewFrom;
+    for (const span of [{ start: 0, end: clip.lengthBeats }, ...siblings].sort((a, b) => a.start - b.start)) {
+      if (span.start > cursor) shadeRange(cursor, span.start, 0.5);
+      cursor = Math.max(cursor, span.end);
+    }
+    if (cursor < viewTo) shadeRange(cursor, viewTo, 0.5);
+    for (const sb of siblings) {
+      const a = b2x(sb.start), b = b2x(sb.end);
+      if (b < 0 || a > w) continue;
+      ctx.fillStyle = hexToRgba(sb.clip.color ?? color, 0.045); ctx.fillRect(a, 0, b - a, h);
+    }
     // vertical grid
     const g = v.current.grid;
     const step = g * p < 6 ? Math.ceil(6 / (g * p)) * g : g;
@@ -299,6 +340,30 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       }
     };
     references.forEach(n => drawNote(n, false, true, n.color));
+    // Neighbouring clips' notes: real notes, drawn quieter. Click one to edit that clip.
+    if (siblings.length) {
+      dim = 0.5; ctx.globalAlpha = dim;
+      for (const sb of siblings) {
+        if (b2x(sb.end) < 0 || b2x(sb.start) > w) continue;
+        for (const n of sb.notes) drawNote(n, false, false);
+      }
+      dim = 1; ctx.globalAlpha = 1;
+      // Clip edges and names, so you can tell where one clip ends and the next begins.
+      ctx.font = "600 10px 'Segoe UI', sans-serif"; ctx.textBaseline = "top";
+      const edge = (beat: number, colour: string, width: number) => {
+        const x = Math.round(b2x(beat));
+        if (x >= -2 && x <= w + 2) { ctx.fillStyle = colour; ctx.fillRect(x - (width > 1 ? 1 : 0), 0, width, h); }
+      };
+      for (const sb of siblings) {
+        const c = hexToRgba(sb.clip.color ?? color, 0.55);
+        edge(sb.start, c, 1); edge(sb.end, c, 1);
+        const a = Math.max(b2x(sb.start), 0) + 6, room = b2x(sb.end) - a - 6;
+        if (room > 30) { ctx.fillStyle = T.text3; ctx.fillText(sb.clip.name || "MIDI", a, 5, room); }
+      }
+      edge(0, color, 2); edge(clip.lengthBeats, color, 2);
+      const a = Math.max(b2x(0), 0) + 6, room = b2x(clip.lengthBeats) - a - 6;
+      if (room > 30) { ctx.fillStyle = T.text; ctx.fillText(clip.name || "MIDI", a, 5, room); }
+    }
     ghosts.forEach((n) => drawNote(n, false, true));
     // Logical Editor preview: matched notes outlined, the rest dimmed, results drawn as dashed outlines.
     const lp = !gesture.current ? useStore.getState().logicalPreview?.[clip.id] : undefined;
@@ -327,7 +392,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
     // playhead
     const pos = playhead();
-    if (pos >= 0 && pos <= clip.lengthBeats) {
+    if (scene ? pos >= 0 && pos <= clip.lengthBeats : pos >= -clip.startBeat) {
       const x = Math.round(b2x(pos)) + 0.5;
       ctx.fillStyle = T.playhead;
       ctx.fillRect(x - 0.5, 0, 1, h);
@@ -399,10 +464,19 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         ctx.fillRect(Math.round(b2x(b - clip.startBeat)), h - 5, 1, 5);
       }
     }
-    const endX = b2x(clip.lengthBeats);
-    if (endX < w) { ctx.fillStyle = rgba(T.laneEnd, 0.75); ctx.fillRect(Math.max(0, endX), 0, w, h); }
+    const dimRuler = (from: number, to: number) => {
+      const a = Math.max(0, b2x(from)), b = Math.min(w, b2x(to));
+      if (b > a) { ctx.fillStyle = rgba(T.laneEnd, 0.6); ctx.fillRect(a, 0, b - a, h); }
+    };
+    dimRuler(sx, 0); dimRuler(clip.lengthBeats, sx + w / p);
+    // Clip strip along the bottom: the open clip solid, neighbours faint.
+    for (const sb of siblings) {
+      const a = b2x(sb.start), b = b2x(sb.end);
+      if (b > 0 && a < w) { ctx.fillStyle = hexToRgba(sb.clip.color ?? color, 0.45); ctx.fillRect(a + 1, h - 3, b - a - 2, 3); }
+    }
+    if (siblings.length) { const a = b2x(0), b = b2x(clip.lengthBeats); ctx.fillStyle = color; ctx.fillRect(a + 1, h - 3, b - a - 2, 3); }
     const pos = playhead();
-    if (pos >= 0 && pos <= clip.lengthBeats) {
+    if (scene ? pos >= 0 && pos <= clip.lengthBeats : pos >= -clip.startBeat) {
       const x = Math.round(b2x(pos));
       ctx.fillStyle = T.playhead;
       ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 7); ctx.closePath(); ctx.fill();
@@ -411,7 +485,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const onRulerDown = (e: React.PointerEvent) => {
     if (scene) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const seek = (cx: number) => cmd("transport.seek", { beat: clip.startBeat + Math.max(0, localSnap(x2b(cx - r.left), v.current.grid)) });
+    const seek = (cx: number) => cmd("transport.seek", { beat: Math.max(0, clip.startBeat + localSnap(x2b(cx - r.left), v.current.grid)) });
     seek(e.clientX);
     dragPointer(e, (_dx, _dy, ev) => seek(ev.clientX));
   };
@@ -494,14 +568,61 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     const maxY = () => Math.max(0, rows.length * v.current.rowH - (gridRef.current?.clientHeight ?? 300));
     setHover("grabbing");
     dragPointer(e, (dx, dy) => {
-      setScrollX(Math.max(0, sx0 - dx / v.current.ppb));
+      setScrollX(clampX(sx0 - dx / v.current.ppb));
       setScrollY(Math.max(0, Math.min(maxY(), sy0 - dy)));
     }, () => setHover("default"));
+  };
+
+  /** Neighbouring clip under the pointer, and the note in it if one was hit. Notes of the open clip win. */
+  const siblingAt = (x: number, y: number) => {
+    if (!siblings.length) return null;
+    const b = x2b(x), p = y2p(y);
+    for (const sb of siblings) for (let i = sb.notes.length - 1; i >= 0; i--) {
+      const n = sb.notes[i];
+      if (drawPitch(n.pitch) === p && b >= n.startBeat && b <= n.startBeat + n.lengthBeats) return { sb, note: n };
+    }
+    if (b >= 0 && b < clip.lengthBeats) return null;
+    const sb = siblings.find((c) => b >= c.start && b < c.end);
+    return sb ? { sb, note: null } : null;
+  };
+  /** Make a neighbouring clip the one being edited, keeping the view exactly where it is. */
+  const switchTo = (target: Clip, select?: PlacedNote | null) => {
+    carriedView = { trackId: track.id, ppb: v.current.ppb, rowH: v.current.rowH, absX: clip.startBeat + v.current.scrollX, scrollY: v.current.scrollY };
+    useStore.setState({ editClipId: target.id, selectedClipIds: [target.id],
+      midiNoteSelection: select && select.index >= 0 ? { clipId: target.id, noteIds: select.noteId ? [select.noteId] : [], indices: [select.index] } : null });
+  };
+  const blip = (pitch: number, velocity = 100) => { audition(pitch, velocity); window.setTimeout(() => audition(null), 180); };
+  const onSiblingDown = (e: React.PointerEvent, x: number, y: number) => {
+    const hit = siblingAt(x, y);
+    if (!hit) return false;
+    const { sb, note } = hit;
+    const notesOf = sb.clip.notes ?? [];
+    const editable = !sb.locked && !sb.clip.looped && !session?.recording;
+    if (e.button === 2 || tool === "erase") {
+      // Right click / eraser deletes straight in the neighbouring clip, same as in the open one.
+      if (!note) return e.button === 0;
+      if (editable && note.index >= 0) void cmd("midi.set_notes", { clipId: sb.clip.id, notes: notesOf.filter((_, i) => i !== note.index) });
+      return true;
+    }
+    if (e.button !== 0) return false;
+    if (!note && tool === "draw" && editable) {
+      // The pencil in a neighbouring clip writes the note there right away, and that clip becomes the open one.
+      const at = localSnap(x2b(x), grid, true) - sb.start;
+      const pitch = inputPitch(y2p(y));
+      if (at >= 0 && at < sb.clip.lengthBeats && pitch >= 0 && pitch <= 127) {
+        const n: Note = { pitch, startBeat: at, lengthBeats: Math.min(lastLen ?? noteLength(at + sb.start), sb.clip.lengthBeats - at), velocity: 100 };
+        blip(pitch);
+        void cmd("midi.set_notes", { clipId: sb.clip.id, notes: [...notesOf, n] });
+      }
+    } else if (note) blip(note.pitch, note.velocity);
+    switchTo(sb.clip, note);
+    return true;
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button === 1 || (e.button === 2 && e.altKey)) return startPan(e);
     const [x, y] = local(e);
+    if (stamp === "off" && !e.ctrlKey && !hitNote(x, y) && onSiblingDown(e, x, y)) return;
     if (linked) return;
     if (e.button === 0 && stamp !== "off") {
       const at = Math.max(0, localSnap(x2b(x), e.shiftKey ? 0 : grid, true));
@@ -568,7 +689,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (tool === "draw" && !e.ctrlKey) {
       const pitch = inputPitch(y2p(y));
       const start = localSnap(x2b(x), grid, true);
-      if (start >= clip.lengthBeats || pitch < 0 || pitch > 127) return;
+      if (start < 0 || start >= clip.lengthBeats || pitch < 0 || pitch > 127) return;
       const len = lastLen ?? noteLength(start);
       const note: Note = { pitch, startBeat: start, lengthBeats: Math.min(len, clip.lengthBeats - start), velocity: 100 };
       gesture.current = { kind: "draw", note };
@@ -610,7 +731,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     const [x, y] = local(e);
     if (hitNote(x, y)) return;
     const start = localSnap(x2b(x), grid, true);
-    if (start >= clip.lengthBeats) return;
+    if (start < 0 || start >= clip.lengthBeats) return;
     const n: Note = { pitch: inputPitch(y2p(y)), startBeat: start, lengthBeats: Math.min(lastLen ?? noteLength(start), clip.lengthBeats - start), velocity: 100 };
     commit([...notes, n], [n]);
   };
@@ -619,7 +740,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (gesture.current) return;
     const [x, y] = local(e);
     const h = hitNote(x, y);
-    setHover(h?.edge ? "ew-resize" : h ? "grab" : tool === "draw" ? "crosshair" : "default");
+    const sib = !h && siblingAt(x, y);
+    setHover(h?.edge ? "ew-resize" : h ? "grab" : sib && (sib.note || tool !== "draw") ? "pointer" : tool === "draw" ? "crosshair" : "default");
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -627,11 +749,11 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     if (e.ctrlKey) {
       const b = x2b(x);
       const np = Math.max(8, Math.min(600, ppb * Math.pow(1.0015, -e.deltaY)));
-      setPpb(np); setScrollX(Math.max(0, b - x / np));
+      setPpb(np); setScrollX(clampX(b - x / np));
     } else if (e.altKey) {
       setRowH((r) => Math.max(5, Math.min(32, r - Math.sign(e.deltaY))));
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      setScrollX((s) => Math.max(0, s + (e.deltaX || e.deltaY) / ppb));
+      setScrollX((s) => clampX(s + (e.deltaX || e.deltaY) / ppb));
     } else {
       const h = gridRef.current?.clientHeight ?? 300;
       setScrollY((s) => Math.max(0, Math.min(rows.length * rowH - h, s + e.deltaY)));
@@ -773,6 +895,10 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         const owner = session?.tracks.find(t => t.clips.some(c => c.id === e.target.value));
         useStore.setState({ editClipId: e.target.value, selectedTrackId: owner?.id ?? track.id });
       }}>{session?.tracks.flatMap(t => t.clips.filter(c => c.type === "midi" && (openedClipIds.includes(c.id) || c.id === clip.id)).map(c => <option key={c.id} value={c.id}>{t.name} · {c.name}</option>))}</Select>}
+      {!scene && track.clips.some((c) => c.type === "midi" && c.id !== clip.id) && <button className={"btn small" + (showSiblings ? " on" : "")}
+        aria-pressed={showSiblings} title="同时显示这条轨上的其他 MIDI 片段；点它们的音符或区域就切换过去编辑（类似 Cubase）"
+        onClick={() => { const next = !showSiblings; setShowSiblings(next); try { localStorage.setItem(SIBLINGS_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ } }}>
+        同轨片段</button>}
       <span className="label">{notes.length} 音符</span>
       {clip.patternId && <button className="btn on small" onClick={() => openPattern(clip.patternId)}
         title="这是跨轨 Pattern 的一处放置：在这里改音符，所有放置处一起变">
