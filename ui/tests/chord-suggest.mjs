@@ -16,6 +16,14 @@ const r = (list, key) => list.map((x) => S.parseRoman(x, key));
 const names = (list, key) => list.map((s) => S.symbol(s.chord, key ?? s.key));
 const next = (hist, key, style = "pop", adventure = .3) => S.suggestNext(r(hist, key), { key, style, adventure });
 
+// Existing synchronous callers can render immediately; data-backed callers can await readiness.
+const cold = next(["ii7"], C, "swing");
+assert.ok(cold.length >= 16 && cold.every((s) => s.corpusProbability === undefined));
+const loading = S.loadChordStats();
+assert.strictEqual(loading, S.loadChordStats());
+await loading;
+assert.ok(next(["ii7"], C, "swing").some((s) => s.corpusProbability > 0));
+
 // Roman numerals parse against the key, including borrowed, sevenths and slash bass.
 assert.deepEqual(S.parseRoman("V7", C), { root: 7, quality: "dominant7", bass: null });
 assert.deepEqual(S.parseRoman("♭VII", C), { root: 10, quality: "major", bass: null });
@@ -111,4 +119,108 @@ assert.equal(S.continueProgression(r(["I", "V", "vi"], C), { key: C, style: "pop
 const minor = S.continueProgression(r(["i", "iv"], Am), { key: Am, style: "film", adventure: .5, seed: 2 });
 assert.ok(minor.length >= 2 && minor.every((c) => c.chords.length === 2));
 
-console.log("chord-suggest: ok");
+const qualityBundle = await build({
+  entryPoints: [fileURLToPath(new URL("../src/lib/chordPads.ts", import.meta.url))],
+  bundle: true, write: false, platform: "node", format: "esm",
+});
+const { QUALITIES } = await import("data:text/javascript," + encodeURIComponent(qualityBundle.outputFiles[0].text));
+const chordId = (chord) => JSON.stringify([chord.root, chord.quality, chord.bass ?? null]);
+const legalChord = ({ root, quality, bass }) => Number.isInteger(root) && root >= 0 && root < 12 &&
+  Object.hasOwn(QUALITIES, quality) && (bass == null || (Number.isInteger(bass) && bass >= 0 && bass < 12));
+const pc = (n) => (n + 12) % 12;
+const cycle = (chords) => [...chords.keys()].map((i) => {
+  const rotated = chords.slice(i).concat(chords.slice(0, i));
+  return rotated.map((c) => pc(c.root - rotated[0].root) + S.chordClass(c.quality)).join(" ");
+}).sort()[0];
+const patterns = S.PATTERNS.map((p) => r(p.chords, { root: 0, scale: p.mode }));
+const fixed = new Set(patterns.map(cycle));
+const four = new Set(patterns.filter((p) => p.length === 4).map(cycle));
+
+function verifyPhrases(history, options) {
+  const continuations = S.continueProgression(history, options);
+  assert.ok(continuations.length >= 6, options.style);
+  assert.equal(new Set(continuations.map((p) => p.chords.map(({ chord }) => chordId(chord)).join(" "))).size,
+    continuations.length);
+  assert.deepEqual(continuations, S.continueProgression(history, options));
+  const signatures = new Set();
+  for (const phrase of continuations) {
+    const chords = phrase.chords.map(({ chord }) => chord);
+    assert.equal(chords.length, options.length - history.length);
+    assert.ok(chords.every(legalChord));
+    assert.match(phrase.description, /[\u3400-\u9fff]/u);
+    const all = history.concat(chords);
+    const loop = new Set([cycle(all), cycle(chords)].filter((shape) => fixed.has(shape)));
+    for (const signature of loop) {
+      assert.ok(!signatures.has(signature), "a named progression is unique across rotations and keys");
+      signatures.add(signature);
+    }
+    for (let i = 0; i <= all.length - 8; i++) {
+      const signature = cycle(all.slice(i, i + 4));
+      if (!four.has(signature)) continue;
+      for (let j = i + 4; j <= all.length - 4; j++) {
+        assert.notEqual(cycle(all.slice(j, j + 4)), signature, "a four-chord pattern appears only once");
+      }
+    }
+  }
+  return continuations;
+}
+
+let rankings = 0;
+let batches = 0;
+for (const { id: style } of S.STYLES) {
+  for (const key of [C, Am]) {
+    const history = r(key.scale === "major" ? ["I", "V", "vi", "IV"] : ["i", "VII", "VI", "V"], key);
+    for (const adventure of [0, 1]) {
+      for (const chords of [[], history]) {
+        const ranked = S.suggestNext(chords, { key, style, adventure });
+        assert.ok(ranked.length >= 16, style);
+        assert.equal(ranked.length, new Set(ranked.map(({ chord }) => chordId(chord))).size, style);
+        assert.equal(new Set(ranked.map(({ category }) => category)).size, 5, style);
+        assert.ok(ranked.every(({ chord, reason, score }, i) => legalChord(chord) && reason &&
+          score >= 0 && score <= 1 && (i === 0 || score <= ranked[i - 1].score)));
+        rankings++;
+      }
+      for (const chords of [[], history]) {
+        verifyPhrases(chords, { key, style, adventure, length: 8, seed: adventure ? 19 : 4 });
+        batches++;
+      }
+    }
+  }
+}
+
+const swing = next(["ii7"], C, "swing");
+assert.equal(S.symbol(swing[0].chord, C), "G7");
+assert.ok(swing[0].corpusProbability > .5);
+const swingMoves = (adventure) => {
+  const ranked = next(["ii7"], C, "swing", adventure);
+  const frequent = ranked.find((s) => S.symbol(s.chord, C) === "G7");
+  const rare = ranked.find((s) => S.symbol(s.chord, C) === "Gsus4");
+  assert.ok(rare.corpusProbability > 0 && rare.corpusProbability < frequent.corpusProbability);
+  return rare.score / frequent.score;
+};
+assert.ok(swingMoves(1) > swingMoves(0), "higher adventure lifts an observed rare move relative to a frequent one");
+assert.equal(names(next(["ii7", "V7"], C, "bossa"))[0], "Cmaj7");
+assert.ok(next(["iv7", "♭VII7"], C, "ballad_jazz").slice(0, 3).some((s) => s.pattern === "后门终止"));
+assert.ok(next(["iv7", "iiø7", "V7"], Am, "waltz").slice(0, 5).some((s) => s.chord.quality === "minor6"));
+assert.equal(names(next(["I7"], C, "gospel", .5))[0], "F");
+assert.ok(next(["I", "I7", "IV"], C, "gospel", .5).slice(0, 5).some((s) => s.chord.root === 6 && s.chord.quality === "diminished7"));
+assert.ok(next(["Imaj9", "ii9"], C, "neosoul", .5).slice(0, 4).some((s) => s.chord.quality === "sus4" && s.pattern?.includes("Neo-soul")));
+assert.ok(!next(["ii7", "V7"], C, "classical").some((s) => s.corpusProbability !== undefined));
+
+// Transposition and consecutive repeated harmonies leave corpus probabilities invariant.
+const bossa = next(["Imaj7", "ii7", "V7"], C, "bossa");
+const tonicCorpus = (suggestions, key) => suggestions.find((s) => s.chord.root === key.root &&
+  s.chord.quality === "major7" && s.chord.bass == null).corpusProbability;
+assert.equal(tonicCorpus(bossa, C), tonicCorpus(next(["Imaj7", "ii7", "V7"], Eb, "bossa"), Eb));
+assert.equal(tonicCorpus(bossa, C), tonicCorpus(next(["Imaj7", "ii7", "V7", "V7/7"], C, "bossa"), C));
+assert.ok(tonicCorpus(next(["♯iv°7", "ii7", "V7"], C, "bossa"), C) > 0, "back off past an unseen context");
+
+const adventurous = (adventure) => Array.from({ length: 6 }, (_, seed) =>
+  S.continueProgression(r(["I", "vi"], C), { key: C, style: "pop", adventure, length: 8, seed }));
+const calm = adventurous(0), wild = adventurous(1);
+const offScale = (groups) => groups.flat().filter(({ id }) => id === "best").flatMap(({ chords }) => chords)
+  .filter(({ category }) => category !== "diatonic").length;
+assert.ok(offScale(wild) > offScale(calm), "higher adventure samples more chromatic moves across the same seeds");
+assert.notDeepEqual(calm, wild);
+
+console.log(`chord-suggest: legacy + ${rankings} ranking and ${batches} continuation scenarios, 6 substyles, 12 adventure samples ok`);

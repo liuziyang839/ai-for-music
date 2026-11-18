@@ -10,22 +10,35 @@
 // Pure and deterministic (seeded), so it is testable and the same input gives the same ideas.
 import type { ChordPad } from "../bridge/types";
 import { QUALITIES, TONES, chordSymbol, romanNumeral } from "./chordPads";
+import { chordModel } from "./chordModel";
+export { loadChordStats } from "./chordModel";
 
 export type Mode = "major" | "minor";
 export type Key = { root: number; scale: Mode };
 export type Chord = { root: number; quality: string; bass?: number | null };
 export type Category = "diatonic" | "borrowed" | "secondary" | "substitute" | "modulation";
-export type Style = "pop" | "ballad" | "jazz" | "rnb" | "film" | "rock" | "classical";
+export type Style = "pop" | "ballad" | "jazz" | "rnb" | "film" | "rock" | "classical"
+  | "swing" | "bossa" | "ballad_jazz" | "waltz" | "neosoul" | "gospel";
 
 export const STYLES: { id: Style; label: string; tip: string }[] = [
   { id: "pop", label: "流行", tip: "顺阶为主，常见的 1564、4536、6415" },
   { id: "ballad", label: "抒情", tip: "卡农、低音下行、加九和弦" },
   { id: "jazz", label: "爵士", tip: "七和弦、2-5-1、副属和三全音替代" },
+  { id: "swing", label: "摇摆／比波普", tip: "属七解决、节奏变换桥段与五度循环" },
+  { id: "bossa", label: "波萨诺瓦", tip: "大七、小七与柔和的 2-5-1" },
+  { id: "ballad_jazz", label: "爵士抒情", tip: "大七、小六、后门终止与半音低音" },
+  { id: "waltz", label: "爵士华尔兹", tip: "三拍爵士曲库、大小调终止与七和弦" },
+  { id: "neosoul", label: "Neo-soul", tip: "大九、小九、挂留与平行和弦色彩" },
+  { id: "gospel", label: "福音", tip: "副属进入 IV、升四级减七与变格终止" },
   { id: "rnb", label: "R&B", tip: "九和弦、丸之内进行、借用和弦" },
   { id: "film", label: "电影", tip: "借用和弦、三度关系转调、史诗小调" },
   { id: "rock", label: "摇滚", tip: "♭VII、♭VI、混合利底亚" },
   { id: "classical", label: "古典", tip: "功能和声、终止式、那不勒斯和弦" },
 ];
+
+const JAZZ_STYLES: Style[] = ["jazz", "swing", "bossa", "ballad_jazz", "waltz"];
+const NINTH_STYLES: Style[] = ["rnb", "neosoul"];
+const usesSevenths = (style: Style) => JAZZ_STYLES.includes(style) || NINTH_STYLES.includes(style);
 
 export const CATEGORY_LABELS: Record<Category, { label: string; tip: string }> = {
   diatonic: { label: "顺阶", tip: "调内和弦，最稳妥" },
@@ -42,6 +55,8 @@ export type Suggestion = {
   score: number;
   reason: string;
   pattern?: string;
+  /** Probability among retained corpus transitions, when the chord has corpus support. */
+  corpusProbability?: number;
   /** Key the music is in once this chord sounds (only differs on modulation). */
   key: Key;
 };
@@ -169,7 +184,7 @@ export const PATTERNS: Pattern[] = [
   { name: "50 年代进行 1645", mode: "major", chords: ["I", "vi", "IV", "V"], styles: ["pop", "ballad"], loop: true },
   { name: "小王道 4566", mode: "major", chords: ["IV", "V", "vi", "vi"], styles: ["pop", "ballad"] },
   { name: "低音下行", mode: "major", chords: ["I", "V/7", "vi", "I/5", "IV", "I/3", "ii", "V"], styles: ["ballad", "pop", "classical"] },
-  { name: "2-5-1", mode: "major", chords: ["ii7", "V7", "Imaj7"], styles: ["jazz", "rnb", "classical"] },
+  { name: "2-5-1", mode: "major", chords: ["ii7", "V7", "Imaj7"], styles: [...JAZZ_STYLES, "rnb", "classical"] },
   { name: "1-6-2-5 回旋", mode: "major", chords: ["Imaj7", "vi7", "ii7", "V7"], styles: ["jazz", "rnb", "pop"], loop: true },
   { name: "3-6-2-5", mode: "major", chords: ["iii7", "vi7", "ii7", "V7", "Imaj7"], styles: ["jazz", "rnb"] },
   { name: "丸之内进行", mode: "major", chords: ["IVmaj7", "III7", "vi7", "v7", "I7"], styles: ["rnb", "jazz", "pop"], loop: true },
@@ -179,9 +194,23 @@ export const PATTERNS: Pattern[] = [
   { name: "布鲁斯", mode: "major", chords: ["I7", "IV7", "I7", "V7", "IV7", "I7"], styles: ["rock", "jazz"] },
   { name: "史诗小调", mode: "minor", chords: ["i", "VI", "III", "VII"], styles: ["film", "pop", "rock"], loop: true },
   { name: "安达卢西亚终止", mode: "minor", chords: ["i", "VII", "VI", "V"], styles: ["film", "rock", "classical"], loop: true },
-  { name: "小调 2-5-1", mode: "minor", chords: ["iiø7", "V7", "i7"], styles: ["jazz", "rnb"] },
+  { name: "小调 2-5-1", mode: "minor", chords: ["iiø7", "V7", "i7"], styles: [...JAZZ_STYLES, "rnb"] },
   { name: "小调流行", mode: "minor", chords: ["i", "iv", "VII", "III"], styles: ["pop", "ballad"], loop: true },
   { name: "小调 4-5-1", mode: "minor", chords: ["iv", "V7", "i"], styles: ["classical", "ballad", "film"] },
+  { name: "1-6-2-5 副属回旋", mode: "major", chords: ["Imaj7", "VI7", "ii7", "V7"], styles: ["swing", "bossa"], loop: true },
+  { name: "iii–VI–ii–V 转回", mode: "major", chords: ["iii7", "VI7", "ii7", "V7"], styles: ["swing", "bossa"], loop: true },
+  { name: "后门终止", mode: "major", chords: ["iv7", "♭VII7", "Imaj7"], styles: ["ballad_jazz", "bossa", "neosoul"] },
+  { name: "三全音替代终止", mode: "major", chords: ["ii7", "♭II7", "Imaj7"], styles: ["swing", "ballad_jazz", "jazz"] },
+  { name: "Coltrane 转换片段", mode: "major", chords: ["Imaj7", "♭III7", "♭VImaj7", "VII7", "IIImaj7"], styles: ["swing", "jazz"] },
+  { name: "Rhythm Changes 桥段", mode: "major", chords: ["III7", "VI7", "II7", "V7"], styles: ["swing", "jazz"] },
+  { name: "Lady Bird 转回", mode: "major", chords: ["Imaj7", "♭IIImaj7", "♭VImaj7", "♭IImaj7"], styles: ["swing", "ballad_jazz"] },
+  { name: "小调 ii–V 链", mode: "minor", chords: ["iiø7", "V7", "i7", "iv7", "VII7", "IIImaj7"], styles: ["swing", "waltz", "bossa"] },
+  { name: "波萨诺瓦主音转回", mode: "major", chords: ["Imaj7", "i7", "iv7", "♭VII7", "Imaj7"], styles: ["bossa", "ballad_jazz"] },
+  { name: "华尔兹小调终止", mode: "minor", chords: ["iv7", "iiø7", "V7", "i6"], styles: ["waltz", "ballad_jazz"] },
+  { name: "福音半音经过", mode: "major", chords: ["I", "I7", "IV", "#iv°7", "I/5"], styles: ["gospel"] },
+  { name: "福音变格终止", mode: "major", chords: ["I7", "IV", "iv6", "I"], styles: ["gospel", "neosoul"] },
+  { name: "Neo-soul 九和弦与挂留", mode: "major", chords: ["Imaj9", "ii9", "Vsus4", "Imaj9"], styles: ["neosoul", "rnb"] },
+  { name: "Neo-soul 平行小九", mode: "minor", chords: ["i9", "iv9", "VImaj9", "V9"], styles: ["neosoul", "rnb"], loop: true },
 ];
 
 /** Category appetite per style, before the adventure amount is applied. */
@@ -189,6 +218,12 @@ const STYLE_TASTE: Record<Style, Record<Category, number>> = {
   pop: { diatonic: 1, borrowed: .5, secondary: .45, substitute: .1, modulation: .4 },
   ballad: { diatonic: 1, borrowed: .7, secondary: .6, substitute: .15, modulation: .5 },
   jazz: { diatonic: .9, borrowed: .7, secondary: 1, substitute: 1, modulation: .6 },
+  swing: { diatonic: .95, borrowed: .7, secondary: 1, substitute: 1, modulation: .6 },
+  bossa: { diatonic: 1, borrowed: .8, secondary: .9, substitute: .65, modulation: .45 },
+  ballad_jazz: { diatonic: 1, borrowed: .9, secondary: .8, substitute: .8, modulation: .55 },
+  waltz: { diatonic: 1, borrowed: .75, secondary: .9, substitute: .7, modulation: .55 },
+  neosoul: { diatonic: .95, borrowed: 1, secondary: .85, substitute: .65, modulation: .45 },
+  gospel: { diatonic: 1, borrowed: .8, secondary: 1, substitute: .4, modulation: .65 },
   rnb: { diatonic: .95, borrowed: .9, secondary: .8, substitute: .55, modulation: .45 },
   film: { diatonic: .85, borrowed: 1, secondary: .5, substitute: .2, modulation: .9 },
   rock: { diatonic: .95, borrowed: 1, secondary: .35, substitute: .05, modulation: .4 },
@@ -206,11 +241,11 @@ function diatonicChord(key: Key, degree: number, style: Style): Chord {
   const triads = key.scale === "minor" ? MINOR_TRIADS : MAJOR_TRIADS;
   const sevenths = key.scale === "minor" ? MINOR_7THS : MAJOR_7THS;
   let quality = triads[degree];
-  if (style === "jazz" || style === "rnb") quality = sevenths[degree];
-  if (style === "rnb") quality = quality === "major7" ? "major9" : quality === "minor7" ? "minor9" : quality;
+  if (usesSevenths(style)) quality = sevenths[degree];
+  if (NINTH_STYLES.includes(style)) quality = quality === "major7" ? "major9" : quality === "minor7" ? "minor9" : quality;
   if (style === "classical" && degree === 4 && key.scale === "major") quality = "dominant7";
   if (style === "ballad" && key.scale === "major" && (degree === 0 || degree === 3)) quality = "add9";
-  if (degree === 4 && key.scale === "minor") quality = style === "jazz" || style === "rnb" || style === "classical" ? "dominant7" : "major";
+  if (degree === 4 && key.scale === "minor") quality = usesSevenths(style) || style === "classical" || style === "gospel" ? "dominant7" : "major";
   return { root, quality };
 }
 
@@ -274,8 +309,8 @@ function candidates(key: Key, style: Style): Candidate[] {
       ["ii", "借用大调的 ii，柔和一些", .4]] as const;
   for (const [r, why, prior] of borrowed) {
     let chord = parseRoman(r, key);
-    if ((style === "jazz" || style === "rnb") && chord.quality === "major") chord = { ...chord, quality: "major7" };
-    if ((style === "jazz" || style === "rnb") && chord.quality === "minor") chord = { ...chord, quality: "minor7" };
+    if (usesSevenths(style) && chord.quality === "major") chord = { ...chord, quality: "major7" };
+    if (usesSevenths(style) && chord.quality === "minor") chord = { ...chord, quality: "minor7" };
     add({ chord, category: "borrowed", key, reason: why, base: 0, prior });
   }
 
@@ -317,15 +352,15 @@ function patternHits(history: Chord[], key: Key, style: Style) {
     const maxK = Math.min(history.length, n - 1);
     for (let k = maxK; k >= 1; k--) {
       const tail = history.slice(-k);
+      const before = hits.length;
       for (let start = 0; start < (p.loop ? n : n - k); start++) {
         if (!tail.every((c, i) => sameShape(c, chords[(start + i) % n]))) continue;
         const next = chords[(start + k) % n];
-        if (!p.loop && start + k >= n) continue;
         const styleFit = p.styles.includes(style) ? 1 : .55;
         const strength = (k >= 2 ? .55 + .15 * Math.min(3, k - 2) : .12) * styleFit;
         hits.push({ chord: next, strength, name: p.name });
       }
-      if (hits.some((h) => h.strength >= .3)) break;
+      if (hits.length > before) break;
     }
   }
   return hits;
@@ -363,15 +398,21 @@ export function suggestNext(history: Chord[], opts: SuggestOptions): Suggestion[
   const adventure = Math.max(0, Math.min(1, opts.adventure));
   const prev = history[history.length - 1];
   const pool = candidates(key, style);
+  const model = prev && chordModel(history, key, style);
   const hits = prev ? patternHits(history, key, style) : [];
   for (const h of hits) if (!pool.some((c) => realises(c.chord, h.chord))) {
     pool.push({ chord: h.chord, category: classify(h.chord, key), key, reason: "", base: 0 });
   }
+  if (model) for (const chord of model.chords) {
+    if (!pool.some((c) => sameChord(c.chord, chord))) {
+      pool.push({ chord, category: classify(chord, key), key, reason: "", base: 0, prior: .7 });
+    }
+  }
   const taste = STYLE_TASTE[style];
   const appetite: Record<Category, number> = {
-    diatonic: 1 - .35 * adventure,
-    borrowed: .12 + .75 * adventure,
-    secondary: .12 + .75 * adventure,
+    diatonic: 1 - .7 * adventure,
+    borrowed: .12 + .95 * adventure,
+    secondary: .12 + .95 * adventure,
     substitute: .03 + .6 * adventure,
     modulation: .02 + .6 * adventure,
   };
@@ -387,7 +428,6 @@ export function suggestNext(history: Chord[], opts: SuggestOptions): Suggestion[
       const best = hits.filter((h) => realises(c.chord, h.chord)).sort((a, b) => b.strength - a.strength)[0];
       if (best) { s += best.strength; if (best.strength >= .3) { pattern = best.name; reason = `沿着「${best.name}」`; } }
       s += .18 * smoothness(prev, c.chord);
-      if (sameShape(prev, c.chord)) s *= .15;
       if (!reason && c.category === "diatonic") {
         const a = degreeOf(prev, key), b = degreeOf(c.chord, key);
         reason = FUNCTION_REASONS[`${a}>${b}`] ?? (f >= .2 ? "常见的顺阶走向" : "顺阶和弦，较少见的走法");
@@ -398,10 +438,21 @@ export function suggestNext(history: Chord[], opts: SuggestOptions): Suggestion[
       s += c.category === "diatonic" ? [.9, .25, .1, .45, .3, .5, 0][d] ?? 0 : .1;
       if (!reason) reason = d === 0 ? "从主和弦开始，调性最清楚" : d === 5 ? "从关系小调开始，开头就带情绪" : d === 3 ? "从下属开始，留出悬念" : "顺阶和弦";
     }
+    const probability = model ? model.probability(c.chord) : 0;
+    if (probability > 0) {
+      const common = Math.sqrt(probability);
+      // Low-frequency *observed* moves receive a bounded lift at high adventure.
+      const uncommon = Math.min(1, 8 * common) * (1 - common);
+      s += .33 * ((1 - adventure) * common + adventure * uncommon);
+    }
+    if (prev && sameShape(prev, c.chord)) s *= .15;
+    if (!reason) reason = CATEGORY_LABELS[c.category].tip;
+    if (NINTH_STYLES.includes(style) && /9$/.test(c.chord.quality)) s *= 1.6;
     if (c.chord.quality === "diminished" && style !== "classical") s *= .5;
     s *= c.prior ?? 1;
     s *= taste[c.category] * appetite[c.category];
-    return { chord: c.chord, category: c.category, key: c.key, reason, pattern, score: s };
+    return { chord: c.chord, category: c.category, key: c.key, reason, pattern, score: s,
+      ...(probability > 0 ? { corpusProbability: probability } : {}) };
   });
   scored.sort((a, b) => b.score - a.score || symbol(a.chord).localeCompare(symbol(b.chord)));
   const top = scored[0]?.score || 1;
@@ -431,75 +482,150 @@ function rng(seed: number) {
   };
 }
 
-type Flavour = { id: string; label: string; adventure: number; allow: Category[]; want?: Category; temperature: number };
+type Flavour = { id: string; label: string; allow?: Category[]; want?: Category; temperature: number };
 const FLAVOURS: Flavour[] = [
-  { id: "best", label: "最推荐", adventure: .3, allow: ["diatonic", "borrowed", "secondary", "substitute"], temperature: 0 },
-  { id: "safe", label: "稳妥顺阶", adventure: 0, allow: ["diatonic"], temperature: .35 },
-  { id: "colour", label: "借用色彩", adventure: .7, allow: ["diatonic", "borrowed"], want: "borrowed", temperature: .3 },
-  { id: "tonicize", label: "离调推进", adventure: .75, allow: ["diatonic", "secondary", "substitute"], want: "secondary", temperature: .3 },
-  { id: "modulate", label: "转调", adventure: .8, allow: ["diatonic", "borrowed", "secondary", "modulation"], want: "modulation", temperature: .25 },
+  { id: "best", label: "最推荐", allow: ["diatonic", "borrowed", "secondary", "substitute"], temperature: .5 },
+  { id: "safe", label: "稳妥顺阶", allow: ["diatonic"], temperature: .65 },
+  { id: "colour", label: "借用色彩", allow: ["diatonic", "borrowed"], want: "borrowed", temperature: .7 },
+  { id: "tonicize", label: "离调推进", allow: ["diatonic", "secondary", "substitute"], want: "secondary", temperature: .7 },
+  { id: "modulate", label: "转调", want: "modulation", temperature: .65 },
+  { id: "explore", label: "曲库变奏", allow: ["diatonic", "borrowed", "secondary", "substitute"], temperature: .9 },
 ];
 
 export type ContinueOptions = SuggestOptions & { length?: number; seed?: number };
 
-/** Several continuations of `history` up to `length` chords, each with its own flavour. */
+/** Recognize a pattern even across inversions, extensions, rotations and transpositions. */
+function cycleShape(chords: readonly Chord[]) {
+  const rotations = chords.map((first, index) => chords.slice(index).concat(chords.slice(0, index))
+    .map((chord) => `${pc(chord.root - first.root)}${chordClass(chord.quality)}`).join(","));
+  return rotations.sort()[0];
+}
+
+const fixedShapes = new Map<number, Set<string>>();
+for (const pattern of PATTERNS) {
+  const chords = pattern.chords.map((numeral) => parseRoman(numeral, { root: 0, scale: pattern.mode }));
+  const shapes = fixedShapes.get(chords.length) ?? new Set<string>();
+  shapes.add(cycleShape(chords));
+  fixedShapes.set(chords.length, shapes);
+}
+
+function fixedSignature(chords: readonly Chord[]) {
+  const shapes = fixedShapes.get(chords.length);
+  if (!shapes) return undefined;
+  const signature = cycleShape(chords);
+  return shapes.has(signature) ? signature : undefined;
+}
+
+/** Only count complete, non-overlapping occurrences of a four-chord cycle. */
+function repeatsFixedCycle(seq: Chord[], chord: Chord) {
+  if (seq.length < 7) return false;
+  const signature = fixedSignature([...seq.slice(-3), chord]);
+  if (!signature) return false;
+  for (let i = 0; i <= seq.length - 7; i++) {
+    if (cycleShape(seq.slice(i, i + 4)) === signature) return true;
+  }
+  return false;
+}
+
+function writePhrase(history: Chord[], opts: ContinueOptions, target: number, flavour: Flavour, random: () => number) {
+  const chords: Continuation["chords"] = [];
+  let key = opts.key;
+  const keys: Key[] = [key];
+  const seq = [...history];
+  const adventure = Math.max(0, Math.min(1, opts.adventure));
+  const temperature = flavour.temperature + .9 * adventure;
+  let used = false, corpusSteps = 0;
+  while (seq.length < target) {
+    const remaining = target - seq.length;
+    const options = suggestNext(seq, { key, style: opts.style, adventure })
+      .filter((s) => s.category !== "modulation" || (flavour.want === "modulation" && !used && remaining >= 2))
+      .filter((s) => !flavour.allow || flavour.allow.includes(s.category))
+      .filter((s) => !repeatsFixedCycle(seq, s.chord));
+    const due = flavour.want === "modulation" ? 2 : 1;
+    const preferred = !used && remaining === due ? options.filter((s) => s.category === flavour.want) : [];
+    const pool = preferred.length ? preferred : options;
+    if (!pool.length) return undefined;
+    const weights = pool.map((s) => {
+      const degree = degreeOf(s.chord, s.key);
+      const probability = s.corpusProbability ?? 0;
+      // A non-zero rule prior keeps resolutions and chromatic ideas available in sparse rows.
+      let weight = Math.pow(s.score * (.11 + Math.sqrt(probability)), 1 / temperature);
+      if (s.category === flavour.want && !used) weight *= 2;
+      if (remaining === 1) weight *= degree === 0 ? 6 : degree === 6 ? .01 : .4;
+      if (remaining === 2) weight *= degree === 4 || degree === 3 || isDominant(s.chord.quality) ? 1.7 : .8;
+      if (seq.some((c) => sameChord(c, s.chord)) && remaining > 1) weight *= .72;
+      if (seq.length && sameChord(seq[seq.length - 1], s.chord)) weight *= .12;
+      if (remaining === 1 && s.chord.bass != null) weight *= .45;
+      return weight;
+    });
+    let draw = random() * weights.reduce((sum, weight) => sum + weight, 0);
+    const pick = pool[weights.findIndex((weight) => (draw -= weight) < 0)] ?? pool[0];
+    if (pick.corpusProbability) corpusSteps++;
+    if (pick.category === flavour.want) used = true;
+    if (pick.key.root !== key.root || pick.key.scale !== key.scale) {
+      key = pick.key;
+      keys.push(key);
+    }
+    seq.push(pick.chord);
+    chords.push({ chord: pick.chord, category: pick.category, key: pick.key });
+  }
+  if (flavour.want && !used) return undefined;
+  return { chords, keys, corpusSteps };
+}
+
+/** Generate up to `length` total chords (including history), preserving the existing length contract. */
 export function continueProgression(history: Chord[], opts: ContinueOptions): Continuation[] {
   const target = Math.max(opts.length ?? Math.ceil((history.length + 2) / 4) * 4, history.length + 1);
   const random = rng(opts.seed ?? 1);
   const out: Continuation[] = [];
+  const signatures = new Set<string>();
+  const label = STYLES.find(({ id }) => id === opts.style)?.label;
+  const accept = ({ id, label: name }: Pick<Flavour, "id" | "label">, phrase: NonNullable<ReturnType<typeof writePhrase>>) => {
+    const chords = phrase.chords.map(({ chord }) => chord);
+    if (out.some((entry) => entry.chords.every(({ chord }, i) => sameChord(chord, chords[i])))) return false;
+    const fixed = [fixedSignature(chords), fixedSignature([...history, ...chords])];
+    if (fixed.some((signature) => signature && signatures.has(signature))) return false;
+    for (const signature of fixed) if (signature) signatures.add(signature);
+    const source = phrase.corpusSteps > 0 ? `曲库：${label} · ` : "";
+    out.push({ id, label: name, chords: phrase.chords, keys: phrase.keys,
+      description: source + describe(history, phrase.chords, phrase.keys, opts) });
+    return true;
+  };
   for (const flavour of FLAVOURS) {
-    const chords: Continuation["chords"] = [];
-    let key = opts.key;
-    const keys: Key[] = [key];
-    const seq = [...history];
-    let used = false;
-    while (seq.length < target) {
-      const remaining = target - seq.length;
-      const options = suggestNext(seq, { key, style: opts.style, adventure: Math.max(opts.adventure, flavour.adventure) })
-        .filter((s) => flavour.allow.includes(s.category))
-        // Modulate once, and not on the very last chord (it needs room to land).
-        .filter((s) => s.category !== "modulation" || (!used && remaining >= 2))
-        // The modulating flavour turns in time to land: two or three chords before the end.
-        .filter((s) => flavour.want !== "modulation" || used || remaining > 3 || remaining < 2 || s.category === "modulation")
-        .map((s) => {
-          let w = s.score;
-          if (flavour.want && s.category === flavour.want && !used) w *= remaining <= 2 ? 3 : 1.8;
-          // Cadence: the phrase ends on the tonic, prepared by a dominant or subdominant.
-          const deg = degreeOf(s.chord, s.key);
-          if (remaining === 1) w *= deg === 0 && s.category !== "modulation" ? 2.4 : flavour.id === "best" && deg === 5 ? .9 : .35;
-          if (remaining === 2) w *= deg === 4 || deg === 3 || deg === 1 || isDominant(s.chord.quality) ? 1.5 : .8;
-          if (seq.some((c) => sameChord(c, s.chord)) && remaining > 1) w *= .8;
-          if (remaining === 1 && s.chord.bass != null) w *= .5;
-          return { s, w };
-        })
-        .sort((a, b) => b.w - a.w);
-      if (!options.length) break;
-      let pick = options[0];
-      if (flavour.temperature > 0) {
-        const pool = options.slice(0, 4);
-        const weights = pool.map((o) => Math.pow(o.w / pool[0].w, 1 / flavour.temperature));
-        let r = random() * weights.reduce((a, b) => a + b, 0);
-        pick = pool[weights.findIndex((w) => (r -= w) <= 0)] ?? pool[0];
-      }
-      const s = pick.s;
-      if (s.category === flavour.want) used = true;
-      if (s.key.root !== key.root || s.key.scale !== key.scale) { key = s.key; keys.push(key); }
-      seq.push(s.chord);
-      chords.push({ chord: s.chord, category: s.category, key: s.key });
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const phrase = writePhrase(history, opts, target, flavour, random);
+      if (phrase && accept(flavour, phrase)) break;
+      if (flavour.want === "modulation" && target - history.length < 2) break;
     }
-    if (!chords.length) continue;
-    if (flavour.want && !chords.some((c) => c.category === flavour.want)) continue;
-    if (out.some((o) => o.chords.length === chords.length && o.chords.every((c, i) => sameChord(c.chord, chords[i].chord)))) continue;
-    out.push({ id: flavour.id, label: flavour.label, chords, keys, description: describe(history, chords, keys, opts) });
+  }
+  // If a specialist cannot fit (e.g. only one chord is left), vary the ending of
+  // the best phrase over the full legal pool to retain six distinct choices.
+  if (out.length > 0 && out.length < FLAVOURS.length) {
+    const best = out[0];
+    const prefix = best.chords.slice(0, -1);
+    const seq = [...history, ...prefix.map(({ chord }) => chord)];
+    const key = best.chords[best.chords.length - 1].key;
+    for (const ending of suggestNext(seq, { ...opts, key })) {
+      if (out.length >= FLAVOURS.length) break;
+      if (ending.category === "modulation" || repeatsFixedCycle(seq, ending.chord)) continue;
+      const { chord, category, key: endingKey, corpusProbability } = ending;
+      accept({ id: `variation-${out.length + 1}`, label: "终止变奏" }, {
+        chords: [...prefix, { chord, category, key: endingKey }], keys: best.keys, corpusSteps: corpusProbability ? 1 : 0,
+      });
+    }
   }
   return out;
 }
 
+
 function describe(history: Chord[], chords: Continuation["chords"], keys: Key[], opts: ContinueOptions) {
   const all = [...history, ...chords.map((c) => c.chord)];
   const names = new Set<string>();
-  for (let i = 2; i <= all.length; i++) {
-    const hits = patternHits(all.slice(0, i - 1), opts.key, opts.style).filter((h) => h.strength >= .3 && realises(all[i - 1], h.chord));
+  for (let i = 0; i < chords.length; i++) {
+    const before = history.length + i;
+    const key = i > 0 ? chords[i - 1].key : opts.key;
+    const hits = patternHits(all.slice(0, before), key, opts.style)
+      .filter((h) => h.strength >= .3 && realises(chords[i].chord, h.chord));
     for (const h of hits) names.add(h.name);
   }
   const parts: string[] = [];
@@ -512,7 +638,8 @@ function describe(history: Chord[], chords: Continuation["chords"], keys: Key[],
   const last = chords[chords.length - 1], before = all[all.length - 2];
   const lastKey = last.key;
   if (degreeOf(last.chord, lastKey) === 0 && before) {
-    parts.push(isDominant(before.quality) || degreeOf(before, lastKey) === 4 ? "V→I 完全终止" : degreeOf(before, lastKey) === 3 ? "IV→I 变格终止" : "落在主和弦");
-  } else parts.push("开放结尾，适合循环");
+    const degree = degreeOf(before, lastKey);
+    parts.push(degree === 4 ? "V→I 属到主" : degree === 3 ? "IV→I 变格终止" : "落在主和弦");
+  } else parts.push("开放结尾");
   return parts.join(" · ");
 }
