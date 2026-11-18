@@ -12,6 +12,8 @@ import { renderScore, tickToX, xToTick, type MeasureBox, type ScoreLayout } from
 import { backend, cmd, findSceneCell, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { Select } from "./Select";
+import { ScoreLookPicker } from "./ScoreLook";
+import { useTheme } from "../lib/theme";
 import "./score.css";
 import { VexFlow } from "vexflow/bravura";
 
@@ -81,6 +83,21 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
   const [width, setWidth] = useState(800);
   const [ready, setReady] = useState(false);
   const [active, setActive] = useState(false);
+  const [lookOpen, setLookOpen] = useState(false);
+  const lookPop = useRef<HTMLDivElement>(null), lookButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!lookOpen) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!lookPop.current?.contains(t) && !lookButton.current?.contains(t)) setLookOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); setLookOpen(false); } };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("pointerdown", away, true); window.removeEventListener("keydown", esc, true); };
+  }, [lookOpen]);
+  const look = useTheme((s) => s.score);
+  const themeBase = useTheme((s) => s.base);
   const host = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const layout = useRef<ScoreLayout | null>(null);
@@ -136,9 +153,11 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
   // ---------------------------------------------------------------- render
   useEffect(() => {
     if (!ready || !host.current) return;
+    // Colours come from the theme (CSS variables set by lib/theme), so presets and the score look apply live.
     const css = getComputedStyle(host.current);
-    const colors = { ink: css.getPropertyValue("--score-ink").trim() || "#e6e8eb", dim: css.getPropertyValue("--score-dim").trim() || "#7c8088",
-      accent: css.getPropertyValue("--accent").trim() || "#4d8dff", ghost: "#4d8dff" };
+    const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    const accent = read("--score-accent", "#4d8dff");
+    const colors = { ink: read("--score-ink", "#e6e8eb"), dim: read("--score-dim", "#7c8088"), accent, ghost: accent };
     const fail = (message: string) => {
       const p = document.createElement("p"); p.className = "score-error"; p.textContent = `乐谱有部分无法显示：${message}`;
       return p;
@@ -149,7 +168,7 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
       host.current.replaceChildren(fail((e as Error).message));
       layout.current = null;
     }
-  }, [ready, score, scoreError, width, prefs.zoom, selectedIds]);
+  }, [ready, score, scoreError, width, prefs.zoom, selectedIds, look, themeBase]);
 
   // Playhead: a thin line over the bar being played.
   useEffect(() => {
@@ -397,8 +416,15 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
         <span>{Math.round(prefs.zoom * 100)}%</span>
         <button type="button" className="btn flat icon small" aria-label="放大" disabled={prefs.zoom >= 1.6} onClick={() => setPrefs({ zoom: Math.min(1.6, +(prefs.zoom + .1).toFixed(2)) })}>+</button>
       </div>
+      <button type="button" ref={lookButton} className={"btn flat icon small" + (lookOpen ? " on" : "")} aria-label="乐谱配色" aria-expanded={lookOpen} title="乐谱配色：跟随主题、白纸或自定义"
+        onClick={() => setLookOpen((v) => !v)}><I.Palette size={13} /></button>
       <button type="button" className="btn small" title="导出 MusicXML，可在 MuseScore、Sibelius、Dorico 等打谱软件中打开" onClick={() => void exportXml()}><I.Export size={12} />导出 MusicXML</button>
     </div>
+    {lookOpen && <div className="score-look-pop" ref={lookPop} role="dialog" aria-label="乐谱配色">
+      <div className="score-look-title">乐谱配色<button type="button" className="btn flat icon small" aria-label="关闭" onClick={() => setLookOpen(false)}><I.X size={11} /></button></div>
+      <ScoreLookPicker compact />
+      <div className="score-look-foot">也可以在 设置 → 乐谱配色 里修改</div>
+    </div>}
     <div className={"score-page" + (tool === "input" ? " input" : "")} ref={scroller}>
       <div className="score-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerLeave={() => setGhost(null)}>
         <div ref={host} className="score-svg" />

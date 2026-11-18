@@ -8,6 +8,7 @@ import { backend, useStore } from "../store";
 import * as I from "./Icons";
 import { AnalysisNotices } from "./AudioAnalysis";
 import { SmartTempoSettings } from "./SmartTempo";
+import { ScoreLookPicker } from "./ScoreLook";
 
 const EDITABLE: [keyof ThemeBase, string][] = [
   ["accent", "强调色"], ["bg", "背景"], ["panel", "面板"], ["text", "文字"],
@@ -96,6 +97,11 @@ export function Settings() {
                 </label>
               ))}
             </div>
+          </div>
+          <div>
+            <div className="label" style={{ marginBottom: 8 }}>乐谱配色</div>
+            <ScoreLookPicker />
+            <div className="settings-hint">“跟随主题”会随外观预设和自定义颜色一起变化；换预设不会改掉白纸或自定义的选择。</div>
           </div>
           <SmartTempoSettings /><AnalysisNotices />
           <div style={{ color: "var(--text-3)", fontSize: 11 }}>设置会自动保存，下次启动沿用。已有轨道的颜色可以在检查器里逐条修改。</div>

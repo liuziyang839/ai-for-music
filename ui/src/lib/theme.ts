@@ -17,6 +17,26 @@ export interface ThemeBase {
 
 export interface Preset { id: string; name: string; note: string; base: ThemeBase }
 
+/** How the score page is coloured. Kept apart from the preset so it survives switching presets. */
+export type ScoreMode = "theme" | "paper" | "custom";
+export interface ScoreLook { mode: ScoreMode; paper: string; ink: string }
+export const SCORE_DEFAULT: ScoreLook = { mode: "theme", paper: "#efe3c8", ink: "#3b2a1c" };
+/** Classic engraving: warm off-white page, near-black ink (Dorico/Sibelius default look). */
+export const SCORE_PAPER = { paper: "#f7f4ec", ink: "#1d1c1a" };
+
+/** Score page colours: paper, ink, secondary ink (rests, ledger hints), selection and playhead. */
+export function scoreColors(t: { dark: boolean; lane: string; text: string; accent: string; playhead: string }, look: ScoreLook) {
+  if (look.mode === "theme") {
+    return { paper: t.lane, ink: t.text, dim: mix(t.text, t.lane, 0.42), accent: t.accent, playhead: t.playhead, dark: t.dark };
+  }
+  const { paper, ink } = look.mode === "paper" ? SCORE_PAPER : look;
+  const dark = luminance(paper) < 0.25;
+  // Selection must read on the page: push the accent toward the ink side until it has contrast.
+  let accent = t.accent;
+  for (let i = 0; i < 4 && Math.abs(luminance(accent) - luminance(paper)) < 0.28; i++) accent = mix(accent, dark ? "#ffffff" : "#000000", 0.22);
+  return { paper, ink, dim: mix(ink, paper, 0.42), accent, playhead: accent, dark };
+}
+
 const VIVID = ["#ff8a3d", "#f5c542", "#9bd14b", "#36c9a0", "#3fb2ef", "#5c7cfa", "#a275f5", "#ec6fb9", "#f2555a", "#a7afba"];
 const SOFT = ["#e0915a", "#d9bf5c", "#93bb63", "#55b79b", "#5aa6d6", "#6f86d9", "#9a82d4", "#cf7fae", "#d66a6a", "#9aa1ab"];
 
@@ -107,7 +127,7 @@ export function derive(b: ThemeBase) {
 export type Tokens = ReturnType<typeof derive>;
 
 const STORAGE = "afm.theme.v1";
-interface Saved { preset: string; overrides: Partial<ThemeBase> }
+interface Saved { preset: string; overrides: Partial<ThemeBase>; score?: ScoreLook }
 function load(): Saved {
   try {
     const raw = localStorage.getItem(STORAGE);
@@ -119,7 +139,7 @@ function load(): Saved {
 /** Live tokens for canvas code (read every frame, no React render needed). */
 export let T: Tokens = derive(PRESETS[0].base);
 
-function applyCss(t: Tokens) {
+function applyCss(t: Tokens, look: ScoreLook = SCORE_DEFAULT) {
   const r = document.documentElement.style;
   const vars: Record<string, string> = {
     app: t.app, panel: t.panel, "panel-2": t.panel2, "panel-3": t.panel3, raised: t.raised, inset: t.inset,
@@ -127,12 +147,16 @@ function applyCss(t: Tokens) {
     accent: t.accent, "accent-text": t.accentText, "accent-soft": t.accentSoft,
     playhead: t.playhead, cycle: t.cycle, mute: t.mute, solo: t.solo, rec: t.record,
   };
+  const sc = scoreColors(t, look);
+  Object.assign(vars, { "score-paper": sc.paper, "score-ink": sc.ink, "score-dim": sc.dim, "score-accent": sc.accent, "score-playhead": sc.playhead });
   for (const [k, v] of Object.entries(vars)) r.setProperty("--" + k, v);
   document.documentElement.style.colorScheme = t.dark ? "dark" : "light";
 }
 
 interface ThemeState extends Saved {
   base: ThemeBase;
+  score: ScoreLook;
+  setScore: (p: Partial<ScoreLook>) => void;
   setPreset: (id: string) => void;
   override: (p: Partial<ThemeBase>) => void;
   reset: () => void;
@@ -147,18 +171,21 @@ export const useTheme = create<ThemeState>((set, get) => {
   const saved = load();
   const commit = (s: Saved) => {
     const base = resolve(s);
+    const score = { ...SCORE_DEFAULT, ...s.score };
     T = derive(base);
-    applyCss(T);
+    applyCss(T, score);
     try { localStorage.setItem(STORAGE, JSON.stringify(s)); } catch { /* ignore */ }
-    set({ ...s, base });
+    set({ ...s, base, score });
   };
   queueMicrotask(() => commit(saved));
   return {
     ...saved,
     base: resolve(saved),
-    setPreset: (id) => commit({ preset: id, overrides: {} }),
-    override: (p) => commit({ preset: get().preset, overrides: { ...get().overrides, ...p } }),
-    reset: () => commit({ preset: get().preset, overrides: {} }),
+    score: { ...SCORE_DEFAULT, ...saved.score },
+    setPreset: (id) => commit({ preset: id, overrides: {}, score: get().score }),
+    override: (p) => commit({ preset: get().preset, overrides: { ...get().overrides, ...p }, score: get().score }),
+    reset: () => commit({ preset: get().preset, overrides: {}, score: get().score }),
+    setScore: (p) => commit({ preset: get().preset, overrides: get().overrides, score: { ...get().score, ...p } }),
   };
 });
 
@@ -166,5 +193,5 @@ export const useTheme = create<ThemeState>((set, get) => {
 {
   const s = load();
   T = derive(resolve(s));
-  if (typeof document !== "undefined") applyCss(T);
+  if (typeof document !== "undefined") applyCss(T, { ...SCORE_DEFAULT, ...s.score });
 }

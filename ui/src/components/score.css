@@ -1,5 +1,6 @@
 /* Score editor dock: toolbar, an engraved page on a soft paper-dark surface, status line. */
-.score { --score-ink: #e4e6ea; --score-dim: #8a8f97; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+/* Page colours (--score-paper/ink/dim/accent/playhead) are set by lib/theme from the preset and the score look. */
+.score { height: 100%; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .score-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam);
   overflow-x: auto; scrollbar-width: none; }
 .score-bar::-webkit-scrollbar { display: none; }
@@ -22,21 +23,21 @@
 .score-zoom { display: inline-flex; align-items: center; gap: 2px; background: var(--inset); border-radius: 5px; padding: 1px; }
 .score-zoom span { min-width: 38px; text-align: center; font: 10.5px var(--mono); color: var(--text-2); }
 
-.score-page { flex: 1; min-height: 0; overflow: auto; position: relative;
-  background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--text) 3%, var(--lane)), var(--lane)); }
+.score-page { flex: 1; min-height: 0; overflow: auto; position: relative; color: var(--score-ink);
+  background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--score-ink) 3%, var(--score-paper)), var(--score-paper)); }
 .score-page.input .score-canvas { cursor: crosshair; }
 .score-canvas { position: relative; min-height: 100%; padding: 4px 2px 24px; }
 .score-svg svg { display: block; overflow: visible; }
 .score-svg svg text { user-select: none; }
 .score-playhead { position: absolute; left: 2px; top: 4px; width: 2px; border-radius: 1px; display: none; pointer-events: none;
-  background: var(--playhead); box-shadow: 0 0 8px color-mix(in srgb, var(--playhead) 50%, transparent); }
+  background: var(--score-playhead); box-shadow: 0 0 8px color-mix(in srgb, var(--score-playhead) 50%, transparent); }
 .score-ghost { position: absolute; left: 2px; top: 4px; pointer-events: none; }
 .score-ghost-head { position: absolute; left: 0; top: 0; translate: -1px -50%; rotate: -20deg; border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 1px var(--accent); }
+  background: color-mix(in srgb, var(--score-accent) 70%, transparent); box-shadow: 0 0 0 1px var(--score-accent); }
 .score-ghost em { position: absolute; left: 16px; top: -22px; font: normal 10.5px var(--font); color: var(--text); white-space: nowrap;
   padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--panel-3) 94%, transparent); box-shadow: 0 2px 8px rgba(0,0,0,.35); }
-.score-ghost-ledger { position: absolute; left: 2px; top: 4px; height: 1px; pointer-events: none; background: color-mix(in srgb, var(--accent) 70%, transparent); }
-.score-loading, .score-error { margin: 16px; font-size: 12px; color: var(--text-3); }
+.score-ghost-ledger { position: absolute; left: 2px; top: 4px; height: 1px; pointer-events: none; background: color-mix(in srgb, var(--score-accent) 70%, transparent); }
+.score-loading, .score-error { margin: 16px; font-size: 12px; color: var(--score-dim); }
 .score-status { flex: none; display: flex; align-items: center; gap: 12px; height: 22px; padding: 0 10px; border-top: 1px solid var(--seam);
   background: var(--panel-2); font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .score-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
@@ -44,3 +45,20 @@
 .score-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center;
   color: var(--text-3); font-size: 12px; }
 .score-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+
+/* Score look: three self-previewing choices plus custom paper/ink. Shared by Settings and the toolbar popover. */
+.score-look-pop { position: absolute; z-index: 30; top: 36px; right: 10px; width: 292px; padding: 10px 10px 8px; border-radius: 9px;
+  background: var(--panel-3); border: 1px solid var(--seam); box-shadow: 0 10px 30px rgba(0,0,0,.38), 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset; }
+.score-look-title { display: flex; align-items: center; justify-content: space-between; margin: -2px 0 8px; font-size: 11.5px; font-weight: 600; color: var(--text); }
+.score-look-foot { margin-top: 8px; font-size: 10.5px; color: var(--text-3); }
+.score-look-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.score-look-mode { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 5px; border-radius: 7px; border: 1px solid var(--seam);
+  background: var(--inset); color: var(--text-2); text-align: left; cursor: pointer; font: inherit; }
+.score-look-mode:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--seam)); color: var(--text); }
+.score-look-mode.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--text); }
+.score-look-mode .nm { font-size: 11.5px; font-weight: 600; padding: 0 2px; }
+.score-look-mode .nt { font-size: 10.5px; color: var(--text-3); padding: 0 2px; line-height: 1.35; }
+.score-look-sw { display: block; width: 100%; height: auto; aspect-ratio: 64 / 34; border-radius: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.18) inset; }
+.score-look-custom { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.score-look-custom .btn { margin-left: auto; }
+.score-look:not(.compact) .score-look-modes { grid-template-columns: repeat(3, minmax(0, 150px)); }
