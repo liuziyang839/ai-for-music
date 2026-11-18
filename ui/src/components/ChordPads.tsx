@@ -100,7 +100,7 @@ export function ChordPads() {
   const frozen = !!track?.frozen;
   const editable = !!state && !frozen && loaded?.revision === revision;
   const activeKey = key ?? (session ? keyFor(session) : { root: 0, scale: "major" as const });
-  const audition = useAudition(trackId, state, session);
+  const audition = useAudition(trackId, state, session, prefs);
   onStarted.current = (started) => {
     const p = pads[started[started.length - 1]];
     if (p) sketch.capture({ chord: { root: p.root, quality: p.quality, bass: p.bass ?? null }, key: activeKey });
@@ -108,8 +108,8 @@ export function ChordPads() {
   const recent = sketch.items.slice(-4);
   const nextKey = recent[recent.length - 1]?.key ?? activeKey;
   const ideas = useNextIdeas(recent, nextKey, prefs);
-  const [heldIdea, setHeldIdea] = useState<number | null>(null);
-  const live = useRef({ ideas, audition, heldCode: "" });
+  const [heldIdea, setHeldIdea] = useState<ReadonlySet<number>>(new Set());
+  const live = useRef({ ideas, audition, heldCodes: new Map<string, number>() });
   live.current.ideas = ideas; live.current.audition = audition;
   const ranked = recent.length
     ? suggestNext(recent.map((s) => s.chord), { key: nextKey, style: prefs.style, adventure: prefs.adventure }).slice(0, 3).map((s) => padIndexOf(pads, s.chord))
@@ -139,13 +139,21 @@ export function ChordPads() {
       if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof HTMLElement && t.matches("input, textarea, select, [contenteditable=true]"))) return -1;
       return (SUGGESTION_KEYS as readonly string[]).indexOf(e.code);
     };
-    const releaseIdea = () => { if (live.current.heldCode) { live.current.heldCode = ""; live.current.audition.release(); setHeldIdea(null); } };
+    const releaseIdea = (code?: string) => {
+      const codes = code ? [code] : [...live.current.heldCodes.keys()];
+      for (const c of codes) if (live.current.heldCodes.delete(c)) live.current.audition.release(c);
+      setHeldIdea(new Set(live.current.heldCodes.values()));
+    };
     const down = (e: KeyboardEvent) => {
       const s = idea(e);
       if (s >= 0) {
         e.preventDefault(); e.stopImmediatePropagation();
         const chord = live.current.ideas[s]?.chord;
-        if (!e.repeat && chord) { live.current.heldCode = e.code; live.current.audition.hold(chord); setHeldIdea(s); }
+        if (!e.repeat && chord && !live.current.heldCodes.has(e.code)) {
+          live.current.heldCodes.set(e.code, s);
+          live.current.audition.hold(chord, e.code);
+          setHeldIdea(new Set(live.current.heldCodes.values()));
+        }
         return;
       }
       const pad = pick(e);
@@ -154,7 +162,7 @@ export function ChordPads() {
       if (!e.repeat) { setSelected(pad); trigger(pad, true); }
     };
     const up = (e: KeyboardEvent) => {
-      if (idea(e) >= 0) { e.preventDefault(); e.stopImmediatePropagation(); if (live.current.heldCode === e.code) releaseIdea(); return; }
+      if (idea(e) >= 0) { e.preventDefault(); e.stopImmediatePropagation(); releaseIdea(e.code); return; }
       const pad = pick(e);
       if (pad < 0) return;
       e.preventDefault(); e.stopImmediatePropagation();

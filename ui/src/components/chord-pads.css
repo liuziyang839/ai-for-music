@@ -237,3 +237,16 @@
 .ca-next-chip[draggable="true"] { cursor: grab; }
 .ca-next-chip[draggable="true"]:active { cursor: grabbing; }
 .cpad-pad.drop { outline: 2px dashed var(--accent); outline-offset: -3px; background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }
+
+/* Audition settings: pedal toggle plus a small popover for tempo and chord length. */
+.ca-aud { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.ca-aud .btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ca-pedal.on { color: var(--accent); background: var(--accent-soft); }
+.ca-aud-pop { position: fixed; z-index: 60; width: 300px; padding: 10px 12px; border-radius: 9px;
+  background: var(--panel-3); border: 1px solid var(--seam); box-shadow: 0 10px 30px rgba(0,0,0,.38); display: grid; gap: 9px; }
+.ca-aud-row { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+.ca-aud-row > .addtrack-check, .ca-aud-row > .seg { grid-column: 2 / 4; }
+.ca-aud-label { font-size: 11px; color: var(--text-3); }
+.ca-aud-row input[type="range"] { width: 100%; min-width: 0; }
+.ca-aud-bpm { width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+.ca-aud-note { margin: 0; font-size: 10.5px; line-height: 1.45; color: var(--text-3); }

@@ -667,7 +667,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "midi.recall_preview" || method == "track_versions.get" || method == "macro.get"
         || method == "modulator.get" || method == "modulator.values" || method == "rack.preview_note"
         || method == "articulation.map_get" || method == "articulation.clip_get" || method == "note.preview"
-        || method == "chordpads.get" || method == "chordpads.suggest" || method == "chordpads.activity" || method == "chordpads.trigger";
+        || method == "chordpads.get" || method == "chordpads.suggest" || method == "chordpads.activity" || method == "chordpads.trigger" || method == "chordpads.audition";
 }
 
 // Tracktion deliberately doesn't update a parameter's explicit value when its

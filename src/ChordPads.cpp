@@ -247,6 +247,9 @@ struct RecordedMidiEvent {
 
 struct FallbackTrackState {
     std::map<int, std::vector<int>> activePads;
+    /** chordpads.audition voices (chord assistant keys/clicks), each holding its own notes. */
+    std::map<String, std::vector<int>> auditionVoices;
+    bool auditionPedal = false;
     std::vector<int> lastUpperNotes;
     std::vector<RecordedMidiEvent> recordedEvents;
     bool recording = false;
@@ -1116,6 +1119,11 @@ void releaseTrackChordPads(te::AudioTrack& track, bool deletingTrack) {
             }
         }
         it->second.activePads.clear();
+        for (const auto& [voice, notes] : it->second.auditionVoices)
+            for (int n : notes) track.injectLiveMidiMessage(MidiMessage::noteOff(1, n), it->second.source);
+        it->second.auditionVoices.clear();
+        if (it->second.auditionPedal) track.injectLiveMidiMessage(MidiMessage::controllerEvent(1, 64, 0), it->second.source);
+        it->second.auditionPedal = false;
         it->second.lastUpperNotes.clear();
     }
 }
@@ -1246,6 +1254,60 @@ var chordPadsCommand(Session& session, const String& method, const var& p) {
         for (int pad : activeSet) activeArr.add(pad);
         for (int n : noteSet) notesArr.add(n);
         return object({{"active", activeArr}, {"notes", notesArr}});
+    }
+
+    // Chord assistant audition: explicit voicings on named voices, so several can sound at once
+    // (hold Q, then W), during playback too. With sustain the pedal is re-pressed at each new chord,
+    // so a released chord rings until the next one, like a pianist changing pedal on the chord change.
+    if (method == "chordpads.audition") {
+        require(!isMixerTrack(track) && isInstrumentTrack(track), "Choose an instrument track to audition chords");
+        require(!isFrozenTrack(track), "Unfreeze the track before auditioning chords");
+        auto& transport = session.edit->getTransport();
+        transport.ensureContextAllocated();
+        const ScopedLock guard(fallbackLock());
+        auto& fb = fallbackStates()[track.itemID.getRawID()];
+        const auto pedal = [&](bool down) {
+            track.injectLiveMidiMessage(MidiMessage::controllerEvent(1, 64, down ? 127 : 0), fb.source);
+            fb.auditionPedal = down;
+        };
+        const auto release = [&](const std::vector<int>& notes) {
+            for (int n : notes) track.injectLiveMidiMessage(MidiMessage::noteOff(1, n), fb.source);
+        };
+        if (p.hasProperty("stopAll") && boolField(p, "stopAll")) {
+            for (const auto& [voice, notes] : fb.auditionVoices) release(notes);
+            fb.auditionVoices.clear();
+            if (fb.auditionPedal) pedal(false);
+            return object({{"voices", 0}});
+        }
+        const auto voice = stringField(p, "voice").substring(0, 32);
+        require(voice.isNotEmpty(), "voice must be a non-empty string");
+        require(p.hasProperty("on") && p["on"].isBool(), "on must be true or false");
+        if (auto it = fb.auditionVoices.find(voice); it != fb.auditionVoices.end()) {
+            release(it->second);
+            fb.auditionVoices.erase(it);
+        }
+        Array<var> played;
+        if ((bool)p["on"]) {
+            const auto* items = p["pitches"].getArray();
+            require(items != nullptr && !items->isEmpty() && items->size() <= 12, "pitches must be an array of 1 to 12 MIDI notes");
+            std::vector<int> notes;
+            for (const auto& item : *items) {
+                require(item.isInt() || item.isInt64() || item.isDouble(), "pitches must be MIDI note numbers");
+                const auto value = static_cast<double>(item);
+                require(value >= 0 && value <= 127 && value == std::floor(value), "pitches must be MIDI note numbers 0 to 127");
+                notes.push_back(static_cast<int>(value));
+            }
+            const int velocity = p.hasProperty("velocity") ? rangeInt(p["velocity"], "velocity", 1, 127) : 96;
+            const bool sustain = p.hasProperty("sustain") && boolField(p, "sustain");
+            if (sustain) { pedal(false); pedal(true); }
+            else if (fb.auditionPedal) pedal(false);
+            for (int n : notes) {
+                track.injectLiveMidiMessage(MidiMessage::noteOn(1, n, (uint8)velocity), fb.source);
+                played.add(n);
+            }
+            fb.auditionVoices[voice] = std::move(notes);
+        }
+        return object({{"voice", voice}, {"pitches", played}});
     }
 
     if (method == "chordpads.trigger") {

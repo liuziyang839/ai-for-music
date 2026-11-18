@@ -91,6 +91,22 @@ export function mockChordPadHandlers(ctx: Ctx) {
       return { pad: p.pad, notes };
     },
   };
+  // chordpads.audition: named voices (negative keys in the activity map so they never collide with pads).
+  const auditionKeys = new Map<string, number>();
+  live["chordpads.audition"] = (p: any) => {
+    const t = track(p.trackId);
+    if (t.kind !== "instrument") throw new Error("Choose an instrument track to audition chords");
+    const m = voices(t.id);
+    if (p.stopAll) { for (const k of auditionKeys.values()) m.delete(k); auditionKeys.clear(); return { voices: 0 }; }
+    if (typeof p.voice !== "string" || !p.voice) throw new Error("voice must be a non-empty string");
+    const k = auditionKeys.get(p.voice) ?? -2 - auditionKeys.size;
+    auditionKeys.set(p.voice, k);
+    m.delete(k);
+    if (!p.on) return { voice: p.voice, pitches: [] };
+    if (!Array.isArray(p.pitches) || !p.pitches.length || p.pitches.length > 12) throw new Error("pitches must be an array of 1 to 12 MIDI notes");
+    m.set(k, [...p.pitches]);
+    return { voice: p.voice, pitches: p.pitches };
+  };
   // harmony.audition (explicit pitches or stop) — mirrored here so the chord assistant shows what it plays.
   live["harmony.audition"] = (p: any) => {
     const t = track(p.trackId);
