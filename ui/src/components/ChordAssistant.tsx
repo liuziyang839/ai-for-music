@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../bridge/types";
 import { MAX_PADS, voicePad, type ChordPadState } from "../lib/chordPads";
 import {
-  CATEGORY_LABELS, STYLES, continueProgression, groupByCategory, keyName, roman, suggestNext, symbol, toPad,
+  CATEGORY_LABELS, STYLES, continueProgression, groupByCategory, keyName, loadChordStats, roman, suggestNext, symbol, toPad,
   type Category, type Chord, type Continuation, type Key, type Style, type Suggestion,
 } from "../lib/chordSuggest";
 import { barAt, snapBeat } from "../lib/music";
@@ -24,6 +24,25 @@ const store = {
   get<T>(k: string, fallback: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } },
   set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* convenience only */ } },
 };
+
+/** True once the corpus statistics have loaded; until then suggestions come from the rules alone. */
+let statsReady = false;
+export function useChordStats() {
+  const [ready, setReady] = useState(statsReady);
+  useEffect(() => {
+    if (ready) return;
+    let live = true;
+    void loadChordStats().then(() => { statsReady = true; if (live) setReady(true); }).catch(() => {});
+    return () => { live = false; };
+  }, [ready]);
+  return ready;
+}
+
+/** Styles grouped for the picker: everyday styles, then jazz and soul sub-styles. */
+const STYLE_GROUPS: { label: string; ids: Style[] }[] = [
+  { label: "常用", ids: ["pop", "ballad", "rock", "film", "rnb", "classical"] },
+  { label: "爵士与灵魂", ids: ["jazz", "swing", "bossa", "ballad_jazz", "waltz", "neosoul", "gospel"] },
+];
 
 export type AssistPrefs = {
   style: Style; adventure: number; length: 4 | 8;
@@ -157,12 +176,13 @@ function Tag({ category }: { category: Category }) {
 
 /** Under the pads: what to try after the chord you just played. */
 /** Computer keys that play the suggestions (one row above the pads' 1–9). */
-export const SUGGESTION_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY"] as const;
+export const SUGGESTION_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP"] as const;
 export const SUGGESTION_DRAG = "application/x-afm-chord";
 
 export function useNextIdeas(after: SketchItem[], keyNow: Key, prefs: AssistPrefs) {
+  const ready = useChordStats();
   return useMemo(() => suggestNext(after.map((s) => s.chord), { key: keyNow, style: prefs.style, adventure: prefs.adventure }).slice(0, SUGGESTION_KEYS.length),
-    [after, keyNow, prefs.style, prefs.adventure]);
+    [after, keyNow, prefs.style, prefs.adventure, ready]);
 }
 
 export function NextStrip({ after, ideas, pads, audition, onSelectPad, onPlace, canPlace, keys, held }: {
@@ -206,13 +226,14 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
   const chords = history.map((s) => s.chord);
   const key = history[history.length - 1]?.key ?? keyNow;
   const opts = { key, style: prefs.style, adventure: prefs.adventure };
-  const ideas = useMemo(() => suggestNext(chords, opts), [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure]);
+  const ready = useChordStats();
+  const ideas = useMemo(() => suggestNext(chords, opts), [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure, ready]);
   const best = ideas[0];
-  const groups = useMemo(() => groupByCategory(ideas.slice(1), 4), [ideas]);
+  const groups = useMemo(() => groupByCategory(ideas.slice(1), 6), [ideas]);
   // Always write at least two chords, ending on a 4-bar boundary.
   const length = Math.max(prefs.length, Math.ceil((chords.length + 2) / 4) * 4);
   const continuations = useMemo(() => continueProgression(chords, { ...opts, length, seed }),
-    [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure, length, seed]);
+    [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure, length, seed, ready]);
 
   const add = (s: { chord: Chord; key: Key }) => { sketch.insert([{ chord: s.chord, key: s.key }]); audition.play(s.chord); };
   const take = (c: Continuation) => {
@@ -369,7 +390,9 @@ export function AssistControls({ prefs, setPrefs }: { prefs: AssistPrefs; setPre
     <span className="cpad-label">风格</span>
     <Select className="input ca-style" aria-label="和声风格" value={prefs.style} title={STYLES.find((s) => s.id === prefs.style)?.tip}
       onChange={(e) => setPrefs({ style: e.target.value as Style })}>
-      {STYLES.map((s) => <option key={s.id} value={s.id} title={s.tip}>{s.label}</option>)}
+      {STYLE_GROUPS.map((g) => <optgroup key={g.label} label={g.label}>
+        {g.ids.map((id) => STYLES.find((s) => s.id === id)).filter((s) => !!s).map((s) => <option key={s!.id} value={s!.id} title={s!.tip}>{s!.label}</option>)}
+      </optgroup>)}
     </Select>
     <label className="ca-adv" title="越大胆，借用、离调、转调的和弦越多">
       <span>稳</span>

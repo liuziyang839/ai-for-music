@@ -273,7 +273,7 @@ export function ChordPads() {
       <span className="cpad-fill" />
       <span className="cpad-chip" title="MIDI 键盘上这段键弹和弦，其余键照常发声">触发键 {triggerRange}</span>
       <button className={"btn small" + (keysOn ? " on" : "")} aria-pressed={keysOn}
-        title="打开后，电脑键盘 1–9 弹对应的格子，Q W E R T Y 按住试听推荐的和弦（期间这些键不再作为快捷键）"
+        title="打开后，电脑键盘 1–9 弹对应的格子，Q 到 P 这一排按住试听推荐的 10 个和弦（期间这些键不再作为快捷键）"
         onClick={() => { setKeysOn(!keysOn); writeKeysPref(!keysOn); }}><I.Keyboard size={13} />键盘演奏</button>
     </div>
 
