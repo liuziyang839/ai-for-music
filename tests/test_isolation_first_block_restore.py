@@ -108,6 +108,7 @@ def snapshot(template, instance_id, native_id, mode, restored_gain, name):
     tree = copy.deepcopy(read_edit(template))
     plugin = fixture_plugin(tree, instance_id)
     original_chunk = plugin.get("state")
+    plugin.attrib.pop("AFM_ISOLATION_ROUTING_MODE", None)
     plugin.set("AFM_ISOLATION_MODE", mode)
     gain = next(value for value in plugin.find("AFM_NATIVE_PARAMETERS")
                 if value.get("nativeId") == native_id)

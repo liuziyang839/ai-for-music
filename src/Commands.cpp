@@ -338,6 +338,7 @@ var Session::execute(const String& method, const var& p) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.unfreeze") return unfreezeTrack(*t);
         if (method == "track.duplicate") {
+            require(!frozenSource(*t).hasProperty(freezeGroupProperty), "Unfreeze the shared instrument before changing its tracks");
             if (isFolderTrack(*t)) return executeFolders("folder.duplicate",p);
             require(te::getAudioTracks(*edit).size() < 512, "Project track limit reached");
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");
@@ -365,6 +366,7 @@ var Session::execute(const String& method, const var& p) {
             return object({{"trackId", duplicate->itemID.toString()}});
         }
         if (method == "track.delete") {
+            require(!frozenSource(*t).hasProperty(freezeGroupProperty), "Unfreeze the shared instrument before changing its tracks");
             if (isVcaTrack(*t)) return executeVca("vca.delete", object({{"vcaId", t->itemID.toString()}}));
             require(!isFolderTrack(*t), String::fromUTF8("请通过文件夹删除菜单选择保留轨道或一同删除"));
             require(!isMixerTrack(*t) || !transport.isRecording(), "Stop recording before changing routing");

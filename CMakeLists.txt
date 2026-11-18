@@ -46,7 +46,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-follow-actions.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-cue-mix.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-modulators.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-audio-process.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-audio-process.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-isolation-routing.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -105,13 +106,13 @@ if(NOT AFM_VST2_STATE_PRESENT STREQUAL "0")
 endif()
 # Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
 juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
-foreach(AFM_ARA_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch)
-    set(AFM_ARA_PATCH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${AFM_ARA_PATCH}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_ARA_PATCH_PATH}")
-    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_ARA_PATCH_PATH}"
-        WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_ARA_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
-    if(NOT AFM_ARA_PATCH_PRESENT STREQUAL "0")
-        execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_ARA_PATCH_PATH}"
+foreach(AFM_JUCE_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch juce-isolation-midi-capacity.patch)
+    set(AFM_JUCE_PATCH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${AFM_JUCE_PATCH}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_JUCE_PATCH_PATH}")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_JUCE_PATCH_PATH}"
+        WORKING_DIRECTORY "${AFM_JUCE_DIR}" RESULT_VARIABLE AFM_JUCE_PATCH_PRESENT OUTPUT_QUIET ERROR_QUIET)
+    if(NOT AFM_JUCE_PATCH_PRESENT STREQUAL "0")
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${AFM_JUCE_PATCH_PATH}"
             WORKING_DIRECTORY "${AFM_JUCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
     endif()
 endforeach()

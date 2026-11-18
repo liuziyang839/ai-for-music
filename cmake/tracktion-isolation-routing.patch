@@ -1,0 +1,45 @@
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
+@@ -1229,6 +1229,11 @@
+ 
+     if (auto pi = getAudioPluginInstance())
+     {
++        // The isolation proxy returns bounded MIDI into this retained buffer.
++        midiBuffer.ensureSize (64 * 1024);
++        const bool rendering = edit.getEditRole() == Edit::forRendering;
++        const bool modeChanged = pi->isNonRealtime() != rendering;
++        pi->setNonRealtime (rendering);
+         // This used to releaseResources() before calling prepareToPlay().
+         // However, with VST3, releaseResources() shuts down the MIDI
+         // input buses and then there is no way to get them back, which
+@@ -1238,7 +1243,7 @@
+             pi->prepareToPlay (info.sampleRate, info.blockSizeSamples);
+             isInstancePrepared = true;
+         }
+-        else if (info.sampleRate != lastSampleRate || info.blockSizeSamples != lastBlockSizeSamples)
++        else if (modeChanged || info.sampleRate != lastSampleRate || info.blockSizeSamples != lastBlockSizeSamples)
+         {
+             pi->prepareToPlay (info.sampleRate, info.blockSizeSamples);
+         }
+@@ -1445,6 +1450,9 @@
+     if (playhead != nullptr)
+         playhead->setCurrentContext (&fc);
+ 
++    if (pi->isNonRealtime() != fc.isRendering)
++        pi->setNonRealtime (fc.isRendering);
++
+     midiBuffer.clear();
+ 
+     if (fc.bufferForMidiMessages != nullptr)
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -105,6 +105,9 @@
+ 
+     props.hasAudio = props.hasAudio || plugin->producesAudioWhenNoAudioInput();
+     props.hasMidi  = props.hasMidi || plugin->takesMidiInput();
++    if (auto* external = dynamic_cast<ExternalPlugin*> (plugin.get()))
++        if (auto* instance = external->getAudioPluginInstance())
++            props.hasMidi = props.hasMidi || instance->producesMidi();
+     props.latencyNumSamples = std::max (0, props.latencyNumSamples + latencyNumSamples);
+ 
+     if (props.nodeID != 0)

@@ -151,7 +151,7 @@ var Session::executePlugins(const String& method, const var& p) {
                     require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
                     require(mode != "per_instance" || d.pluginFormatName == "VST3" || d.pluginFormatName == "VST", "Per-instance isolation supports VST2/VST3 plugins");
                     auto state = te::ExternalPlugin::create(engine, d);
-                    state.setProperty(pluginIsolationModeProperty, mode, nullptr);
+                    setPluginIsolationMode(state, mode);
                     instance = edit->getPluginCache().createNewPlugin(state);
                 }
         }
@@ -243,7 +243,7 @@ var Session::executePlugins(const String& method, const var& p) {
             const auto key = identity.getPropertyName(i); after.setProperty(key, identity[key], nullptr);
         }
         after.setProperty(te::IDs::state, bank.toBase64Encoding(), nullptr);
-        after.setProperty(pluginIsolationModeProperty, "per_instance", nullptr);
+        setPluginIsolationMode(after, "per_instance");
         after.setProperty(te::IDs::enabled, external->isEnabled() && source.active, nullptr);
         after.removeProperty(te::IDs::layout, nullptr);
         if (auto old = after.getChildWithName("AFM_NATIVE_PARAMETERS"); old.isValid()) after.removeChild(old, nullptr);
@@ -267,7 +267,7 @@ var Session::executePlugins(const String& method, const var& p) {
             auto* target = static_cast<te::ExternalPlugin*>(keepAlive.get());
             // Preserve curve handles, host IDs, position and controller bindings.
             for (const Identifier key : {te::IDs::uniqueId, te::IDs::uid, te::IDs::filename, te::IDs::name,
-                    te::IDs::manufacturer, te::IDs::state, te::IDs::enabled, te::IDs::layout, Identifier(pluginIsolationModeProperty)}) {
+                    te::IDs::manufacturer, te::IDs::state, te::IDs::enabled, te::IDs::layout, Identifier(pluginIsolationModeProperty), Identifier(pluginIsolationRoutingModeProperty)}) {
                 if (next.hasProperty(key)) target->state.setProperty(key, next[key], nullptr);
                 else target->state.removeProperty(key, nullptr);
             }
@@ -325,13 +325,6 @@ var Session::executePlugins(const String& method, const var& p) {
             }
             require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
             require(external->desc.pluginFormatName == "VST3" || external->desc.pluginFormatName == "VST", "Per-instance isolation supports VST2/VST3 plugins");
-            if (mode == "per_instance") {
-                require(!external->getSidechainSourceID().isValid(), "Disconnect the external sidechain before enabling plugin isolation; this mode carries the main stereo bus only");
-                if (auto* primary = instrumentRackForPlugin(*external))
-                    for (const auto& bus : instrumentOutputBuses(*external, *primary))
-                        require((int)bus["index"] == 0 || !(bool)bus["enabled"],
-                            "Disable additional instrument outputs before enabling plugin isolation; this mode carries the main stereo bus only");
-            }
             require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback and recording before changing plugin isolation mode");
             if (auto* owner = deviceOwnerTrack(*plug)) require(!isFrozenTrack(*owner) && !isFreezing(*owner), "Unfreeze the track before changing plugin isolation");
             const auto before = effectivePluginIsolationMode(*external);
@@ -356,12 +349,17 @@ var Session::executePlugins(const String& method, const var& p) {
                     target->state.addChild(captureNativeParameters(*target), -1, nullptr);
                 }
                 const auto previousMode = target->state[pluginIsolationModeProperty];
-                target->state.setProperty(pluginIsolationModeProperty, next, nullptr);
+                const auto previousRoutingMode = target->state[pluginIsolationRoutingModeProperty];
+                setPluginIsolationMode(target->state, next);
                 target->recreatePluginInstance();
                 resetPluginCrashObservation(target->itemID.toString());
                 if (!target->getAudioPluginInstance() && !target->isInitialisingAsync()) {
                     const auto error = target->getLoadError();
-                    target->state.setProperty(pluginIsolationModeProperty, previousMode, nullptr);
+                    for (const auto& [key, value] : {std::pair{pluginIsolationModeProperty, previousMode},
+                                                          std::pair{pluginIsolationRoutingModeProperty, previousRoutingMode}}) {
+                        if (value.isVoid()) target->state.removeProperty(key, nullptr);
+                        else target->state.setProperty(key, value, nullptr);
+                    }
                     target->recreatePluginInstance();
                     restoreNativeParameterState(target);
                     throw std::runtime_error(("Could not change plugin isolation: " + error).toStdString());

@@ -5,8 +5,9 @@
 #include <bit>
 namespace afm::remotePlugin::ipc {
 using namespace isolation;
-constexpr uint32_t magic = 0x504d4641, version = 3;
+constexpr uint32_t magic = 0x504d4641, version = 4;
 constexpr int maxFrames = 32768, maxParameters = 32768, midiBytes = 65536;
+constexpr int maxAudioChannels = 256, maxBuses = 256;
 constexpr int diagnosticParameters = 16;
 constexpr int parameterEventCapacity = 8192;
 constexpr size_t controlBytes = 64 * 1024 * 1024;
@@ -48,11 +49,11 @@ struct alignas(64) Shared {
     volatile LONG stop = 0, ready = 0, mmcssError = -1, latency = 0, editorOpen = 0;
     uint32_t parameterCount = 0, midiSize = 0, midiOutputSize = 0, nonRealtime = 0;
     uint32_t nativeInputChannels = 0, nativeOutputChannels = 0;
+    uint32_t midiOutputStart = 0, midiOutputDropped = 0;
     uint32_t originalInputChannels = 0, originalOutputChannels = 0;
     double sampleRate = 48000;
     int blockSize = 512;
     Position position;
-    float audio[2][maxFrames]{};
     uint8_t midi[midiBytes]{}, midiOutput[midiBytes]{};
     Parameter parameters[maxParameters];
     volatile LONG64 parameterEventWrite = 0, parameterEventRead = 0, parameterEventsDropped = 0;
@@ -98,6 +99,37 @@ inline float parameterValue(uint64_t state) { return std::bit_cast<float>((uint3
 inline uint32_t parameterRevision(uint64_t state) { return (uint32_t)(state >> 32); }
 inline float value(volatile LONG& v) { return std::bit_cast<float>((uint32_t)read32(v)); }
 inline void value(volatile LONG& v, float f) { InterlockedExchange(&v, (LONG)std::bit_cast<uint32_t>(f)); }
+// A layout change creates a new section. Both processes open it on the
+// control path before the host publishes an audio request for that layout.
+struct AudioMapping {
+    const int channels, frames;
+    const size_t bytes;
+    Handle memory;
+    float* samples;
+    AudioMapping(const std::wstring& prefix, uint64_t revision, int c, int f, bool create)
+        : channels(c), frames(f), bytes(size_t(c) * size_t(f) * sizeof(float)),
+          memory(open(prefix + L"-audio-" + std::to_wstring(revision), bytes, create)),
+          samples(static_cast<float*>(MapViewOfFile(memory, FILE_MAP_ALL_ACCESS, 0, 0, bytes))) {
+        check(samples != nullptr, "remote audio mapping view");
+        // Touch the pages off the audio thread.
+        if (create) std::memset(samples, 0, bytes);
+    }
+    ~AudioMapping() { UnmapViewOfFile(samples); }
+    float* channel(int index) const noexcept { return samples + size_t(index) * size_t(frames); }
+private:
+    static HANDLE open(const std::wstring& name, size_t bytes, bool create) {
+        return create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD)bytes, name.c_str())
+                      : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str());
+    }
+};
+
+inline void writeMidiRing(uint8_t* ring, uint32_t offset, const void* data, size_t size) noexcept {
+    offset %= midiBytes;
+    const auto first = std::min(size, size_t(midiBytes - offset));
+    std::memcpy(ring + offset, data, first);
+    if (first != size) std::memcpy(ring, static_cast<const uint8_t*>(data) + first, size - first);
+}
+
 struct Mapping {
     std::wstring name;
     Handle memory, controlMemory, request, done, controlRequest, controlDone;

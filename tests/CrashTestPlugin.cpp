@@ -61,6 +61,9 @@ public:
             addParameter(observation);
         addParameter(sampleLatency); addParameter(sidechainProbe);
         addParameter(gestureTest);
+        addParameter(midiProbe);
+        const std::vector<unsigned char> payload(24000, 0x12);
+        largeSysex = juce::MidiMessage::createSysExMessage(payload.data(), (int)payload.size());
         startTimer(30);
     }
     ~CrashTestPlugin() override { stopTimer(); }
@@ -85,6 +88,8 @@ public:
     void prepareToPlay(double, int) override {
         for (auto& channel : delay) channel.fill(0);
         delayPosition = 0;
+        emitted.ensureSize(128 * 1024);
+        deferredNoteOff = -1;
         setLatencySamples(latencySamples());
     }
     void releaseResources() override { growth.clear(); }
@@ -103,7 +108,7 @@ public:
             controllerTest->setValueNotifyingHost(0);
         }
         if (probe->get()) observe(midi);
-        if (trigger->get()) {
+        if (trigger->get() && faultBlockHasSignal(buffer, midi)) {
             switch (fault->getIndex()) {
                 case 1:
                    #if JUCE_WINDOWS
@@ -144,8 +149,34 @@ public:
             }
             delayPosition = (delayPosition + 1) % delayCapacity;
         }
-        // MIDI passes through unchanged. Probe-off processing publishes no
-        // observation values and never changes the deterministic audio signal.
+        const auto test = midiProbe->getIndex();
+        if (test == 0) return;
+        emitted.clear();
+        if (deferredNoteOff >= 0 && buffer.getNumSamples() > 0) {
+            emitted.addEvent(juce::MidiMessage::noteOff(16, deferredNoteOff), 0);
+            deferredNoteOff = -1;
+        }
+        for (const auto event : midi) {
+            const auto message = event.getMessage();
+            if (!message.isNoteOn()) continue;
+            const auto offset = event.samplePosition;
+            if (test == 1 && message.getChannel() == 1 && message.getNoteNumber() == 60) {
+                const auto note = offset % 128;
+                emitted.addEvent(juce::MidiMessage::noteOn(16, note,
+                    (juce::uint8)(1 + (offset / 128) % 127)), offset);
+                if (offset + 1 < buffer.getNumSamples())
+                    emitted.addEvent(juce::MidiMessage::noteOff(16, note), offset + 1);
+                else
+                    deferredNoteOff = note;
+            } else if (test == 2 && message.getChannel() == 16 && buffer.getNumChannels() > 1) {
+                const auto encoded = message.getNoteNumber() + (message.getVelocity() - 1) * 128;
+                if (offset >= 0 && offset < buffer.getNumSamples() && encoded == offset)
+                    buffer.addSample(1, offset, 0.125f);
+            } else if (test == 3 && message.getChannel() == 1 && message.getNoteNumber() == 60) {
+                for (int i = 0; i < 3; ++i) emitted.addEvent(largeSysex, offset);
+            }
+        }
+        midi.swapWith(emitted);
     }
     void getStateInformation(juce::MemoryBlock& state) override {
         state.reset();
@@ -164,9 +195,10 @@ public:
         out.writeInt(0x13572468);
         out.writeInt(sampleLatency->get());
         out.writeInt(sidechainProbe->get() ? 1 : 0);
+        out.writeInt(midiProbe->getIndex());
     }
     void setStateInformation(const void* data, int size) override {
-        if (data == nullptr || (size != 24 && size != 32) || std::memcmp(data, "AFMCRSH1", 8) != 0)
+        if (data == nullptr || (size != 24 && size != 32 && size != 36) || std::memcmp(data, "AFMCRSH1", 8) != 0)
             throw std::runtime_error("AFM Crash Test rejected malformed state");
         juce::MemoryInputStream in(data, static_cast<size_t>(size), false);
         in.skipNextBytes(8);
@@ -174,16 +206,18 @@ public:
         const float savedGain = in.readFloat();
         const int savedLatency = in.readInt();
         const int checksum = in.readInt();
-        const int extraLatency = size == 32 ? in.readInt() : 0;
-        const int detector = size == 32 ? in.readInt() : 0;
+        const int extraLatency = size >= 32 ? in.readInt() : 0;
+        const int detector = size >= 32 ? in.readInt() : 0;
+        const int midiMode = size == 36 ? in.readInt() : 0;
         if (version != 1 || !std::isfinite(savedGain) || savedGain < 0 || savedGain > 2
             || savedLatency < 0 || savedLatency > 2 || checksum != 0x13572468
-            || extraLatency < 0 || extraLatency > 8192 || detector < 0 || detector > 1)
+            || extraLatency < 0 || extraLatency > 8192 || detector < 0 || detector > 1 || midiMode < 0 || midiMode > 3)
             throw std::runtime_error("AFM Crash Test rejected malformed state");
         gain->setValueNotifyingHost(savedGain / 2);
         latency->setValueNotifyingHost(static_cast<float>(savedLatency) / 2);
         sampleLatency->setValueNotifyingHost(static_cast<float>(extraLatency) / 8192);
         sidechainProbe->setValueNotifyingHost(static_cast<float>(detector));
+        midiProbe->setValueNotifyingHost(static_cast<float>(midiMode) / 3);
         fault->setValueNotifyingHost(0);
         trigger->setValueNotifyingHost(0);
         if (controllerTest->get()) controllerTest->setValueNotifyingHost(0);
@@ -227,6 +261,15 @@ private:
     int gestureStep = 0;
     bool gestureArmed = true;
     juce::AudioParameterBool* gestureTest = new juce::AudioParameterBool({"gesture_test", 1}, "Gesture Test", false);
+    bool faultBlockHasSignal(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) {
+        if (sidechainProbe->get()) {
+            const auto key = getBusBuffer(buffer, true, 1);
+            return key.getNumChannels() != 0 && key.getMagnitude(0, 0, key.getNumSamples()) > 0;
+        }
+        if (midiProbe->getIndex() == 1)
+            return std::any_of(midi.begin(), midi.end(), [](auto event) { return event.getMessage().isNoteOn(); });
+        return true;
+    }
     void observe(const juce::MidiBuffer& midi) {
         juce::int64 blockSample = 0;
         if (auto* playhead = getPlayHead()) if (auto position = playhead->getPosition()) {
@@ -270,6 +313,11 @@ private:
     ObservationParameter* observedNoteOffset = new ObservationParameter("observed_note_offset", "Observed Note Offset", 32768);
     juce::AudioParameterInt* sampleLatency = new juce::AudioParameterInt({"sample_latency", 1}, "Sample Latency", 0, 8192, 0);
     juce::AudioParameterBool* sidechainProbe = new juce::AudioParameterBool({"sidechain_probe", 1}, "Sidechain Probe", false);
+    juce::AudioParameterChoice* midiProbe = new juce::AudioParameterChoice({"midi_probe", 1}, "MIDI Probe",
+        {"Off", "Encode offset", "Decode offset", "Overflow"}, 0);
+    juce::MidiBuffer emitted;
+    juce::MidiMessage largeSysex;
+    int deferredNoteOff = -1;
     static constexpr int delayCapacity = 8192 + 256;
     std::array<std::array<float, delayCapacity>, 2> delay{};
     int delayPosition = 0;
