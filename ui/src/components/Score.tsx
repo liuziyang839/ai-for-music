@@ -102,7 +102,11 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
   // ---------------------------------------------------------------- model
   const notes: Note[] = preview ?? clip.notes ?? [];
   const bar = barAt(clip.startBeat, session);
-  const offsetBeats = clip.startBeat - bar.start;
+  // Pad before the clip inside its first bar. Always within [0, bar length): a clip that starts
+  // before beat 0 or before the first meter entry must not produce a negative pad.
+  const barBeats = bar.numerator * 4 / bar.denominator;
+  const rawOffset = (((clip.startBeat - bar.start) % barBeats) + barBeats) % barBeats;
+  const offsetBeats = Number.isFinite(rawOffset) && rawOffset > 1e-6 && barBeats - rawOffset > 1e-6 ? rawOffset : 0;
   const key = keyAt(session, clip.startBeat);
   const fifths = keyFifths(key);
   const meter = useMemo(() => {
@@ -121,7 +125,11 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
     const options = { grid: prefs.grid, staves, lengthBeats: clip.lengthBeats } as const;
     // A notation failure stays inside the page (empty bars plus a notice), never crashes the panel.
     try { return { score: toScore(input, meter, key, offsetBeats, options), scoreError: "" }; }
-    catch (e) { return { score: toScore([], meter, key, offsetBeats, options), scoreError: (e as Error).message }; }
+    catch (e) {
+      let empty: ScoreModel;
+      try { empty = toScore([], meter, key, offsetBeats, options); } catch { empty = toScore([], [], { root: 0, mode: "major" } as ScoreKey, 0, { staves }); }
+      return { score: empty, scoreError: (e as Error).message };
+    }
   }, [notes, ids, meter, key.root, key.mode, offsetBeats, prefs.grid, prefs.staves, clip.lengthBeats]);
   const selectedIds = useMemo(() => new Set(ids.filter((id) => selected.has(id.split("|")[1]))), [ids, selected]);
 

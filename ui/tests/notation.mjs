@@ -153,3 +153,9 @@ check('recorded and overlapping notes never fail and fill every bar',()=>{
   }
  }
 });
+check('negative or non-finite clip offset still draws',()=>{
+ for (const off of [-0.25,-4,-1e-9,NaN]) {
+  const s=score([note('a',60,0,1),note('b',62,1,1)],{},undefined,undefined,off);
+  assert.equal(s.offsetTicks,0); assert.equal(events(s).length,2);
+ }
+});

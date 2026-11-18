@@ -80,7 +80,8 @@ function pieces(start: number, end: number, meter: Meter, triplet: boolean): { s
 }
 /** Meter beats are relative to the clip origin. offsetBeats pads the first bar before clip beat zero. */
 export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[], key: ScoreKey, offsetBeats = 0, options: NotationOptions = {}): Score {
-  if (!Number.isFinite(offsetBeats) || offsetBeats < 0) throw new Error("Invalid offset");
+  // A negative or non-finite pad is a caller rounding issue, not a reason to refuse to draw.
+  if (!Number.isFinite(offsetBeats) || offsetBeats < 0) offsetBeats = 0;
   const meters = (meter.length ? [...meter] : [{ beat: 0, numerator: 4, denominator: 4 }]).sort((a, b) => a.beat - b.beat);
   for (const m of meters) if (!Number.isFinite(m.beat) || !Number.isInteger(m.numerator) || m.numerator < 1 || ![1, 2, 4, 8, 16, 32].includes(m.denominator)) throw new Error("Invalid meter");
   if (!Number.isInteger(key.root) || key.root < 0 || key.root > 11) throw new Error("Invalid key");
