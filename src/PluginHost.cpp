@@ -76,8 +76,91 @@ std::shared_ptr<const Recovery> exportedRecovery(const std::shared_ptr<RecoveryS
     return pin ? pin->point : latestRecovery(store);
 }
 struct NativeStateRejected : std::runtime_error { using std::runtime_error::runtime_error; };
+using BusLayout = AudioProcessor::BusesLayout;
+
+int totalChannels(const Array<AudioChannelSet>& buses) {
+    int channels = 0;
+    for (const auto& bus : buses) channels += bus.size();
+    return channels;
+}
+int processingChannels(const BusLayout& layout) {
+    return jmax(1, totalChannels(layout.inputBuses), totalChannels(layout.outputBuses));
+}
+void writeChannelSet(OutputStream& output, const AudioChannelSet& set) {
+    const auto types = set.getChannelTypes();
+    output.writeInt(types.size());
+    for (const auto type : types) output.writeInt((int)type);
+}
+AudioChannelSet readChannelSet(MemoryInputStream& input) {
+    const auto count = input.readInt();
+    if (count < 0 || count > maxAudioChannels || input.getNumBytesRemaining() < count * 4)
+        throw std::runtime_error("Invalid remote channel set");
+    AudioChannelSet result;
+    for (int i = 0; i < count; ++i) {
+        const auto type = input.readInt();
+        if (type < AudioChannelSet::unknown || type >= AudioChannelSet::discreteChannel0 + maxAudioChannels)
+            throw std::runtime_error("Invalid remote channel type");
+        result.addChannel((AudioChannelSet::ChannelType)type);
+    }
+    if (result.size() != count) throw std::runtime_error("Duplicate remote channel type");
+    return result;
+}
+void writeLayout(OutputStream& output, const BusLayout& layout) {
+    for (const auto* buses : {&layout.inputBuses, &layout.outputBuses}) {
+        output.writeInt(buses->size());
+        for (const auto& set : *buses) writeChannelSet(output, set);
+    }
+}
+BusLayout readLayout(MemoryInputStream& input, const AudioProcessor& processor) {
+    BusLayout result;
+    for (const bool isInput : {true, false}) {
+        auto& buses = isInput ? result.inputBuses : result.outputBuses;
+        const auto count = input.readInt();
+        if (count != processor.getBusCount(isInput)) throw std::runtime_error("Invalid remote bus count");
+        for (int i = 0; i < count; ++i) buses.add(readChannelSet(input));
+    }
+    if (!input.isExhausted() || processingChannels(result) > maxAudioChannels)
+        throw std::runtime_error("Invalid remote bus layout");
+    return result;
+}
+
+struct MidiPacket {
+    uint32_t bytes = 0, dropped = 0;
+};
+template <typename Write>
+MidiPacket packMidi(const MidiBuffer& midi, Write write) {
+    MidiPacket packet;
+    for (const auto message : midi) {
+        const MidiEvent event{message.samplePosition, (uint32_t)message.numBytes};
+        const auto size = sizeof(event) + event.bytes;
+        if (size > midiBytes - packet.bytes) { ++packet.dropped; continue; }
+        write(packet.bytes, &event, sizeof(event));
+        write(packet.bytes + sizeof(event), message.data, event.bytes);
+        packet.bytes += (uint32_t)size;
+    }
+    return packet;
+}
+// The caller owns its JUCE MIDI buffer. Never grow it on the audio thread.
+uint32_t unpackMidi(MidiBuffer& midi, const uint8_t* data, uint32_t bytes) {
+    midi.clear();
+    if (bytes > midiBytes) return 0;
+    uint32_t dropped = 0;
+    for (uint32_t offset = 0; bytes - offset >= sizeof(MidiEvent);) {
+        MidiEvent event;
+        std::memcpy(&event, data + offset, sizeof(event));
+        const auto size = sizeof(event) + event.bytes;
+        if (size > bytes - offset || event.bytes == 0) break;
+        if (!midi.appendEventWithinCapacity(data + offset + sizeof(event), (int)event.bytes, event.offset))
+            ++dropped;
+        offset += (uint32_t)size;
+    }
+    return dropped;
+}
+
 struct Generation {
     Mapping mapping;
+    std::unique_ptr<AudioMapping> audio;
+    uint64_t audioRevision = 0;
     File config;
     std::unique_ptr<Child> child;
     Handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
@@ -191,7 +274,12 @@ public:
     std::atomic<int> lastChildStage{0};
     double rate;
     int block;
-    bool midiIn = false, midiOut = false;
+    BusLayout preparedLayout;
+    bool preparedOffline = false;
+    std::array<std::vector<BusProperties>, 2> initialBuses;
+    std::array<uint8_t, midiBytes> midiScratch;
+    std::atomic<int64_t> midiOutputDropped{0};
+    bool midiIn = false, midiOut = false, midiEffect = false;
     double tail = 0;
     StringArray programs;
     std::atomic<int> program{0};
@@ -202,13 +290,8 @@ public:
     std::thread supervisor;
     std::atomic<bool> displayDirty{false};
     String lastError;
-    Proxy(const PluginDescription& d, double r, int b) : AudioPluginInstance(buses(d)), description(d), rate(r), block(b) {
+    Proxy(const PluginDescription& d, double r, int b) : AudioPluginInstance(BusesProperties{}), description(d), rate(r), block(b) {
         supervisor = std::thread([this] { supervise(); });
-    }
-    static BusesProperties buses(const PluginDescription& d) {
-        BusesProperties p;
-        if (!d.isInstrument) p = p.withInput("Input", AudioChannelSet::stereo(), true);
-        return p.withOutput("Output", AudioChannelSet::stereo(), true);
     }
     ~Proxy() override {
         exiting = true; wake.notify_all();
@@ -371,11 +454,40 @@ public:
         }
         return g;
     }
+    void prepareGeneration(Generation& g, const BusLayout& layout, double sampleRate, int blockSize) {
+        const auto revision = ++g.audioRevision;
+        auto audio = std::make_unique<AudioMapping>(g.mapping.name, revision, processingChannels(layout), blockSize, true);
+        MemoryOutputStream payload;
+        payload.writeInt64((int64)revision);
+        payload.writeDouble(sampleRate);
+        payload.writeInt(blockSize);
+        payload.writeBool(preparedOffline);
+        writeLayout(payload, layout);
+        control(g, Command::prepare, payload.getMemoryBlock());
+        g.audio = std::move(audio);
+    }
     void initialise() {
         auto g = launch(1);
         auto metadata = control(*g, Command::describe);
         auto json = JSON::parse(String::fromUTF8((const char*)metadata.getData(), (int)metadata.getSize()));
-        midiIn = (bool)json["midiIn"]; midiOut = false; tail = (double)json["tail"];
+        midiIn = (bool)json["midiIn"]; midiOut = (bool)json["midiOut"];
+        midiEffect = (bool)json["midiEffect"]; tail = (double)json["tail"];
+        for (const bool isInput : {true, false}) {
+            const auto busData = json[isInput ? "inputBuses" : "outputBuses"];
+            auto* buses = busData.getArray();
+            if (!buses || buses->size() > maxBuses) throw std::runtime_error("Invalid remote bus metadata");
+            auto& properties = initialBuses[isInput];
+            for (const auto& bus : *buses) {
+                AudioChannelSet layout;
+                const auto channelData = bus["channels"];
+                if (auto* channels = channelData.getArray())
+                    for (const auto& type : *channels) layout.addChannel((AudioChannelSet::ChannelType)(int)type);
+                properties.push_back({bus["name"].toString(), layout, (bool)bus["enabled"]});
+                if (!addBus(isInput)) throw std::runtime_error("Cannot expose native remote bus");
+            }
+        }
+        preparedLayout = getBusesLayout();
+        prepareGeneration(*g, preparedLayout, rate, block);
         if (auto* list = json["programs"].getArray()) for (const auto& v : *list) programs.add(v.toString());
         if (auto* list = json["parameters"].getArray()) for (int i = 0; i < list->size(); ++i) addHostedParameter(std::make_unique<RemoteParameter>(*this, i, list->getReference(i)));
         generationNumber = g->number; cacheIdentity(*g); generation = std::move(g); active = generation.get();
@@ -441,6 +553,7 @@ public:
             std::unique_ptr<Generation> validator;
             try {
                 validator = launch(generationNumber.load() + 1, true);
+                prepareGeneration(*validator, preparedLayout, rate, block);
                 control(*validator, Command::restore, encodeSnapshot(next), 60000);
                 // Never snapshot/re-serialize the validator or restore the live
                 // source. The original captured bytes are the accepted bytes.
@@ -477,6 +590,7 @@ public:
                 try {
                     g = launch(generationNumber.load() + 1);
                     generationNumber = g->number;
+                    prepareGeneration(*g, preparedLayout, rate, block);
                     auto restore = attempt ? fallback : current;
                     control(*g, Command::restore, encodeSnapshot(*restore), 60000);
                     auto verified = decodeSnapshot(control(*g, Command::snapshot));
@@ -694,6 +808,7 @@ public:
     void fillInPluginDescription(PluginDescription& d) const override { d = description; }
     bool acceptsMidi() const override { return midiIn; }
     bool producesMidi() const override { return midiOut; }
+    bool isMidiEffect() const override { return midiEffect; }
     double getTailLengthSeconds() const override { return tail; }
     int getNumPrograms() override { return jmax(1, programs.size()); }
     int getCurrentProgram() override { return program.load(); }
@@ -702,11 +817,47 @@ public:
     void changeProgramName(int, const String&) override {}
     bool hasEditor() const override { return false; } // host opens child editor through openEditor()
     AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool isBusesLayoutSupported(const BusesLayout& layout) const override { return layout.getMainOutputChannelSet() == AudioChannelSet::stereo() && (description.isInstrument ? layout.getMainInputChannelSet().isDisabled() : layout.getMainInputChannelSet() == AudioChannelSet::stereo()); }
+    bool canAddBus(bool isInput) const override {
+        return (size_t)getBusCount(isInput) < initialBuses[isInput].size();
+    }
+    bool canApplyBusCountChange(bool isInput, bool adding, BusProperties& out) override {
+        if (!adding || !canAddBus(isInput)) return false;
+        out = initialBuses[isInput][(size_t)getBusCount(isInput)];
+        return true;
+    }
+    bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+        return layout.inputBuses.size() == getBusCount(true) && layout.outputBuses.size() == getBusCount(false)
+            && processingChannels(layout) <= maxAudioChannels;
+    }
+    bool canApplyBusesLayout(const BusesLayout& layout) const override {
+        if (!isBusesLayoutSupported(layout)) return false;
+        auto& self = *const_cast<Proxy*>(this);
+        String error;
+        return self.sync([&self, layout] {
+            Barrier lock(self);
+            auto* g = self.active.load();
+            if (!g || g->fault.load()) throw std::runtime_error("Cannot change buses on an unavailable remote plugin");
+            self.prepareGeneration(*g, layout, self.rate, self.block);
+            self.preparedLayout = layout;
+        }, error);
+    }
     void prepareToPlay(double r, int b) override {
         if (b > maxFrames || b < 1) throw std::runtime_error("Remote block size exceeds 32768 samples");
-        if (rate == r && block == b) return;
-        String error; sync([this, r, b] { Barrier lock(*this); rate = r; block = b; if (auto* g = active.load(); g && !g->fault.load()) { g->mapping.s->sampleRate = r; g->mapping.s->blockSize = b; control(*g, Command::prepare); } }, error);
+        String error;
+        const auto offline = isNonRealtime();
+        if (!sync([this, r, b, offline] {
+            if (rate == r && block == b && preparedOffline == offline) return;
+            Barrier lock(*this);
+            rate = r; block = b; preparedOffline = offline;
+            if (auto* g = active.load(); g && !g->fault.load()) {
+                try { prepareGeneration(*g, preparedLayout, r, b); }
+                catch (...) { markFault(*g, 3); throw; }
+            }
+        }, error)) {
+            lastError = error; changed();
+        } else {
+            setRateAndBufferSizeDetails(r, b);
+        }
     }
     void releaseResources() override {}
     void getStateInformation(MemoryBlock& output) override { output = exportedRecovery(recovery)->state; }
@@ -725,11 +876,16 @@ public:
         if (error.isNotEmpty()) { lastError = error; changed(); }
     }
     void processBlock(AudioBuffer<float>& audio, MidiBuffer& midi) override {
-        auto fallback = [&] { if (description.isInstrument) { audio.clear(); midi.clear(); } };
+        auto fallback = [&] {
+            if (description.isInstrument) { audio.clear(); midi.clear(); }
+            else for (int c = getMainBusNumOutputChannels(); c < audio.getNumChannels(); ++c)
+                audio.clear(c, 0, audio.getNumSamples());
+        };
         if (!entered()) { fallback(); return; }
         struct Exit { std::atomic<uint32_t>& b; ~Exit() { b.fetch_sub(2, std::memory_order_release); } } exit{barrier};
         auto* g = active.load(std::memory_order_acquire);
-        if (!g || g->reaped || g->fault.load() || audio.getNumSamples() > maxFrames || audio.getNumChannels() < 2) { fallback(); return; }
+        if (!g || g->reaped || g->fault.load() || !g->audio
+            || audio.getNumSamples() > g->audio->frames) { fallback(); return; }
         if (g->audioOwned.test_and_set(std::memory_order_acquire)) { concurrentCalls.fetch_add(1, std::memory_order_relaxed); fallback(); return; }
         struct AudioExit { std::atomic_flag& flag; ~AudioExit() { flag.clear(std::memory_order_release); } } audioExit{g->audioOwned};
         const auto now = ticks();
@@ -737,21 +893,20 @@ public:
         // callback) has no live deadline. An expired live graph budget stays
         // expired for every subsequent proxy, however late it gets here.
         auto end = deadline.load(std::memory_order_acquire);
-        const bool offline = isNonRealtime() || end == 0;
-        if (offline) end = now + fromUs(30000000);
+        if (isNonRealtime() || end == 0) end = now + fromUs(30000000);
         if (end <= now) { fallback(); return; }
         lastEntryBudgetTicks.store(end - now, std::memory_order_relaxed);
         auto& s = *g->mapping.s;
-        s.frames = (uint32_t)audio.getNumSamples(); s.nonRealtime = offline;
-        for (int c = 0; c < 2; ++c) std::memcpy(s.audio[c], audio.getReadPointer(c), s.frames * sizeof(float));
-        s.midiSize = 0;
-        for (const auto metadata : midi) {
-            auto bytes = metadata.numBytes;
-            if (s.midiSize + sizeof(MidiEvent) + bytes > midiBytes) break;
-            MidiEvent event{metadata.samplePosition, (uint32_t)bytes};
-            std::memcpy(s.midi + s.midiSize, &event, sizeof(event)); s.midiSize += sizeof(event);
-            std::memcpy(s.midi + s.midiSize, metadata.data, bytes); s.midiSize += bytes;
-        }
+        s.frames = (uint32_t)audio.getNumSamples(); s.nonRealtime = isNonRealtime();
+        const auto inputChannels = jmin((int)s.nativeInputChannels, audio.getNumChannels());
+        const auto bytes = s.frames * sizeof(float);
+        for (int c = 0; c < inputChannels; ++c)
+            std::memcpy(g->audio->channel(c), audio.getReadPointer(c), bytes);
+        for (int c = inputChannels; c < g->audio->channels; ++c)
+            std::memset(g->audio->channel(c), 0, bytes);
+        s.midiSize = packMidi(midi, [&s](uint32_t offset, const void* data, size_t size) {
+            std::memcpy(s.midi + offset, data, size);
+        }).bytes;
         s.position = {};
         if (auto* play = getPlayHead()) if (auto pos = play->getPosition()) {
             auto& p = s.position;
@@ -792,9 +947,26 @@ public:
         lastChildTicks.store(childFinish >= childStart ? childFinish - childStart : 0, std::memory_order_relaxed);
         lastChildStage.store(read32(s.audioStage), std::memory_order_relaxed);
         if (!ok) { markFault(*g, WaitForSingleObject(g->child->process, 0) == WAIT_OBJECT_0 ? 1 : 2); fallback(); return; }
-        for (int c = 0; c < 2; ++c) std::memcpy(audio.getWritePointer(c), s.audio[c], s.frames * sizeof(float));
-        // Phase 1 requires MIDI input. MIDI output remains the caller's existing
-        // buffer, avoiding reallocations in the parent's realtime callback.
+        const auto outputs = jmin((int)s.nativeOutputChannels, audio.getNumChannels());
+        for (int c = 0; c < outputs; ++c)
+            std::memcpy(audio.getWritePointer(c), g->audio->channel(c), bytes);
+        for (int c = outputs; c < audio.getNumChannels(); ++c)
+            audio.clear(c, 0, (int)s.frames);
+        const uint8_t* data = s.midiOutput;
+        const auto start = s.midiOutputStart, length = s.midiOutputSize;
+        if (start < midiBytes && length <= midiBytes) {
+            data += start;
+            if (length > midiBytes - start) {
+                const auto first = midiBytes - start;
+                std::memcpy(midiScratch.data(), data, first);
+                std::memcpy(midiScratch.data() + first, s.midiOutput, length - first);
+                data = midiScratch.data();
+            }
+            const auto dropped = s.midiOutputDropped + unpackMidi(midi, data, length);
+            if (dropped != 0) midiOutputDropped.fetch_add(dropped, std::memory_order_relaxed);
+        } else {
+            midi.clear();
+        }
     }
     String text(int index, float valueIn, const String* parse = nullptr) {
         // Native formatting/conversion is message/control work, never audio IPC.
@@ -841,13 +1013,11 @@ std::unique_ptr<AudioPluginInstance> create(const PluginDescription& d, double r
         error = "Only 64-bit VST2 plugins are supported"; return {};
     }
     if (d.pluginFormatName != "VST3" && d.pluginFormatName != "VST") { error = "Per-instance isolation supports VST2 and VST3 only"; return {}; }
-    // Scanned totals include disabled auxiliary/sidechain buses (e.g. Pro-Q and
-    // Kontakt). The child selects and validates the active main stereo layout.
     if (block > maxFrames || block < 1) { error = "Per-instance isolation supports blocks of 1 to 32768 samples"; return {}; }
     try {
         auto p = std::make_unique<Proxy>(d, rate, block);
         if (!p->sync([&] { p->initialise(); }, error)) return {};
-        p->setPlayConfigDetails(d.isInstrument ? 0 : 2, 2, rate, block);
+        p->setRateAndBufferSizeDetails(rate, block);
         p->setLatencySamples(p->reportedLatency.load());
         return p;
     } catch (const std::exception& e) { error = e.what(); return {}; }
@@ -887,6 +1057,7 @@ var status(AudioPluginInstance& instance) {
             {"reason", p->lastFaultReason.load() == 1 ? "process_exited" : p->lastFaultReason.load() == 2 ? "deadline_exceeded" : p->lastFaultReason.load() == 3 ? "native_state_rejected" : ""}})},
         {"audioDiagnostics", object({{"request", (int64)p->lastRequest.load()}, {"entered", (int64)p->lastEntered.load()}, {"complete", (int64)p->lastComplete.load()},
             {"parameterEventsDropped", g ? (int64)read(g->mapping.s->parameterEventsDropped) : 0},
+            {"midiOutputDropped", (int64)p->midiOutputDropped.load(std::memory_order_relaxed)},
             {"parameterEventDispatchDelayMs", p->gestureDispatchDelayMs},
             {"entryBudgetUs", micros(p->lastEntryBudgetTicks.load())}, {"submissionBudgetUs", micros(p->lastBudgetTicks.load())}, {"waitUs", micros(p->lastWaitTicks.load())},
             {"childProcessUs", micros(p->lastChildTicks.load())}, {"concurrentCalls", (int64)p->concurrentCalls.load()}, {"stageAtDeadline", p->lastChildStage.load()},
@@ -954,11 +1125,10 @@ public:
     std::unique_ptr<AudioPluginInstance> plugin;
     ChildPlayHead playhead;
     MidiBuffer midi;
-    AudioBuffer<float> barrierAudio{2, maxFrames};
-    AudioBuffer<float> auxiliaryAudio, processView;
-    std::vector<float*> channelPointers;
-    int nativeChannels = 2;
-    bool instrument = false;
+    AudioBuffer<float> barrierAudio, processView;
+    std::array<float*, maxAudioChannels> channelPointers{};
+    std::unique_ptr<AudioMapping> audioMapping;
+    uint32_t midiOutputCursor = 0;
     std::atomic<uint64_t> barrierRequest{0}, barrierComplete{0};
     std::thread audio;
     std::atomic<bool> audioDone{false};
@@ -987,45 +1157,13 @@ public:
         String error;
         plugin = formats.createPluginInstance(description, mapping.s->sampleRate, mapping.s->blockSize, error);
         if (!plugin) throw std::runtime_error(error.toStdString());
-        instrument = description.isInstrument;
-        // Match Tracktion's native instrument setup. Auxiliary output buses
-        // remain child-local scratch channels; only main stereo crosses IPC.
-        if (instrument) plugin->enableAllBuses();
-        const auto originalLayout = plugin->getBusesLayout();
         mapping.s->originalInputChannels = (uint32_t)plugin->getTotalNumInputChannels();
         mapping.s->originalOutputChannels = (uint32_t)plugin->getTotalNumOutputChannels();
-        AudioProcessor::BusesLayout layout;
-        for (int i = 0; i < plugin->getBusCount(true); ++i) layout.inputBuses.add(i == 0 && !description.isInstrument ? AudioChannelSet::stereo() : AudioChannelSet::disabled());
-        for (int i = 0; i < plugin->getBusCount(false); ++i) {
-            auto channels = i == 0 ? AudioChannelSet::stereo() : AudioChannelSet::disabled();
-            if (instrument && i > 0) channels = originalLayout.outputBuses[i];
-            layout.outputBuses.add(channels);
-        }
-        if (!plugin->setBusesLayout(layout)) {
-            // Some instruments (notably fixed multi-output variants) refuse to
-            // deactivate their auxiliary buses. Retain those native buses in
-            // child-only scratch storage; only the main stereo pair crosses IPC.
-            plugin->setBusesLayout(originalLayout);
-            auto retained = originalLayout;
-            if (!retained.outputBuses.isEmpty()) retained.outputBuses.set(0, AudioChannelSet::stereo());
-            if (!instrument && !retained.inputBuses.isEmpty()) retained.inputBuses.set(0, AudioChannelSet::stereo());
-            plugin->setBusesLayout(retained);
-        }
-        const auto actualLayout = plugin->getBusesLayout();
-        if (actualLayout.getMainOutputChannelSet() != AudioChannelSet::stereo()
-            || (!instrument && actualLayout.getMainInputChannelSet() != AudioChannelSet::stereo()))
-            throw std::runtime_error(("Plugin cannot expose a stereo main bus: input=" + actualLayout.getMainInputChannelSet().getDescription()
-                + ", output=" + actualLayout.getMainOutputChannelSet().getDescription()).toStdString());
-        nativeChannels = jmax(2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
-        if (nativeChannels > 256) throw std::runtime_error("Plugin native bus layout exceeds 256 child scratch channels");
-        mapping.s->nativeInputChannels = (uint32_t)plugin->getTotalNumInputChannels();
-        mapping.s->nativeOutputChannels = (uint32_t)plugin->getTotalNumOutputChannels();
-        if (nativeChannels > 2) auxiliaryAudio.setSize(nativeChannels - 2, maxFrames);
-        channelPointers.resize((size_t)nativeChannels);
-        channelPointers[0] = barrierAudio.getWritePointer(0); channelPointers[1] = barrierAudio.getWritePointer(1);
-        for (int i = 2; i < nativeChannels; ++i) channelPointers[i] = auxiliaryAudio.getWritePointer(i - 2);
-        // Allocate even a >32-channel JUCE pointer table here, never on audio.
-        processView.setDataToReferTo(channelPointers.data(), nativeChannels, maxFrames);
+        // Native Tracktion instances use the same bus activation policy.
+        plugin->enableAllBuses();
+        if (plugin->getBusCount(true) > maxBuses || plugin->getBusCount(false) > maxBuses)
+            throw std::runtime_error("Plugin exceeds the remote bus count limit");
+        allocateScratch(mapping.s->blockSize);
         if (plugin->getParameters().size() > maxParameters) throw std::runtime_error("Plugin exposes more than 32768 parameters");
         for (auto* p : plugin->getParameters()) if (dynamic_cast<HostedAudioProcessorParameter*>(p) == nullptr) throw std::runtime_error("Plugin parameter has no stable native hosted ID");
         mapping.s->parameterCount = (uint32_t)plugin->getParameters().size();
@@ -1099,14 +1237,49 @@ public:
             }
         }
     }
-    AudioBuffer<float>& audioView(float* left, float* right, int frames) {
-        channelPointers[0] = left; channelPointers[1] = right;
-        for (int i = 2; i < nativeChannels; ++i) auxiliaryAudio.clear(i - 2, 0, frames);
-        processView.setDataToReferTo(channelPointers.data(), nativeChannels, frames);
-        if (instrument && mapping.s->nativeInputChannels > 0) { processView.clear(0, 0, frames); processView.clear(1, 0, frames); }
-        return processView;
+    void allocateScratch(int frames) {
+        auto& s = *mapping.s;
+        const auto inputs = plugin->getTotalNumInputChannels(), outputs = plugin->getTotalNumOutputChannels();
+        const auto channels = jmax(1, inputs, outputs);
+        if (channels > maxAudioChannels) throw std::runtime_error("Plugin layout exceeds 256 remote audio channels");
+        barrierAudio.setSize(channels, frames);
+        // Warm JUCE's pointer table too, including layouts with >32 channels.
+        processView.setDataToReferTo(barrierAudio.getArrayOfWritePointers(), channels, frames);
+        s.nativeInputChannels = (uint32_t)inputs; s.nativeOutputChannels = (uint32_t)outputs;
+    }
+    void prepare(const MemoryBlock& payload) {
+        MemoryInputStream input(payload, false);
+        const auto revision = (uint64_t)input.readInt64();
+        const auto rate = input.readDouble();
+        const auto block = input.readInt();
+        const auto offline = input.readBool();
+        if (!std::isfinite(rate) || rate <= 0 || block < 1 || block > maxFrames)
+            throw std::runtime_error("Invalid remote preparation settings");
+        const auto next = readLayout(input, *plugin);
+        auto audio = std::make_unique<AudioMapping>(mapping.name, revision, processingChannels(next), block, false);
+        auto& s = *mapping.s;
+        const auto current = plugin->getBusesLayout();
+        const bool modeChanged = plugin->isNonRealtime() != offline;
+        if (current != next) {
+            plugin->releaseResources();
+            if (!plugin->setBusesLayout(next)) {
+                plugin->prepareToPlay(s.sampleRate, s.blockSize);
+                throw std::runtime_error("Native plugin rejected the remote bus layout");
+            }
+        }
+        if (modeChanged || current != next || rate != s.sampleRate || block != s.blockSize) {
+            plugin->setNonRealtime(offline);
+            // Releasing VST3 on rate/block changes can deactivate its MIDI
+            // buses. Match Tracktion and re-prepare without a release here.
+            plugin->prepareToPlay(rate, block);
+            allocateScratch(block);
+            s.sampleRate = rate; s.blockSize = block;
+            InterlockedExchange(&s.latency, plugin->getLatencySamples());
+        }
+        audioMapping = std::move(audio);
     }
     void audioLoop() {
+        ScopedNoDenormals noDenormals;
         Mmcss registration; InterlockedExchange(&mapping.s->mmcssError, registration.error);
         LONG64 last = 0;
         try {
@@ -1122,10 +1295,8 @@ public:
                     // requires a valid sample position even for a silent flush.
                     if (playhead.data.valid == 0) playhead.data.valid = 1 | 2 | 4 | 8 | 16 | 32;
                     playhead.data.playing = playhead.data.recording = 0;
-                    const auto frames = jlimit(1, maxFrames, mapping.s->blockSize);
-                    auto& buffer = audioView(barrierAudio.getWritePointer(0), barrierAudio.getWritePointer(1), frames);
                     InterlockedExchange(&mapping.s->audioStage, 2);
-                    plugin->processBlock(buffer, midi);
+                    plugin->processBlock(barrierAudio, midi);
                     InterlockedExchange(&mapping.s->audioStage, 3);
                     playhead.setPosition(saved);
                     InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
@@ -1137,7 +1308,7 @@ public:
                 while (read(mapping.s->request) == last && ticks() < spinEnd) _mm_pause();
                 if (read(mapping.s->request) == last) { WaitForSingleObject(mapping.request, 100); continue; }
                 auto seq = read(mapping.s->request); auto& s = *mapping.s;
-                if (s.frames > maxFrames) break;
+                if (!audioMapping || s.frames > (uint32_t)audioMapping->frames) break;
                 InterlockedExchange64(&s.audioStartTick, ticks());
                 InterlockedExchange64(&s.entered, seq);
                 InterlockedExchange(&s.audioStage, 10);
@@ -1148,18 +1319,21 @@ public:
                 InterlockedExchange(&s.audioStage, 30);
                 plugin->setNonRealtime(s.nonRealtime != 0);
                 InterlockedExchange(&s.audioStage, 40);
-                auto& buffer = audioView(s.audio[0], s.audio[1], (int)s.frames);
-                midi.clear();
+                for (int c = 0; c < audioMapping->channels; ++c)
+                    channelPointers[c] = audioMapping->channel(c);
+                processView.setDataToReferTo(channelPointers.data(), audioMapping->channels, (int)s.frames);
                 InterlockedExchange(&s.audioStage, 50);
-                uint32_t offset = 0;
-                while (offset + sizeof(MidiEvent) <= s.midiSize) {
-                    MidiEvent e; std::memcpy(&e, s.midi + offset, sizeof(e)); offset += sizeof(e);
-                    if (offset + e.bytes > s.midiSize || e.bytes > midiBytes) break;
-                    midi.addEvent(s.midi + offset, (int)e.bytes, e.offset); offset += e.bytes;
-                }
+                unpackMidi(midi, s.midi, s.midiSize);
                 InterlockedExchange(&s.audioStage, 60);
-                plugin->processBlock(buffer, midi);
+                plugin->processBlock(processView, midi);
                 InterlockedExchange(&s.audioStage, 70);
+                const auto output = packMidi(midi, [this, &s](uint32_t offset, const void* data, size_t size) {
+                    writeMidiRing(s.midiOutput, midiOutputCursor + offset, data, size);
+                });
+                s.midiOutputStart = midiOutputCursor;
+                s.midiOutputSize = output.bytes;
+                s.midiOutputDropped = output.dropped;
+                midiOutputCursor = (midiOutputCursor + output.bytes) % midiBytes;
                 InterlockedExchange(&s.latency, plugin->getLatencySamples());
                 InterlockedExchange(&s.audioStage, 80);
                 InterlockedExchange64(&s.audioCompleteTick, ticks());
@@ -1191,7 +1365,19 @@ public:
         InterlockedExchange(&mapping.s->controlStage, 3);
         for (int i = 0; i < plugin->getNumPrograms(); ++i) names.add(plugin->getProgramName(i));
         InterlockedExchange(&mapping.s->controlStage, 4);
-        auto text = JSON::toString(object({{"parameters", parameters}, {"programs", names}, {"midiIn", plugin->acceptsMidi()}, {"midiOut", plugin->producesMidi()}, {"tail", plugin->getTailLengthSeconds()}}), true);
+        auto describeBuses = [this](bool isInput) {
+            Array<var> buses;
+            for (int i = 0; i < plugin->getBusCount(isInput); ++i) {
+                auto* bus = plugin->getBus(isInput, i);
+                Array<var> channels;
+                for (const auto type : bus->getLastEnabledLayout().getChannelTypes()) channels.add((int)type);
+                buses.add(object({{"name", bus->getName()}, {"channels", channels}, {"enabled", bus->isEnabled()}}));
+            }
+            return buses;
+        };
+        auto text = JSON::toString(object({{"parameters", parameters}, {"programs", names},
+            {"midiIn", plugin->acceptsMidi()}, {"midiOut", plugin->producesMidi()}, {"midiEffect", plugin->isMidiEffect()},
+            {"inputBuses", describeBuses(true)}, {"outputBuses", describeBuses(false)}, {"tail", plugin->getTailLengthSeconds()}}), true);
         return MemoryBlock(text.toRawUTF8(), text.getNumBytesAsUTF8());
     }
     void processBarrier() {
@@ -1256,7 +1442,7 @@ public:
                 case Command::describe: response = metadata(); break;
                 case Command::snapshot: response = snapshot(); break;
                 case Command::restore: restore(input); break;
-                case Command::prepare: plugin->releaseResources(); plugin->setRateAndBufferSizeDetails(s.sampleRate, s.blockSize); plugin->prepareToPlay(s.sampleRate, s.blockSize); break;
+                case Command::prepare: prepare(input); break;
                 case Command::editorOpen: {
                     if (!window) { auto* editor = plugin->createEditorAndMakeActive(); if (!editor) throw std::runtime_error("Plugin has no native editor"); window = std::make_unique<Window>(*this, editor); }
                     else { if (auto* peer = window->getPeer()) SetWindowLongPtrW((HWND)peer->getNativeHandle(), GWLP_HWNDPARENT, (LONG_PTR)s.owner); window->setVisible(true); window->toFront(true); }

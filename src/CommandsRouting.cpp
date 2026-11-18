@@ -1,5 +1,4 @@
 #include "Commands.h"
-#include "PluginIsolation.h"
 #include "TrackFolders.h"
 #include "BuiltinDynamics.h"
 #include "Modulators.h"
@@ -181,8 +180,6 @@ var Session::executeRouting(const String& method, const var& p) {
         const auto& field = p["sourceTrackId"];
         te::AudioTrack* source = field.isVoid() ? nullptr : track(stringField(p, "sourceTrackId"));
         if (source) {
-            require(effect->state[pluginIsolationModeProperty].toString() != "per_instance",
-                "Switch this plugin to main-process hosting before connecting an external sidechain");
             const auto channels = sidechainChannels(*effect);
             require(channels > 0, "This plugin does not have a supported sidechain input");
             require(!owner || !feedsInto(*owner, *source), "This route would create a feedback loop");

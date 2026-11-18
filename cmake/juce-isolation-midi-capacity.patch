@@ -1,0 +1,56 @@
+--- a/modules/juce_core/containers/juce_Array.h
++++ b/modules/juce_core/containers/juce_Array.h
+@@ -1055,6 +1055,13 @@
+         values.ensureAllocatedSize (minNumElements);
+     }
+ 
++    /** Returns how many elements can fit without allocating storage. */
++    int capacity() const noexcept
++    {
++        const ScopedLockType lock (getLock());
++        return values.capacity();
++    }
++
+     //==============================================================================
+     /** Sorts the array using a default comparison operation.
+         If the type of your elements isn't supported by the DefaultElementComparator class
+--- a/modules/juce_audio_basics/midi/juce_MidiBuffer.h
++++ b/modules/juce_audio_basics/midi/juce_MidiBuffer.h
+@@ -273,6 +273,12 @@
+         added to it.
+     */
+     void ensureSize (size_t minimumNumBytes);
++
++    /** Appends a complete raw message within reserved storage, without allocating.
++        The caller must supply messages in nondecreasing sample order.
++        Returns false if the message cannot fit.
++    */
++    bool appendEventWithinCapacity (const void* message, int numBytes, int sampleNumber) noexcept;
+ 
+     /** Get a read-only iterator pointing to the beginning of this buffer. */
+     MidiBufferIterator begin()  const noexcept { return cbegin(); }
+--- a/modules/juce_audio_basics/midi/juce_MidiBuffer.cpp
++++ b/modules/juce_audio_basics/midi/juce_MidiBuffer.cpp
+@@ -164,6 +164,22 @@
+     return true;
+ }
+ 
++bool MidiBuffer::appendEventWithinCapacity (const void* message, int numBytes, int sampleNumber) noexcept
++{
++    constexpr auto headerBytes = sizeof (int32) + sizeof (uint16);
++    if (numBytes <= 0 || (size_t) numBytes > std::numeric_limits<uint16>::max() - headerBytes
++        || (size_t) numBytes + headerBytes > (size_t) (data.capacity() - data.size()))
++        return false;
++
++    const auto offset = data.size();
++    data.insertMultiple (offset, 0, (int) headerBytes + numBytes);
++    auto* dest = data.begin() + offset;
++    writeUnaligned<int32> (dest, sampleNumber);
++    writeUnaligned<uint16> (dest + sizeof (int32), (uint16) numBytes);
++    memcpy (dest + headerBytes, message, (size_t) numBytes);
++    return true;
++}
++
+ void MidiBuffer::addEvents (const MidiBuffer& otherBuffer,
+                             int startSample, int numSamples, int sampleDeltaToAdd)
+ {

@@ -184,9 +184,18 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
     manager.pluginFormatManager.addFormat(std::make_unique<IsolationFormat>(true));
 }
 
+void setPluginIsolationMode(ValueTree state, const String& mode) {
+    // Hosts with the phase-1 proxy understand the original property but cannot
+    // reproduce these routes. They can load the saved native instance directly.
+    state.setProperty(pluginIsolationModeProperty, "in_process", nullptr);
+    if (mode == "per_instance") state.setProperty(pluginIsolationRoutingModeProperty, mode, nullptr);
+    else state.removeProperty(pluginIsolationRoutingModeProperty, nullptr);
+}
+
 String effectivePluginIsolationMode(const tracktion::ExternalPlugin& plugin) {
     if ((bool)plugin.state["AFM_ARA_INSTANCE"]) return "in_process";
-    const auto saved = plugin.state[pluginIsolationModeProperty].toString();
+    const auto saved = plugin.state.getProperty(pluginIsolationRoutingModeProperty,
+                                                plugin.state[pluginIsolationModeProperty]).toString();
     return saved.isNotEmpty() ? saved : plugin.desc.pluginFormatName == "VST" ? "per_instance" : "in_process";
 }
 PluginDescription isolatedCreationDescription(tracktion::ExternalPlugin& plugin, const PluginDescription& original) {
