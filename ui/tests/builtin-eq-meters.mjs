@@ -19,7 +19,8 @@ globalThis.cancelAnimationFrame = (id) => globalThis.analysisFrames.delete(id);
 const stubs = {
   react: `export const useState = (value) => [value, () => {}]; export const useRef = (value) => ({current:value});
     export const useEffect = (effect) => globalThis.analysisEffects.push(effect);`,
-  jsx: `export const jsx = (type, props) => { if (props?.className === "analysis-panel") props.ref.current = globalThis.analysisElement;
+  jsx: `export const jsx = (type, props) => { if (props?.className?.startsWith("analysis-panel")) props.ref.current = globalThis.analysisElement;
+    if (props?.className?.includes("eq-plot")) props.ref.current = {getBoundingClientRect:()=>({left:0,top:0,width:600,height:205})};
     return {type, props}; }; export const jsxs = jsx; export const Fragment = "fragment";`,
   store: `const useStore = (selector) => selector(globalThis.analysisState); useStore.getState = () => globalThis.analysisState;
     export {useStore}; export const refreshSession = async () => {};
@@ -48,7 +49,7 @@ assert.ok(isAnalysisType("afm_spectral_eq") && isAnalysisType("afm_lufs") && isA
 assert.equal(isAnalysisType("afm_limiter"),false);
 const params = [];
 for (let band=1;band<=8;band++) for (const [name,minimum,maximum,value] of [
-  ["enabled",0,1,band===1?1:0],["frequency",20,24000,1000],["gain",-24,24,0],["q",.1,18,.707],["solo",0,1,0]]) {
+  ["enabled",0,1,band===1?1:0],["type",0,7,0],["frequency",20,24000,1000],["gain",-24,24,0],["q",.1,18,.707],["solo",0,1,0]]) {
   params.push({id:`b${band}.${name}`,minimum,maximum,normalized:(value-minimum)/(maximum-minimum),name,text:String(value)});
 }
 assert.equal(normalizedParameter(params[3],100),1);
@@ -107,10 +108,16 @@ assert.ok(globalThis.analysisRequests.some((row)=>row.params.phase==="cancel"));
 globalThis.analysisElement.wheel({target:{closest:()=>({dataset:{eqBand:"0"}})},deltaY:120,preventDefault(){},stopPropagation(){}});
 await settle();
 assert.equal(globalThis.analysisChanges.at(-1).parameter,"b1.q");
-const canvas = all.find((element)=>element.type==="canvas");
-await canvas.props.onDoubleClick({clientX:300,clientY:100,currentTarget:{getBoundingClientRect:()=>({left:0,top:0,width:600,height:205})}});
+const plot = all.find((element)=>element.props?.className?.includes("eq-plot"));
+await plot.props.onDoubleClick({clientX:300,clientY:100,target:{closest:()=>null}});
 await settle();
-assert.deepEqual(globalThis.analysisChanges.slice(-3).map((row)=>row.parameter),["b2.frequency","b2.gain","b2.enabled"]);
+assert.deepEqual(globalThis.analysisChanges.slice(-4).map((row)=>row.parameter),["b2.type","b2.frequency","b2.gain","b2.enabled"]);
+assert.equal(globalThis.analysisChanges.at(-4).value,0,"a band added mid-range is a bell");
+const before = globalThis.analysisChanges.length;
+await plot.props.onDoubleClick({clientX:300,clientY:100,target:{closest:()=>({})}});
+assert.equal(globalThis.analysisChanges.length,before,"double-clicking a node or the toolbar does not add a band");
+node.props.onDoubleClick({stopPropagation(){}}); await settle();
+assert.deepEqual(globalThis.analysisChanges.at(-1),{parameter:"b1.enabled",value:0},"double-clicking a node removes the band");
 cleanups.forEach((cleanup)=>cleanup()); await settle();
 globalThis.performance = realPerformance;
 globalThis.setInterval = realInterval;

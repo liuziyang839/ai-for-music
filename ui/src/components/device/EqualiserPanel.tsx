@@ -1,0 +1,371 @@
+// Built-in 8-band equaliser. The response curve is computed here from the current parameter
+// values (lib/eqResponse mirrors the host DSP), so curve, nodes and readouts follow the hand on
+// every frame: node drags, knob turns, wheel Q and type changes all redraw immediately, and the
+// host's telemetry only takes over again once it has caught up.
+import { useEffect, useRef, useState } from "react";
+import type { BuiltinTelemetry, Plugin } from "../../bridge/types";
+import { dragPointer, useCanvas } from "../../lib/canvas";
+import { bandResponse, eqResponse, isSoloing, logFrequencies, type EqBand } from "../../lib/eqResponse";
+import { LiveParameterGesture } from "../../lib/liveParameter";
+import { backend, refreshSession, useStore } from "../../store";
+import type { Param } from "../Devices";
+import { DeviceKnob, Toggle, type DeviceContext } from "./kit";
+import { bandColor, bandVar, drawFrequencyGrid, token, tracePath } from "./theme";
+
+const frequencyToPosition = (frequency: number, maximum: number) => Math.log(Math.max(20, frequency) / 20) / Math.log(maximum / 20);
+const positionToFrequency = (position: number, maximum: number) => 20 * (maximum / 20) ** Math.max(0, Math.min(1, position));
+const toNormalized = (p: Param, value: number) => Math.max(0, Math.min(1, (value - (p.minimum ?? 0)) / (((p.maximum ?? 1) - (p.minimum ?? 0)) || 1)));
+const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error));
+const formatHz = (f: number) => f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 1 : 2)} kHz` : `${Math.round(f)} Hz`;
+const compactHz = (f: number) => f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)}k` : `${Math.round(f)}`;
+const formatGain = (g: number) => `${g > 0.05 ? "+" : ""}${g.toFixed(1)} dB`;
+
+/** Glyph per filter type, drawn in a 14×10 box. */
+const TYPES: { label: string; path: string }[] = [
+  { label: "钟形", path: "M1 8.5C4 8.5 5 2 7 2s3 6.5 6 6.5" },
+  { label: "低架", path: "M1 2.5h3c2 0 3 6 5 6h4" },
+  { label: "高架", path: "M1 8.5h3c2 0 3-6 5-6h4" },
+  { label: "低切", path: "M1.5 9.5C3 9.5 4 3 6.5 3H13" },
+  { label: "高切", path: "M1 3h6.5C10 3 11 9.5 12.5 9.5" },
+  { label: "带阻", path: "M1 3h4.2c.8 0 1.2 6.5 1.8 6.5s1-6.5 1.8-6.5H13" },
+  { label: "带通", path: "M1 9.5C4 9.5 5 2.5 7 2.5s3 7 6 7" },
+  { label: "倾斜", path: "M1 8.5h2.5l7-6H13" },
+];
+const CHANNELS = ["立体声", "Mid", "Side", "左", "右"];
+const VIEWS = [["leftDb", "左"], ["rightDb", "右"], ["midDb", "M"], ["sideDb", "S"]] as const;
+type View = typeof VIEWS[number][0];
+const RANGES = [6, 12, 24] as const;
+/** Fraction of the plot height the ±range occupies; the rest leaves room for labels. */
+const SPAN = .84;
+const gainFraction = (gain: number, range: number) => .5 - Math.max(-range * 1.06, Math.min(range * 1.06, gain)) / range * SPAN / 2;
+/** Types whose gain parameter has no effect: the node sits on the 0 dB line. */
+const gainless = (type: number) => type >= 3 && type <= 6;
+/** Where a band's node sits vertically: its gain, or for cuts the level the band reaches at its corner. */
+const nodeGain = (band: EqBand, rate: number) => band.type === 3 || band.type === 4 ? bandResponse(band, rate, [band.frequency])[0] : gainless(band.type) ? 0 : band.gain;
+
+function Glyph({ path }: { path: string }) {
+  return <svg viewBox="0 0 14 11" width="14" height="11" aria-hidden="true"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
+const readStored = () => { try { const v = Number(localStorage.getItem("afm.eq.range")); return (RANGES as readonly number[]).includes(v) ? v : 12; } catch { return 12; } };
+
+type Held = Record<string, { value: number; until: number }>;
+/** How long a value we sent wins over telemetry that may still describe the old setting. */
+const SETTLE_MS = 1200;
+
+export function EqualiserPanel({ plugin, params, setParameter, reload, selectBand, menu, data }: {
+  plugin: Plugin; params: Param[]; setParameter: (parameter: Param, normalized: number) => Promise<unknown>;
+  reload: () => Promise<void>; selectBand: (band: number) => void; menu?: DeviceContext["menu"]; data?: BuiltinTelemetry;
+}) {
+  const [selected, setSelected] = useState(0);
+  const [view, setView] = useState<View>("leftDb");
+  const [range, setRangeState] = useState<number>(readStored);
+  const [hover, setHover] = useState<number | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [held, setHeld] = useState<Held>({});
+  const wrapper = useRef<HTMLDivElement>(null);
+  const plotRef = useRef<HTMLDivElement>(null);
+  const cancelGesture = useRef<(() => void) | undefined>();
+  const rate = data?.sampleRate ?? 48000;
+  const maximum = Math.min(24000, rate * .49);
+
+  const setRange = (value: number) => { setRangeState(value); try { localStorage.setItem("afm.eq.range", String(value)); } catch { /* preference only */ } };
+  const hold = (id: string, value: number, live = false) =>
+    setHeld((h) => ({ ...h, [id]: { value, until: live ? Infinity : performance.now() + SETTLE_MS } }));
+  const settle = (id: string) => setHeld((h) => h[id] ? { ...h, [id]: { ...h[id], until: performance.now() + SETTLE_MS } } : h);
+  // Drop settled values once telemetry has had time to catch up.
+  useEffect(() => {
+    const ends = Object.values(held).map((h) => h.until).filter(Number.isFinite);
+    if (!ends.length) return;
+    const timer = setTimeout(() => setHeld((h) => {
+      const now = performance.now();
+      return Object.fromEntries(Object.entries(h).filter(([, v]) => v.until > now));
+    }), Math.max(0, Math.min(...ends) - performance.now()) + 20);
+    return () => clearTimeout(timer);
+  }, [held]);
+
+  const parameter = (band: number, name: string) => params.find((entry) => entry.id === `b${band + 1}.${name}`);
+  const physical = (band: number, name: string, fallback: number) => {
+    const entry = parameter(band, name);
+    if (!entry) return fallback;
+    const min = entry.minimum ?? 0, max = entry.maximum ?? 1;
+    if (held[entry.id]) return min + held[entry.id].value * (max - min);
+    const live = data?.response?.bands?.[band]?.[name];
+    if (live !== undefined) return live;
+    return min + entry.normalized * (max - min);
+  };
+  const viewParam = (p?: Param) => p && held[p.id] ? { ...p, normalized: held[p.id].value } : p;
+  const bands: EqBand[] = Array.from({ length: 8 }, (_, b) => ({
+    enabled: physical(b, "enabled", 0) >= .5, type: Math.round(physical(b, "type", 0)), frequency: physical(b, "frequency", 1000),
+    gain: physical(b, "gain", 0), q: physical(b, "q", Math.SQRT1_2), slope: physical(b, "slope", 12),
+    channel: Math.round(physical(b, "channel", 0)), solo: physical(b, "solo", 0) >= .5,
+  }));
+  const bandsKey = bands.map((b) => `${+b.enabled}${b.type}${b.frequency.toFixed(2)}${b.gain.toFixed(2)}${b.q.toFixed(3)}${b.slope}${b.channel}${+b.solo}`).join("|");
+
+  const set = (p: Param, normalized: number) => { hold(p.id, normalized); return setParameter(p, normalized); };
+  const choose = (band: number) => {
+    setSelected(band); selectBand(band);
+    const target = bands[band].channel;
+    setView(target === 1 ? "midDb" : target === 2 ? "sideDb" : target === 4 ? "rightDb" : "leftDb");
+  };
+  const latest = useRef({ parameter, physical, choose, set });
+  latest.current = { parameter, physical, choose, set };
+
+  // Wheel over a node adjusts its Q (non-passive so the panel does not scroll).
+  useEffect(() => {
+    const element = wrapper.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      const node = (event.target as HTMLElement).closest<HTMLElement>("[data-eq-band]");
+      if (!node) return;
+      const band = Number(node.dataset.eqBand), current = latest.current;
+      const q = current.parameter(band, "q");
+      if (!q || q.macroId) return;
+      event.preventDefault(); event.stopPropagation(); current.choose(band);
+      void current.set(q, toNormalized(q, current.physical(band, "q", .707) * Math.exp(-event.deltaY * (event.shiftKey ? .0005 : .002)))).catch(reportError);
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => { element.removeEventListener("wheel", wheel); cancelGesture.current?.(); };
+  }, [plugin.id]);
+
+  const canvas = useCanvas((ctx, width, height) => {
+    const x = (frequency: number) => frequencyToPosition(frequency, maximum) * width;
+    const y = (db: number) => height * gainFraction(db, range);
+    const step = range / 4, rows = [];
+    for (let db = range; db >= -range - 1e-9; db -= step)
+      rows.push({ y: y(db), label: Math.abs(db % (range / 2)) < 1e-9 ? `${db > 0 ? "+" : ""}${db}` : undefined, strong: Math.abs(db) < 1e-9 });
+    drawFrequencyGrid(ctx, width, height, x, maximum, rows);
+
+    // Analyser underneath: post-EQ as a soft fill, pre-EQ as a thin line.
+    const spectra = data?.spectrum?.channels ?? [];
+    const floor = height - 2;
+    for (const [index, spectrum] of spectra.entries()) {
+      const list: [number, number][] = [];
+      for (let bin = 0; bin < spectrum.averageDb.length; bin++) {
+        const frequency = data!.spectrum!.frequenciesHz?.[bin] ?? bin * data!.spectrum!.binWidthHz;
+        if (frequency < 20 || frequency > maximum) continue;
+        list.push([x(frequency), floor * (1 - Math.max(0, Math.min(1, (spectrum.averageDb[bin] + 96) / 96)))]);
+      }
+      if (!list.length) continue;
+      const pre = spectra.length > 1 && index === 0;
+      if (pre) {
+        ctx.strokeStyle = token("--dev-signal-peak"); ctx.globalAlpha = .55; ctx.lineWidth = 1;
+        if (tracePath(ctx, list)) ctx.stroke();
+      } else {
+        const gradient = ctx.createLinearGradient(0, 0, 0, height);
+        gradient.addColorStop(0, token("--dev-signal-peak")); gradient.addColorStop(1, "transparent");
+        ctx.fillStyle = gradient; ctx.globalAlpha = .55;
+        if (tracePath(ctx, [[list[0][0], floor], ...list, [list[list.length - 1][0], floor]])) ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // One coloured contour per band, the selected band stronger.
+    const frequencies = logFrequencies(240, maximum), zero = y(0), soloing = isSoloing(bands);
+    const order = [...bands.keys()].filter((b) => bands[b].enabled).sort((a, b) => +(a === selected) - +(b === selected));
+    for (const b of order) {
+      const response = bandResponse(bands[b], rate, frequencies, soloing);
+      const points = frequencies.map((f, i): [number, number] => [x(f), y(response[i])]);
+      const active = b === selected || b === dragging || b === hover;
+      ctx.fillStyle = bandColor(b); ctx.globalAlpha = active ? .15 : .06;
+      if (tracePath(ctx, [[points[0][0], zero], ...points, [points[points.length - 1][0], zero]])) ctx.fill();
+      // Stroke only where the band actually does something, so flat tails do not pile up on 0 dB.
+      ctx.strokeStyle = bandColor(b); ctx.globalAlpha = active ? .9 : .35; ctx.lineWidth = active ? 1.4 : 1;
+      ctx.beginPath();
+      let drawing = false;
+      points.forEach(([px, py], i) => {
+        const audible = Math.abs(response[i]) > .15 || Math.abs(response[i - 1] ?? 0) > .15 || Math.abs(response[i + 1] ?? 0) > .15;
+        if (!audible) { drawing = false; return; }
+        if (drawing) ctx.lineTo(px, py); else { ctx.moveTo(px, py); drawing = true; }
+      });
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    // Sum of all bands for the chosen output view.
+    const total = eqResponse(bands, rate, frequencies)[view];
+    const curve = frequencies.map((f, i): [number, number] => [x(f), y(total[i])]);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.55)"; ctx.shadowBlur = 6;
+    ctx.strokeStyle = token("--text"); ctx.lineWidth = 2.25; ctx.lineJoin = "round";
+    if (tracePath(ctx, curve)) ctx.stroke();
+    ctx.restore();
+  }, { signature: () => [data?.spectrum, maximum, view, range, selected, hover, dragging, bandsKey] });
+
+  const target = (parameter: Param) => ({ method: "plugin.parameter_set", params: { instanceId: plugin.id, parameterId: parameter.id } });
+  const gesture = (entries: Param[]) => new LiveParameterGesture(entries.length === 1 ? target(entries[0]) : entries.map(target), {
+    send: async (payload) => {
+      const result = await backend.request("parameter.live", payload);
+      if (!result.ok) throw new Error(result.error ?? "均衡器调节失败");
+    }, refresh: async () => { await refreshSession(); await reload(); },
+    frame: (callback) => requestAnimationFrame(callback), cancelFrame: (id) => cancelAnimationFrame(id),
+  });
+
+  const beginNode = (event: React.PointerEvent<HTMLButtonElement>, band: number) => {
+    if (event.button !== 0) return;
+    event.stopPropagation(); event.preventDefault(); choose(band); cancelGesture.current?.();
+    const frequency = parameter(band, "frequency"), gain = parameter(band, "gain"), q = parameter(band, "q"), solo = parameter(band, "solo");
+    if (!frequency || !gain || !q || !solo) return;
+    if (event.altKey) {
+      // Alt-hold auditions the band through a band pass, like the solo button, and restores on release.
+      if (solo.macroId) return;
+      const others = bands.map((_, index) => index).filter((index) => index !== band && bands[index].enabled && bands[index].solo)
+        .map((index) => parameter(index, "solo")!).filter(Boolean);
+      if (others.some((entry) => entry.macroId)) { reportError("其他段的独奏由宏控制"); return; }
+      const audition = [solo, ...others].map((entry) => gesture([entry]));
+      audition.forEach((control, index) => control.update(index === 0 ? 1 : 0));
+      const finish = () => {
+        cancelGesture.current = undefined;
+        void Promise.allSettled(audition.map((control) => control.finish(0, true))).then((results) => {
+          for (const result of results) if (result.status === "rejected") reportError(result.reason);
+        });
+      };
+      cancelGesture.current = dragPointer(event, () => {}, finish, finish);
+      return;
+    }
+    // Vertical drag moves gain; on cuts it shapes the resonance (Q); notch and band pass only move in frequency.
+    const type = bands[band].type;
+    const second = type === 3 || type === 4 ? q : gainless(type) ? undefined : gain;
+    const targets = second ? [frequency, second] : [frequency];
+    if (targets.some((entry) => entry.macroId)) { reportError("这个参数由宏控制"); return; }
+    const rect = plotRef.current!.getBoundingClientRect();
+    const startFrequency = bands[band].frequency, startGain = bands[band].gain, startQ = bands[band].q;
+    const control = gesture(targets);
+    let values = targets.map((entry) => held[entry.id]?.value ?? entry.normalized);
+    setDragging(band);
+    const move = (dx: number, dy: number, ev?: PointerEvent) => {
+      const fine = ev?.shiftKey ? .2 : 1;
+      const next = [toNormalized(frequency, positionToFrequency(frequencyToPosition(startFrequency, maximum) + dx * fine / rect.width, maximum))];
+      if (second === gain) next.push(toNormalized(gain, startGain - dy * fine / rect.height * 2 * range / SPAN));
+      if (second === q) next.push(toNormalized(q, startQ * Math.exp(-dy * fine * .012)));
+      values = next;
+      setHeld((h) => ({ ...h, ...Object.fromEntries(targets.map((entry, i) => [entry.id, { value: next[i], until: Infinity }])) }));
+      control.update(next.length === 1 ? next[0] : next);
+    };
+    const finish = (cancel: boolean) => {
+      cancelGesture.current = undefined; setDragging(null);
+      if (cancel) setHeld((h) => Object.fromEntries(Object.entries(h).filter(([id]) => !targets.some((t) => t.id === id))));
+      else targets.forEach((entry) => settle(entry.id));
+      // Without the native host (browser preview) there is no live channel: commit as plain parameter writes.
+      const done = backend.native === false ? (cancel ? Promise.resolve() : Promise.all(targets.map((entry, i) => setParameter(entry, values[i]))))
+        : control.finish(values.length === 1 ? values[0] : values, cancel);
+      void Promise.resolve(done).catch(reportError);
+    };
+    cancelGesture.current = dragPointer(event, move, () => finish(false), () => finish(true));
+  };
+
+  const removeBand = (band: number) => {
+    const enabled = parameter(band, "enabled");
+    if (!enabled || enabled.macroId) return;
+    void set(enabled, 0).catch(reportError);
+  };
+  const add = async (event: React.MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest("[data-eq-band], .eq-toolbar")) return;
+    const band = bands.findIndex((b) => !b.enabled);
+    if (band < 0) { useStore.getState().toast("8 个频段都在用，先移除一个", "info"); return; }
+    const frequency = parameter(band, "frequency"), gain = parameter(band, "gain"), enabled = parameter(band, "enabled"), type = parameter(band, "type");
+    if (!frequency || !gain || !enabled || [frequency, gain, enabled, type].some((p) => p?.macroId)) return;
+    const rect = plotRef.current!.getBoundingClientRect();
+    const hz = positionToFrequency((event.clientX - rect.left) / rect.width, maximum);
+    const db = (.5 - (event.clientY - rect.top) / rect.height) * 2 * range / SPAN;
+    // Lowest and highest ends become cuts, everything else a bell, as in most channel EQs.
+    const kind = hz < 40 ? 3 : hz > 16000 ? 4 : 0;
+    try {
+      if (type) await set(type, toNormalized(type, kind));
+      await set(frequency, toNormalized(frequency, hz));
+      await set(gain, toNormalized(gain, gainless(kind) ? 0 : db));
+      await set(enabled, 1); choose(band);
+    } catch (error) { reportError(error); }
+  };
+
+  const ctx: DeviceContext = { plugin, set, reload, menu };
+  const shownBand = dragging ?? hover;
+  const b = bands[selected];
+  const knob = (name: string, label: string, extra: Partial<React.ComponentProps<typeof DeviceKnob>> = {}) => {
+    const p = parameter(selected, name);
+    return <DeviceKnob ctx={ctx} param={viewParam(p)} label={label} size="m" color={bandVar(selected)} {...extra}
+      onPreview={(value) => { if (!p) return; if (value === null) settle(p.id); else hold(p.id, value, true); }} />;
+  };
+  const anyEnabled = bands.some((band) => band.enabled);
+
+  return <div className="analysis-panel eq-panel" ref={wrapper}>
+    <div className="analysis-plot eq-plot" ref={plotRef} onDoubleClick={(event) => void add(event)}
+      onPointerDown={(event) => { if (event.target === event.currentTarget || event.target instanceof HTMLCanvasElement) setHover(null); }}>
+      <canvas ref={canvas} aria-label="均衡器响应与实时频谱" />
+      {bands.map((band, index) => {
+        if (!band.enabled) return null;
+        const left = 100 * Math.max(0, Math.min(1, frequencyToPosition(band.frequency, maximum)));
+        const top = 100 * gainFraction(nodeGain(band, rate), range);
+        return <button key={index} data-eq-band={index} type="button"
+          className={"eq-node" + (index === selected ? " selected" : "") + (index === dragging ? " dragging" : "")}
+          style={{ left: `${left}%`, top: `${top}%`, ["--handle" as string]: bandVar(index) }}
+          aria-label={`第 ${index + 1} 段 ${TYPES[band.type]?.label ?? ""}，${formatHz(band.frequency)}，${formatGain(band.gain)}，Q ${band.q.toFixed(2)}`}
+          onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover((h) => h === index ? null : h)}
+          onPointerDown={(event) => beginNode(event, index)}
+          onDoubleClick={(event) => { event.stopPropagation(); removeBand(index); }}
+          onContextMenu={(event) => { event.preventDefault(); choose(index); }}>{index + 1}</button>;
+      })}
+      {shownBand !== null && bands[shownBand]?.enabled && (() => {
+        const band = bands[shownBand];
+        const left = Math.max(0, Math.min(1, frequencyToPosition(band.frequency, maximum)));
+        const top = gainFraction(nodeGain(band, rate), range);
+        return <div className={"eq-readout" + (top < .3 ? " below" : "") + (left > .82 ? " left" : left < .12 ? " right" : "")}
+          style={{ left: `${left * 100}%`, top: `${top * 100}%`, ["--handle" as string]: bandVar(shownBand) }}>
+          <b>{formatHz(band.frequency)}</b>
+          {!gainless(band.type) && <span>{formatGain(band.gain)}</span>}
+          {<span>Q {band.q.toFixed(2)}</span>}
+        </div>;
+      })()}
+      {!anyEnabled && <div className="eq-empty">双击曲线添加频段</div>}
+      <div className="eq-toolbar">
+        <div className="dev-seg" role="group" aria-label="显示范围">
+          {RANGES.map((value) => <button key={value} type="button" aria-pressed={range === value} onClick={() => setRange(value)}>±{value}</button>)}
+        </div>
+        <div className="dev-seg" role="group" aria-label="查看声道">
+          {VIEWS.map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}
+        </div>
+      </div>
+      <span className="eq-hint">双击空白添加 · 拖动节点 · 滚轮调 Q · Shift 微调 · Alt 试听 · 双击节点移除</span>
+    </div>
+
+    <div className="eq-strip" style={{ ["--accent" as string]: bandVar(selected) }}>
+      <div className="eq-bands" role="tablist" aria-label="选择频段">
+        {bands.map((band, index) => <button key={index} type="button" role="tab" aria-selected={index === selected}
+          className={"eq-band-tab" + (band.enabled ? " on" : "") + (band.solo && band.enabled ? " solo" : "")}
+          style={{ ["--band" as string]: bandVar(index) }} onClick={() => choose(index)}
+          title={band.enabled ? `第 ${index + 1} 段：${TYPES[band.type]?.label} ${formatHz(band.frequency)}` : `第 ${index + 1} 段（未启用）`}>
+          <span className="n">{index + 1}</span>
+          <Glyph path={TYPES[band.type]?.path ?? TYPES[0].path} />
+          <span className="f">{band.enabled ? compactHz(band.frequency) : "—"}</span>
+        </button>)}
+      </div>
+      <div className="eq-band-detail">
+        <div className="eq-band-head">
+          <span className="eq-band-title"><i />第 {selected + 1} 段</span>
+          <Toggle ctx={ctx} param={parameter(selected, "enabled")} label={b.enabled ? "已启用" : "已关闭"} />
+          <Toggle ctx={ctx} param={parameter(selected, "solo")} label="独奏" tone="warn" />
+        </div>
+        <div className="eq-types" role="group" aria-label={`第 ${selected + 1} 段类型`}>
+          {TYPES.map((t, index) => {
+            const p = parameter(selected, "type");
+            return <button key={t.label} type="button" title={t.label} aria-label={t.label} aria-pressed={b.type === index}
+              disabled={!p || !!p.macroId} onClick={() => { if (p) void set(p, toNormalized(p, index)).catch(reportError); }}
+              onContextMenu={(event) => { if (p) menu?.(event, p); }}><Glyph path={t.path} /></button>;
+          })}
+        </div>
+        <label className="eq-channel">
+          <span>声道</span>
+          <select value={b.channel} disabled={!parameter(selected, "channel") || !!parameter(selected, "channel")?.macroId}
+            onChange={(event) => { const p = parameter(selected, "channel"); if (p) void set(p, toNormalized(p, Number(event.target.value))).catch(reportError); }}>
+            {CHANNELS.map((label, index) => <option key={label} value={index}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="eq-knobs">
+        {knob("frequency", "频率", { scale: "log" })}
+        {!gainless(b.type) && knob("gain", "增益", { bipolar: true })}
+        {knob("q", b.type === 3 || b.type === 4 ? "共振" : "Q", { scale: "log" })}
+        {(b.type === 3 || b.type === 4) && knob("slope", "斜率")}
+      </div>
+    </div>
+  </div>;
+}

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { BuiltinTelemetry, Plugin } from "../bridge/types";
-import { dragPointer, useCanvas } from "../lib/canvas";
-import { LiveParameterGesture } from "../lib/liveParameter";
-import { backend, refreshSession, useStore } from "../store";
+import { useCanvas } from "../lib/canvas";
+import { backend, useStore } from "../store";
+import { EqualiserPanel } from "./device/EqualiserPanel";
 import type { Param } from "./Devices";
 import { DeviceKnob, Group, Readout, Segmented, Toggle, type DeviceContext } from "./device/kit";
-import { bandVar, drawFrequencyGrid, token, tracePath } from "./device/theme";
+import { drawFrequencyGrid, token, tracePath } from "./device/theme";
 
 export function isAnalysisType(type?: string) {
   return type === "afm_spectral_eq" || type === "afm_lufs" || type === "afm_spectrum";
@@ -17,8 +17,6 @@ export function normalizedParameter(parameter: Param, value: number) {
   return Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
 }
 const formatLevel = (value?: number) => value === undefined || value <= -119 ? "−∞" : value.toFixed(1);
-const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error));
-const BAND_TYPES = ["钟形", "低架", "高架", "低切", "高切", "带阻", "带通", "倾斜"];
 
 function useAnalysis(instanceId: string, spectrum: boolean) {
   const [data, setData] = useState<BuiltinTelemetry>();
@@ -126,56 +124,18 @@ function Loudness({ data, props }: { data?: BuiltinTelemetry; props: Props }) {
 export function BuiltinAnalysis(props: Props) {
   const data = useAnalysis(props.plugin.id, props.plugin.builtinType !== "afm_lufs");
   return props.plugin.builtinType === "afm_lufs" ? <Loudness data={data} props={props} />
+    : props.plugin.builtinType === "afm_spectral_eq" ? <EqualiserPanel {...props} data={data} />
     : <SpectrumPanel {...props} data={data} />;
 }
 
-function SpectrumPanel({ plugin, params, setParameter, reload, selectBand, menu, data }: Props & { data?: BuiltinTelemetry }) {
-  const equaliser = plugin.builtinType === "afm_spectral_eq";
-  const [selected, setSelected] = useState(0);
-  const [channel, setChannel] = useState<"leftDb" | "rightDb" | "midDb" | "sideDb">("leftDb");
-  const [preview, setPreview] = useState<Record<string, number>>({});
-  const wrapper = useRef<HTMLDivElement>(null);
-  const cancelGesture = useRef<(() => void) | undefined>();
+function SpectrumPanel({ plugin, params, setParameter, reload, menu, data }: Props & { data?: BuiltinTelemetry }) {
   const maximum = Math.min(24000, (data?.sampleRate ?? 48000) * .49);
-  const parameter = (band: number, name: string) => params.find((entry) => entry.id === `b${band + 1}.${name}`);
-  const physical = (band: number, name: string, fallback: number) => {
-    const entry = parameter(band, name);
-    if (!entry) return fallback;
-    const live = data?.response?.bands?.[band]?.[name];
-    if (live !== undefined && preview[entry.id] === undefined) return live;
-    return (entry.minimum ?? 0) + (preview[entry.id] ?? entry.normalized) * ((entry.maximum ?? 1) - (entry.minimum ?? 0));
-  };
-  const choose = (band: number) => {
-    setSelected(band); selectBand(band);
-    const target = Math.round(physical(band, "channel", 0));
-    setChannel(target === 1 ? "midDb" : target === 2 ? "sideDb" : target === 4 ? "rightDb" : "leftDb");
-  };
-  const latest = useRef({ parameter, physical, choose, setParameter });
-  latest.current = { parameter, physical, choose, setParameter };
-  useEffect(() => {
-    const element = wrapper.current;
-    if (!element) return;
-    const wheel = (event: WheelEvent) => {
-      const node = (event.target as HTMLElement).closest<HTMLElement>("[data-eq-band]");
-      if (!node) return;
-      const band = Number(node.dataset.eqBand), current = latest.current;
-      const q = current.parameter(band, "q");
-      if (!q || q.macroId) return;
-      event.preventDefault(); event.stopPropagation(); current.choose(band);
-      void current.setParameter(q, normalizedParameter(q, current.physical(band, "q", .707) * Math.exp(-event.deltaY * .002)));
-    };
-    element.addEventListener("wheel", wheel, { passive: false });
-    return () => { element.removeEventListener("wheel", wheel); cancelGesture.current?.(); };
-  }, [plugin.id]);
   const canvas = useCanvas((ctx, width, height) => {
     const x = (frequency: number) => frequencyToPosition(frequency, maximum) * width;
     const plot = height - 14;
-    const rows = equaliser
-      ? [24, 18, 12, 6, 0, -6, -12, -18, -24].map((db) => ({ y: height * (.5 - db / 60), label: db % 12 === 0 ? `${db > 0 ? "+" : ""}${db}` : undefined, strong: db === 0 }))
-      : [-12, -24, -36, -48, -60, -72, -84].map((db) => ({ y: plot * (-db / 100), label: db % 24 === 0 ? String(db) : undefined }));
+    const rows = [-12, -24, -36, -48, -60, -72, -84].map((db) => ({ y: plot * (-db / 100), label: db % 24 === 0 ? String(db) : undefined }));
     drawFrequencyGrid(ctx, width, height, x, maximum, rows);
-    const spectra = data?.spectrum?.channels ?? [];
-    for (const [index, spectrum] of spectra.entries()) {
+    for (const spectrum of data?.spectrum?.channels ?? []) {
       const points = (values: number[]) => {
         const list: [number, number][] = [];
         for (let bin = 0; bin < values.length; bin++) {
@@ -185,149 +145,35 @@ function SpectrumPanel({ plugin, params, setParameter, reload, selectBand, menu,
         }
         return list;
       };
-      const input = equaliser && spectra.length > 1 && index === 0;
       const average = points(spectrum.averageDb);
       if (average.length) {
-        ctx.fillStyle = token("--dev-signal"); ctx.globalAlpha = input ? .45 : 1;
+        ctx.fillStyle = token("--dev-signal");
         if (tracePath(ctx, [[average[0][0], plot], ...average, [average[average.length - 1][0], plot]])) ctx.fill();
-        ctx.globalAlpha = 1;
       }
-      if (!input) {
-        ctx.strokeStyle = token("--dev-signal-peak"); ctx.lineWidth = 1;
-        if (tracePath(ctx, points(spectrum.peakHoldDb))) ctx.stroke();
-      }
+      ctx.strokeStyle = token("--dev-signal-peak"); ctx.lineWidth = 1;
+      if (tracePath(ctx, points(spectrum.peakHoldDb))) ctx.stroke();
     }
-    if (equaliser) {
-      const response = data?.response;
-      if (response) {
-        const curve = response.frequenciesHz.map((frequency, index): [number, number] => [x(frequency), height * (.5 - response[channel][index] / 60)]);
-        ctx.fillStyle = token("--dev-curve-fill");
-        if (curve.length && tracePath(ctx, [[curve[0][0], height / 2], ...curve, [curve[curve.length - 1][0], height / 2]])) ctx.fill();
-        ctx.strokeStyle = token("--dev-curve"); ctx.lineWidth = 2;
-        if (tracePath(ctx, curve)) ctx.stroke();
-      }
-    }
-  }, { signature: () => [data, maximum, equaliser, channel] });
-  const gesture = (entry: Param | Param[]) => {
-    const target = (parameter: Param) => ({ method: "plugin.parameter_set",
-      params: { instanceId: plugin.id, parameterId: parameter.id } });
-    return new LiveParameterGesture(Array.isArray(entry) ? entry.map(target) : target(entry), {
-    send: async (payload) => {
-      const result = await backend.request("parameter.live", payload);
-      if (!result.ok) throw new Error(result.error ?? "均衡器调节失败");
-    }, refresh: async () => { await refreshSession(); await reload(); },
-    frame: (callback) => requestAnimationFrame(callback), cancelFrame: (id) => cancelAnimationFrame(id),
-    });
-  };
-  const beginNode = (event: React.PointerEvent<HTMLButtonElement>, band: number) => {
-    if (event.button !== 0) return;
-    event.stopPropagation(); event.preventDefault(); choose(band); cancelGesture.current?.();
-    const frequency = parameter(band, "frequency"), gain = parameter(band, "gain"), solo = parameter(band, "solo");
-    if (!frequency || !gain || !solo) return;
-    if (event.altKey) {
-      if (solo.macroId) return;
-      const others = Array.from({ length: 8 }, (_, index) => index)
-        .filter((index) => index !== band && physical(index, "solo", 0) >= .5)
-        .map((index) => parameter(index, "solo")!).filter(Boolean);
-      if (others.some((entry) => entry.macroId)) { reportError("其他段的独奏由宏控制"); return; }
-      const audition = [solo, ...others].map((entry) => gesture(entry));
-      audition.forEach((control, index) => control.update(index === 0 ? 1 : 0));
-      const finish = () => {
-        cancelGesture.current = undefined;
-        void Promise.allSettled(audition.map((control) => control.finish(0, true))).then((results) => {
-          for (const result of results) if (result.status === "rejected") reportError(result.reason);
-        });
-      };
-      cancelGesture.current = dragPointer(event, () => {}, finish, finish);
-      return;
-    }
-    if (frequency.macroId || gain.macroId) return;
-    const rect = event.currentTarget.parentElement!.getBoundingClientRect();
-    const startFrequency = physical(band, "frequency", 1000), startGain = physical(band, "gain", 0);
-    const control = gesture([frequency, gain]);
-    let finalFrequency = frequency.normalized, finalGain = gain.normalized;
-    const move = (dx: number, dy: number) => {
-      finalFrequency = normalizedParameter(frequency, positionToFrequency(frequencyToPosition(startFrequency, maximum) + dx / rect.width, maximum));
-      finalGain = normalizedParameter(gain, startGain - dy / rect.height * 60);
-      setPreview({ [frequency.id]: finalFrequency, [gain.id]: finalGain });
-      control.update([finalFrequency, finalGain]);
-    };
-    const finish = (cancel: boolean) => {
-      cancelGesture.current = undefined;
-      void control.finish([finalFrequency, finalGain], cancel).catch(reportError).finally(() => setPreview({}));
-    };
-    cancelGesture.current = dragPointer(event, move, () => finish(false), () => finish(true));
-  };
-  const add = async (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!equaliser) return;
-    const band = Array.from({ length: 8 }, (_, i) => i).find((i) => physical(i, "enabled", 0) < .5);
-    if (band === undefined) return;
-    const frequency = parameter(band, "frequency"), gain = parameter(band, "gain"), enabled = parameter(band, "enabled");
-    if (!frequency || !gain || !enabled || frequency.macroId || gain.macroId || enabled.macroId) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    await setParameter(frequency, normalizedParameter(frequency, positionToFrequency((event.clientX - rect.left) / rect.width, maximum)));
-    await setParameter(gain, normalizedParameter(gain, (.5 - (event.clientY - rect.top) / rect.height) * 60));
-    await setParameter(enabled, 1); choose(band);
-  };
+  }, { signature: () => [data, maximum] });
   const ctx: DeviceContext = { plugin, set: setParameter, reload, menu };
   const p = lookup(params);
   const peak = data?.spectrum?.channels.at(-1);
-  return <div className="analysis-panel" ref={wrapper}>
+  return <div className="analysis-panel">
     <div className="analysis-plot">
-      <canvas ref={canvas} aria-label={equaliser ? "均衡器响应与实时频谱" : "实时频谱"} onDoubleClick={(event) => void add(event)} />
-      {equaliser && Array.from({ length: 8 }, (_, band) => physical(band, "enabled", 0) >= .5 &&
-        <button key={band} data-eq-band={band} className={"eq-node dev-handle" + (band === selected ? " selected" : "")}
-          style={{ left: `${100 * Math.max(0, Math.min(1, frequencyToPosition(physical(band, "frequency", 1000), maximum)))}%`,
-            top: `${100 * Math.max(0, Math.min(1, .5 - physical(band, "gain", 0) / 60))}%`, ["--handle" as string]: bandVar(band) }}
-          aria-label={`第 ${band + 1} 段，${physical(band, "frequency", 1000).toFixed(0)} Hz，${physical(band, "gain", 0).toFixed(1)} dB`}
-          title="拖动频率与增益，滚轮调整 Q，Alt 按住试听" onPointerDown={(event) => beginNode(event, band)}>{band + 1}</button>)}
-      {!equaliser && peak && <div className="dev-overlay" style={{ right: 40 }}>
+      <canvas ref={canvas} aria-label="实时频谱" />
+      {peak && <div className="dev-overlay" style={{ right: 40 }}>
         <Readout label="峰值" value={peak.peakFrequencyHz >= 1000 ? (peak.peakFrequencyHz / 1000).toFixed(2) : peak.peakFrequencyHz.toFixed(0)}
           unit={peak.peakFrequencyHz >= 1000 ? "kHz" : "Hz"} />
         <Readout label="电平" value={formatLevel(peak.peakLevelDbFS)} unit="dBFS" />
       </div>}
-      {equaliser && <span className="dev-hint" style={{ position: "absolute", left: 8, top: 6, bottom: "auto" }}>双击添加 · 拖动 · 滚轮 Q · Alt 试听</span>}
-      {equaliser && <div className="dev-seg" role="group" aria-label="响应声道" style={{ position: "absolute", right: 34, top: 5 }}>
-        {([["leftDb", "左"], ["rightDb", "右"], ["midDb", "M"], ["sideDb", "S"]] as const).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={channel === value} onClick={() => setChannel(value)}>{label}</button>)}
-      </div>}
     </div>
-    {equaliser
-      ? <EqBandStrip ctx={ctx} band={selected} parameter={parameter} choose={choose} physical={physical} />
-      : <div className="dev-controls analysis-toolbar">
-        <Group title="分析"><Segmented ctx={ctx} param={p("fftSize")} labels={["1k", "2k", "4k", "8k", "16k"]} ariaLabel="FFT 大小" /></Group>
-        <Group title="显示"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("averageMs")} label="平均" scale="log" size="s" />
-          <DeviceKnob ctx={ctx} param={p("slope")} label="斜率" size="s" /></div></Group>
-        <Group title="声道"><Segmented ctx={ctx} param={p("channelMode")} /><Segmented ctx={ctx} param={p("source")} /></Group>
-        <Group title="保持"><div className="dev-row"><Toggle ctx={ctx} param={p("peakHold")} label="峰值保持" />
-          <Toggle ctx={ctx} param={p("freeze")} label="冻结" tone="warn" /></div>
-          <button className="btn small" onClick={() => void backend.request("plugin.analysis_reset", { instanceId: plugin.id })}>重置保持</button></Group>
-      </div>}
-  </div>;
-}
-
-function EqBandStrip({ ctx, band, parameter, choose, physical }: {
-  ctx: DeviceContext; band: number; parameter: (band: number, name: string) => Param | undefined; choose: (band: number) => void;
-  physical: (band: number, name: string, fallback: number) => number;
-}) {
-  const type = Math.round(physical(band, "type", 0));
-  const cut = type === 3 || type === 4;
-  const enabled = parameter(band, "enabled");
-  return <div className="dev-controls analysis-toolbar" style={{ ["--accent" as string]: bandVar(band) }}>
-    <Group title="频段"><div className="dev-row" role="tablist" aria-label="选择频段" style={{ gap: 3 }}>
-      {Array.from({ length: 8 }, (_, index) => <button key={index} type="button" role="tab" aria-selected={index === band}
-        className={"dev-chip" + (physical(index, "enabled", 0) >= .5 ? " on" : "")} aria-pressed={index === band}
-        style={{ ["--band" as string]: bandVar(index) }} onClick={() => choose(index)}>{index + 1}</button>)}
+    <div className="dev-controls analysis-toolbar">
+      <Group title="分析"><Segmented ctx={ctx} param={p("fftSize")} labels={["1k", "2k", "4k", "8k", "16k"]} ariaLabel="FFT 大小" /></Group>
+      <Group title="显示"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("averageMs")} label="平均" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={p("slope")} label="斜率" size="s" /></div></Group>
+      <Group title="声道"><Segmented ctx={ctx} param={p("channelMode")} /><Segmented ctx={ctx} param={p("source")} /></Group>
+      <Group title="保持"><div className="dev-row"><Toggle ctx={ctx} param={p("peakHold")} label="峰值保持" />
+        <Toggle ctx={ctx} param={p("freeze")} label="冻结" tone="warn" /></div>
+        <button className="btn small" onClick={() => void backend.request("plugin.analysis_reset", { instanceId: plugin.id })}>重置保持</button></Group>
     </div>
-      <div className="dev-row" style={{ gap: 4 }}><Toggle ctx={ctx} param={enabled} label={(enabled?.normalized ?? 0) >= .5 ? "启用" : "已关闭"} />
-        <Toggle ctx={ctx} param={parameter(band, "solo")} label="独奏" tone="warn" /></div></Group>
-    <Group title="类型"><Segmented ctx={ctx} param={parameter(band, "type")} labels={BAND_TYPES} ariaLabel={`第 ${band + 1} 段类型`} />
-      <Segmented ctx={ctx} param={parameter(band, "channel")} labels={["立体声", "Mid", "Side", "左", "右"]} ariaLabel={`第 ${band + 1} 段声道`} /></Group>
-    <Group title="参数"><div className="dev-row">
-      <DeviceKnob ctx={ctx} param={parameter(band, "frequency")} label="频率" scale="log" size="s" color={bandVar(band)} />
-      {!cut && <DeviceKnob ctx={ctx} param={parameter(band, "gain")} label="增益" bipolar size="s" color={bandVar(band)} />}
-      <DeviceKnob ctx={ctx} param={parameter(band, "q")} label="Q" scale="log" size="s" color={bandVar(band)} />
-      {cut && <DeviceKnob ctx={ctx} param={parameter(band, "slope")} label="斜率" size="s" color={bandVar(band)} />}
-    </div></Group>
   </div>;
 }

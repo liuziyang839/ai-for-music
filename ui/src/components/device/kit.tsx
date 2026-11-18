@@ -63,9 +63,11 @@ export function Group({ title, children, className }: { title?: string; children
 
 // ---------- knob ----------
 const KNOB_SIZE = { s: 26, m: 32, l: 42 } as const;
-export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bipolar, color }: {
+export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bipolar, color, onPreview }: {
   param?: Param; ctx: DeviceContext; label?: string; scale?: "linear" | "log"; size?: keyof typeof KNOB_SIZE;
   bipolar?: boolean; color?: string;
+  /** Normalized value while the knob is being turned (null once released), so displays can follow live. */
+  onPreview?: (normalized: number | null) => void;
 }) {
   const [dragging, setDragging] = useState<number | null>(null);
   const modulated = useStore((s) => param ? s.modulation[`${ctx.plugin.id}:${param.id}`] : undefined);
@@ -87,9 +89,9 @@ export function DeviceKnob({ param, ctx, label, scale = "linear", size = "m", bi
       defaultValue={defaultPosition} automated={param.automated} disabled={!!param.macroId} title={name}
       modulated={modulated === undefined || dragging !== null ? undefined : toPosition(modulated)}
       live={{ method: "plugin.parameter_set", params: { instanceId: ctx.plugin.id, parameterId: param.id },
-        toValue: log ? toNormalized : undefined, onSettled: async () => { setDragging(null); await ctx.reload(); } }}
-      onChange={setDragging}
-      onCommit={async (value) => { try { await ctx.set(param, toNormalized(value)); } finally { setDragging(null); } }} />
+        toValue: log ? toNormalized : undefined, onSettled: async () => { setDragging(null); onPreview?.(null); await ctx.reload(); } }}
+      onChange={(value) => { setDragging(value); onPreview?.(toNormalized(value)); }}
+      onCommit={async (value) => { try { await ctx.set(param, toNormalized(value)); } finally { setDragging(null); onPreview?.(null); } }} />
     <span className="value">{param.macroId ? "宏控" : shown}</span>
   </div>;
 }
