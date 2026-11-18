@@ -30,6 +30,7 @@ inline juce::Colour colourField(const var& p) {
     require(s.length() == 7 && s[0] == '#' && s.substring(1).containsOnly("0123456789abcdefABCDEF"), "color must be #rrggbb");
     return juce::Colour::fromString("ff" + s.substring(1));
 }
+inline constexpr auto freezeGroupProperty = "AFM_FREEZE_GROUP";
 inline constexpr auto instrumentBusProperty = "AFM_INSTRUMENT_BUS";
 inline bool isInstrumentOutputSlot(const te::Plugin& p) {
     return dynamic_cast<const te::RackInstance*>(&p) && p.state.hasProperty(instrumentBusProperty);

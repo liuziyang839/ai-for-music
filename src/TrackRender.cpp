@@ -7,20 +7,28 @@ namespace afm {
 using namespace juce;
 
 Array<te::Plugin*> pluginsToFreeze(te::AudioTrack& track, bool sourceOnly) {
-    auto plugins = userPlugins(track.pluginList);
+    Array<te::Plugin*> plugins;
+    for (auto* plugin : track.pluginList)
+        if (isUserPlugin(plugin) || (isInstrumentOutputSlot(*plugin) && plugin->isEnabled())) plugins.add(plugin);
     if (!sourceOnly) return plugins;
     int lastInstrument = -1;
     for (int i = 0; i < plugins.size(); ++i)
-        if (isInstrumentSlot(*plugins[i])) lastInstrument = i;
+        if (isInstrumentOutputSlot(*plugins[i]) || isInstrumentSlot(*plugins[i])) lastInstrument = i;
     while (plugins.size() > lastInstrument + 1) plugins.removeLast();
     return plugins;
 }
 
 bool canFreezeTrack(te::AudioTrack& track) {
-    if (isMixerTrack(track)) return false;
-    for (auto* slot : userPlugins(track.pluginList))
-        if (managedInstrumentRack(*slot)) return false;
-    return true;
+    return !isMixerTrack(track);
+}
+
+static Array<te::AudioTrack*> freezeTargets(te::AudioTrack& primary) {
+    Array<te::AudioTrack*> targets{&primary};
+    for (auto* track : te::getAudioTracks(primary.edit))
+        if (activeInstrumentOutput(*track)
+            && instrumentOutputSource(*track)["trackId"].toString() == primary.itemID.toString())
+            targets.addIfNotAlreadyThere(track);
+    return targets;
 }
 
 var frozenTrackSnapshot(te::AudioTrack& track) {
@@ -66,7 +74,9 @@ static void copyMixer(te::AudioTrack& source, te::AudioTrack& destination) {
 bool Session::isFreezing(const te::AudioTrack& track) const {
     for (const auto& job : jobs)
         if (!job->collected && job->trackRender && job->trackRender->freeze && !job->trackRender->cancelled
-            && job->trackRender->project == projectFolder && job->trackRender->trackId == track.itemID) return true;
+            && job->trackRender->project == projectFolder
+            && std::any_of(job->trackRender->targets.begin(), job->trackRender->targets.end(),
+                [&](const auto& target) { return target.trackId == track.itemID; })) return true;
     return false;
 }
 
@@ -75,6 +85,7 @@ var Session::startTrackRender(const String& method, const var& p) {
     for (auto& job : jobs) require(job->collected, "Another scan or render is still running");
     auto* source = track(stringField(p, "trackId"));
     const bool freeze = method == "track.freeze";
+    const auto targets = freeze ? freezeTargets(*source) : Array<te::AudioTrack*>{source};
     const bool aux = isInstrumentOutputTrack(*source);
     require(!isMixerTrack(*source) || (!freeze && aux && activeInstrumentOutput(*source)),
         "Choose an audio track, instrument track or active output to render");
@@ -86,8 +97,11 @@ var Session::startTrackRender(const String& method, const var& p) {
     const bool sceneMode = explicitSceneId.isNotEmpty() || hasActiveScenePlayback(*edit, material);
     if (freeze) {
         require(!isFrozenTrack(*source), "This track is already frozen");
-        require(canFreezeTrack(*source), "Freeze is unavailable for multi-output instruments");
-        require(!(bool)source->state["AFM_ARMED"], "Disarm the track before freezing");
+        require(canFreezeTrack(*source), "Freeze from the primary instrument track");
+        for (auto* target : targets) {
+            require(!isFrozenTrack(*target), "This track is already frozen");
+            require(!(bool)target->state["AFM_ARMED"], "Disarm the track before freezing");
+        }
         require(!edit->getTransport().isPlaying(), "Stop playback before freezing");
         if (sceneMode)
             require(!p.hasProperty("startBeat") || numberField(p, "startBeat", 0, 1000000) == 0.0,
@@ -95,11 +109,12 @@ var Session::startTrackRender(const String& method, const var& p) {
         else
             require(!p.hasProperty("startBeat") && !p.hasProperty("endBeat"), "Freeze always renders the whole track");
     }
-    const auto slots = freeze ? pluginsToFreeze(*source, sourceOnly) : Array<te::Plugin*>{};
+    Array<te::Plugin*> slots;
+    if (freeze) for (auto* target : targets) slots.addArray(pluginsToFreeze(*target, sourceOnly));
     require(!sourceOnly || !slots.isEmpty(), "Source-only freeze requires an instrument");
     for (auto* plugin : slots) {
         require(isPluginReady(*plugin), "Plugin is still loading: " + plugin->getName());
-        if (auto* rack = parallelRack(*plugin))
+        if (auto* rack = parallelRack(*plugin) ? parallelRack(*plugin) : managedInstrumentRack(*plugin))
             for (auto* member : rack->type->getPlugins()) require(isPluginReady(*member), "Plugin is still loading: " + member->getName());
     }
     double first = std::numeric_limits<double>::infinity(), last = 0;
@@ -157,13 +172,17 @@ var Session::startTrackRender(const String& method, const var& p) {
     }
     auto assets = projectFolder.getChildFile("Assets");
     require(assets.createDirectory().wasOk(), "Could not prepare project audio assets");
-    const auto bytes = (int64)std::ceil((end + tail + render.seconds) * render.sampleRate) * 8 + 1048576;
+    const auto bytes = (int64)std::ceil((end + tail + render.seconds * targets.size()) * render.sampleRate) * 8 + 1048576;
     const auto free = assets.getBytesFreeOnVolume();
     require(free < 0 || free >= bytes, "Not enough free space for this track render");
-    render.stage = assets.getChildFile(".afm-track-render-" + job->id + ".wav");
-    auto name = File::createLegalFileName(render.trackName).trim().substring(0, 60);
-    if (name.isEmpty()) name = "Track";
-    render.destination = assets.getNonexistentChildFile((freeze ? "Freeze-" : "Bounce-") + name + "-" + job->id.substring(0, 8), ".wav", false);
+    for (auto* target : targets) {
+        auto name = File::createLegalFileName(target->getName()).trim().substring(0, 60);
+        if (name.isEmpty()) name = "Track";
+        const auto suffix = job->id.substring(0, 8) + "-" + target->itemID.toString();
+        render.targets.push_back({target->itemID,
+            assets.getChildFile(".afm-track-render-" + job->id + "-" + target->itemID.toString() + ".wav"),
+            assets.getNonexistentChildFile((freeze ? "Freeze-" : "Bounce-") + name + "-" + suffix, ".wav", false), {}});
+    }
     job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
     job->resultFile = root.getChildFile(".runtime").getChildFile(job->id + ".json");
     job->result = object({{"trackId", render.trackId.toString()}, {"trackName", render.trackName}, {"operation", freeze ? "freeze" : "bounce"}});
@@ -181,14 +200,10 @@ var Session::startTrackRender(const String& method, const var& p) {
                 if (plugin->state.hasProperty(property)) chunk.setProperty(property, plugin->state[property], nullptr);
             render.nativeChunks.addChild(chunk, -1, nullptr);
         }
-        StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
-            "--render", job->snapshotFile.getFullPathName(), render.stage.getFullPathName(), String(render.seconds, 9),
-            job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
-            sourceOnly ? "track_source" : "track_pre_fader", source->itemID.toString(), String(render.sampleRate), "32"};
-        require(job->process.start(args, 0), "Could not start track render worker");
+        require(startTrackRenderWorker(*job), "Could not start track render worker");
         for (auto* plugin : slots) {
             plugin->hideWindowForShutdown();
-            if (auto* rack = parallelRack(*plugin))
+            if (auto* rack = parallelRack(*plugin) ? parallelRack(*plugin) : managedInstrumentRack(*plugin))
                 for (auto* member : rack->type->getPlugins()) member->hideWindowForShutdown();
         }
     } catch (...) {
@@ -201,11 +216,24 @@ var Session::startTrackRender(const String& method, const var& p) {
     return object({{"jobId", id}});
 }
 
+bool Session::startTrackRenderWorker(Job& job) {
+    auto& render = *job.trackRender;
+    const auto& target = render.targets[render.currentTarget];
+    job.resultFile.deleteFile();
+    job.started = Time::getMillisecondCounterHiRes();
+    StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
+        "--render", job.snapshotFile.getFullPathName(), target.stage.getFullPathName(), String(render.seconds, 9),
+        job.resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(render.startSeconds, 9),
+        render.mode == "instrument" ? "track_source" : "track_pre_fader", target.trackId.toString(), String(render.sampleRate), "32"};
+    return job.process.start(args, 0);
+}
+
 void Session::cleanTrackRenderFiles(Job& job) {
     job.snapshotFile.deleteFile();
-    const auto stage = job.trackRender->stage;
-    stage.deleteFile();
-    stage.getSiblingFile(stage.getFileNameWithoutExtension() + ".preroll.wav").deleteFile();
+    for (const auto& target : job.trackRender->targets) {
+        target.stage.deleteFile();
+        target.stage.getSiblingFile(target.stage.getFileNameWithoutExtension() + ".preroll.wav").deleteFile();
+    }
     job.trackRender->nativeChunks.removeAllChildren(nullptr);
 }
 
@@ -213,8 +241,8 @@ void Session::restoreArchivedPlugins(const Array<te::EditItemID>& ids) {
     auto wanted = ids;
     for (auto* plugin : te::getAllPlugins(*edit, true)) {
         if (ids.contains(plugin->itemID))
-            if (auto* rack = parallelRack(*plugin))
-                for (auto* member : rack->type->getPlugins()) wanted.add(member->itemID);
+            if (auto* rack = parallelRack(*plugin) ? parallelRack(*plugin) : managedInstrumentRack(*plugin))
+                for (auto* member : rack->type->getPlugins()) wanted.addIfNotAlreadyThere(member->itemID);
     }
     for (auto* plugin : te::getAllPlugins(*edit, true)) {
         if (!wanted.contains(plugin->itemID) || !dynamic_cast<te::ExternalPlugin*>(plugin)) continue;
@@ -224,24 +252,29 @@ void Session::restoreArchivedPlugins(const Array<te::EditItemID>& ids) {
 }
 
 var Session::unfreezeTrack(te::AudioTrack& track) {
-    auto source = frozenSource(track);
+    const auto source = frozenSource(track);
     require(source.isValid(), "This track is not frozen");
     require(!edit->getTransport().isRecording(), "Stop recording before unfreezing");
     auto& undo = edit->getUndoManager();
-    const auto clips = track.getClips();
-    for (auto* clip : clips) clip->removeFromParent();
-    // The archived prefix must precede any inserts left live by a source-only freeze.
-    int pluginIndex = 0;
+    const auto group = source[freezeGroupProperty].toString();
     Array<te::EditItemID> ids;
-    while (source.getNumChildren() != 0) {
-        auto child = source.getChild(0);
-        if (child.hasType(te::IDs::PLUGIN)) {
-            child.removeProperty("AFM_FROZEN_NAME", &undo);
-            ids.add(te::EditItemID::fromID(child));
-            moveChild(source, track.state, child, pluginIndex++, undo);
-        } else moveChild(source, track.state, child, -1, undo);
+    for (auto* target : te::getAudioTracks(*edit)) {
+        auto archive = frozenSource(*target);
+        if (target != &track && (group.isEmpty() || archive[freezeGroupProperty].toString() != group)) continue;
+        const auto clips = target->getClips();
+        for (auto* clip : clips) clip->removeFromParent();
+        // The archived prefix precedes any inserts left live by a source-only freeze.
+        int pluginIndex = 0;
+        while (archive.getNumChildren() != 0) {
+            auto child = archive.getChild(0);
+            if (child.hasType(te::IDs::PLUGIN)) {
+                child.removeProperty("AFM_FROZEN_NAME", &undo);
+                ids.add(te::EditItemID::fromID(child));
+                moveChild(archive, target->state, child, pluginIndex++, undo);
+            } else moveChild(archive, target->state, child, -1, undo);
+        }
+        target->state.removeChild(archive, &undo);
     }
-    track.state.removeChild(source, &undo);
     undo.perform(new CallbackAction([this, ids] { restoreArchivedPlugins(ids); }, [] {}));
     return true;
 }
@@ -259,72 +292,92 @@ void Session::collectTrackRender(Job& job, const var& result) {
         fail("Project changed during the track render; start it again"); return;
     }
     const auto frames = (int64)result["frames"];
-    if (!render.stage.existsAsFile() || (int)result["sampleRate"] != render.sampleRate || (int)result["bitDepth"] != 32
+    auto& completed = render.targets[render.currentTarget];
+    if (!completed.stage.existsAsFile() || (int)result["sampleRate"] != render.sampleRate || (int)result["bitDepth"] != 32
         || (int)result["channels"] != 2 || !(bool)result["floatingPoint"] || frames <= 0
         || std::abs((double)frames - render.seconds * render.sampleRate) > 2.0) {
         fail("Track render format or duration did not match"); return;
     }
-    if (render.destination.exists() || !render.stage.moveFileTo(render.destination)) {
-        fail("Could not publish the rendered audio"); return;
+    completed.rendered = result;
+    if (++render.currentTarget < render.targets.size()) {
+        if (!startTrackRenderWorker(job)) fail("Could not start the next track render worker");
+        return;
+    }
+    std::vector<File> published;
+    for (const auto& asset : render.targets) {
+        if (asset.destination.exists() || !asset.stage.moveFileTo(asset.destination)) {
+            for (const auto& file : published) file.deleteFile();
+            fail("Could not publish the rendered audio");
+            return;
+        }
+        published.push_back(asset.destination);
     }
     auto& undo = edit->getUndoManager();
     undo.beginNewTransaction(render.freeze ? "track.freeze" : "track.bounce");
     try {
-        auto* source = track(render.trackId.toString());
-        auto* target = source;
         const auto start = te::TimePosition::fromSeconds(render.startSeconds);
-        const auto length = te::TimeDuration::fromSamples(frames, render.sampleRate);
-        if (render.freeze) {
-            auto plugins = pluginsToFreeze(*source, render.mode == "instrument");
-            ValueTree archived("AFM_FROZEN_SOURCE");
-            archived.setProperty("mode", render.mode, nullptr);
-            archived.setProperty("instrument", isInstrumentTrack(*source), nullptr);
-            source->state.addChild(archived, -1, &undo);
-            Array<te::EditItemID> pluginIds;
-            for (auto* plugin : plugins) pluginIds.add(plugin->itemID);
-            undo.perform(new CallbackAction([] {}, [this, pluginIds] { restoreArchivedPlugins(pluginIds); }));
-            const auto clips = source->getClips();
-            for (auto* clip : clips) moveChild(source->state, archived, clip->state, -1, undo);
-            for (auto* plugin : plugins) {
-                auto chunk = render.nativeChunks.getChildWithProperty("instanceId", plugin->itemID.toString());
-                if (chunk.isValid()) for (const auto& property : {te::IDs::state, te::IDs::programNum}) {
-                    if (chunk.hasProperty(property)) plugin->state.setProperty(property, chunk[property], nullptr);
-                    else plugin->state.removeProperty(property, nullptr);
+        Array<var> files;
+        auto operation = render.freeze ? "freeze" : "bounce";
+        auto archivedIds = std::make_shared<Array<te::EditItemID>>();
+        if (render.freeze)
+            undo.perform(new CallbackAction([] {}, [this, archivedIds] { restoreArchivedPlugins(*archivedIds); }));
+        for (const auto& asset : render.targets) {
+            auto* source = track(asset.trackId.toString());
+            auto* target = source;
+            if (render.freeze) {
+                auto plugins = pluginsToFreeze(*source, render.mode == "instrument");
+                ValueTree archived("AFM_FROZEN_SOURCE");
+                archived.setProperty("mode", render.mode, nullptr);
+                archived.setProperty("instrument", isInstrumentTrack(*source), nullptr);
+                if (render.targets.size() > 1) archived.setProperty(freezeGroupProperty, job.id, nullptr);
+                source->state.addChild(archived, -1, &undo);
+                const auto clips = source->getClips();
+                for (auto* clip : clips) moveChild(source->state, archived, clip->state, -1, undo);
+                for (auto* plugin : plugins) {
+                    archivedIds->add(plugin->itemID);
+                    auto chunk = render.nativeChunks.getChildWithProperty("instanceId", plugin->itemID.toString());
+                    if (chunk.isValid()) for (const auto& property : {te::IDs::state, te::IDs::programNum}) {
+                        if (chunk.hasProperty(property)) plugin->state.setProperty(property, chunk[property], nullptr);
+                        else plugin->state.removeProperty(property, nullptr);
+                    }
+                    plugin->state.setProperty("AFM_FROZEN_NAME", plugin->getName(), &undo);
+                    moveChild(source->state, archived, plugin->state, -1, undo);
                 }
-                plugin->state.setProperty("AFM_FROZEN_NAME", plugin->getName(), &undo);
-                moveChild(source->state, archived, plugin->state, -1, undo);
-            }
-        } else {
-            auto added = edit->insertNewAudioTrack(te::TrackInsertPoint(*source, false), nullptr);
-            require(added != nullptr, "Could not create the rendered audio track");
-            target = added.get();
-            target->setName(render.trackName.substring(0, 115) + " - Audio");
-            target->setColour(source->getColour());
-            target->state.setProperty("AFM_KIND", "audio", &undo);
-            copyMixer(*source, *target);
-            if (render.muteSource) {
-                // Tracktion's convenience setters intentionally skip the undo manager.
-                if (source->isSolo(false)) {
-                    source->state.setProperty(te::IDs::solo, false, &undo);
-                    target->state.setProperty(te::IDs::solo, true, &undo);
+            } else {
+                auto added = edit->insertNewAudioTrack(te::TrackInsertPoint(*source, false), nullptr);
+                require(added != nullptr, "Could not create the rendered audio track");
+                target = added.get();
+                target->setName(render.trackName.substring(0, 115) + " - Audio");
+                target->setColour(source->getColour());
+                target->state.setProperty("AFM_KIND", "audio", &undo);
+                copyMixer(*source, *target);
+                if (render.muteSource) {
+                    if (source->isSolo(false)) {
+                        source->state.setProperty(te::IDs::solo, false, &undo);
+                        target->state.setProperty(te::IDs::solo, true, &undo);
+                    }
+                    source->state.setProperty(te::IDs::mute, true, &undo);
                 }
-                source->state.setProperty(te::IDs::mute, true, &undo);
+                syncTrackOutputs(*edit);
             }
-            syncTrackOutputs(*edit);
+            const auto assetFrames = (int64)asset.rendered["frames"];
+            const auto length = te::TimeDuration::fromSamples(assetFrames, render.sampleRate);
+            auto clip = target->insertWaveClip(target->getName(), asset.destination, {{start, start + length}, {}}, false);
+            require(clip != nullptr, "Could not insert the rendered audio clip");
+            clip->setAutoTempo(false);
+            clip->setAutoPitch(false);
+            clip->setSyncType(te::Clip::syncAbsolute);
+            clip->setFadeIn({});
+            clip->setFadeOut({});
+            files.add(object({{"ok", true}, {"operation", operation}, {"trackName", source->getName()},
+                {"sourceTrackId", source->itemID.toString()}, {"trackId", target->itemID.toString()}, {"clipId", clip->itemID.toString()},
+                {"path", asset.destination.getFullPathName()}, {"frames", assetFrames}, {"sampleRate", render.sampleRate},
+                {"startSeconds", render.startSeconds}, {"tailSeconds", render.tailSeconds}, {"sourceMuted", render.muteSource},
+                {"peak", asset.rendered["peak"]}, {"rms", asset.rendered["rms"]}}));
         }
-        auto clip = target->insertWaveClip(target->getName(), render.destination, {{start, start + length}, {}}, false);
-        require(clip != nullptr, "Could not insert the rendered audio clip");
-        clip->setAutoTempo(false);
-        clip->setAutoPitch(false);
-        clip->setSyncType(te::Clip::syncAbsolute);
-        clip->setFadeIn({});
-        clip->setFadeOut({});
         settleClipOrder(*edit);
-        job.result = object({{"ok", true}, {"operation", render.freeze ? "freeze" : "bounce"}, {"trackName", render.trackName},
-            {"sourceTrackId", render.trackId.toString()}, {"trackId", target->itemID.toString()}, {"clipId", clip->itemID.toString()},
-            {"path", render.destination.getFullPathName()}, {"frames", frames}, {"sampleRate", render.sampleRate},
-            {"startSeconds", render.startSeconds}, {"tailSeconds", render.tailSeconds}, {"sourceMuted", render.muteSource},
-            {"peak", result["peak"]}, {"rms", result["rms"]}});
+        job.result = files.getFirst().clone();
+        if (files.size() > 1) job.result.getDynamicObject()->setProperty("files", files);
         ++revision;
         undo.beginNewTransaction();
         cleanTrackRenderFiles(job);
@@ -333,7 +386,7 @@ void Session::collectTrackRender(Job& job, const var& result) {
         undo.undoCurrentTransactionOnly();
         undo.beginNewTransaction();
         syncTrackOutputs(*edit);
-        render.destination.deleteFile();
+        for (const auto& file : published) file.deleteFile();
         fail(String(error.what()));
     }
 }

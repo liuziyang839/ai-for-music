@@ -99,12 +99,16 @@ var instrumentOutputSource(te::AudioTrack& track) {
     if (auto* slot = outputSlot(track))
         return object({{"trackId", slot->getSidechainSourceID().toString()}, {"busIndex", (int)slot->state[instrumentBusProperty]},
             {"enabled", slot->isEnabled()}});
+    if (auto archive = frozenSource(track); archive.hasProperty(freezeGroupProperty))
+        for (const auto& slot : archive)
+            if (slot.hasProperty(instrumentBusProperty))
+                return object({{"trackId", te::EditItemID::fromVar(slot[te::IDs::sidechainSourceID]).toString()},
+                    {"busIndex", (int)slot[instrumentBusProperty]}, {"enabled", true}});
     return {};
 }
 
 bool activeInstrumentOutput(te::AudioTrack& track) {
-    if (auto* slot = outputSlot(track)) return slot->isEnabled();
-    return false;
+    return (bool)instrumentOutputSource(track)["enabled"];
 }
 
 static te::RackInstance* insertRack(te::PluginList& chain, ValueTree state, int index) {

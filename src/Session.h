@@ -300,6 +300,7 @@ private:
     var cancelExport(const String&);
     var startTrackRender(const String&, const var&);
     var unfreezeTrack(te::AudioTrack&);
+    bool startTrackRenderWorker(Job&);
     void collectTrackRender(Job&, const var&);
     void cleanTrackRenderFiles(Job&);
     void restoreArchivedPlugins(const juce::Array<te::EditItemID>&);
@@ -333,7 +334,14 @@ private:
         bool cancelled = false;
     };
     struct TrackRender {
-        juce::File project, stage, destination;
+        struct Target {
+            te::EditItemID trackId;
+            juce::File stage, destination;
+            var rendered;
+        };
+        juce::File project;
+        std::vector<Target> targets;
+        size_t currentTarget = 0;
         te::EditItemID trackId;
         String mode, trackName;
         juce::int64 revision = 0;
