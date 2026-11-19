@@ -2,11 +2,18 @@
 import argparse
 from collections import Counter, defaultdict
 import csv
+from difflib import SequenceMatcher
 from functools import lru_cache
 import gzip
+from io import TextIOWrapper
+from itertools import groupby
 import json
 from pathlib import Path
 import re
+from typing import NamedTuple
+import unicodedata
+from urllib.parse import unquote
+from zipfile import ZipFile
 
 QUALITIES = (
     "major", "minor", "diminished", "augmented", "sus2", "sus4", "power",
@@ -67,7 +74,6 @@ TOP_CONTEXTS = (144, 112, 72)
 REQUIRED_BYTES = 400_000
 TOTAL_BYTES = 4_000_000
 CORPUS_MIN_SONGS = 300
-RULES_ONLY = {"classical"}  # Preserve the original corpus-free general preset.
 KEY_PROFILES = (
     (6, -4, 2, -3, 3, 3, -4, 4, -3, 2, -2, 1),
     (6, -4, 1, 3, -4, 3, -4, 4, 2, -3, 2, 0),
@@ -248,7 +254,7 @@ def chordonomicon(path):
             yield buckets, None, [row["chords"].split()] if buckets else ()
 
 
-def jazzstandards(path):
+def jazzstandards(path, with_identity=False):
     for song in json.loads(path.read_text(encoding="utf-8-sig")):
         rhythm = song.get("Rhythm", "").lower()
         buckets = ["jazz"]
@@ -265,14 +271,16 @@ def jazzstandards(path):
             # Count the main section once; alternative endings are separate phrases.
             sections.extend(re.split(r"[|,]", ending) for ending in endings[:-1])
             sections.append(re.split(r"[|,]", "|".join([main, *endings[-1:]])))
-        yield buckets, parse_key(song.get("Key"), "jazzstandards"), sections
+        record = (buckets, parse_key(song.get("Key"), "jazzstandards"), sections)
+        yield Track(*record, song.get("Title", ""), (song.get("Composer", ""),)) if with_identity else record
 
 
-def jht(path):
+def jht(path, with_identity=False):
     for song in json.loads(path.read_text(encoding="utf-8-sig")):
         meter = song.get("meter") or {}
         buckets = ("jazz", "waltz") if (meter.get("numerator"), meter.get("denominator")) == (3, 4) else ("jazz",)
-        yield buckets, parse_key(song.get("key"), "jht"), [song["chords"]]
+        record = (buckets, parse_key(song.get("key"), "jht"), [song["chords"]])
+        yield Track(*record, song.get("title", ""), (song.get("composers", ""),)) if with_identity else record
 
 
 PITCH_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
@@ -366,42 +374,446 @@ def dcml_local_root(global_key, local_key):
     return root % 12
 
 
+def dcml_sections(rows):
+    sections = [[]]
+    key = None
+    previous_mc = 0
+    for row in rows:
+        chord = row["chord"]
+        if not chord:
+            continue
+        row_key = parse_key(row["globalkey"], "jht")
+        key = key or row_key
+        # Count local tonicizations in absolute pitches, retaining the movement's global key.
+        local_root = dcml_local_root(row_key, row["localkey"]) if row_key else None
+        suffix = DCML_TYPES.get(row["chord_type"])
+        mc = int(row["mc"])
+        if mc < previous_mc and sections[-1]:
+            sections.append([])
+        previous_mc = mc
+        if chord == "@none":
+            symbol = "N"
+        elif local_root is None or suffix is None or not row["root"]:
+            symbol = "?"
+        else:
+            # DCML root and bass are fifth offsets from the local tonic.
+            root = (local_root + 7 * int(row["root"])) % 12
+            symbol = PITCH_NAMES[root] + suffix
+            if row["bass_note"]:
+                bass = (local_root + 7 * int(row["bass_note"])) % 12
+                if bass != root:
+                    symbol += "/" + PITCH_NAMES[bass]
+        sections[-1].append(symbol)
+    return key, sections
+
+
 def dcml(path, bucket):
     for motion in sorted(path.glob("*.harmonies.tsv")):
-        sections = [[]]
-        key = None
-        previous_mc = 0
         with motion.open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.DictReader(stream, delimiter="\t"):
-                chord = row["chord"]
-                if not chord:
-                    continue
-                if key is None:
-                    key = parse_key(row["globalkey"], "jht")
-                # Count local tonicizations in absolute pitches, retaining the movement's global key.
-                if key is None:
-                    continue
-                row_key = parse_key(row["globalkey"], "jht")
-                local_root = dcml_local_root(row_key, row["localkey"]) if row_key else None
-                suffix = DCML_TYPES.get(row["chord_type"])
-                mc = int(row["mc"])
-                if mc < previous_mc and sections[-1]:
-                    sections.append([])
-                previous_mc = mc
-                if chord == "@none":
-                    symbol = "N"
-                elif local_root is None or suffix is None or not row["root"]:
-                    symbol = "?"
-                else:
-                    # DCML root and bass are fifth offsets from the local tonic.
-                    root = (local_root + 7 * int(row["root"])) % 12
-                    symbol = PITCH_NAMES[root] + suffix
-                    if row["bass_note"]:
-                        bass = (local_root + 7 * int(row["bass_note"])) % 12
-                        if bass != root:
-                            symbol += "/" + PITCH_NAMES[bass]
-                sections[-1].append(symbol)
+            key, sections = dcml_sections(csv.DictReader(stream, delimiter="\t"))
         yield (bucket,), key, sections
+
+
+def tonal_piano(path, existing):
+    with ZipFile(path) as archive, archive.open("dcml_corpora.expanded.tsv") as raw:
+        rows = csv.DictReader(TextIOWrapper(raw, encoding="utf-8"), delimiter="\t")
+        for (corpus, piece), group in groupby(rows, key=lambda row: (row["corpus"], row["piece"])):
+            source = "dcml-" + corpus
+            bucket = DCML_SOURCES.get(source, "romantic")
+            duplicate = source if piece in existing.get(source, ()) else ""
+            key, sections = dcml_sections(group)
+            yield f"tonal-piano/{corpus}", Track(("classical", bucket), key, sections, piece, (), duplicate)
+
+
+class Track(NamedTuple):
+    buckets: tuple
+    key: tuple | None
+    sections: list
+    title: str
+    credits: tuple
+    known_duplicate: str = ""
+
+
+def identity_text(text):
+    text = unicodedata.normalize("NFKD", unquote(text).casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return re.sub(r"[^\w]+", " ", text.replace("’", "").replace("'", "")).strip()
+
+
+def title_key(title):
+    if not isinstance(title, str):
+        return ""
+    title = re.sub(r"\s*[\[(](?:feat\.? |live\b|remaster\b|radio edit\b)[^\])]*[\])]$", "", title, flags=re.I)
+    return identity_text(title).replace(" ", "")
+
+
+def credit_keys(credits):
+    for credit in credits:
+        if isinstance(credit, (list, tuple)):
+            yield from credit_keys(credit)
+            continue
+        if not isinstance(credit, str):
+            continue
+        for person in re.split(r"\s*[;&]\s*|\band\b", credit, flags=re.I):
+            name = identity_text(person)
+            if name and name not in {"traditional", "trad", "unknown", "anonymous", "various", "n a"}:
+                key = "".join(sorted(name.split()))
+                yield "bachjohannsebastian" if key in ("bach", "bachjs") else key
+
+
+class SongIndex:
+    """Require matching credits before allowing small differences in titles."""
+    def __init__(self):
+        self.titles = defaultdict(dict)
+
+    def find(self, track):
+        title = title_key(track.title)
+        if not title:
+            return None
+        for credit in credit_keys(track.credits):
+            titles = self.titles.get(credit, {})
+            if title in titles:
+                return titles[title]
+            if len(title) >= 10:
+                for candidate, source in titles.items():
+                    if (abs(len(title) - len(candidate)) <= 2 and title[:2] == candidate[:2]
+                            and re.findall(r"\d+", title) == re.findall(r"\d+", candidate)
+                            and SequenceMatcher(None, title, candidate, autojunk=False).ratio() >= .92):
+                        return source
+        return None
+
+    def add(self, track, source):
+        title = title_key(track.title)
+        if title:
+            for credit in credit_keys(track.credits):
+                self.titles[credit].setdefault(title, source)
+
+
+def parse_jams_key(label):
+    label = label.replace(":", " ").strip()
+    label = re.sub(r"\s+(minor|major)or$", r" \1", label, flags=re.I)
+    return parse_key(label.replace(" ", ""), "jams" if " " in label else "jht")
+
+
+def roman_symbol(label):
+    """Read ChoCo's key-prefixed Roman numerals, including figured-bass inversions."""
+    if label in ("N", "X"):
+        return label
+    key_text, colon, numeral = label.partition(":")
+    key = parse_jams_key(key_text) if colon else None
+    if key is None:
+        return "?"
+    chord, slash, applied = numeral.replace("♭", "b").replace("♯", "#").partition("/")
+    if slash:
+        root = dcml_local_root(key, applied)
+        if root is None:
+            return "?"
+        key = root, "major" if applied.split("/")[0].isupper() else "minor"
+    match = re.fullmatch(r"([b#]*)([ivIV]+)([o°ø+Mm]?)(64|65|43|42|2|6|7|9|11|13)?", chord)
+    if not match or match[2].upper() not in DEGREES:
+        return "?"
+    accidental, degree, modifier, figure = match.groups()
+    root = dcml_local_root(key, accidental + degree)
+    seventh = figure in ("65", "43", "42", "2", "7", "9", "11", "13")
+    if modifier in ("o", "°", "ø"):
+        suffix = ("m7b5" if modifier == "ø" else "dim7") if seventh else "dim"
+    elif modifier == "+":
+        suffix = "aug"
+    elif modifier == "M":
+        suffix = "maj7" if seventh else ""
+    elif degree.islower() or modifier == "m":
+        suffix = "m9" if figure in ("9", "11", "13") else "m7" if seventh else "m"
+    else:
+        suffix = figure if figure in ("9", "11", "13") else "7" if seventh else ""
+    steps = {"6": 1, "64": 2, "65": 1, "43": 2, "42": 3, "2": 3}
+    intervals = {"m": (0, 3, 7), "m7": (0, 3, 7, 10), "m7b5": (0, 3, 6, 10),
+                 "dim": (0, 3, 6), "dim7": (0, 3, 6, 9), "aug": (0, 4, 8, 10),
+                 "maj7": (0, 4, 7, 11)}
+    symbol = PITCH_NAMES[root] + suffix
+    if figure in steps:
+        bass = intervals.get(suffix, (0, 4, 7, 10))[steps[figure]]
+        symbol += "/" + PITCH_NAMES[(root + bass) % 12]
+    return symbol
+
+
+def bcmh_track(text):
+    """Read the published five-spine **harm files, keeping fermata boundaries."""
+    title, composer, local_key, key = "", "", "", None
+    sections = [[]]
+    for line in text.splitlines():
+        token = line.split("\t", 1)[0]
+        if line.startswith("!!!OTL@@DE:"):
+            title = line.split(":", 1)[1].strip()
+        elif line.startswith("!!!COM:"):
+            composer = line.split(":", 1)[1].strip()
+        elif re.fullmatch(r"\*[A-Ga-g][#b-]?:", token):
+            local_key = token[1:-1]
+            key = key or parse_jams_key(local_key)
+        elif token and token[0] not in "!*=.":
+            if ":" in token:
+                local_key, token = token.split(":", 1)
+            numeral = token.rstrip(";")
+            if numeral == "V(64)":
+                numeral = "i64" if local_key[:1].islower() else "I64"
+            sections[-1].append(roman_symbol(f"{local_key}:{numeral}"))
+            if token.endswith(";"):
+                sections.append([])
+    return Track(("classical", "baroque"), key, sections, title, (composer,))
+
+
+def bcmh(path):
+    with ZipFile(path) as archive:
+        for name in sorted(archive.namelist()):
+            member = Path(name)
+            if member.parent.name == "annotated" and member.suffix == ".krn":
+                yield bcmh_track(archive.read(name).decode("utf-8-sig"))
+
+
+def jams_chord(label):
+    root, colon, suffix = label.partition(":")
+    if colon and suffix.startswith("("):
+        # Harte also permits an explicit interval list in place of a quality.
+        intervals, _, bass = suffix.partition(")")
+        degrees = set(intervals.lstrip("(").split(",")) - {"1"}
+        ordered = ("b2", "2", "b3", "3", "4", "b5", "5", "#5", "6", "bb7", "b7", "7", "9")
+        pitches = (1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 11, 14)
+        quality = pitch_set_quality(frozenset(p for d, p in zip(ordered, pitches) if d in degrees))
+        if quality is None:
+            return "?"
+        suffix = quality + bass
+    return pop909_symbol(root + colon + suffix) if colon else label
+
+
+def jams_sections(document, prefer_roman=False):
+    annotations = [a for a in document["annotations"] if a["data"]]
+    by_kind = defaultdict(list)
+    for annotation in annotations:
+        by_kind[annotation["namespace"]].append(annotation["data"])
+    keys = sorted((data for data in by_kind["key_mode"]), key=len)
+    durations = Counter()
+    for event in keys[0] if keys else ():
+        key = parse_jams_key(event["value"])
+        if key:
+            durations[key] += event["duration"]
+    key = durations.most_common(1)[0][0] if durations else None
+    absolute = (by_kind["chord_harte"] or by_kind["chord"] or [[]])[0]
+    roman = (by_kind["chord_roman"] or [[]])[0]
+    if roman and (prefer_roman or not absolute):
+        fallback = {event["time"]: jams_chord(event["value"]) for event in absolute}
+        events = [(event, roman_symbol(event["value"])) for event in roman]
+        events = [(event, fallback.get(event["time"], "?") if symbol == "?" else symbol)
+                  for event, symbol in events]
+    else:
+        events = [(event, jams_chord(event["value"])) for event in absolute]
+    boundaries = sorted({event["time"] for data in keys if len(data) > 1 for event in data[1:]}
+                        | {event["time"] for data in by_kind["segment_open"] for event in data})
+    markers = iter(boundaries)
+    boundary = next(markers, float("inf"))
+    sections = [[]]
+    for event, symbol in events:
+        while event["time"] >= boundary:
+            if sections[-1]:
+                sections.append([])
+            boundary = next(markers, float("inf"))
+        sections[-1].append(symbol)
+    return key, sections
+
+
+CHOCO_BUCKETS = {
+    "biab-internet-corpus": ("pop",), "billboard": ("pop",), "casd": ("pop",),
+    "isophonics": ("pop",), "jaah": ("jazz",), "jazz-corpus": ("jazz",),
+    "nottingham": ("folk",), "real-book": ("jazz",), "robbie-williams": ("pop",),
+    "rock-corpus": ("rock",), "rwc-pop": ("pop",), "uspop2002": ("pop",),
+    "schubert-winterreise-score": ("classical", "romantic"),
+    "schubert-winterreise-audio": ("classical", "romantic"),
+    "mozart-piano-sonatas": ("classical", "classicism"),
+    "weimar": ("jazz",), "when-in-rome": ("classical",), "wikifonia": ("pop",),
+}
+IREAL_BUCKETS = {
+    "bossa nova": ("jazz", "bossa"), "samba": ("jazz", "bossa"),
+    "latin": ("jazz",), "bolero": ("jazz",),
+    "ballad": ("jazz", "ballad_jazz"), "waltz": ("jazz", "waltz"),
+    "pop": ("pop",), "pop ballad": ("pop",), "rock": ("rock",),
+    "rock pop": ("rock", "pop"), "rock ballad": ("rock",),
+    "folk rock": ("folk", "rock"), "soul": ("soul",), "funk": ("funk_disco",),
+    "rnb": ("rnb",), "country": ("country",), "country ballad": ("country",),
+}
+MODAL_TUNES = {
+    ("sowhat", "davismiles"), ("sowhat", "coltranejohn"), ("milestones", "davismiles"),
+    ("milestonesnew", "davismiles"), ("passiondance", "mccoytyner"),
+    ("littlesunflower", "freddiehubbard"),
+    ("maidenvoyage", "hancockherbie"), ("impressions", "coltranejohn"),
+    ("footprints", "shorterwayne"), ("footprints", "shorter"),
+    ("myfavoritethings", "coltranejohn"),
+}
+
+
+def choco_track(partition, document, dcml_existing):
+    meta, labels = document["file_metadata"], document["sandbox"]
+    title = meta.get("title", "").strip()
+    composers = tuple(labels.get("composers") or ())
+    performers = tuple(labels.get("performers") or ())
+    credits = (meta.get("artist", ""), *composers, *performers)
+    genre = labels.get("genre", "").strip().lower()
+    buckets = list(CHOCO_BUCKETS.get(partition, ()))
+    duplicate = ""
+    if partition == "ireal-pro":
+        buckets = list(IREAL_BUCKETS.get(genre, ("jazz",)))
+        if "swing" in genre:
+            buckets.append("swing")
+        if "blues" in genre:
+            buckets = ["blues", "jazz"]
+    if partition == "when-in-rome":
+        names = " ".join(composers).lower()
+        collection = str(labels.get("collection") or "").lower()
+        if any(name in names for name in ("bach", "monteverdi", "handel", "purcell")):
+            buckets.append("baroque")
+        elif any(name in names for name in ("haydn", "mozart", "beethoven")):
+            buckets.append("classicism")
+        else:
+            buckets.append("romantic")
+        if "beethoven" in names:
+            quartet = re.search(r"\bQuartet No\. (\d+)", title, flags=re.I)
+            movement = str(labels.get("movement") or "")
+            if quartet and movement.isdecimal() and any(
+                piece.startswith(f"n{int(quartet[1]):02d}op") and piece.endswith(f"_{int(movement):02d}")
+                for piece in dcml_existing.get("dcml-ABC", ())
+            ):
+                duplicate = "dcml-ABC"
+            sonata = re.search(r"\bPiano Sonata (\d+)", title, flags=re.I)
+            if sonata and movement.isdecimal():
+                piece = f"{int(sonata[1]):02d}-{int(movement)}"
+                if piece in dcml_existing.get("dcml-beethoven_piano_sonatas", ()):
+                    duplicate = "dcml-beethoven_piano_sonatas"
+        if "schumann" in names and "kinderszenen" in collection and dcml_existing.get("dcml-schumann_kinderszenen"):
+            duplicate = "dcml-schumann_kinderszenen"
+        # Reused movement titles such as Allegro need their work/number context.
+        title = " ".join((title, collection, str(labels.get("movement") or ""))).strip()
+    if partition == "mozart-piano-sonatas":
+        if len(dcml_existing.get("dcml-mozart_piano_sonatas", ())) == 54:
+            duplicate = "dcml-mozart_piano_sonatas"
+        title += " movement " + str(labels.get("movement_no"))
+    if partition in ("weimar", "ireal-pro", "jaah"):
+        if any((title_key(title), credit) in MODAL_TUNES for credit in credit_keys(credits)):
+            buckets.append("modal_jazz")
+    key, sections = jams_sections(document, prefer_roman=partition == "rock-corpus")
+    return Track(tuple(buckets), key, sections, title, credits, duplicate)
+
+
+CHOCO_ORDER = (
+    "weimar", "schubert-winterreise-score", "schubert-winterreise-audio", "ireal-pro",
+    "jaah", "rock-corpus", "rwc-pop", "isophonics", "billboard", "casd", "robbie-williams",
+    "uspop2002", "mozart-piano-sonatas", "when-in-rome", "jazz-corpus", "real-book",
+    "nottingham", "wikifonia", "biab-internet-corpus",
+)
+
+
+def choco(path, dcml_existing):
+    with ZipFile(path) as archive:
+        members = defaultdict(list)
+        for name in archive.namelist():
+            member = Path(name)
+            if member.parent.name == "jams" and member.suffix == ".jams":
+                members[member.stem.partition("_")[0]].append(name)
+        for partition in CHOCO_ORDER:
+            for name in sorted(members[partition]):
+                yield f"choco/{partition}", choco_track(partition, json.loads(archive.read(name)), dcml_existing)
+
+
+PITCH_SET_SUFFIX = {
+    (4, 7): "maj", (3, 7): "m", (3, 6): "dim", (4, 8): "aug",
+    (2, 7): "sus2", (5, 7): "sus4", (7,): "5", (4, 7, 9): "6",
+    (3, 7, 9): "m6", (4, 7, 10): "7", (4, 7, 11): "maj7", (3, 7, 10): "m7",
+    (3, 6, 10): "m7b5", (3, 6, 9): "dim7", (3, 7, 11): "mmaj7",
+    (4, 7, 14): "add9", (4, 7, 10, 14): "9", (4, 7, 11, 14): "maj9", (3, 7, 10, 14): "m9",
+    (3, 7, 14): "madd9", (5, 7, 10): "7sus4", (2, 7, 10): "7sus2",
+}
+
+
+def pitch_set_quality(pitches):
+    exact = PITCH_SET_SUFFIX.get(tuple(sorted(pitches)))
+    if exact:
+        return exact
+    # Preserve the underlying quality when additional upper extensions are present.
+    for intervals in sorted(PITCH_SET_SUFFIX, key=len, reverse=True):
+        if len(intervals) >= 2 and set(intervals) <= pitches:
+            return PITCH_SET_SUFFIX[intervals]
+    return None
+
+
+SHEET_ARTISTS = {
+    **dict.fromkeys(("nintendo", "sega", "game-freak", "pokemon-mystery-dungeon",
+                     "the-legend-of-zelda", "super-mario-world", "legend-of-zelda---ocarina-of-time",
+                     "mario-party-3", "super-mario-galaxy", "final-fantasy-x-2", "kingdom-hearts",
+                     "mario-kart-64", "pokemon-blue-and-red", "league-of-legends"), "game"),
+    **dict.fromkeys(("tatsuro-yamashita", "mariya-takeuchi", "maria-takeuchi"), "city_pop"),
+    **dict.fromkeys(("claude-debussy", "maurice-ravel", "erik-satie"), "impressionism"),
+    "johann-sebastian-bach": "baroque",
+}
+ANIME_CREDITS = {
+    "joe-hisaishi": {"laputa-castle-in-the-sky-main-theme", "merry-go-round-of-life",
+                    "path-of-the-wind---totoro", "princess-mononoke-theme", "spirited-away-main-theme"},
+    "yoko-kanno": {"cowboy-bebop---rain", "cowboy-bebop-theme"},
+    "yugo-kanno": {"il-vento-doro"},
+}
+CANTOPOP_CREDITS = {("sammi-cheng", "we-grew-this-way")}  # 2019 Cantopop corpus, C1903.
+
+
+def sheetsage_symbol(event):
+    root = event["root_pitch_class"]
+    intervals = event["root_position_intervals"]
+    if root is None or not intervals:
+        return "N"
+    pitches, pitch = [0], 0
+    for interval in intervals:
+        pitch += interval
+        pitches.append(pitch)
+    suffix = pitch_set_quality(frozenset(pitches[1:]))
+    if suffix is None:
+        return "?"
+    inversion = event["inversion"]
+    bass = "/" + PITCH_NAMES[(root + pitches[inversion]) % 12] if 0 < inversion < len(pitches) else ""
+    return PITCH_NAMES[root] + suffix + bass
+
+
+def sheetsage(path):
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        clips = json.load(stream)
+    ranked = sorted(clips.items(), key=lambda pair: (
+        -len(pair[1]["annotations"]["harmony"] or []), pair[0]))
+    for _, clip in ranked:
+        annotation, meta = clip["annotations"], clip["hooktheory"]
+        artist = meta["artist"]
+        bucket = SHEET_ARTISTS.get(artist, "pop")
+        if meta["song"] in ANIME_CREDITS.get(artist, ()):
+            bucket = "anime_score"
+        if (artist, meta["song"]) in CANTOPOP_CREDITS:
+            bucket = "cantopop"
+        buckets = (bucket,)
+        if bucket == "city_pop":
+            buckets += ("jpop",)
+        if bucket in ("baroque", "impressionism"):
+            buckets += ("classical",)
+        keys = annotation["keys"] or []
+        key = None
+        if keys:
+            tonic = keys[0]["tonic_pitch_class"]
+            steps = keys[0]["scale_degree_intervals"]
+            if steps and tonic is not None:
+                key = tonic, "minor" if sum(steps[:2]) == 3 else "major"
+        sections = [[]]
+        boundaries = iter(change["beat"] for change in keys[1:])
+        boundary = next(boundaries, float("inf"))
+        end = None
+        for event in annotation["harmony"] or ():
+            change = event["onset"] >= boundary
+            while event["onset"] >= boundary:
+                boundary = next(boundaries, float("inf"))
+            if sections[-1] and (change or (end is not None and event["onset"] > end + 1e-6)):
+                sections.append([])
+            sections[-1].append(sheetsage_symbol(event))
+            end = event["offset"]
+        yield Track(buckets, key, sections, meta["song"], (artist,))
 
 
 def normalized_sections(raw_sections, source, audit):
@@ -458,28 +870,64 @@ def prune(counts, minimum, top_next, top_contexts):
     }
 
 
-def collect(dataset_dir, include_supplements=True):
+def collect(dataset_dir, include_supplements=True, include_data2=True):
     counts = defaultdict(lambda: (Counter(), Counter(), Counter()))
     samples, audit, source_summary = Counter(), defaultdict(Counter), {}
     sources = {
         "chordonomicon": chordonomicon(dataset_dir / "chordonomicon/chordonomicon_v2.csv"),
-        "jazzstandards": jazzstandards(dataset_dir / "jazzstandards/JazzStandards.json"),
-        "jht": jht(dataset_dir / "jht/treebank.json"),
+        "jazzstandards": jazzstandards(dataset_dir / "jazzstandards/JazzStandards.json", with_identity=True),
+        "jht": jht(dataset_dir / "jht/treebank.json", with_identity=True),
     }
     if include_supplements and (dataset_dir / "pop909").is_dir():
         sources["pop909"] = pop909(dataset_dir / "pop909")
+    dcml_existing = {}
     for name, bucket in DCML_SOURCES.items():
         if include_supplements and (dataset_dir / name).is_dir():
             sources[name] = dcml(dataset_dir / name, bucket)
+            dcml_existing[name] = {
+                file.name.removesuffix(".harmonies.tsv") for file in (dataset_dir / name).glob("*.harmonies.tsv")
+            }
+    archive = dataset_dir / "choco/choco-v1.0.0-data.zip"
+    piano = dataset_dir / "dcml-tonal-piano/dcml_corpora.zip"
+    chorales = dataset_dir / "bcmh/BCMH_dataset.zip"
+    sheet = dataset_dir / "sheetsage/Hooktheory.json.gz"
+    has_data2 = include_supplements and include_data2
+    has_classical_supplements = has_data2 and any(path.is_file() for path in (archive, piano, chorales, sheet))
+    supplements = {}
+    if has_data2:
+        if chorales.is_file():
+            supplements["bcmh"] = bcmh(chorales)
+        if piano.is_file():
+            for source, track in tonal_piano(piano, dcml_existing):
+                supplements.setdefault(source, []).append(track)
+        if archive.is_file():
+            for source, track in choco(archive, dcml_existing):
+                supplements.setdefault(source, []).append(track)
+        if sheet.is_file():
+            supplements["sheetsage"] = sheetsage(sheet)
+    sources.update(supplements)
+    index = SongIndex()
     for name, songs in sources.items():
         read, used, inferred = 0, 0, 0
-        for buckets, key, raw in songs:
+        for song in songs:
             read += 1
+            track = song if isinstance(song, Track) else None
+            buckets, key, raw = song[:3]
             if not buckets:
                 continue
+            if has_classical_supplements and name in DCML_SOURCES:
+                buckets = (*buckets, "classical")
             sections = list(normalized_sections(raw, name, audit[name]))
             if not any(len(section) >= 2 for section in sections):
                 continue
+            if track is not None:
+                if name in supplements:
+                    duplicate = track.known_duplicate or index.find(track)
+                    if duplicate:
+                        audit[name]["duplicates"] += 1
+                        audit[name]["duplicate:" + duplicate] += 1
+                        continue
+                index.add(track, name)
             used += 1
             if key is None:
                 key = estimate_key(sections)
@@ -506,12 +954,14 @@ def compact(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=True)
 
 
-def build(dataset_dir, output, report, include_supplements=True):
-    counts, samples, audit, source_summary = collect(dataset_dir, include_supplements)
+def build(dataset_dir, output, report, include_supplements=True, include_data2=True):
+    counts, samples, audit, source_summary = collect(dataset_dir, include_supplements, include_data2)
+    has_classical_supplements = any(source.startswith(("choco/", "tonal-piano/")) or source in ("bcmh", "sheetsage")
+                                   for source in source_summary)
     tables = {
         key: [prune(counter, minimum, top, contexts) for counter, minimum, top, contexts
               in zip(value, MIN_COUNTS, TOP_NEXT, TOP_CONTEXTS)]
-        for key, value in sorted(counts.items()) if key.split(":")[0] not in RULES_ONLY
+        for key, value in sorted(counts.items()) if has_classical_supplements or key.split(":")[0] != "classical"
     }
     coverage = {}
     outputs = {}
@@ -562,12 +1012,20 @@ def statistics(samples, audit, source_summary, tables, outputs, coverage):
         *(f"| {name} | {len(data):,} | {len(gzip.compress(data, mtime=0)):,} |" for name, data in outputs.items()),
         f"| 合计 | {sum(map(len, outputs.values())):,} | {sum(len(gzip.compress(data, mtime=0)) for data in outputs.values()):,} |",
         "",
-        "| 来源 | 读取曲目 | 纳入统计 | 估调曲目 | 已解析和弦 | 未识别符号 | 斜线低音 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| 来源 | 读取曲目／片段 | 纳入统计 | 排除重复 | 估调曲目 | 已解析和弦 | 未识别符号 | 斜线低音 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for source, (read, used, inferred) in source_summary.items():
         counts = audit[source]
-        lines.append(f"| {source} | {read:,} | {used:,} | {inferred:,} | {counts['parsed']:,} | {counts['unknown']:,} | {counts['slash']:,} |")
+        lines.append(f"| {source} | {read:,} | {used:,} | {counts['duplicates']:,} | {inferred:,} | {counts['parsed']:,} | {counts['unknown']:,} | {counts['slash']:,} |")
+    duplicates = Counter()
+    for counts in audit.values():
+        for key, count in counts.items():
+            if isinstance(key, str) and key.startswith("duplicate:"):
+                duplicates[key.removeprefix("duplicate:")] += count
+    if duplicates:
+        lines.extend(["", f"共排除 {sum(duplicates.values()):,} 条重复。保留记录来源为 "
+                      + "、".join(f"{source} {count:,}" for source, count in sorted(duplicates.items())) + "。"])
     lines += [
         "",
         "| 桶 | 大调曲目 | 小调曲目 | 大调 token | 小调 token | 词表 token | 保留转移 | 来源及样本数 | 规则为主 |",
@@ -611,8 +1069,9 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("ui/src/lib"), help="Directory for generated family modules")
     parser.add_argument("--report", type=Path, required=True, help="Markdown statistics fragment")
     parser.add_argument("--base-only", action="store_true", help="Use only the three original corpora")
+    parser.add_argument("--before-data2", action="store_true", help="Use the corpus set before the ChoCo expansion")
     args = parser.parse_args()
-    build(args.datasets, args.output, args.report, not args.base_only)
+    build(args.datasets, args.output, args.report, not args.base_only, not args.before_data2)
 
 
 if __name__ == "__main__":
