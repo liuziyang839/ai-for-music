@@ -1,32 +1,66 @@
 import type { Chord, Key, Style } from "./chordSuggest";
+import { styleFamilyById, type StyleFamilyId } from "./chordStyles";
+import { chordStatCoverage, chordStatQualities } from "./chordStats.coverage";
 
 type Row = { counts: number[]; total: number };
 type Table = Readonly<Record<string, Row>>;
+type Corpus = { chordStatTables: Readonly<Record<string, string>> };
 const decoded = new Map<string, Table[]>();
-let corpus: typeof import("./chordStats") | undefined;
-let loading: Promise<void> | undefined;
-const qualityIds = new Map<string, number>();
+const corpora = new Map<StyleFamilyId, Corpus>();
+const pending = new Map<StyleFamilyId, Promise<void>>();
+const ready = Promise.resolve();
+const pageLoaded = typeof window !== "undefined" && typeof document !== "undefined" && document.readyState !== "complete"
+  ? new Promise<void>((resolve) => window.addEventListener("load", () => resolve(), { once: true }))
+  : ready;
+let notifyFirstLoad: () => void;
+let lastRequested = new Promise<void>((resolve) => { notifyFirstLoad = resolve; });
+const qualityIds = new Map<string, number>(chordStatQualities.map((quality, index) => [quality, index]));
 const pc = (n: number) => ((n % 12) + 12) % 12;
 
-/** Wait for corpus support before running a synchronous recommendation or continuation. */
-export function loadChordStats(): Promise<void> {
-  return loading ??= import("./chordStats").then((data) => {
-    data.chordStatQualities.forEach((quality, index) => qualityIds.set(quality, index));
-    corpus = data;
+// Independent entry points keep every corpus out of the initial module graph.
+const loaders: Record<StyleFamilyId, () => Promise<Corpus>> = {
+  pop: () => import("./chordStats.pop"),
+  rock: () => import("./chordStats.rock"),
+  soul: () => import("./chordStats.soul"),
+  jazz: () => import("./chordStats.jazz"),
+  electronic: () => import("./chordStats.electronic"),
+  hiphop: () => import("./chordStats.hiphop"),
+  roots: () => import("./chordStats.roots"),
+  world: () => import("./chordStats.world"),
+  screen: () => import("./chordStats.screen"),
+  classical: () => import("./chordStats.classical"),
+};
+
+function loadFamily(family: StyleFamilyId): Promise<void> {
+  const existing = pending.get(family);
+  if (existing) return existing;
+  const request = pageLoaded.then(loaders[family]).then((data) => {
+    corpora.set(family, data);
+    notifyFirstLoad();
+  }).catch((error: unknown) => {
+    pending.delete(family);
+    throw error;
   });
+  pending.set(family, request);
+  return request;
 }
 
-function preload() {
-  void loadChordStats().catch(() => { /* The harmony rules are available if the chunk is unavailable. */ });
+/**
+ * Await one style's family before rerunning the synchronous engine.
+ * The legacy no-argument form observes the latest request or the first load.
+ */
+export function loadChordStats(style?: Style): Promise<void> {
+  if (style === undefined) return lastRequested;
+  const family = styleFamilyById.get(style);
+  if (!family || chordStatCoverage[style] === undefined) return ready;
+  lastRequested = loadFamily(family);
+  return lastRequested;
 }
 
-if (typeof window !== "undefined" && typeof document !== "undefined") {
-  const schedule = () => {
-    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload, { timeout: 1500 });
-    else window.setTimeout(preload, 0);
-  };
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
+/** Check whether the style can be queried without waiting for a family download. */
+export function isChordStatsLoaded(style: Style): boolean {
+  const family = styleFamilyById.get(style);
+  return !family || chordStatCoverage[style] === undefined || corpora.has(family);
 }
 
 function token(chord: Chord, key: Key, qualityCount: number) {
@@ -49,16 +83,19 @@ function tables(id: string, packed: string) {
 
 /** Mixture over observed suffixes, with higher orders weighted by their retained support. */
 export function chordModel(history: readonly Chord[], key: Key, style: Style) {
-  if (history.length === 0 || style === "classical") return undefined;
+  const family = styleFamilyById.get(style);
+  if (!history.length || !family || chordStatCoverage[style] === undefined) return undefined;
+  const corpus = corpora.get(family);
   if (!corpus) {
-    if (!loading) preload();
+    lastRequested = loadFamily(family);
+    void lastRequested.catch(() => { /* The harmony rules remain available. */ });
     return undefined;
   }
   const id = `${style}:${key.scale}`;
   const packed = corpus.chordStatTables[id];
   if (!packed) return undefined;
   const model = tables(id, packed);
-  const qualities = corpus.chordStatQualities;
+  const qualities = chordStatQualities;
   const radix = 12 * qualities.length;
   const probabilities = new Map<number, number>();
   let context = 0, place = 1, order = 0, previous: number | undefined, mass = 0;
@@ -82,6 +119,7 @@ export function chordModel(history: readonly Chord[], key: Key, style: Style) {
   }
   if (!mass) return undefined;
   return {
+    support: chordStatCoverage[style] ? .33 : .11,
     chords: [...probabilities.keys()].map((id): Chord => ({
       root: pc(key.root + Math.floor(id / qualities.length)),
       quality: qualities[id % qualities.length],

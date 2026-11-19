@@ -16,13 +16,66 @@ const r = (list, key) => list.map((x) => S.parseRoman(x, key));
 const names = (list, key) => list.map((s) => S.symbol(s.chord, key ?? s.key));
 const next = (hist, key, style = "pop", adventure = .3) => S.suggestNext(r(hist, key), { key, style, adventure });
 
+// Empty history and its continuation can render on the first screen without requesting a family.
+const readyBeforeOpening = S.loadChordStats();
+S.suggestNext([], { key: C, style: "pop", adventure: .3 });
+S.continueProgression([], { key: C, style: "pop", adventure: .3, length: 8 });
+assert.strictEqual(S.loadChordStats(), readyBeforeOpening);
+assert.equal(S.isChordStatsLoaded("pop"), false);
+
 // Existing synchronous callers can render immediately; data-backed callers can await readiness.
 const cold = next(["ii7"], C, "swing");
 assert.ok(cold.length >= 16 && cold.every((s) => s.corpusProbability === undefined));
 const loading = S.loadChordStats();
 assert.strictEqual(loading, S.loadChordStats());
+assert.strictEqual(loading, S.loadChordStats("jazz"));
+assert.equal(S.isChordStatsLoaded("swing"), false);
 await loading;
+assert.equal(S.isChordStatsLoaded("waltz"), true);
+assert.equal(S.isChordStatsLoaded("pop"), false);
+assert.equal(S.isChordStatsLoaded("bossa"), false);
 assert.ok(next(["ii7"], C, "swing").some((s) => s.corpusProbability > 0));
+
+// A restored sketch may ask for chords before the browser's load event.
+let dispatchLoad;
+const fakeWindow = { addEventListener(event, listener) {
+  assert.equal(event, "load");
+  dispatchLoad = listener;
+} };
+const browser = { exports: {} };
+new Function("require", "module", "exports", "window", "document", out.outputFiles[0].text)(
+  () => ({}), browser, browser.exports, fakeWindow, { readyState: "loading" });
+const restored = browser.exports;
+const firstFamily = restored.loadChordStats();
+restored.suggestNext(r(["ii7"], C), { key: C, style: "swing", adventure: .3 });
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(restored.isChordStatsLoaded("swing"), false);
+dispatchLoad();
+await firstFamily;
+assert.equal(restored.isChordStatsLoaded("swing"), true);
+
+// Check the production-style browser split, in addition to CJS runtime semantics.
+const split = await build({
+  entryPoints: [fileURLToPath(new URL("../src/lib/chordSuggest.ts", import.meta.url))],
+  bundle: true, write: false, outdir: "out", platform: "browser", format: "esm",
+  splitting: true, metafile: true,
+});
+const modules = Object.entries(split.metafile.outputs);
+const entry = modules.find(([, data]) => data.entryPoint?.endsWith("/chordSuggest.ts"))[1];
+const corpusChunks = modules.filter(([, data]) => data.entryPoint?.match(/\/chordStats\.(?!coverage)[a-z]+\.ts$/));
+assert.equal(corpusChunks.length, S.STYLE_FAMILIES.length);
+assert.ok(corpusChunks.every(([file]) => entry.imports.some((dep) => dep.path === file && dep.kind === "dynamic-import")));
+assert.ok(corpusChunks.every(([, value]) => value.bytes < 400_000));
+assert.ok(!Object.keys(entry.inputs).some((file) => file.match(/chordStats\.(?!coverage)[a-z]+\.ts$/)));
+
+assert.ok(S.STYLES.length >= 45);
+assert.equal(S.STYLE_FAMILIES.flatMap(({ styles }) => styles).length, new Set(S.STYLES.map(({ id }) => id)).size);
+for (const { styles } of S.STYLE_FAMILIES) {
+  assert.ok(styles.length >= 4 && styles.length <= 8);
+  assert.ok(S.PATTERNS.filter((p) => p.styles.some((id) => styles.some((style) => style.id === id))).length >= 4);
+  assert.ok(styles.every(({ label, tip, examples }) => label && tip && examples.length >= 2 && examples.length <= 3));
+}
+await Promise.all(S.STYLES.map(({ id }) => S.loadChordStats(id)));
 
 // Roman numerals parse against the key, including borrowed, sevenths and slash bass.
 assert.deepEqual(S.parseRoman("V7", C), { root: 7, quality: "dominant7", bass: null });
@@ -188,6 +241,31 @@ for (const { id: style } of S.STYLES) {
   }
 }
 
+const art = next(["I"], C, "art_rock", .5).slice(0, 10);
+assert.ok(art.some(({ chord, category }) => chord.root === 4 && chord.quality === "major" || category === "borrowed"));
+assert.ok(next(["I", "III", "IV"], C, "art_rock", .55).slice(0, 5)
+  .some(({ chord }) => chord.root === 5 && chord.quality === "minor"));
+assert.ok(next(["i", "VII"], Am, "art_rock", .55).slice(0, 5)
+  .some(({ chord }) => chord.root === 2 && chord.quality === "major"));
+assert.ok(next(["I5"], C, "punk", .5).slice(0, 10)
+  .filter(({ chord }) => ["power", "major", "minor"].includes(chord.quality)).length >= 7);
+assert.ok(S.PATTERNS.filter((p) => p.styles.includes("ballad"))
+  .some((p) => p.name === "50 年代进行 1645"));
+assert.ok(next(["I", "vi", "IV"], C, "ballad").slice(0, 5)
+  .some(({ chord }) => chord.root === 7));
+assert.ok(next(["I", "V", "vi", "iii"], C, "ballad").slice(0, 8)
+  .some(({ pattern }) => pattern === "卡农进行"));
+assert.ok(next(["IV", "V"], C, "ballad").slice(0, 8).some(({ pattern }) => pattern === "王道进行 4536"));
+assert.ok(next(["I", "V/7", "vi", "I/5", "IV"], C, "ballad").slice(0, 8)
+  .some(({ chord }) => chord.root === 0 && chord.bass === 4));
+assert.ok(next(["Iadd9", "IIadd9"], C, "impressionism", .55).slice(0, 8)
+  .some(({ chord, pattern }) => chord.quality === "add9" && pattern === "印象派加九平移"));
+assert.ok(next(["I/5", "V7"], C, "classicism").slice(0, 4)
+  .some(({ chord, pattern }) => chord.root === 0 && pattern?.includes("终止")));
+assert.ok(next(["i7", "IV9"], Am, "house", .5).some(({ chord }) => chord.quality === "dominant9"));
+assert.ok(next(["I", "IV", "I", "II7"], C, "bluegrass").slice(0, 5)
+  .some(({ chord, pattern }) => chord.root === 7 && pattern === "蓝草双属转回"));
+
 const swing = next(["ii7"], C, "swing");
 assert.equal(S.symbol(swing[0].chord, C), "G7");
 assert.ok(swing[0].corpusProbability > .5);
@@ -223,4 +301,4 @@ const offScale = (groups) => groups.flat().filter(({ id }) => id === "best").fla
 assert.ok(offScale(wild) > offScale(calm), "higher adventure samples more chromatic moves across the same seeds");
 assert.notDeepEqual(calm, wild);
 
-console.log(`chord-suggest: legacy + ${rankings} ranking and ${batches} continuation scenarios, 6 substyles, 12 adventure samples ok`);
+console.log(`chord-suggest: legacy + ${rankings} ranking and ${batches} continuation scenarios, ${S.STYLES.length} styles, ${corpusChunks.length} lazy chunks, 12 adventure samples ok`);
