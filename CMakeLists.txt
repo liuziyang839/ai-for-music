@@ -49,7 +49,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-audio-process.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-isolation-routing.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-isolation-groups.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-dynamic-pdc.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-dynamic-pdc.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-wave-playback-history.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)

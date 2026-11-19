@@ -1,0 +1,199 @@
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_PlayHead.h b/modules/tracktion_graph/tracktion_graph/tracktion_PlayHead.h
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_PlayHead.h
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_PlayHead.h
+@@ -84,6 +84,15 @@
+     void overridePosition (int64_t newPosition);
+ 
+     //==============================================================================
++    struct PlaybackState
++    {
++        bool playing;
++        uint64_t generation;
++    };
++
++    /** Returns the running flag and playback generation from the same snapshot. */
++    PlaybackState getPlaybackState() const noexcept;
++
+     /** Returns true is the play head is currently playing. */
+     bool isPlaying() const noexcept;
+ 
+@@ -166,7 +175,9 @@
+     MultipleWriterSeqLock<juce::Range<int64_t>> timelinePlayRange;
+     std::atomic<int64_t> scrubbingBlockLength { static_cast<int64_t> (0.08 * 44100.0) };
+ 
+-    std::atomic<int> speed { 0 };
++    // The low bit indicates playback. The upper bits count stopped-to-playing transitions.
++    static constexpr uint64_t playingFlag = 1;
++    std::atomic<uint64_t> playbackState { 0 };
+     std::atomic<bool> looping { false }, userDragging { false }, rollInToLoop { false };
+ 
+     std::atomic<std::chrono::system_clock::time_point> userInteractionTime { std::chrono::system_clock::now() };
+@@ -176,6 +187,7 @@
+     void setSyncPositions (SyncPositions newPositions)  { syncPositions.store (newPositions); }
+ 
+     void userInteraction()  { userInteractionTime = std::chrono::system_clock::now(); }
++    void startPlayback() noexcept;
+ };
+ 
+ 
+@@ -200,13 +212,13 @@
+     timelinePlayRange.store (rangeToPlay);
+     looping = looped && (rangeToPlay.getLength() > 50);
+     setPosition (rangeToPlay.getStart());
+-    speed = 1;
++    startPlayback();
+ }
+ 
+ inline void PlayHead::play()
+ {
+     setPosition (getPosition());
+-    speed = 1;
++    startPlayback();
+ }
+ 
+ inline void PlayHead::playSyncedToRange (juce::Range<int64_t> rangeToPlay)
+@@ -218,7 +230,7 @@
+ inline void PlayHead::stop()
+ {
+     auto t = getPosition();
+-    speed = 0;
++    playbackState.fetch_and (~playingFlag);
+     setPosition (t);
+ }
+ 
+@@ -246,9 +258,27 @@
+ }
+ 
+ //==============================================================================
+-inline bool PlayHead::isPlaying() const noexcept                    { return speed.load (std::memory_order_relaxed) != 0; }
+-
+-inline bool PlayHead::isStopped() const noexcept                    { return speed.load (std::memory_order_relaxed) == 0; }
++inline void PlayHead::startPlayback() noexcept
++{
++    auto state = playbackState.load();
++
++    while ((state & playingFlag) == 0)
++    {
++        const auto nextGeneration = state + (playingFlag << 1);
++        if (playbackState.compare_exchange_weak (state, nextGeneration | playingFlag))
++            break;
++    }
++}
++
++inline PlayHead::PlaybackState PlayHead::getPlaybackState() const noexcept
++{
++    const auto state = playbackState.load();
++    return { (state & playingFlag) != 0, state >> 1 };
++}
++
++inline bool PlayHead::isPlaying() const noexcept                    { return getPlaybackState().playing; }
++
++inline bool PlayHead::isStopped() const noexcept                    { return ! isPlaying(); }
+ 
+ inline bool PlayHead::isLooping() const noexcept                    { return looping.load (std::memory_order_relaxed); }
+ 
+@@ -324,12 +354,13 @@
+ inline int64_t PlayHead::referenceSamplePositionToTimelinePositionUnlooped (int64_t referenceSamplePosition) const
+ {
+     const auto syncPos = getSyncPositions();
+-    return syncPos.playoutSyncPosition + (referenceSamplePosition - syncPos.referenceSyncPosition) * speed;
++    return syncPos.playoutSyncPosition + (isPlaying() ? referenceSamplePosition - syncPos.referenceSyncPosition : 0);
+ }
+ 
+ inline juce::Range<int64_t> PlayHead::referenceSampleRangeToSourceRangeUnlooped (juce::Range<int64_t> sourceReferenceSampleRange) const
+ {
+     const auto syncPos = getSyncPositions();
++    const auto speed = isPlaying() ? 1 : 0;
+     return { syncPos.playoutSyncPosition + (sourceReferenceSampleRange.getStart() - syncPos.referenceSyncPosition) * speed,
+              syncPos.playoutSyncPosition + (sourceReferenceSampleRange.getEnd() - syncPos.referenceSyncPosition) * speed };
+ }
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_PlayHeadState.h b/modules/tracktion_graph/tracktion_graph/tracktion_PlayHeadState.h
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_PlayHeadState.h
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_PlayHeadState.h
+@@ -44,6 +44,9 @@
+     /** Returns true if this is the last block of a loop. */
+     inline bool isLastBlockOfLoop() noexcept                { return lastBlockOfLoop; }
+ 
++    /** Returns the playback generation observed for this process block. */
++    uint64_t getPlaybackGeneration() const noexcept { return playbackGeneration; }
++
+     PlayHead& playHead;
+ 
+     /** @internal */
+@@ -51,13 +54,14 @@
+ 
+ private:
+     std::chrono::system_clock::time_point lastUserInteractionTime;
++    uint64_t playbackGeneration = 0;
+ };
+ 
+ 
+ //==============================================================================
+ inline void PlayHeadState::update (juce::Range<int64_t> referenceSampleRange)
+ {
+-    const bool isPlayingNow = playHead.isPlaying();
++    const auto playback = playHead.getPlaybackState();
+     bool jumped = false;
+ 
+     if (lastUserInteractionTime != playHead.getLastUserInteractionTime())
+@@ -66,13 +70,10 @@
+         jumped = true;
+     }
+ 
+-    if (isPlayingNow != isPlayHeadRunning)
+-    {
+-        isPlayHeadRunning = isPlayingNow;
+-        jumped = jumped || isPlayHeadRunning;
+-    }
+-
+-    playheadJumped = jumped;
++    // A stop and a restart can both occur between consecutive callbacks.
++    isPlayHeadRunning = playback.playing;
++    playheadJumped = jumped || (playback.playing && playback.generation != playbackGeneration);
++    playbackGeneration = playback.generation;
+ 
+     // Next check if this is the start or end of a loop range
+     if (playHead.isLooping())
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+--- a/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_WaveNode.cpp
+@@ -1787,6 +1787,8 @@
+     juce::LagrangeInterpolator resampler;
+     float lastSample = 0;
+     bool resamplerNeedsPriming = true;
++    int64_t lastReferenceEnd = 0;
++    uint64_t lastPlaybackGeneration = 0;
+ };
+ 
+ 
+@@ -1986,6 +1988,21 @@
+ 
+     AudioScratchBuffer fileData ((int) numChannels, numFileSamplesToRead);
+ 
++    // A timed clip can miss callbacks while silent. A stop and restart can
++    // also occur between blocks with consecutive device reference positions.
++    const auto playbackGeneration = getPlayHeadState().getPlaybackGeneration();
++    for (auto* state : *channelState)
++    {
++        const bool skippedBlock = state->lastReferenceEnd != pc.referenceSampleRange.getStart();
++        const bool restarted = numFileSamples > 0 && state->lastPlaybackGeneration != playbackGeneration;
++        if (! state->resamplerNeedsPriming && (skippedBlock || restarted))
++        {
++            state->resampler.reset();
++            state->resamplerNeedsPriming = true;
++            state->lastSample = 0.0f;
++        }
++    }
++
+     uint32_t lastSampleFadeLength = 0;
+ 
+     if (numFileSamples > 0)
+@@ -2084,6 +2101,8 @@
+             }
+ 
+             state.lastSample = dest[numFrames - 1];
++            state.lastReferenceEnd = pc.referenceSampleRange.getEnd();
++            state.lastPlaybackGeneration = playbackGeneration;
+         }
+         else
+         {

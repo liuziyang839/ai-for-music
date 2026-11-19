@@ -861,6 +861,74 @@ def phase2_commercial_sidechain(exe, isolated_backend="per_instance"):
                 "plugin": desc["name"], "version": desc["version"], "workspace": str(h.workspace)}
 
 
+def isolated_sidechain_repeat(exe):
+    """Leave a nonzero wave-reader tail, stop in silence, and replay a clip boundary."""
+    start_beat = 1
+    start_frame = RATE // 2
+    block_size = 480
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        desc = setup(h)
+        main, key = add_track(h, "Main"), add_track(h, "Key")
+        for track, level in ((main, 8192), (key, 16384)):
+            path = h.workspace / f"level-{level}.wav"
+            with wave.open(str(path), "wb") as writer:
+                writer.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
+                writer.writeframes(struct.pack("<hh", level, 0) * RATE)
+            h.edit("audio.import", {"trackId": track, "path": str(path), "startBeat": start_beat})
+        instance = effect(h, desc, trackId=main)
+        parameter(h, instance, "Sidechain Probe", 1)
+        h.edit("routing.sidechain_set", {"instanceId": instance, "sourceTrackId": key})
+        h.edit("track.mute", {"trackId": key, "enabled": True})
+
+        def observe(first, predicate, message):
+            return wait_until(lambda: next((block for block in capture_blocks(h, first)
+                                           if predicate(block)), None), message)
+
+        def play_clip_start():
+            first = metrics(h)["frames"]
+            h.edit("transport.seek", {"beat": start_beat})
+            stopped = observe(first, lambda b: not b[3] and b[1] == start_frame,
+                              "Stopped playhead did not reach the clip start")
+            h.edit("transport.play")
+            first = stopped[0] + block_size
+            advanced = observe(first, lambda b: b[3] and b[1] == start_frame + block_size,
+                               "Playback did not advance from the clip start")
+            # Playback state is sampled after processing, so an earlier block
+            # can already say playing while the timeline is still stopped.
+            block = next(b for b in reversed(capture_blocks(h, first))
+                         if b[0] < advanced[0] and b[3] and b[1] == start_frame)
+            assert block[2] == 0 and block[-2:] == (.25, .5), (block[:4], block[-2:])
+            return [block[4::2], block[5::2]], block[0]
+
+        results, starts = {"workspace": str(h.workspace)}, {}
+        for backend in ("in_process", "per_instance"):
+            set_backend(h, instance, backend)
+            starts[backend], first = play_clip_start()
+            warm = observe(first, lambda b: b[3] and b[1] >= start_frame + block_size,
+                           "Playback did not reach the sustained signal")
+            assert warm[-2] == .25 and warm[-1] == .5, warm[-2:]
+
+            # Move before both clips while playing. The stopped callback then
+            # sees silence before the clips instead of draining their last sample.
+            h.edit("transport.seek", {"beat": 0})
+            silent = observe(warm[0] + block_size, lambda b: b[3] and b[1] < start_frame,
+                             "Playing seek did not reach silence before the clips")
+            assert not any(silent[4:]), silent[:4]
+            h.edit("transport.stop")
+            observe(silent[0] + block_size, lambda b: not b[3] and b[1] < start_frame,
+                    "Transport did not stop before the clips")
+            replay, first = play_clip_start()
+            results[f"{backend}Repeat"] = equality(starts[backend], replay)
+            warm = observe(first, lambda b: b[3] and b[1] >= start_frame + block_size,
+                           "Replay did not reach the sustained signal")
+            h.edit("transport.stop")
+            observe(warm[0] + block_size, lambda b: not b[3] and b[1] > start_frame,
+                    "Replay did not stop inside the clip")
+        results["backendParity"] = equality(starts["in_process"], starts["per_instance"])
+        assert metrics(h)["captureOverflows"] == 0
+        return results
+
+
 def phase2_midi_offsets(exe, isolated_backend="per_instance"):
     observed = {}
     with native_host(exe, inputs=True, capture_midi_output=True,
@@ -993,6 +1061,7 @@ def main():
     cases.update({f"isolated_{name}": lambda name=name: phase2_case(args.exe, name)
                   for name in ("sidechain", "multiout", "midi_out")})
     cases["isolated_midi_offsets"] = lambda: phase2_midi_offsets(args.exe)
+    cases["isolated_sidechain_repeat"] = lambda: isolated_sidechain_repeat(args.exe)
     if args.legacy_exe:
         cases["isolation_format_compatibility"] = lambda: phase2_compatibility(args.exe, args.legacy_exe)
     cases["isolated_routing_faults"] = lambda: phase2_faults(args.exe)
