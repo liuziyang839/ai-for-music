@@ -374,7 +374,7 @@ private:
     struct Job {
         String id, kind;
         juce::ChildProcess process;
-        juce::File resultFile, snapshotFile;
+        juce::File resultFile, snapshotFile, outputFile;
         var result;
         bool collected = false;
         bool folderScan = false;

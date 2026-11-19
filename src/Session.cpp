@@ -1,4 +1,5 @@
 #include "ProjectHistory.h"
+#include "TrackMonitoring.h"
 #include "Commands.h"
 #include "AiPlayers.h"
 #include "AraEdits.h"
@@ -282,6 +283,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
             engine.getPropertyStorage().flushSettingsToDisk();
         }
     }
+    registerTrackMonitoring(engine);
     registerDrumRack(engine);
     registerBuiltinDynamics(engine);
     registerBuiltinAnalysis(engine);
@@ -334,7 +336,10 @@ Session::~Session() {
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
         if (j->slicePads && !j->process.isRunning()) cleanSlicePadFiles(*j);
         if (j->pitch && !j->process.isRunning()) cleanPitch(*j);
-        if (j->kind == "render" && !j->process.isRunning()) j->snapshotFile.deleteFile();
+        if (j->kind == "render" && !j->process.isRunning()) {
+            j->snapshotFile.deleteFile();
+            if (!j->collected && !(bool)JSON::parse(j->resultFile)["ok"]) j->outputFile.deleteFile();
+        }
     }
     if (edit) {
         edit->getTransport().stop(false, false);
@@ -1233,6 +1238,7 @@ var Session::request(const var& envelope, Source source) {
             syncVcaMuteSolo(*edit);
             if (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo") refreshVcaControls(*edit);
         }
+        if (method == "edit.undo" || method == "edit.redo") edit->restartPlayback();
         if (automationModes && !live && !readOnly
             && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo")) automationModes->refresh();
         if (!readOnly && !engineOnly) {

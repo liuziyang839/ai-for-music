@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "Modulators.h"
+#include "TrackMonitoring.h"
 #include "TrackMacros.h"
 #include "ParallelRacks.h"
 #include "TrackFolders.h"
@@ -1441,7 +1442,9 @@ void installModulatorEngineHooks() {
            tracktion::graph::PlayHeadState& playHeadState, const te::CreateNodeParams& params)
         -> std::unique_ptr<tracktion::graph::Node> {
             auto* at = dynamic_cast<te::AudioTrack*>(&t);
-            if (!at || !node) return node;
+            if (!at) return node;
+            node = addTrackMonitoring(*at, std::move(node), playHeadState, params);
+            if (!node) return node;
             std::vector<juce::ReferenceCountedObjectPtr<TrackModulator>> noteMods;
             std::vector<PrePluginModulatorTapNode::SidechainTap> scTaps;
             for (auto* m : typedModulators(*at)) {

@@ -26,6 +26,8 @@
 #include <cmath>
 
 #if JUCE_WINDOWS
+#include <windows.h>
+#include <psapi.h>
 extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow(unsigned long processId);
 #endif
 
@@ -51,6 +53,13 @@ inline File projectArgument(const StringArray& args) {
     }
     return {};
 }
+}
+static int64 renderPeakMemory() {
+#if JUCE_WINDOWS
+    PROCESS_MEMORY_COUNTERS memory{sizeof(memory)};
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) return (int64)memory.PeakWorkingSetSize;
+#endif
+    return 0;
 }
 class App final : public JUCEApplication, private Timer {
 public:
@@ -471,7 +480,7 @@ private:
             finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
                 {"floatingPoint", reader->usesFloatingPointData}, {"audioFormat", isFlac ? "flac" : "wav"},
-                {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
+                {"peakWorkingSetBytes", renderPeakMemory()}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
                 {"missingPlugins", missing}, {"missingPluginErrors", missingPluginErrors}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }

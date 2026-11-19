@@ -175,7 +175,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
         {"instrumentOutput", instrumentOutputSource(*t)},
         {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
-        {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
+        {"monitor", t->state.getProperty("AFM_INPUT_MONITOR", "auto")}, {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
         {"polarityInverted", volume ? volume->polarity.get() : false},
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
