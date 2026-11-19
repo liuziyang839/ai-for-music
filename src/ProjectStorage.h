@@ -251,8 +251,11 @@ var Session::executeProjectStorage(const String& method, const var& p) {
         for (const auto& reference : references) {
             if (reference.file.existsAsFile() || !searched.insert(reference.file).second) continue;
             Array<File> matches;
-            const auto hash = reference.state["AFM_PITCH_SOURCE_SHA256"].toString();
-            const auto bytes = (int64)reference.state["AFM_PITCH_SOURCE_SIZE"];
+            const bool pitchSource = reference.property == Identifier("AFM_PITCH_SOURCE")
+                || reference.state["AFM_PITCH_SOURCE"] == reference.state[reference.property];
+            const auto hash = pitchSource ? reference.state["AFM_PITCH_SOURCE_SHA256"].toString() : String();
+            const auto bytes = (int64)reference.state.getProperty(mediaSizeField(reference),
+                pitchSource ? reference.state["AFM_PITCH_SOURCE_SIZE"] : var());
             for (const auto& candidate : candidates) {
                 if (bytes > 0 && candidate.getSize() != bytes) continue;
                 if (hash.isNotEmpty() ? checksum(candidate) == hash : candidate.getFileName().equalsIgnoreCase(reference.file.getFileName()))

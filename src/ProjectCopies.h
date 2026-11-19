@@ -87,9 +87,20 @@ inline std::vector<MediaReference> mediaReferences(ValueTree state, const File& 
     return references;
 }
 
+inline Identifier mediaSizeField(const MediaReference& reference) {
+    return Identifier("AFM_MEDIA_SIZE_" + reference.property.toString());
+}
+
+inline void recordMediaSizes(ValueTree state, const File& folder, te::Edit* edit = nullptr) {
+    for (auto& reference : mediaReferences(state, folder, edit))
+        if (reference.file.existsAsFile())
+            reference.state.setProperty(mediaSizeField(reference), reference.file.getSize(), nullptr);
+}
+
 inline void setReference(MediaReference& reference, const File& path, const File& folder, UndoManager* undo = nullptr) {
     reference.state.setProperty(reference.property, path.isAChildOf(folder)
         ? path.getRelativePathFrom(folder).replaceCharacter('\\', '/') : path.getFullPathName(), undo);
+    if (path.existsAsFile()) reference.state.setProperty(mediaSizeField(reference), path.getSize(), undo);
     if (reference.property == Identifier("AFM_PITCH_SOURCE")) {
         reference.state.setProperty("AFM_PITCH_SOURCE_SIZE", path.getSize(), undo);
         reference.state.setProperty("AFM_PITCH_SOURCE_MODIFIED", path.getLastModificationTime().toMilliseconds(), undo);
@@ -109,6 +120,7 @@ inline void checkedCopy(const File& source, const File& destination) {
 
 inline void writeProject(const File& folder, const String& id, const ValueTree& state) {
     const auto edit = folder.getChildFile("session.tracktionedit");
+    recordMediaSizes(state, folder);
     const auto xml = state.createXml();
     require(xml && xml->writeTo(edit), "Cannot write staged session");
     const auto manifest = folder.getChildFile("project.aimusic");
@@ -148,7 +160,7 @@ inline void copyProjectFiles(const File& from, const File& stage) {
     for (const auto& entry : RangedDirectoryIterator(from, false, "*", File::findFilesAndDirectories, File::FollowSymlinks::no)) {
         const auto file = entry.getFile();
         const auto name = file.getFileName();
-        if (file.isSymbolicLink() || name == ".autosave" || name == ".versions" || name == "session.tracktionedit"
+        if (file.isSymbolicLink() || name == ".autosave" || name == ".versions" || name == ".session-path" || name == "session.tracktionedit"
             || name == "project-meta.json" || name.startsWith(".afm-stage-") || file.hasFileExtension("aimusic")
             || (name.startsWith("render-") && file.hasFileExtension("tracktionedit"))) continue;
         const auto target = stage.getChildFile(name);

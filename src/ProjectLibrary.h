@@ -1,5 +1,5 @@
 // Implementation compiled by ProjectRecovery.cpp, alongside the project lock.
-#include "ProjectHub.h"
+#include "ProjectCopies.h"
 #include "Commands.h"
 #include "Timeline.h"
 #include <filesystem>
@@ -160,6 +160,24 @@ var makeMetadata(const ValueTree& state, const File& manifest, const te::Edit* l
 bool recoverable(const File& manifest) {
     const auto snapshot = manifest.getSiblingFile(".autosave/recovery.tracktionedit");
     return snapshot.existsAsFile() && snapshot.getLastModificationTime() > sessionFile(manifest).getLastModificationTime();
+}
+
+void portableInternalReferences(const File& snapshot, const File& folder) {
+    if (!snapshot.existsAsFile() || snapshot.isSymbolicLink()) return;
+    auto state = readEdit(snapshot);
+    bool changed = false;
+    for (auto& reference : mediaReferences(state, folder)) {
+        if (!File::isAbsolutePath(reference.state[reference.property].toString()) || !reference.file.isAChildOf(folder)) continue;
+        setReference(reference, reference.file, folder);
+        changed = true;
+    }
+    if (!changed) return;
+    const auto modified = snapshot.getLastModificationTime();
+    TemporaryFile pending(snapshot);
+    const auto xml = state.createXml();
+    require(xml && xml->writeTo(pending.getFile()) && pending.overwriteTargetFileWithTemporary(),
+        "Cannot preserve project media paths for rename");
+    snapshot.setLastModificationTime(modified);
 }
 
 var projectsList(const File& workspace, const var& p) {
@@ -341,13 +359,17 @@ var command(Session& session, const String& method, const var& p) {
     InterProcessLock source(lockName(folder));
     require(source.enter(0), "This project is already open in another host");
     if (method == "project.rename") {
-        const auto name = stringField(p, "name").trim();
-        require(name.isNotEmpty() && name != "." && name != ".." && name == File::createLegalFileName(name)
-            && !name.endsWithChar('.'), "Invalid project name");
+        const auto name = projectName(p);
         const auto target = folder.getSiblingFile(name);
         if (target == folder) return object({{"path", path.getFullPathName()}});
         InterProcessLock destination(lockName(target));
-        require(destination.enter(0) && !target.exists() && folder.moveFileTo(target), "Cannot rename project folder");
+        require(destination.enter(0) && !target.exists(), "Cannot rename project folder");
+        portableInternalReferences(sessionFile(path), folder);
+        for (const auto* history : {".versions", ".autosave"})
+            for (const auto& version : RangedDirectoryIterator(folder.getChildFile(history), false, "*.tracktionedit",
+                    File::findFiles, File::FollowSymlinks::no))
+                portableInternalReferences(version.getFile(), folder);
+        require(folder.moveFileTo(target), "Cannot rename project folder");
         const auto moved = target.getChildFile(path.getFileName());
         if (index >= 0) {
             setField(entries.getReference(index), "path", moved.getFullPathName());

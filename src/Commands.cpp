@@ -25,6 +25,14 @@ namespace afm {
 using namespace juce;
 
 var Session::execute(const String& method, const var& p) {
+    if (edit && isScratch() && !isReadOnly(method) && !projectHub::handles(method)
+        && !method.startsWith("project.") && !method.startsWith("startup.") && !method.startsWith("template.")
+        && method != "app.quit") {
+        // JUCE treats a nonexistent edit path as a directory when making a
+        // relative media reference. Keep a private anchor after the first edit.
+        const auto anchor = projectFolder.getChildFile(".session-path");
+        if (!anchor.existsAsFile()) require(anchor.create().wasOk(), "Cannot prepare scratch media storage");
+    }
     if (projectHub::handles(method)) return projectHub::command(*this, method, p);
     if ((method.startsWith("project.") && method != "project.key") || method.startsWith("startup.")
         || method.startsWith("template.") || method == "templates.list" || method == "app.quit")

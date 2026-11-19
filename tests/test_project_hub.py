@@ -16,6 +16,7 @@ import tempfile
 import traceback
 import wave
 import zipfile
+import xml.etree.ElementTree as ET
 
 from realtime_lock import RealtimeLock
 from test_v3 import Bridge, HostClient, ROOT, wait_until
@@ -264,11 +265,15 @@ def test_media(exe, workspace):
     source = workspace / "Outside/input.wav"
     write_tone(source, 2)
     with launch(exe, workspace) as h:
-        create(h, "Audio project")
         track = add_track(h)
         h.edit("audio.import", {"trackId": track, "path": str(source), "startBeat": 0})
+        assert h.read()["project"]["scratch"]
+        scratch_source = h.read("project.media_report")[0]
+        assert scratch_source["status"] == "internal", scratch_source
+        h.edit("project.save")
+        assert not h.read()["project"]["scratch"]
         imported = h.read("project.media_report")[0]
-        assert imported["status"] == "internal"
+        assert imported["status"] == "internal" and imported["path"] != scratch_source["path"]
         h.edit("project.relink", {"from": imported["path"], "to": str(source)})
         assert h.read("project.media_report")[0]["status"] == "external"
         moved = workspace / "Moved/input.wav"
@@ -292,6 +297,18 @@ def test_media(exe, workspace):
         h.edit("project.open", {"path": imported["path"], "unsaved": "discard"})
         after = render(h, seconds=2, bitDepth=32)
         compare_parts(before["path"], [after["path"]])
+        legacy_source = h.read("project.media_report")[0]["path"]
+        h.edit("project.close")
+        session = destination / "session.tracktionedit"
+        saved = ET.parse(session)
+        for node in saved.iter():
+            if node.get("source"):
+                node.set("source", legacy_source)
+        saved.write(session, encoding="utf-8", xml_declaration=True)
+        renamed = h.edit("project.rename", {"path": imported["path"], "name": "Moved Archive"})
+        h.edit("project.open", {"path": renamed["path"]})
+        after_rename = render(h, seconds=2, bitDepth=32)
+        compare_parts(before["path"], [after_rename["path"]])
         unsafe = workspace / "unsafe.zip"
         with zipfile.ZipFile(unsafe, "w") as zipped:
             zipped.writestr("../outside.txt", "escaped")

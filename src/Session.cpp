@@ -354,7 +354,7 @@ Session::~Session() {
     if (isScratch()) removeScratch(projectFolder);
 }
 void Session::removeScratch(const File& folder) {
-    const auto scratchRoot = root.getChildFile(".runtime/scratch");
+    const auto scratchRoot = root.getChildFile(".runtime/s");
     if (folder.getParentDirectory() == scratchRoot) folder.deleteRecursively(false);
 }
 
@@ -405,8 +405,8 @@ void Session::resolveUnsaved(const var& p) {
 void Session::initialiseScratch() {
     const auto oldScratch = isScratch() ? projectFolder : File();
     const auto nextId = Uuid().toString();
-    const auto nextFolder = root.getChildFile(".runtime/scratch").getChildFile(nextId);
-    replaceEdit([&] { return te::createEmptyEdit(engine, nextFolder.getChildFile("session.tracktionedit")); });
+    const auto nextFolder = root.getChildFile(".runtime/s").getChildFile(nextId.substring(0, 12));
+    replaceEdit([&] { return te::createEmptyEdit(engine, nextFolder.getChildFile(".session-path")); });
     projectFolder = nextFolder;
     projectManifest = File();
     projectId = nextId;
@@ -423,6 +423,7 @@ void Session::openProject(File path, const var& p) {
     const ScopedValueSetter<bool> operation(requestActive, true);
     const auto manifest = projectHub::manifestAt(path);
     const auto source = manifest.getSiblingFile("session.tracktionedit");
+    if (edit && projectDirty() && !p.hasProperty("unsaved")) resolveUnsaved(p);
     require(!recovery || !recovery->pending, "Choose a recovery version before changing projects");
     const auto oldScratch = isScratch() ? projectFolder : File();
     const bool sameProject = recovery && manifest.getParentDirectory() == projectFolder;
@@ -470,7 +471,7 @@ void Session::openProject(File path, const var& p) {
 }
 void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
     const auto previousState = edit ? edit->state.createCopy() : ValueTree();
-    const auto previousFile = projectFolder.getChildFile("session.tracktionedit");
+    const auto previousFile = edit && edit->editFileRetriever ? edit->editFileRetriever() : File();
     if (midiControllers) midiControllers->detach();
     if (midiMapping) midiMapping->detach();
     if (onEditWillChange) onEditWillChange();
@@ -573,6 +574,7 @@ void Session::save() {
     require(!recovery || !recovery->pending, "Choose a recovery version before saving");
     if (recovery) recovery->wait();
     captureNativeParameterState(true);
+    projectHub::recordMediaSizes(edit->state, projectFolder, edit.get());
     auto editFile = projectFolder.getChildFile("session.tracktionedit");
     TemporaryFile tempEdit(editFile);
     require(te::EditFileOperations(*edit).writeToFile(tempEdit.getFile(), false), "Could not write session");
@@ -1238,7 +1240,6 @@ var Session::request(const var& envelope, Source source) {
             syncVcaMuteSolo(*edit);
             if (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo") refreshVcaControls(*edit);
         }
-        if (method == "edit.undo" || method == "edit.redo") edit->restartPlayback();
         if (automationModes && !live && !readOnly
             && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo")) automationModes->refresh();
         if (!readOnly && !engineOnly) {
