@@ -1,4 +1,5 @@
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "tracktion_RetimingDelay.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -6,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 #if JUCE_WINDOWS
@@ -85,9 +87,8 @@ public:
             && (layout.inputBuses[1].isDisabled() || layout.inputBuses[1] == juce::AudioChannelSet::stereo()
                 || layout.inputBuses[1] == juce::AudioChannelSet::mono());
     }
-    void prepareToPlay(double, int) override {
-        for (auto& channel : delay) channel.fill(0);
-        delayPosition = 0;
+    void prepareToPlay(double rate, int maximumBlockSize) override {
+        delay.emplace(2, maximumLatency, maximumBlockSize, rate, latencySamples());
         emitted.ensureSize(128 * 1024);
         deferredNoteOff = -1;
         setLatencySamples(latencySamples());
@@ -97,8 +98,10 @@ public:
         juce::ScopedNoDenormals noDenormals;
         const int samples = latencySamples();
         if (samples != getLatencySamples()) {
-            for (auto& channel : delay) channel.fill(0);
-            delayPosition = 0;
+            const auto* head = getPlayHead();
+            const auto position = head ? head->getPosition() : juce::Optional<juce::AudioPlayHead::PositionInfo>();
+            if (isNonRealtime() || !position || !position->getIsPlaying())
+                delay->reset(samples);
             setLatencySamples(samples);
         }
         if (controllerTest->get()) {
@@ -140,15 +143,13 @@ public:
             for (int frame = 0; frame < buffer.getNumSamples(); ++frame)
                 buffer.setSample(1, frame, detector.getNumChannels() ? detector.getSample(0, frame) : 0.0f);
         }
-        for (int frame = 0; frame < buffer.getNumSamples(); ++frame) {
-            for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel) {
-                const float input = buffer.getSample(channel, frame);
-                const float sample = samples == 0 ? input : delay[channel][(delayPosition + delayCapacity - samples) % delayCapacity];
-                delay[channel][delayPosition] = input;
-                buffer.setSample(channel, frame, sample * multiplier);
-            }
-            delayPosition = (delayPosition + 1) % delayCapacity;
-        }
+        const auto channels = juce::jmin(2, buffer.getNumChannels());
+        delay->process(buffer.getNumSamples(), samples,
+            [&](int channel, int frame) { return channel < channels ? buffer.getSample(channel, frame) : 0.0f; },
+            [&](int channel, int frame, float value) {
+                if (channel < channels)
+                    buffer.setSample(channel, frame, value * multiplier);
+            });
         const auto test = midiProbe->getIndex();
         if (test == 0) return;
         emitted.clear();
@@ -318,9 +319,8 @@ private:
     juce::MidiBuffer emitted;
     juce::MidiMessage largeSysex;
     int deferredNoteOff = -1;
-    static constexpr int delayCapacity = 8192 + 256;
-    std::array<std::array<float, delayCapacity>, 2> delay{};
-    int delayPosition = 0;
+    static constexpr int maximumLatency = 8192 + 256;
+    std::optional<tracktion::graph::RetimingDelay> delay;
     std::atomic<bool> corruptState{false};
     std::atomic<unsigned long long> spin{0};
     uint64_t midiEvents = 0; // audio-thread-only, transient and not serialized

@@ -6,6 +6,7 @@ if(AFM_BUILD_CRASH_TEST)
         PRODUCT_NAME "AFM Crash Test" IS_SYNTH FALSE NEEDS_MIDI_INPUT TRUE NEEDS_MIDI_OUTPUT TRUE
         COPY_PLUGIN_AFTER_BUILD FALSE VST3_AUTO_MANIFEST FALSE)
     target_sources(AFMCrashTest PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../tests/CrashTestPlugin.cpp")
+    target_include_directories(AFMCrashTest PRIVATE "${AFM_ENGINE_DIR}/modules/tracktion_graph/utilities")
     target_compile_definitions(AFMCrashTest PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0 FST_DONT_DEPRECATE_UNKNOWN=1)
     target_link_libraries(AFMCrashTest PRIVATE juce::juce_audio_utils)
     if(MSVC)

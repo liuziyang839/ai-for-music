@@ -314,15 +314,27 @@ def stopped_arp_audition(exe):
         (host.workspace / '.runtime/test-midi-output').write_text(track, encoding='utf8')
         wait_until(lambda: host.metrics().get('midiOutputTrack') == track, 'Stopped MIDI route not ready')
         results = []
+        origin = -1
         for beat in (24, 32):
             host.edit('transport.seek', dict(beat=beat))
             assert not host.read()['playing']
-            previous_origin = host.metrics().get('midiOrigin', -1)
+            previous_origin = origin
             (host.workspace / '.runtime/test-midi-trigger.txt').write_text(str(beat), encoding='utf8')
-            wait_until(lambda: host.metrics().get('midiOrigin', -1) != previous_origin, 'Stopped input did not start')
-            origin = host.metrics()['midiOrigin']
-            wait_until(lambda: host.metrics().get('frames', 0) > origin + 48000, 'Stopped audition capture stalled')
-            events = [e for e in host.metrics()['midiOutput'] if e['frame'] >= origin and e['number'] == 60
+
+            def triggered_snapshot():
+                snapshot = host.metrics()
+                return snapshot if snapshot.get('midiOrigin', -1) > previous_origin else None
+
+            origin = wait_until(triggered_snapshot, 'Stopped input did not start')['midiOrigin']
+
+            def captured_snapshot():
+                snapshot = host.metrics()
+                if snapshot.get('midiOrigin') == origin and snapshot.get('frames', 0) > origin + 48000:
+                    return snapshot
+                return None
+
+            captured = wait_until(captured_snapshot, 'Stopped audition capture stalled')
+            events = [e for e in captured['midiOutput'] if e['frame'] >= origin and e['number'] == 60
                       and (e['status'] & 0xf0) in (0x80, 0x90)]
             ons = [e['frame'] for e in events if (e['status'] & 0xf0) == 0x90 and e['value'] > 0]
             offs = [e['frame'] for e in events if (e['status'] & 0xf0) == 0x80 or e['value'] == 0]
