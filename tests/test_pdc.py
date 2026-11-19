@@ -564,6 +564,12 @@ def phase2_capture(h, frames=96000, inject=None, measure_from_playback=False):
     time.sleep(.18)
     h.edit("transport.stop")
     h.edit("transport.seek", {"beat": 0})
+    if measure_from_playback:
+        # Metrics publish asynchronously. Require a fresh stopped interval so a
+        # stale snapshot cannot make a warm-up block anchor the next capture.
+        stopped = metrics(h)["frames"]
+        wait_until(lambda: metrics(h)["capturedFrames"] >= stopped + RATE // 5,
+                   "Stopped callback capture did not advance", timeout=30)
     first = metrics(h)["frames"]
     h.edit("transport.play")
     if inject:
