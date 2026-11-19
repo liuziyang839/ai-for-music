@@ -56,7 +56,8 @@ struct Stage {
             if (hadEmptyTarget) target.createDirectory();
             throw std::runtime_error("Cannot publish project directory");
         }
-        lock.exit();
+        // Keep the named project mutex through any immediate open or rollback.
+        // The Windows mutex can be taken again by this message thread.
     }
 
     File target, folder;

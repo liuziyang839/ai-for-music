@@ -102,6 +102,11 @@ def test_library(exe, workspace):
         assert len(cards) == 1 and cards[0]["pinned"] and cards[0]["starred"]
         fail(h, "project.rename", {"path": str(created[-1]), "name": "Active"}, "open")
         fail(h, "project.trash", {"path": str(created[-1])}, "open")
+        with launch(exe, workspace / "SecondHost", created[0]) as second:
+            assert second.read()["project"]["path"] == str(created[0])
+            fail(h, "project.rename", {"path": str(created[0]), "name": "Locked"}, "another host")
+            fail(h, "project.trash", {"path": str(created[0])}, "another host")
+            quit_host(second)
         copied = Path(h.edit("project.duplicate", {"path": str(created[0]), "name": "Copy"})["path"])
         renamed = Path(h.edit("project.rename", {"path": str(copied), "name": "Renamed"})["path"])
         assert renamed.is_file() and not copied.exists()

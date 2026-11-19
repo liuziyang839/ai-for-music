@@ -9,7 +9,9 @@ ProjectRecovery::ProjectRecovery(const File& project)
     : snapshot(project.getChildFile(".autosave/recovery.tracktionedit")),
       marker(project.getChildFile(".autosave/active")),
       lock(projectHub::lockName(project)) {
-    require(lock.enter(0), "This project is already open in another host");
+    // JUCE uses an existence check for enter(0). A short wait also lets the
+    // Windows message thread acquire a mutex it already holds during publication.
+    require(lock.enter(1), "This project is already open in another host");
     require(marker.getParentDirectory().createDirectory().wasOk(), "Cannot create recovery directory");
     crashed = marker.existsAsFile();
     pending = crashed && snapshot.existsAsFile()

@@ -188,12 +188,9 @@ var Session::executeProjectStorage(const String& method, const var& p) {
                 const auto selected = state.createXml();
                 TemporaryFile pending(target);
                 require(selected && selected->writeTo(pending.getFile()) && pending.overwriteTargetFileWithTemporary(), "Cannot restore project version");
-                lock.exit();
                 openProject(path, object({{"unsaved", "discard"}}));
                 save();
             } catch (...) {
-                if (!current && projectManifest != path)
-                    require(lock.enter(0), "Version was published and is now open in another host");
                 checkedCopy(previous, target);
                 if (projectManifest == path) openProject(path, object({{"unsaved", "discard"}}));
                 throw;
