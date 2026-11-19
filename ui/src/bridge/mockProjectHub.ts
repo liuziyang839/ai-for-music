@@ -82,6 +82,30 @@ export function mockProjectHub(context: {
   identify(initial, initial.projectPath);
   store(initial, false);
   Object.assign(card(initial.projectPath), { lastOpenedAt: Date.now(), lastOpenResult: "ok" });
+  // Browser preview: a few saved projects so the hub has something to show.
+  const sample = initial.tracks.flatMap(t => t.clips)[0];
+  const demos: [string, number, number, string[], Partial<ProjectCard>][] = [
+    ["夜行列车", 92, 2, ["Keys", "Bass", "Drums", "Pad", "Vocal"], { starred: true, tags: ["demo", "lofi"] }],
+    ["Paranoid Sketch", 136, 26, ["Guitar L", "Guitar R", "Bass", "Kit", "Strings", "Lead"], { tags: ["rock"] }],
+    ["Bossa 练习", 128, 75, ["Nylon", "Upright", "Brush Kit"], { pinned: true, tags: ["jazz"] }],
+    ["播客 第 12 期", 120, 170, ["Host", "Guest"], { recoverable: true }],
+    ["旧电脑里的歌", 100, 400, [], { status: "missing", lastOpenResult: "failed", error: "Project manifest is missing" }],
+  ];
+  demos.forEach(([name, bpm, hoursAgo, tracks, extra], n) => {
+    const state = context.build(tracks);
+    state.bpm = bpm;
+    if (sample) state.tracks.forEach((t, i) => {
+      const count = 2 + ((i + n) % 3);
+      t.clips = Array.from({ length: count }, (_, k) => ({ ...copy(sample), id: id(), trackId: t.id,
+        startBeat: k * 24 + ((i * 7 + n * 3) % 8), lengthBeats: 8 + ((i + k) % 3) * 6 }));
+    });
+    state.lengthBeats = Math.max(16, ...state.tracks.flatMap(t => t.clips.map(c => c.startBeat + c.lengthBeats)));
+    const path = `${library}/${name}/project.aimusic`;
+    identify(state, path);
+    if (extra.status !== "missing") store(state, true);
+    Object.assign(card(path), { lastOpenedAt: Date.now() - hoursAgo * 3_600_000, lastOpenResult: "ok" }, extra);
+    if (extra.status !== "missing") card(path).metadata!.modifiedAt = Date.now() - hoursAgo * 3_600_000;
+  });
 
   const save = () => {
     const s = context.state();

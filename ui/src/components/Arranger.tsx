@@ -42,6 +42,7 @@ import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
 import { audioProcessItems } from "./AudioProcess";
 import { Select } from "./Select";
+import { MonitorButton, monitorMenuItems } from "./MonitorButton";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -1315,6 +1316,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     ...(t.kind !== "vca" ? [{ label: t.enabled === false ? "启用轨道" : "禁用轨道", icon: <I.Power />,
       note: t.enabled === false ? undefined : "停止处理这条轨，主输出和耳返里都没有它", action: () => cmd("track.enable", { trackId: t.id, enabled: t.enabled === false }) }] : []),
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
+    ...(!isMixTrack(t.kind) && !t.frozen ? [{ sep: true } as const, ...monitorMenuItems(t, () => selectionFor(t.id))] : []),
     { sep: true },
     { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
     { label: "下移", disabled: index === count - 1, action: () => cmd("track.move", { trackId: t.id, index: index + 1 }) },
@@ -1344,6 +1346,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>
             {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>}
             {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
+            {!isMixTrack(t.kind) && !t.frozen && (t.armed || (t.monitor ?? "auto") !== "auto") && <MonitorButton track={t} ids={() => selectionFor(t.id)} />}
             {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>

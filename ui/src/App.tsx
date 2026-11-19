@@ -5,6 +5,7 @@ import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
 import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
+import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
@@ -253,6 +254,7 @@ function useShortcuts() {
         if (e.key === "Escape") st.set({ showSettings: false });
         return;
       }
+      if (useHub.getState().open) return;
       if (st.presetAction) {
         if (e.key === "Escape") st.set({ presetAction: null });
         return;
@@ -326,8 +328,9 @@ function useShortcuts() {
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);
+      if (ctrl && e.shiftKey && k === "o") return go(() => openHub());
       if (ctrl && k === "o") return go(openProject);
-      if (ctrl && k === "n") return go(() => cmd("project.new"));
+      if (ctrl && k === "n") return go(() => openNewProject());
       if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
       if (ctrl && k === "m") return go(e.shiftKey ? toggleMidiMapping : addMarkerAtPlayhead);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
@@ -425,6 +428,7 @@ export function App() {
       <Help />
       <Settings />
       <Recovery />
+      <ProjectDialogs />
       <PluginIsolationSuggestion />
       <PluginProcesses />
       <FileExchange />

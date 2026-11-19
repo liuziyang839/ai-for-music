@@ -20,6 +20,7 @@ import { devicePresetItems } from "./Presets";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { MasterLoudness } from "./BuiltinAnalysis";
 import { openMixAssistant } from "./MixAssistant";
+import { MonitorButton } from "./MonitorButton";
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
@@ -103,6 +104,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         <div className="btns">
           {mute}{solo}
           {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => { const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
+          {!isMixTrack(t.kind) && !t.frozen && <MonitorButton track={t} ids={() => selectionFor(t.id)} />}
           <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
         </div>
       </div>

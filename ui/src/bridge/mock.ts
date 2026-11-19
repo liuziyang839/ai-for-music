@@ -1032,6 +1032,9 @@ export function createMockBackend(): Backend {
     async dialog(kind) {
       if (kind === "import_audio") return "C:/Users/Admin/Music/Samples/guitar_loop.wav";
       if (kind === "open_project") return s.projectPath;
+      if (kind === "choose_folder") return "C:/Music/Projects";
+      if (kind === "save_archive") return "C:/Music/Archives/" + (s.projectName || "project") + ".zip";
+      if (kind === "open_archive") return "C:/Music/Archives/" + (s.projectName || "project") + ".zip";
       return null;
     },
     async revealExport() { return false; },

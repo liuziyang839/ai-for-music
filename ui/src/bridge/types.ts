@@ -1291,7 +1291,10 @@ export type DialogKind =
   | "import_midi"
   | "export_midi"
   | "choose_plugin"
-  | "choose_plugin_folder";
+  | "choose_plugin_folder"
+  | "choose_folder"
+  | "open_archive"
+  | "save_archive";
 
 export interface Backend {
   readonly native: boolean;
