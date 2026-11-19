@@ -106,6 +106,64 @@ class StatsTests(unittest.TestCase):
             ])
             self.assertEqual(stats.dcml_local_root((0, "major"), "V/ii"), 9)
 
+    def test_jams_uses_one_reference_and_preserves_boundaries(self):
+        def annotation(namespace, *values):
+            return {"namespace": namespace, "data": [
+                {"time": time, "duration": duration, "value": value} for time, duration, value in values
+            ]}
+
+        document = {"annotations": [
+            annotation("chord_harte", (0, 1, "C:maj7(9)"), (1, 1, "G:7/3"),
+                       (2, 1, "N"), (3, 1, "Eb:(3,5,7,9)"), (4, 1, "C:min")),
+            annotation("chord_harte", (0, 5, "C:min")),
+            annotation("key_mode", (0, 5, "C:majoror")),
+            annotation("key_mode", (0, 3, "C:major"), (3, 2, "C:minor")),
+            annotation("segment_open", (2, 3, "B")),
+        ]}
+        key, raw = stats.jams_sections(document)
+        self.assertEqual(key, (0, "major"))
+        self.assertEqual(raw, [["Cmaj9", "G7/B"], ["N"], ["Ebmaj9", "Cmin"]])
+        self.assertEqual([len(section) for section in stats.normalized_sections(raw, "choco", Counter())],
+                         [2, 2])
+
+    def test_roman_key_accidental_inversions_and_applied_chords(self):
+        cases = {
+            "C major:ii65": "Dm7/F", "C major:V43/ii": "A7/E", "F minor:V7": "C7",
+            "Bb:IV64": "Eb/Bb", "C major:♭VII": "Bb", "C major:iiø65": "Dm7b5/F",
+            "C major:vii°7": "Bdim7", "a:III": "C", "N": "N", "C:Ger65": "?",
+        }
+        for roman, chord in cases.items():
+            with self.subTest(roman=roman):
+                self.assertEqual(stats.roman_symbol(roman), chord)
+
+    def test_title_and_credit_deduplication(self):
+        index = stats.SongIndex()
+
+        def song(title, *credits):
+            return stats.Track(("jazz",), None, [["Dm7", "G7", "C"]], title, credits)
+
+        index.add(song("L’été d'Esperança", "Pérez, Ana"), "original")
+        self.assertEqual(index.find(song("L'ete d'Esperanca (Live)", "Ana Perez")), "original")
+        self.assertEqual(index.find(song("L'ete d'Esperaca", ["Ana Perez"])), "original")
+        self.assertIsNone(index.find(song("L'ete d'Esperanca", "Another artist")))
+        self.assertIsNone(index.find(song("L'ete d'Esperanca")))
+        index.add(song("Piano Sonata No. 13", "Mozart"), "original")
+        self.assertIsNone(index.find(song("Piano Sonata No. 14", "Mozart")))
+
+    def test_bcmh_harm_spine_keeps_local_key_and_fermata(self):
+        track = stats.bcmh_track(
+            "!!!COM:\tBach, Johann Sebastian\n!!!OTL@@DE:\tEin Choral\n"
+            "**harm\t**kern\n*C:\t*C:\nI\t4c\nV7;\t4g;\n"
+            "=2\t=2\ng:V(64)\t4d\nV7\t4d\n"
+        )
+        self.assertEqual(track[:4], (("classical", "baroque"), (0, "major"),
+                                    [["C", "G7"], ["Gm/D", "D7"]], "Ein Choral"))
+
+    def test_sheet_sage_interval_sets(self):
+        event = {"root_pitch_class": 0, "root_position_intervals": [4, 3, 4, 3], "inversion": 1}
+        self.assertEqual(stats.sheetsage_symbol(event), "Cmaj9/E")
+        self.assertEqual(stats.sheetsage_symbol({**event, "root_position_intervals": None}), "N")
+
     def test_corpus_readers_and_reproducible_artifact(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "ui/tests") as folder:
             root = Path(folder)

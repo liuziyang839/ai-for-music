@@ -260,6 +260,17 @@ assert.ok(next(["I", "V/7", "vi", "I/5", "IV"], C, "ballad").slice(0, 8)
   .some(({ chord }) => chord.root === 0 && chord.bass === 4));
 assert.ok(next(["Iadd9", "IIadd9"], C, "impressionism", .55).slice(0, 8)
   .some(({ chord, pattern }) => chord.quality === "add9" && pattern === "印象派加九平移"));
+assert.ok(next(["I"], C, "impressionism", .55)
+  .some(({ chord, corpusProbability }) => chord.root === 7 && chord.quality === "add9" && corpusProbability > 0));
+assert.ok(next(["i7", "♭ii7"], Am, "modal_jazz", .55).slice(0, 8)
+  .some(({ chord }) => (chord.root === 9 && chord.quality === "minor7") ||
+    (chord.root === 2 && ["major", "dominant7"].includes(chord.quality))));
+assert.ok(next(["Imaj9", "ii9", "V9"], C, "city_pop", .55).slice(0, 8)
+  .some(({ chord }) => chord.root === 0 && chord.quality === "major9"));
+assert.ok(next(["vi9"], C, "city_pop", .55)
+  .some(({ chord, corpusProbability }) => chord.root === 0 && chord.quality === "major9" && corpusProbability > 0));
+assert.ok(next(["ii7"], C, "city_pop", .55)
+  .some(({ chord, corpusProbability }) => chord.root === 7 && chord.quality === "dominant7" && corpusProbability > 0));
 assert.ok(next(["I/5", "V7"], C, "classicism").slice(0, 4)
   .some(({ chord, pattern }) => chord.root === 0 && pattern?.includes("终止")));
 assert.ok(next(["i7", "IV9"], Am, "house", .5).some(({ chord }) => chord.quality === "dominant9"));
@@ -283,7 +294,9 @@ assert.ok(next(["iv7", "iiø7", "V7"], Am, "waltz").slice(0, 5).some((s) => s.ch
 assert.equal(names(next(["I7"], C, "gospel", .5))[0], "F");
 assert.ok(next(["I", "I7", "IV"], C, "gospel", .5).slice(0, 5).some((s) => s.chord.root === 6 && s.chord.quality === "diminished7"));
 assert.ok(next(["Imaj9", "ii9"], C, "neosoul", .5).slice(0, 4).some((s) => s.chord.quality === "sus4" && s.pattern?.includes("Neo-soul")));
-assert.ok(!next(["ii7", "V7"], C, "classical").some((s) => s.corpusProbability !== undefined));
+assert.ok(!S.STYLES.find(({ id }) => id === "classical").ruleOnly);
+assert.ok(next(["V7"], C, "classical").some(({ chord, corpusProbability }) =>
+  chord.root === 0 && chord.quality === "major" && corpusProbability > 0));
 
 // Transposition and consecutive repeated harmonies leave corpus probabilities invariant.
 const bossa = next(["Imaj7", "ii7", "V7"], C, "bossa");
