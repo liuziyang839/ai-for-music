@@ -181,6 +181,15 @@ Tracktion 的 `te::PluginManager` 用一个可替换的 `std::function` 成员 `
 参考声道差异为 0 样本，重载后的实时及离线输出与故障前一致。实装的 FabFilter Pro-Q 3
 和 Xfer Serum 各加载了两个实例，实测每家共用一个 PID，两个厂家使用不同 PID。
 
+#### 验收结果
+
+最终构建的完整 PDC 为 50 项通过、2 项已知失败（`dynamic`、`isolated_dynamic`）。
+三种新增分组各通过 11 项 PDC，全部到达位置断言为 0 样本偏差。另通过
+15 项主进程与隔离模式的离线路由比对，覆盖侧链、多输出和 MIDI 输出。
+双向工程兼容检查 5/5，崩溃、超时、四级轨道链和实装厂商分组 4/4。
+全量 isolation 回归 5/5。quick 回归为 69 套通过、1 套真实 ARA2 待验证、0 失败。
+详细结果保存在 worktree 的 `.runtime/`。
+
 #### 压测
 
 `python tests/test_isolation_stress.py` 使用 48 kHz、480 样本的宿主虚拟设备，以及
