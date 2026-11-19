@@ -1,0 +1,741 @@
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_RackReturnNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_RackReturnNode.cpp
+index a1bba45..41ee215 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_RackReturnNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_RackReturnNode.cpp
+@@ -62,10 +62,12 @@ TransformResult RackReturnNode::transform (TransformOptions& options)
+     auto dryProps = dryInput->getNodeProperties();
+     assert (dryProps.latencyNumSamples <= wetProps.latencyNumSamples);
+ 
+-    if (wetProps.latencyNumSamples > dryProps.latencyNumSamples && ! options.disableLatencyCompensation)
++    if (! options.disableLatencyCompensation && (options.retimeLatency || wetProps.latencyNumSamples > dryProps.latencyNumSamples))
+     {
+-        const int numLatencySamples = wetProps.latencyNumSamples - dryProps.latencyNumSamples;
+-        dryLatencyNode = tracktion::graph::makeNode<tracktion::graph::LatencyNode> (dryInput, numLatencySamples);
++        const int numLatencySamples = std::max (0, wetProps.latencyNumSamples - dryProps.latencyNumSamples);
++        const auto destination = options.retimeLatency ? std::optional<size_t> (getNodeProperties().nodeID)
++                                                       : std::nullopt;
++        dryLatencyNode = tracktion::graph::makeNode<tracktion::graph::LatencyNode> (dryInput, numLatencySamples, destination);
+         dryInput = dryLatencyNode.get();
+ 
+         return TransformResult::connectionsMade;
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h b/modules/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h
+index e49b60d..b63ae90 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_TracktionNodePlayer.h
+@@ -133,6 +133,11 @@ public:
+         nodePlayer.setLatencyCompensationEnabled (shouldEnable);
+     }
+ 
++    void enableLatencyRetiming() noexcept
++    {
++        nodePlayer.enableLatencyRetiming();
++    }
++
+ private:
+     tracktion::graph::PlayHeadState& playHeadState;
+     ProcessState& processState;
+diff --git a/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp b/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
+index 8ffd119..97ef8ae 100644
+--- a/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
++++ b/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
+@@ -187,6 +187,7 @@ struct EditPlaybackContext::NodePlaybackContext
+             };
+ 
+         setNumThreads (numThreads);
++        player.enableLatencyRetiming();
+         player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
+         player.enableNodeMemorySharing (EditPlaybackContextInternal::getNodeMemorySharingFlag());
+     }
+diff --git a/modules/tracktion_graph/tracktion_graph.h b/modules/tracktion_graph/tracktion_graph.h
+index a71deec..f866c8b 100644
+--- a/modules/tracktion_graph/tracktion_graph.h
++++ b/modules/tracktion_graph/tracktion_graph.h
+@@ -120,6 +120,7 @@ namespace tracktion_engine = tracktion::engine;
+ #include "utilities/tracktion_Semaphore.h"
+ #include "utilities/tracktion_Threads.h"
+ #include "utilities/tracktion_LatencyProcessor.h"
++#include "utilities/tracktion_RetimingDelay.h"
+ #include "utilities/tracktion_LockFreeObject.h"
+ 
+ #include "tracktion_graph/tracktion_PlayHead.h"
+diff --git a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_ConnectedNode.h b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_ConnectedNode.h
+index 11a3a0b..1508d49 100644
+--- a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_ConnectedNode.h
++++ b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_ConnectedNode.h
+@@ -76,6 +76,7 @@ private:
+         std::shared_ptr<Node> node;
+         bool connectMidi = false;
+         std::vector<ChannelConnection> connectedChannels;
++        LatencyNode* retimingEdge = nullptr;
+     };
+ 
+     static int getMaxDestChannel (const NodeConnection& connection)
+@@ -91,7 +92,7 @@ private:
+     size_t nodeID = 0;
+     std::vector<NodeConnection> connections;
+ 
+-    bool createLatencyNodes();
++    bool createLatencyNodes (bool retimeLatency);
+ };
+ 
+ 
+@@ -210,7 +211,7 @@ inline TransformResult ConnectedNode::transform (TransformOptions& options)
+     if (options.disableLatencyCompensation)
+         return TransformResult::none;
+ 
+-    return createLatencyNodes() ? TransformResult::connectionsMade
++    return createLatencyNodes (options.retimeLatency) ? TransformResult::connectionsMade
+                                 : TransformResult::none;
+ }
+ 
+@@ -266,17 +267,47 @@ inline void ConnectedNode::process (ProcessContext& pc)
+     }
+ }
+ 
+-inline bool ConnectedNode::createLatencyNodes()
++inline bool ConnectedNode::createLatencyNodes (bool retimeLatency)
+ {
+     bool topologyChanged = false;
+-    const int maxLatency = getNodeProperties().latencyNumSamples;
+-    std::vector<std::shared_ptr<Node>> nodes;
++    int maxLatency = getNodeProperties().latencyNumSamples;
++    if (retimeLatency && connections.size() > 1)
++    {
++        maxLatency = std::numeric_limits<int>::min();
++        for (const auto& connection : connections)
++        {
++            const auto props = connection.retimingEdge ? connection.retimingEdge->getUncompensatedProperties()
++                                                       : connection.node->getNodeProperties();
++            maxLatency = std::max (maxLatency, props.latencyNumSamples);
++        }
++    }
+ 
+     for (auto& connection : connections)
+     {
+         auto& node = connection.node;
++        if (connection.retimingEdge)
++        {
++            connection.retimingEdge->setCompensation (
++                subtractNoWrap (maxLatency, connection.retimingEdge->getUncompensatedProperties().latencyNumSamples));
++            continue;
++        }
+         const int nodeLatency = node->getNodeProperties().latencyNumSamples;
+-        const int latencyToAdd = maxLatency - nodeLatency;
++        const int latencyToAdd = subtractNoWrap (maxLatency, nodeLatency);
++        if (retimeLatency && connections.size() > 1)
++        {
++            size_t destination = nodeID;
++            for (const auto& channels : connection.connectedChannels)
++            {
++                hash_combine (destination, channels.sourceChannel);
++                hash_combine (destination, channels.destChannel);
++            }
++            hash_combine (destination, connection.connectMidi);
++            auto edge = std::make_shared<LatencyNode> (std::move (node), latencyToAdd, destination);
++            connection.retimingEdge = edge.get();
++            node = std::move (edge);
++            topologyChanged = true;
++            continue;
++        }
+ 
+         if (latencyToAdd == 0)
+             continue;
+diff --git a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_LatencyNode.h b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_LatencyNode.h
+index 6e76253..4939346 100644
+--- a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_LatencyNode.h
++++ b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_LatencyNode.h
+@@ -17,8 +17,8 @@ namespace tracktion::inline graph {
+ class LatencyNode final : public Node
+ {
+ public:
+-    LatencyNode (std::unique_ptr<Node> inputNode, int numSamplesToDelay)
+-        : LatencyNode (inputNode.get(), numSamplesToDelay)
++    LatencyNode (std::unique_ptr<Node> inputNode, int numSamplesToDelay, std::optional<size_t> destination = {})
++        : LatencyNode (inputNode.get(), numSamplesToDelay, destination)
+     {
+         ownedInput = std::move (inputNode);
+ 
+@@ -26,8 +26,8 @@ public:
+                             tracktion::graph::AllocateAudioBuffer::yes });
+     }
+ 
+-    LatencyNode (std::shared_ptr<Node> inputNode, int numSamplesToDelay)
+-        : LatencyNode (inputNode.get(), numSamplesToDelay)
++    LatencyNode (std::shared_ptr<Node> inputNode, int numSamplesToDelay, std::optional<size_t> destination = {})
++        : LatencyNode (inputNode.get(), numSamplesToDelay, destination)
+     {
+         sharedInput = std::move (inputNode);
+ 
+@@ -35,8 +35,8 @@ public:
+                             tracktion::graph::AllocateAudioBuffer::yes });
+     }
+ 
+-    LatencyNode (Node* inputNode, int numSamplesToDelay)
+-        : input (inputNode)
++    LatencyNode (Node* inputNode, int numSamplesToDelay, std::optional<size_t> destination = {})
++        : input (inputNode), retimingDestination (destination)
+     {
+         latencyProcessor->setLatencyNumSamples (numSamplesToDelay);
+ 
+@@ -44,6 +44,10 @@ public:
+                             tracktion::graph::AllocateAudioBuffer::yes });
+     }
+ 
++    bool isRetiming() const noexcept { return retimingDestination.has_value(); }
++    NodeProperties getUncompensatedProperties() const { return input->getNodeProperties(); }
++    void setCompensation (int samples) { latencyProcessor->setLatencyNumSamples (samples); }
++
+     NodeProperties getNodeProperties() override
+     {
+         auto props = input->getNodeProperties();
+@@ -52,7 +56,11 @@ public:
+         constexpr size_t latencyNodeMagicHash = size_t (0x95ab5e9dcc);
+ 
+         if (props.nodeID != 0)
++        {
+             hash_combine (props.nodeID, latencyNodeMagicHash);
++            if (retimingDestination)
++                hash_combine (props.nodeID, *retimingDestination);
++        }
+ 
+         return props;
+     }
+@@ -69,6 +77,11 @@ public:
+ 
+     void prepareToPlay (const PlaybackInitialisationInfo& info) override
+     {
++        if (isRetiming())
++        {
++            prepareRetiming (info);
++            return;
++        }
+         latencyProcessor->prepareToPlay (info.sampleRate, info.blockSize, getNodeProperties().numberOfChannels);
+         replaceLatencyProcessorIfPossible (info.nodeGraphToReplace);
+     }
+@@ -77,9 +90,15 @@ public:
+     {
+         auto inputBuffer = input->getProcessedOutput().audio;
+         auto& inputMidi = input->getProcessedOutput().midi;
++
++        if (retiming)
++        {
++            processRetiming (inputBuffer, inputMidi, pc);
++            return;
++        }
++
+         auto numSamples = (int) pc.referenceSampleRange.getLength();
+         jassert (pc.buffers.audio.getNumChannels() == 0 || numSamples == (int) pc.buffers.audio.getNumFrames());
+-
+         latencyProcessor->writeAudio (inputBuffer);
+         latencyProcessor->writeMIDI (inputMidi);
+ 
+@@ -89,10 +108,122 @@ public:
+     }
+ 
+ private:
++    struct RetimingState
++    {
++        RetimingState (double rate, int block, int channels, int capacity, int delay,
++                       std::shared_ptr<RetimingState> older)
++            : sampleRate (rate), blockSize (block), numChannels (channels), maximumDelay (capacity),
++              audio (channels, capacity, block, rate, delay), previous (std::move (older))
++        {
++        }
++
++        void takeOver() noexcept
++        {
++            if (hasTakenOver)
++                return;
++            hasTakenOver = true;
++            if (previous)
++            {
++                previous->takeOver();
++                audio.inheritFrom (previous->audio);
++                midi.swapWith (previous->midi);
++            }
++        }
++
++        const double sampleRate;
++        const int blockSize, numChannels, maximumDelay;
++        RetimingDelay audio;
++        tracktion_engine::MidiMessageArray midi;
++        // Keep the predecessor alive until non-real-time graph destruction.
++        const std::shared_ptr<RetimingState> previous;
++        bool hasTakenOver = false;
++    };
++
+     std::unique_ptr<Node> ownedInput;
+     std::shared_ptr<Node> sharedInput;
+     Node* input = nullptr;
++    const std::optional<size_t> retimingDestination;
+     std::shared_ptr<LatencyProcessor> latencyProcessor { std::make_shared<LatencyProcessor>() };
++    std::shared_ptr<RetimingState> retiming;
++
++    static const LatencyNode* findUniqueEdge (const NodeGraph& graph, size_t id)
++    {
++        const auto [first, end] = std::equal_range (graph.sortedNodes.begin(), graph.sortedNodes.end(),
++                                                   NodeAndID { nullptr, id });
++        return first != end && std::next (first) == end ? dynamic_cast<LatencyNode*> (first->node) : nullptr;
++    }
++
++    void prepareRetiming (const PlaybackInitialisationInfo& info)
++    {
++        const auto props = getNodeProperties();
++        std::shared_ptr<RetimingState> previous;
++        // An ambiguous ID cannot safely own a mutable FIFO on either graph.
++        if (info.nodeGraphToReplace && props.nodeID != 0 && findUniqueEdge (info.nodeGraph, props.nodeID) == this)
++            if (const auto* oldNode = findUniqueEdge (*info.nodeGraphToReplace, props.nodeID))
++                previous = oldNode->retiming;
++
++        if (previous && (previous->sampleRate != info.sampleRate || previous->blockSize != info.blockSize
++                         || previous->numChannels != props.numberOfChannels))
++            previous.reset();
++
++        const int delay = latencyProcessor->getLatencyNumSamples();
++        if (previous && previous->maximumDelay >= delay)
++        {
++            retiming = std::move (previous);
++            return;
++        }
++
++        // Geometric growth bounds retained ring storage even if several graph
++        // replacements are posted before the audio thread adopts the latest one.
++        int capacity = previous ? previous->maximumDelay * 2 : info.blockSize;
++        capacity = std::max (delay, capacity);
++        retiming = std::make_shared<RetimingState> (info.sampleRate, info.blockSize, props.numberOfChannels,
++                                                    capacity, delay, std::move (previous));
++    }
++
++    void processRetiming (choc::buffer::ChannelArrayView<float> inputBuffer,
++                          const tracktion_engine::MidiMessageArray& inputMidi,
++                          ProcessContext& pc)
++    {
++        auto& state = *retiming;
++        state.takeOver();
++        const auto oldDelay = state.audio.getDelay();
++        const auto target = latencyProcessor->getLatencyNumSamples();
++        // Tempo adjustment can give the timeline range a different length
++        // from the actual buffers consumed by the audio FIFO.
++        const auto splice = state.audio.process (static_cast<int> (pc.numSamples), target,
++            [inputBuffer] (int channel, int frame) { return inputBuffer.getSample (channel, frame); },
++            [output = pc.buffers.audio] (int channel, int frame, float value) { output.getSample (channel, frame) = value; });
++
++        auto& outputMidi = pc.buffers.midi;
++        outputMidi.clear();
++        if (oldDelay == 0 && target == 0 && state.midi.isEmpty())
++        {
++            outputMidi.mergeFrom (inputMidi);
++            return;
++        }
++
++        state.midi.mergeFromWithOffset (inputMidi, sampleToTime (oldDelay, state.sampleRate));
++        const double spliceTime = sampleToTime (splice.offset, state.sampleRate);
++        const double shift = sampleToTime (splice.change, state.sampleRate);
++        const double blockTime = sampleToTime (pc.referenceSampleRange.getLength(), state.sampleRate);
++        for (int i = state.midi.size(); --i >= 0;)
++        {
++            auto& message = state.midi[i];
++            double time = message.getTimeStamp();
++            if (splice.change != 0 && time >= spliceTime)
++                time = std::max (spliceTime, time + shift);
++            if (time <= blockTime)
++            {
++                outputMidi.add (std::move (message), time);
++                state.midi.remove (i);
++            }
++            else
++            {
++                message.setTimeStamp (time - blockTime);
++            }
++        }
++    }
+ 
+     void replaceLatencyProcessorIfPossible (NodeGraph* nodeGraphToReplace)
+     {
+diff --git a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_SummingNode.h b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_SummingNode.h
+index b96ae27..452d5b0 100644
+--- a/modules/tracktion_graph/tracktion_graph/nodes/tracktion_SummingNode.h
++++ b/modules/tracktion_graph/tracktion_graph/nodes/tracktion_SummingNode.h
+@@ -105,7 +105,8 @@ public:
+         cachedNodeProperties = std::nullopt;
+ 
+         const bool hasFlattened = flattenSummingNodes();
+-        const bool hasCreatedLatency = ! options.disableLatencyCompensation && createLatencyNodes();
++        const bool hasCreatedLatency = ! options.disableLatencyCompensation
++            && (options.retimeLatency ? createRetimingEdges() : createLatencyNodes());
+ 
+         if (hasFlattened)
+             return TransformResult::nodesDeleted;
+@@ -148,6 +149,7 @@ private:
+     //==============================================================================
+     std::vector<std::unique_ptr<Node>> ownedNodes;
+     std::vector<Node*> nodes;
++    std::vector<LatencyNode*> retimingEdges;
+ 
+     std::optional<NodeProperties> cachedNodeProperties;
+     bool isPrepared = false;
+@@ -267,6 +269,50 @@ private:
+         return hasChanged;
+     }
+ 
++    bool createRetimingEdges()
++    {
++        if (nodes.size() < 2)
++            return false;
++
++        int maximumLatency = std::numeric_limits<int>::min();
++        size_t destination = 0;
++        for (auto* node : nodes)
++        {
++            auto edge = std::find (retimingEdges.begin(), retimingEdges.end(), node);
++            const auto props = edge == retimingEdges.end() ? node->getNodeProperties()
++                                                          : (*edge)->getUncompensatedProperties();
++            maximumLatency = std::max (maximumLatency, props.latencyNumSamples);
++            hash_combine (destination, props.nodeID);
++        }
++
++        if (! retimingEdges.empty())
++        {
++            for (auto* edge : retimingEdges)
++                edge->setCompensation (subtractNoWrap (maximumLatency, edge->getUncompensatedProperties().latencyNumSamples));
++            return false;
++        }
++
++        // Keep zero-delay edges present so a subsequent graph can drain an old
++        // queue even when that edge no longer needs compensation.
++        for (auto*& node : nodes)
++        {
++            const int delay = subtractNoWrap (maximumLatency, node->getNodeProperties().latencyNumSamples);
++            auto owned = std::find_if (ownedNodes.begin(), ownedNodes.end(),
++                                       [node] (const auto& candidate) { return candidate.get() == node; });
++            auto edge = owned == ownedNodes.end() ? std::make_unique<LatencyNode> (node, delay, destination)
++                                                 : std::make_unique<LatencyNode> (std::move (*owned), delay, destination);
++            node = edge.get();
++            retimingEdges.push_back (edge.get());
++            if (owned == ownedNodes.end())
++                ownedNodes.push_back (std::move (edge));
++            else
++                *owned = std::move (edge);
++        }
++
++        cachedNodeProperties = std::nullopt;
++        return true;
++    }
++
+     bool createLatencyNodes()
+     {
+         bool topologyChanged = false;
+diff --git a/modules/tracktion_graph/tracktion_graph/players/tracktion_NodePlayerUtilities.h b/modules/tracktion_graph/tracktion_graph/players/tracktion_NodePlayerUtilities.h
+index 73bbd5c..9dfac8a 100644
+--- a/modules/tracktion_graph/tracktion_graph/players/tracktion_NodePlayerUtilities.h
++++ b/modules/tracktion_graph/tracktion_graph/players/tracktion_NodePlayerUtilities.h
+@@ -111,13 +111,14 @@ namespace node_player_utils
+                                                      std::function<NodeBuffer (choc::buffer::Size)> allocateAudioBuffer = nullptr,
+                                                      std::function<void (NodeBuffer&&)> deallocateAudioBuffer = nullptr,
+                                                      bool nodeMemorySharingEnabled = false,
+-                                                     bool disableLatencyCompensation = false)
++                                                     bool disableLatencyCompensation = false,
++                                                     bool retimeLatency = false)
+     {
+         if (node == nullptr)
+             return {};
+ 
+         // First give the Nodes a chance to transform
+-        auto nodeGraph = createNodeGraph (std::move (node), disableLatencyCompensation);
++        auto nodeGraph = createNodeGraph (std::move (node), disableLatencyCompensation, retimeLatency);
+         assert (! areThereAnyCycles (nodeGraph->orderedNodes));
+         jassert (areNodeIDsUnique (nodeGraph->orderedNodes, true));
+ 
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp b/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp
+index 9e37688..80082fb 100644
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp
+@@ -213,7 +213,7 @@ std::unique_ptr<NodeGraph> LockFreeMultiThreadedNodePlayer::prepareToPlay (std::
+                                                  sampleRateToUse, blockSizeToUse,
+                                                  nullptr, nullptr,
+                                                  nodeMemorySharingEnabled,
+-                                                 disableLatencyCompensation);
++                                                 disableLatencyCompensation, retimeLatency);
+ 
+     return node_player_utils::prepareToPlay (std::move (node), oldGraph,
+                                              sampleRateToUse, blockSizeToUse,
+@@ -227,7 +227,7 @@ std::unique_ptr<NodeGraph> LockFreeMultiThreadedNodePlayer::prepareToPlay (std::
+                                                 lastAudioBufferPoolPosted->release (std::move (b.data));
+                                              },
+                                              nodeMemorySharingEnabled,
+-                                             disableLatencyCompensation);
++                                             disableLatencyCompensation, retimeLatency);
+ }
+ 
+ //==============================================================================
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h b/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h
+index d1a8168..deffa86 100644
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.h
+@@ -283,6 +283,8 @@ public:
+ 
+     /// Enables or disables latency compensation - it is enabled by default.
+     void setLatencyCompensationEnabled (bool);
++    void enableLatencyRetiming() noexcept { retimeLatency = true; }
++
+ 
+ private:
+     //==============================================================================
+@@ -315,6 +317,8 @@ private:
+                                               bool disableLatencyCompensation);
+ 
+     //==============================================================================
++    bool retimeLatency = false;
++
+     void clearThreads();
+     void createThreads();
+     void pause();
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_Node.h b/modules/tracktion_graph/tracktion_graph/tracktion_Node.h
+index a6833bc..efa7782 100644
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_Node.h
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_Node.h
+@@ -129,7 +129,8 @@ struct NodeGraph
+ 
+ /** Transforms a Node and then returns a NodeGraph of it ready to be initialised. */
+ std::unique_ptr<NodeGraph> createNodeGraph (std::unique_ptr<Node>,
+-                                            bool disableLatencyCompensation);
++                                            bool disableLatencyCompensation,
++                                            bool retimeLatency = false);
+ 
+ 
+ //==============================================================================
+@@ -280,6 +281,7 @@ public:
+         TransformCache& cache;
+ 
+         bool disableLatencyCompensation = false;
++        bool retimeLatency = false;
+     };
+ 
+     /** Called after construction to give the node a chance to modify its topology.
+@@ -447,7 +449,7 @@ static inline std::vector<Node*> getNodes (Node&, VertexOrdering);
+     repeatedly for Node until they all return false indicating no topological
+     changes have been made.
+ */
+-static inline std::vector<Node*> transformNodes (Node& rootNode, bool disableLatencyCompensation)
++static inline std::vector<Node*> transformNodes (Node& rootNode, bool disableLatencyCompensation, bool retimeLatency = false)
+ {
+     for (;;)
+     {
+@@ -458,7 +460,7 @@ static inline std::vector<Node*> transformNodes (Node& rootNode, bool disableLat
+ 
+         for (auto node : allNodes)
+         {
+-            Node::TransformOptions options { rootNode, allNodes, cache, disableLatencyCompensation };
++            Node::TransformOptions options { rootNode, allNodes, cache, disableLatencyCompensation, retimeLatency };
+             const auto res = node->transform (options);
+ 
+             if (res == TransformResult::none)
+@@ -795,10 +797,10 @@ inline std::vector<NodeAndID> createNodeMap (const std::vector<Node*>& nodes)
+ }
+ 
+ inline std::unique_ptr<NodeGraph> createNodeGraph (std::unique_ptr<Node> rootNode,
+-                                                   bool disableLatencyCompensation)
++                                                   bool disableLatencyCompensation, bool retimeLatency)
+ {
+     assert (rootNode != nullptr);
+-    auto orderedNodes = transformNodes (*rootNode, disableLatencyCompensation);
++    auto orderedNodes = transformNodes (*rootNode, disableLatencyCompensation, retimeLatency);
+     auto sortedNodes = createNodeMap (orderedNodes);
+ 
+     // Iterate all nodes, for each input, increment the dest Node output count
+diff --git a/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h b/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h
+new file mode 100644
+index 0000000..02f37b4
+--- /dev/null
++++ b/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h
+@@ -0,0 +1,190 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <vector>
++
++namespace tracktion::inline graph {
++
++// Single-owner audio FIFO. Its storage is prepared off the audio thread.
++class RetimingDelay
++{
++public:
++    struct Splice
++    {
++        int offset = 0;
++        int change = 0;  // Positive inserts silence, negative removes samples.
++    };
++
++    RetimingDelay (int channels, int maximumDelay, int maximumBlock, double rate, int initialDelay)
++        : numChannels (channels), capacity (maximumDelay + maximumBlock),
++          settleFrames (std::max (1, static_cast<int> (rate / 10))),
++          samples (static_cast<size_t> (channels) * static_cast<size_t> (capacity)),
++          lastOutput (static_cast<size_t> (channels))
++    {
++        reset (initialDelay);
++    }
++
++    int getDelay() const noexcept { return queued; }
++
++    void reset (int delay) noexcept
++    {
++        read = 0;
++        queued = target = delay;
++        remainingFrames = 0;
++        for (int channel = 0; channel < numChannels; ++channel)
++            std::fill_n (samples.data() + channel * capacity, delay, 0.0f);
++        std::fill (lastOutput.begin(), lastOutput.end(), 0.0f);
++    }
++
++    void inheritFrom (const RetimingDelay& source) noexcept
++    {
++        read = 0;
++        queued = source.queued;
++        target = source.target;
++        remainingFrames = source.remainingFrames;
++        for (int channel = 0; channel < numChannels; ++channel)
++        {
++            for (int frame = 0; frame < queued; ++frame)
++                samples[channel * capacity + frame] = source.getSample (channel, frame);
++            lastOutput[channel] = source.lastOutput[channel];
++        }
++    }
++
++    template<typename ReadSample, typename WriteSample>
++    Splice process (int frames, int delay, ReadSample input, WriteSample output) noexcept
++    {
++        if (target != delay)
++        {
++            target = delay;
++            remainingFrames = settleFrames;
++        }
++
++        if (frames == 0)
++            return {};
++
++        if (queued == 0 && target == 0)
++        {
++            for (int channel = 0; channel < numChannels; ++channel)
++                for (int frame = 0; frame < frames; ++frame)
++                    output (channel, frame, lastOutput[channel] = input (channel, frame));
++            return {};
++        }
++
++        for (int channel = 0; channel < numChannels; ++channel)
++            for (int frame = 0; frame < frames; ++frame)
++                samples[channel * capacity + index (queued + frame)] = input (channel, frame);
++
++        const auto splice = chooseSplice (frames);
++        for (int channel = 0; channel < numChannels; ++channel)
++        {
++            for (int frame = 0; frame < frames; ++frame)
++            {
++                const bool beforeSplice = frame < splice.offset;
++                const bool inserted = ! beforeSplice && frame < splice.offset + splice.change;
++                const float value = inserted ? 0.0f
++                    : getSample (channel, beforeSplice ? frame : frame - splice.change);
++                output (channel, frame, lastOutput[channel] = value);
++            }
++        }
++
++        read = index (frames - splice.change);
++        queued += splice.change;
++        remainingFrames = std::max (0, remainingFrames - frames);
++        return splice;
++    }
++
++private:
++    const int numChannels, capacity, settleFrames;
++    std::vector<float> samples, lastOutput;
++    int read = 0, queued = 0, target = 0, remainingFrames = 0;
++
++    int index (int offset) const noexcept
++    {
++        const int position = read + offset;
++        return position < capacity ? position : position - capacity;
++    }
++
++    float getSample (int channel, int offset) const noexcept
++    {
++        return offset < 0 ? lastOutput[channel] : samples[channel * capacity + index (offset)];
++    }
++
++    float magnitude (int offset) const noexcept
++    {
++        float result = 0.0f;
++        for (int channel = 0; channel < numChannels; ++channel)
++            result += std::abs (getSample (channel, offset));
++        return result;
++    }
++
++    float seamJump (int before, int after) const noexcept
++    {
++        float result = 0.0f;
++        for (int channel = 0; channel < numChannels; ++channel)
++            result += std::abs (getSample (channel, after) - getSample (channel, before));
++        return result;
++    }
++
++    Splice chooseSplice (int frames) const noexcept
++    {
++        if (queued == target)
++            return {};
++
++        if (queued < target)
++        {
++            const int insert = std::min (target - queued, frames);
++            int best = 0;
++            float bestCost = magnitude (-1) + magnitude (0);
++            for (int frame = 1; frame <= frames - insert && bestCost > 0; ++frame)
++            {
++                const float cost = magnitude (frame - 1) + magnitude (frame);
++                if (cost < bestCost)
++                {
++                    best = frame;
++                    bestCost = cost;
++                }
++            }
++            return { best, insert };
++        }
++
++        const int excess = queued - target;
++        const int timeLeft = std::max (frames, remainingFrames);
++        const int cut = static_cast<int> ((static_cast<long long> (excess) * frames + timeLeft - 1) / timeLeft);
++        const float energyWeight = 0.05f / static_cast<float> (cut);
++        float energy = 0.0f;
++        int audibleFrames = 0;
++        for (int frame = 0; frame < cut; ++frame)
++        {
++            const float level = magnitude (frame);
++            energy += level;
++            audibleFrames += level > 0;
++        }
++        int best = 0;
++        const float initialJump = seamJump (-1, cut);
++        if (audibleFrames == 0 && initialJump == 0)
++            return { best, -cut };
++        float bestCost = energy * energyWeight + initialJump;
++        for (int frame = 1; frame < frames; ++frame)
++        {
++            const float incoming = magnitude (frame - 1 + cut);
++            const float outgoing = magnitude (frame - 1);
++            energy += incoming - outgoing;
++            audibleFrames += (incoming > 0) - (outgoing > 0);
++            const float jump = seamJump (frame - 1, frame + cut);
++            // A silent cut is ideal only when it also joins cleanly. A lone
++            // quantised zero on a steep crossing is not a silent seam.
++            if (audibleFrames == 0 && jump == 0)
++                return { frame, -cut };
++            const float cost = jump + std::max (0.0f, energy) * energyWeight;
++            if (cost < bestCost)
++            {
++                best = frame;
++                bestCost = cost;
++            }
++        }
++        return { best, -cut };
++    }
++};
++
++} // namespace tracktion::inline graph

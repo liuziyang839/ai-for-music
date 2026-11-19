@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 import time
@@ -26,6 +27,8 @@ REPORT = ROOT / ".runtime/pdc-verification.json"
 RATE = 48000
 MARKERS = [24000, 36337, 60037, 84001]
 BLOCK = struct.Struct("<qqii960f")
+DYNAMIC_CHANGES = [(48000, 1, 256), (108000, 0, 0)]
+DYNAMIC_WINDOW = RATE // 5
 
 
 def source(path, channel, markers=MARKERS, frames=96000, unique=False):
@@ -434,53 +437,79 @@ def automation_case(exe, mode="in_process"):
         return result
 
 
+def capture_dynamic_changes(h, instance):
+    first = metrics(h)["frames"] + 480
+    h.edit("transport.seek", {"beat": 0})
+    h.edit("transport.play")
+    changes = []
+    for after, choice, latency in DYNAMIC_CHANGES:
+        wait_until(lambda: metrics(h).get("frames", 0) >= first + after, "Playback stalled")
+        requested = metrics(h)["frames"]
+        parameter(h, instance, "Latency", choice)
+        observed = wait_until(lambda: metrics(h) if metrics(h).get("graphLatencySamples") == latency else None,
+                              "Graph did not adopt new plugin latency")
+        changes.append({"requestedCaptureFrame": requested, "reportedCaptureFrame": observed["frames"],
+                        "newLatencySamples": latency})
+    wait_until(lambda: metrics(h).get("capturedFrames", 0) >= first + 216000, "Playback stalled")
+    h.edit("transport.stop")
+    blocks = [block for block in capture_blocks(h, first) if block[3]]
+    assert metrics(h)["captureOverflows"] == 0, "Capture queue overflow"
+    assert blocks and all(b[0] - a[0] == 480 for a, b in zip(blocks, blocks[1:])), "Capture frame gap"
+    for change in changes:
+        adopted = next(b for b in blocks if b[0] >= change["requestedCaptureFrame"] and b[2] == change["newLatencySamples"])
+        change["firstCapturedGraphLatencyFrame"] = adopted[0]
+        change["notificationUpperBoundSamples"] = adopted[0] - change["requestedCaptureFrame"]
+        change["notificationUpperBoundMs"] = change["notificationUpperBoundSamples"] * 1000 / RATE
+        change["windowStartFrame"] = change["requestedCaptureFrame"] - 480
+        change["windowEndFrame"] = change["windowStartFrame"] + DYNAMIC_WINDOW
+    return changes, blocks
+
+
 def dynamic_case(exe, mode="in_process"):
-    # Dense, uniquely coded impulses reliably cover the asynchronous rebuild
-    # window. Match their codes so a dropped impulse cannot shift later pairs.
+    # Match dense, uniquely coded impulses so a lost or repeated pulse cannot
+    # shift the rest of the pairs or hide a common jump in the source timeline.
     markers = [12000 + i * 127 for i in range(1400)]
     with native_host(exe, inputs=True, audio_config={}) as h:
         desc = setup(h)
         add_track(h, "Reference", 0, markers=markers, unique=True)
         track = add_track(h, "Changing", 1, markers=markers, unique=True)
         instance = effect(h, desc, mode=mode, trackId=track)
-        first = metrics(h)["frames"] + 480
-        h.edit("transport.seek", {"beat": 0})
-        h.edit("transport.play")
-        changes = []
-        for after, choice, latency in [(48000, 1, 256), (108000, 0, 0)]:
-            wait_until(lambda: metrics(h).get("frames", 0) >= first + after, "Playback stalled")
-            requested = metrics(h)["frames"]
-            parameter(h, instance, "Latency", choice)
-            observed = wait_until(lambda: metrics(h) if metrics(h).get("graphLatencySamples") == latency else None,
-                                  "Graph did not adopt new plugin latency")
-            changes.append({"requestedCaptureFrame": requested, "reportedCaptureFrame": observed["frames"],
-                            "newLatencySamples": latency})
-        wait_until(lambda: metrics(h).get("capturedFrames", 0) >= first + 216000, "Playback stalled")
-        h.edit("transport.stop")
-        blocks = capture_blocks(h, first)
-        for change in changes:
-            adopted = next(b for b in blocks if b[0] >= change["requestedCaptureFrame"] and b[2] == change["newLatencySamples"])
-            change["firstCapturedGraphLatencyFrame"] = adopted[0]
-            change["notificationUpperBoundSamples"] = adopted[0] - change["requestedCaptureFrame"]
-            change["notificationUpperBoundMs"] = (adopted[0] - change["requestedCaptureFrame"]) / 48
+        changes, blocks = capture_dynamic_changes(h, instance)
         events = [[], []]
         for b in blocks:
             for channel in range(2):
                 for offset, value in enumerate(b[4 + channel::2]):
                     if abs(value) > 1e-5:
-                        events[channel].append({"frame": b[0] + offset, "latency": b[2], "value": value})
-        # Graph replacement changes the common device presentation latency.
-        # Require all pulses outside a 200 ms observation window to coincide.
-        settled = lambda e: all(not (c["requestedCaptureFrame"] - 480 <= e["frame"] < c["reportedCaptureFrame"] + 9600) for c in changes)
+                        events[channel].append({"frame": b[0] + offset, "latency": b[2], "value": value,
+                                                "sourceSample": b[1] + offset - b[2]})
+
+        def settled(event):
+            return all(not (c["windowStartFrame"] <= event["frame"] < c["windowEndFrame"]) for c in changes)
+
         by_code = [{round(e["value"] * 32768): e for e in channel} for channel in events]
         expected_codes = [4096 + i * 16 for i in range(len(markers))]
+        source_sample = dict(zip(expected_codes, markers))
         common = [code for code in expected_codes if all(code in channel for channel in by_code)]
         stable_codes = [code for code in common if all(settled(channel[code]) for channel in by_code)]
+        assert len(stable_codes) >= 1200, "Missing stable marker capture"
         transition = measurement([by_code[0][code]["frame"] for code in common], [by_code[1][code]["frame"] for code in common])
         transition["missingMarkerCodes"] = [[code for code in expected_codes if code not in channel] for channel in by_code]
         transition["duplicatePulseCounts"] = [len(channel) - len(codes) for channel, codes in zip(events, by_code)]
-        if any(transition["missingMarkerCodes"]) or any(transition["duplicatePulseCounts"]):
-            transition["status"] = "misaligned"
+        transition["unexpectedMarkerCodes"] = [sorted(channel.keys() - source_sample.keys()) for channel in by_code]
+        transition["maxAbsOffsetSamples"] = max(map(abs, transition["deviationSamples"]), default=0)
+        transition["maxAllowedOffsetSamples"] = max(change[2] for change in DYNAMIC_CHANGES)
+        for change in changes:
+            change["maxAbsOffsetSamples"] = max(
+                (abs(offset) for code, offset in zip(common, transition["deviationSamples"])
+                 if any(change["windowStartFrame"] <= channel[code]["frame"] < change["windowEndFrame"]
+                        for channel in by_code)), default=0)
+        transition["markerOrderPreserved"] = [list(channel) == expected_codes for channel in by_code]
+        transition["status"] = ("aligned" if not any(transition["missingMarkerCodes"])
+                                and not any(transition["duplicatePulseCounts"])
+                                and not any(transition["unexpectedMarkerCodes"])
+                                and all(transition["markerOrderPreserved"])
+                                and transition["maxAbsOffsetSamples"] <= transition["maxAllowedOffsetSamples"]
+                                else "misaligned")
         final_render = offline(h, end=8)
         parameter(h, instance, "Latency", 1)
         middle_render = offline(h, end=8)
@@ -488,10 +517,53 @@ def dynamic_case(exe, mode="in_process"):
         return {"workspace": str(h.workspace), "changes": changes, "events": events,
                 "extraRightPulseCount": max(0, len(events[1]) - len(markers)),
                 "settledRealtime": measurement([by_code[0][code]["frame"] for code in stable_codes], [by_code[1][code]["frame"] for code in stable_codes]),
+                "settledSourceTimeline": [measurement([source_sample[code] for code in stable_codes],
+                                                      [channel[code]["sourceSample"] for code in stable_codes])
+                                          for channel in by_code],
                 "transientRealtime": transition,
                 "offlineAfterChange": [measurement(markers, arrivals(c)) for c in final_render],
                 "offlineAt256": [measurement(markers, arrivals(c)) for c in middle_render],
                 "offlineStateEquality": equality(final_render, middle_render)}
+
+
+def dynamic_sweep_case(exe):
+    # A continuous linear sweep exposes audible discontinuities that the
+    # silence between single-sample markers can mask.
+    frames = 216000
+    pcm = [round(8192 * math.sin(math.tau * (110 * t + 395 * t * t / (frames / RATE))))
+           for t in (i / RATE for i in range(frames))]
+    with native_host(exe, inputs=True, audio_config={}) as h:
+        desc = setup(h)
+        for channel, name in enumerate(("Sweep Reference", "Sweep Changing")):
+            track = add_track(h, name)
+            path = h.workspace / (name + ".wav")
+            stereo = [0] * (2 * frames)
+            stereo[channel::2] = pcm
+            with wave.open(str(path), "wb") as writer:
+                writer.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
+                writer.writeframes(struct.pack(f"<{len(stereo)}h", *stereo))
+            h.edit("audio.import", {"trackId": track, "path": str(path), "startBeat": 0})
+        instance = effect(h, desc, trackId=track)
+        changes, blocks = capture_dynamic_changes(h, instance)
+
+        def max_step(samples):
+            return max(abs(b - a) for a, b in zip(samples, samples[1:]))
+
+        for change in changes:
+            window = [b for b in blocks if change["windowStartFrame"] - 480 <= b[0] < change["windowEndFrame"]]
+            change["maxAdjacentSampleJump"] = [
+                max_step([sample for b in window for sample in b[4 + c::2]]) for c in range(2)]
+            start = window[0][1] - max(c[2] for c in DYNAMIC_CHANGES)
+            end = window[-1][1] + 480
+            change["sourceMaxAdjacentSampleJump"] = max_step(pcm[start:end]) / 32768
+
+        stable = [b for b in blocks if 12000 <= b[1] < frames - 480 and
+                  all(b[0] + 480 <= c["windowStartFrame"] or b[0] >= c["windowEndFrame"] for c in changes)]
+        assert stable and len(stable) * 480 >= RATE, "Missing stable sweep capture"
+        expected = [value / 32768 for b in stable for value in pcm[b[1] - b[2]:b[1] - b[2] + 480]]
+        captured = [[sample for b in stable for sample in b[4 + c::2]] for c in range(2)]
+        return {"workspace": str(h.workspace), "changes": changes,
+                "settledWaveform": equality([expected, expected], captured)}
 
 
 def recording_case(exe, plugin_latency=1000, input_latency=1000, output_latency=250):
@@ -899,6 +971,7 @@ def main():
     if PRO_Q.exists():
         cases["isolated_pro_q_sidechain"] = lambda: phase2_commercial_sidechain(args.exe)
     cases["isolated_automation"] = lambda: automation_case(args.exe, "per_instance")
+    cases["dynamic_sweep"] = lambda: dynamic_sweep_case(args.exe)
     cases['builtin_sampler_zero'] = lambda: sampler_case(args.exe)
     cases['builtin_drum_machine_zero'] = lambda: sampler_case(args.exe, True)
     cases.update({name: lambda kind=kind, values=values, bypassed=name.endswith('_bypass'): builtin_case(args.exe, kind, values, bypassed)
