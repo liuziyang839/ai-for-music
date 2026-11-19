@@ -114,7 +114,7 @@ remotePlugin::GroupRoute unpackRoute(PluginDescription& original) {
     const auto metadata = JSON::parse(original.descriptiveName);
     original.descriptiveName = metadata["descriptiveName"].toString();
     return {metadata["scope"].toString(), metadata["grouping"].toString(),
-            metadata["key"].toString(), metadata["instanceId"].toString()};
+            metadata["key"].toString(), metadata["instanceId"].toString(), (bool)metadata["offline"]};
 }
 
 class IsolationFormat final : public AudioPluginFormat {
@@ -243,7 +243,7 @@ PluginDescription isolatedCreationDescription(tracktion::ExternalPlugin& plugin,
         }
         decorated.descriptiveName = JSON::toString(object({{"descriptiveName", original.descriptiveName},
             {"scope", String::toHexString((int64)(uintptr_t)&plugin.edit)}, {"grouping", grouping},
-            {"key", groupKey}, {"instanceId", instanceId}}), true);
+            {"key", groupKey}, {"instanceId", instanceId}, {"offline", plugin.edit.getEditRole() == tracktion::Edit::forRendering}}), true);
     }
     return decorated;
 }

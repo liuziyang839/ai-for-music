@@ -158,6 +158,7 @@ struct Mapping {
 
 struct GroupMailbox {
     volatile LONG64 request = 0, complete = 0;
+    bool offline = false;
     wchar_t config[32768]{};
 };
 

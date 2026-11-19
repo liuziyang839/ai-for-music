@@ -164,8 +164,12 @@ std::wstring childExecutable() {
 
 struct GroupProcess {
     GroupMapping mapping{(String("Local\\AFM-group-") + Uuid().toString()).toWideCharPointer(), true};
-    std::shared_ptr<Child> child = std::make_shared<Child>(childExecutable(),
-        L"--plugin-host --remote-group \"" + mapping.name + L"\"");
+    std::shared_ptr<Child> child;
+    explicit GroupProcess(bool offline) {
+        mapping.mailbox->offline = offline;
+        child = std::make_shared<Child>(childExecutable(),
+            L"--plugin-host --remote-group \"" + mapping.name + L"\"");
+    }
     std::mutex attachment, termination;
     std::atomic<int> fault{0};
     std::atomic<bool> plannedStop{false};
@@ -234,7 +238,7 @@ struct ProcessGroup {
 
     std::shared_ptr<GroupProcess> process() {
         std::lock_guard lock(mutex);
-        if (!current) current = std::make_shared<GroupProcess>();
+        if (!current) current = std::make_shared<GroupProcess>(route.offline);
         if (current->fault.load()) throw std::runtime_error("Reload the unavailable plugin group before adding instances");
         return current;
     }
@@ -290,13 +294,14 @@ struct Generation {
     bool reaped = false; // written by supervisor; active readers protected by barrier
     bool validator = false;
     DWORD terminationError = 0, lastTerminationWait = WAIT_TIMEOUT;
-    Generation(const PluginDescription& d, double rate, int block, uint64_t n, std::shared_ptr<GroupProcess> process)
+    Generation(const PluginDescription& d, double rate, int block, uint64_t n, std::shared_ptr<GroupProcess> process, bool offline)
         : mapping((String("Local\\AFM-product-") + Uuid().toString()).toWideCharPointer(), true), group(std::move(process)), number(n) {
         auto dir = runtimeRoot.exists() ? runtimeRoot : File::getSpecialLocation(File::tempDirectory).getChildFile("AIForMusic-remote");
         dir.createDirectory();
         config = dir.getChildFile("plugin-" + Uuid().toString() + ".xml");
         XmlElement xml("RemotePlugin");
         xml.setAttribute("mapping", String(mapping.name.c_str())); xml.setAttribute("sampleRate", rate); xml.setAttribute("blockSize", block);
+        xml.setAttribute("offline", offline);
         xml.addChildElement(d.createXml().release());
         if (!xml.writeTo(config)) throw std::runtime_error("Cannot write remote plugin configuration");
         mapping.s->sampleRate = rate; mapping.s->blockSize = block;
@@ -615,7 +620,7 @@ public:
     }
     std::unique_ptr<Generation> launch(uint64_t number, bool validator = false) {
         if (!retryPendingReap()) throw std::runtime_error("Previous plugin child has not exited; background termination retry is pending");
-        auto g = std::make_unique<Generation>(description, rate, block, number, group && !validator ? group->process() : nullptr);
+        auto g = std::make_unique<Generation>(description, rate, block, number, group && !validator ? group->process() : nullptr, groupRoute.offline || validator);
         g->validator = validator;
         try {
             const auto end = ticks() + fromUs(120000000);
@@ -1447,6 +1452,7 @@ public:
     uint32_t midiOutputCursor = 0;
     std::atomic<uint64_t> barrierRequest{0}, barrierComplete{0};
     GroupWorker* const worker;
+    const bool offline;
     LONG64 lastAudio = 0;
     std::thread audio;
     std::atomic<bool> audioDone{false};
@@ -1466,7 +1472,7 @@ public:
     };
     std::unique_ptr<Window> window;
     ChildRuntime(const XmlElement& config, GroupWorker* grouped = nullptr)
-        : mapping(config.getStringAttribute("mapping").toWideCharPointer(), false), worker(grouped) {
+        : mapping(config.getStringAttribute("mapping").toWideCharPointer(), false), worker(grouped), offline(config.getBoolAttribute("offline")) {
         const ScopedValueSetter<Shared*> diagnostics(childCrashDiagnostics, mapping.s);
         PluginDescription description;
         auto* descriptionXml = config.getChildByName("PLUGIN");
@@ -1676,7 +1682,9 @@ public:
     }
     void audioLoop() {
         ScopedNoDenormals noDenormals;
-        Mmcss registration; InterlockedExchange(&mapping.s->mmcssError, registration.error);
+        std::optional<Mmcss> registration;
+        if (!offline) registration.emplace();
+        InterlockedExchange(&mapping.s->mmcssError, registration ? registration->error : 0);
         try {
             while (!read32(mapping.s->stop)) {
                 if (audioStep()) continue;
@@ -1835,8 +1843,9 @@ void GroupWorker::add(ChildRuntime& runtime) {
 
 void GroupWorker::run() {
     ScopedNoDenormals noDenormals;
-    Mmcss registration;
-    mmcss = (LONG)registration.error;
+    std::optional<Mmcss> registration;
+    if (!mapping.mailbox->offline) registration.emplace();
+    mmcss = registration ? (LONG)registration->error : 0;
     while (!stopping.load()) {
         bool worked = false;
         for (auto& slot : slots) {

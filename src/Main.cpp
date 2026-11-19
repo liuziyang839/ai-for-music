@@ -412,9 +412,13 @@ private:
             // A plugin that isn't installed/licensed on this machine must not block the export:
             // bypass it in this throwaway render snapshot (as live playback does) and report it.
             StringArray missingPlugins;
+            Array<var> missingPluginErrors;
             for (auto p : te::getAllPlugins(*worker->edit, true))
                 if (auto* ext = dynamic_cast<te::ExternalPlugin*>(p); ext && ext->getAudioPluginInstance() == nullptr) {
                     missingPlugins.addIfNotAlreadyThere(ext->getName());
+                    if (missingPluginErrors.size() < 32)
+                        missingPluginErrors.add(object({{"name", ext->getName()}, {"instanceId", ext->itemID.toString()},
+                            {"error", ext->getLoadError()}}));
                     ext->setEnabled(false);
                 }
             worker->restoreNativeParameterState();
@@ -468,7 +472,7 @@ private:
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
                 {"floatingPoint", reader->usesFloatingPointData}, {"audioFormat", isFlac ? "flac" : "wav"},
                 {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
-                {"missingPlugins", missing}}));
+                {"missingPlugins", missing}, {"missingPluginErrors", missingPluginErrors}}));
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }
 };

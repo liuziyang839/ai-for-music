@@ -14,6 +14,7 @@ namespace afm::remotePlugin {
 void configure(const juce::File& runtimeRoot);
 struct GroupRoute {
     juce::String scope, grouping, key, instanceId;
+    bool offline = false;
 };
 std::unique_ptr<juce::AudioPluginInstance> create(const juce::PluginDescription&, double, int, juce::String& error,
                                                   const GroupRoute& = {});
