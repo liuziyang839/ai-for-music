@@ -110,6 +110,13 @@ void mergeNativeCrashJournals() {
     if (persisted) for (const auto& file : consumed) file.deleteFile();
 }
 
+remotePlugin::GroupRoute unpackRoute(PluginDescription& original) {
+    const auto metadata = JSON::parse(original.descriptiveName);
+    original.descriptiveName = metadata["descriptiveName"].toString();
+    return {metadata["scope"].toString(), metadata["grouping"].toString(),
+            metadata["key"].toString(), metadata["instanceId"].toString()};
+}
+
 class IsolationFormat final : public AudioPluginFormat {
 public:
     explicit IsolationFormat(bool vst2 = false) : isVst2(vst2) {}
@@ -133,7 +140,8 @@ private:
         auto original = decorated;
         original.pluginFormatName = isVst2 ? "VST" : "VST3";
         String error;
-        auto instance = remotePlugin::create(original, rate, frames, error);
+        const auto route = unpackRoute(original);
+        auto instance = remotePlugin::create(original, rate, frames, error, route);
         done(std::move(instance), error);
     }
 };
@@ -169,7 +177,8 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
         if (request.pluginFormatName == isolatedFormat || request.pluginFormatName == isolatedVst2Format) {
             auto original = request;
             original.pluginFormatName = request.pluginFormatName == isolatedVst2Format ? "VST" : "VST3";
-            return remotePlugin::create(original, rate, frames, error);
+            const auto route = unpackRoute(original);
+            return remotePlugin::create(original, rate, frames, error, route);
         }
         if (request.pluginFormatName == "VST3" || request.pluginFormatName == "VST") {
             auto breadcrumb = makeNativeBreadcrumb(request, "loading", {});
@@ -184,12 +193,25 @@ void installPluginIsolation(tracktion::Engine& engine, const File& runtimeRoot) 
     manager.pluginFormatManager.addFormat(std::make_unique<IsolationFormat>(true));
 }
 
-void setPluginIsolationMode(ValueTree state, const String& mode) {
+bool validPluginIsolationGrouping(const String& name) {
+    return name == "instance" || name == "manufacturer" || name == "track" || name == "shared";
+}
+
+String pluginIsolationGrouping(const tracktion::ExternalPlugin& plugin) {
+    if (effectivePluginIsolationMode(plugin) != "per_instance") return {};
+    const auto saved = plugin.state[pluginIsolationGroupingProperty].toString();
+    return validPluginIsolationGrouping(saved) ? saved : String("instance");
+}
+
+void setPluginIsolationMode(ValueTree state, const String& mode, const String& grouping) {
     // Hosts with the phase-1 proxy understand the original property but cannot
     // reproduce these routes. They can load the saved native instance directly.
     state.setProperty(pluginIsolationModeProperty, "in_process", nullptr);
     if (mode == "per_instance") state.setProperty(pluginIsolationRoutingModeProperty, mode, nullptr);
     else state.removeProperty(pluginIsolationRoutingModeProperty, nullptr);
+    if (mode == "per_instance" && grouping != "instance")
+        state.setProperty(pluginIsolationGroupingProperty, grouping, nullptr);
+    else state.removeProperty(pluginIsolationGroupingProperty, nullptr);
 }
 
 String effectivePluginIsolationMode(const tracktion::ExternalPlugin& plugin) {
@@ -200,9 +222,28 @@ String effectivePluginIsolationMode(const tracktion::ExternalPlugin& plugin) {
 }
 PluginDescription isolatedCreationDescription(tracktion::ExternalPlugin& plugin, const PluginDescription& original) {
     auto decorated = original;
-    if (effectivePluginIsolationMode(plugin) == "per_instance") {
-        if (original.pluginFormatName == "VST3") decorated.pluginFormatName = isolatedFormat;
-        if (original.pluginFormatName == "VST") decorated.pluginFormatName = isolatedVst2Format;
+    const auto grouping = pluginIsolationGrouping(plugin);
+    if (grouping.isNotEmpty() && (original.pluginFormatName == "VST3" || original.pluginFormatName == "VST")) {
+        decorated.pluginFormatName = original.pluginFormatName == "VST" ? isolatedVst2Format : isolatedFormat;
+        const auto instanceId = plugin.itemID.toString();
+        auto groupKey = instanceId;
+        if (grouping == "manufacturer") {
+            const auto manufacturer = original.manufacturerName.trim().toLowerCase();
+            groupKey = manufacturer.isNotEmpty() ? manufacturer : "unknown:" + instanceId;
+        } else if (grouping == "track") {
+            groupKey = plugin.state.getProperty(pluginIsolationTrackProperty, "master").toString();
+            for (auto parent = plugin.state.getParent(); parent.isValid(); parent = parent.getParent()) {
+                if (tracktion::TrackList::isTrack(parent)) {
+                    groupKey = tracktion::EditItemID::fromID(parent).toString();
+                    break;
+                }
+            }
+        } else if (grouping == "shared") {
+            groupKey = "shared";
+        }
+        decorated.descriptiveName = JSON::toString(object({{"descriptiveName", original.descriptiveName},
+            {"scope", String::toHexString((int64)(uintptr_t)&plugin.edit)}, {"grouping", grouping},
+            {"key", groupKey}, {"instanceId", instanceId}}), true);
     }
     return decorated;
 }
@@ -274,14 +315,22 @@ bool notePluginIsolationChange(tracktion::ExternalPlugin& plugin) {
         }
         return false;
     }
-    const int increment = count - seen;
+    int increment = count - seen;
     seen = count;
+    const auto groupId = status["group"]["id"].toString();
+    if (status["grouping"].toString() != "instance")
+        for (const auto& event : events)
+            if (event["pluginId"] == pluginKey && event["groupId"] == groupId && event["pid"] == pid) {
+                // Identical binaries in one child share one exit and one retry.
+                increment = 0;
+                break;
+            }
     runCrashes[pluginKey] += increment;
     history.getDynamicObject()->setProperty(pluginKey, previousPluginCrashCount(plugin.desc) + increment);
     events.add(object({{"pluginId", pluginKey}, {"instanceId", instanceId},
         {"name", plugin.desc.name}, {"version", plugin.desc.version}, {"at", Time::currentTimeMillis()},
         {"exitCode", exitKnown ? code : var()}, {"exitCodePending", !exitKnown}, {"reason", reason},
-        {"generation", generation}, {"pid", pid}, {"runCrashCount", runCrashes[pluginKey]}}));
+        {"generation", generation}, {"pid", pid}, {"groupId", groupId}, {"runCrashCount", runCrashes[pluginKey]}}));
     while (events.size() > 256) events.remove(0);
     persist();
     return true;
@@ -290,7 +339,7 @@ var pluginIsolationStatus(tracktion::ExternalPlugin& plugin) {
     auto* instance = plugin.getAudioPluginInstance();
     const bool requested = effectivePluginIsolationMode(plugin) == "per_instance";
     auto result = remotePlugin::isRemote(instance) ? remotePlugin::status(*instance) : object({
-        {"mode", requested ? "per_instance" : "in_process"},
+        {"mode", requested ? "per_instance" : "in_process"}, {"grouping", pluginIsolationGrouping(plugin)},
         {"status", plugin.isInitialisingAsync() || plugin.isInitialising() ? "loading" : instance ? "running" : "crashed"},
         {"name", plugin.desc.name}, {"version", plugin.desc.version}, {"generation", 0}, {"crashCount", 0},
         {"pid", instance ? (int64)_getpid() : int64(0)},
@@ -306,6 +355,22 @@ var pluginIsolationStatus(tracktion::ExternalPlugin& plugin) {
             }
     return result;
 }
+bool reloadPluginIsolation(tracktion::ExternalPlugin& target, String& error) {
+    auto* instance = target.getAudioPluginInstance();
+    if (!remotePlugin::isRemote(instance)) { error = "Plugin is not isolated"; return false; }
+    juce::ReferenceCountedArray<tracktion::Plugin> keepAlive;
+    std::vector<AudioPluginInstance*> processors;
+    for (auto* plugin : tracktion::getAllPlugins(target.edit, true)) {
+        if (auto* external = dynamic_cast<tracktion::ExternalPlugin*>(plugin)) {
+            if (auto* processor = external->getAudioPluginInstance(); remotePlugin::isRemote(processor)) {
+                keepAlive.add(plugin);
+                processors.push_back(processor);
+            }
+        }
+    }
+    return remotePlugin::reloadGroup(*instance, processors, error);
+}
+
 void refreshPluginIsolationCache(tracktion::ExternalPlugin& plugin) {
     if (auto* instance = plugin.getAudioPluginInstance(); remotePlugin::isRemote(instance)
         && !plugin.edit.getTransport().isRecording())

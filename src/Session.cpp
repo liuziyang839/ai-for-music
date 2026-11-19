@@ -51,6 +51,13 @@ public:
     juce::PluginDescription decoratePluginCreationDescription(te::ExternalPlugin& plugin, const juce::PluginDescription& desc) override {
         return isolatedCreationDescription(plugin, desc);
     }
+    bool canBatchExternalPlugin(te::ExternalPlugin& plugin) override {
+        return remotePlugin::canBatchTrackPlugin(plugin.getAudioPluginInstance());
+    }
+    size_t getExternalPluginChainLimit() const override { return remotePlugin::maxTrackBatch; }
+    bool processExternalPluginChain(te::ExternalPlugin* const* chain, size_t count, const te::PluginRenderContext& context) override {
+        return remotePlugin::processTrackChain(chain, count, context);
+    }
     void beginAudioBlock(double rate, int frames) override { remotePlugin::beginBlock(rate, frames); }
     std::shared_ptr<void> createExternalPluginCallContext(te::ExternalPlugin& plugin) override { return createNativePluginCallContext(plugin); }
     void* enterExternalPluginCall(void* context) noexcept override { return enterNativePluginCall(context); }

@@ -77,7 +77,7 @@ public:
             }
             args.remove(i + 1); args.remove(i); --i;
         }
-        if (args.size() == 3 && args[0] == "--plugin-host" && args[1] == "--remote") {
+        if (args.size() == 3 && args[0] == "--plugin-host" && (args[1] == "--remote" || args[1] == "--remote-group")) {
             setApplicationReturnValue(remotePlugin::runChild(args)); quit(); return;
         }
         if (args.size() == 2 && args[0] == "--plugin-host") {

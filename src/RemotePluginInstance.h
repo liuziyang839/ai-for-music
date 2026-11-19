@@ -12,14 +12,21 @@ juce::var resources();
 // Product API. The development gate above intentionally retains its phase-0 ABI.
 namespace afm::remotePlugin {
 void configure(const juce::File& runtimeRoot);
-std::unique_ptr<juce::AudioPluginInstance> create(const juce::PluginDescription&, double, int, juce::String& error);
+struct GroupRoute {
+    juce::String scope, grouping, key, instanceId;
+};
+std::unique_ptr<juce::AudioPluginInstance> create(const juce::PluginDescription&, double, int, juce::String& error,
+                                                  const GroupRoute& = {});
+bool reloadGroup(juce::AudioPluginInstance&, const std::vector<juce::AudioPluginInstance*>&, juce::String& error);
 int runChild(const juce::StringArray& args);
 void beginBlock(double sampleRate, int frames);
 // Host transport policy, including proxies currently disabled by the graph.
 void setRecording(bool);
 bool isRemote(juce::AudioPluginInstance*);
+inline constexpr size_t maxTrackBatch = 64;
+bool canBatchTrackPlugin(juce::AudioPluginInstance*);
+bool processTrackChain(te::ExternalPlugin* const*, size_t, const te::PluginRenderContext&);
 juce::var status(juce::AudioPluginInstance&);
-bool reload(juce::AudioPluginInstance&, juce::String& error);
 void openEditor(juce::AudioPluginInstance&, uintptr_t owner);
 void closeEditor(juce::AudioPluginInstance&);
 void refreshStateCache(juce::AudioPluginInstance&);

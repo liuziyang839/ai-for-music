@@ -129,7 +129,7 @@ void Session::collectIsolationReloads() {
         if ((bool)current["autoReloadBlocked"] || current["status"].toString() == "running"
             || current["status"].toString() == "loading") continue;
         String error;
-        remotePlugin::reload(*failedInstance, error);
+        reloadPluginIsolation(*target, error);
         target->changed();
     }
 }

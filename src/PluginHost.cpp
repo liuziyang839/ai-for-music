@@ -7,6 +7,7 @@
 #include <future>
 #include <mutex>
 #include <thread>
+#include <psapi.h>
 
 namespace afm::remotePlugin {
 using namespace juce;
@@ -15,9 +16,9 @@ namespace {
 File runtimeRoot;
 std::atomic<int64_t> deadline{0};
 std::atomic<bool> recordingActive{false};
-std::atomic<Shared*> childCrashDiagnostics{nullptr};
+thread_local Shared* childCrashDiagnostics = nullptr;
 LONG WINAPI childExceptionFilter(EXCEPTION_POINTERS* exception) noexcept {
-    if (auto* diagnostics = childCrashDiagnostics.load(); diagnostics && exception && exception->ExceptionRecord) {
+    if (auto* diagnostics = childCrashDiagnostics; diagnostics && exception && exception->ExceptionRecord) {
         HMODULE module = nullptr;
         const auto address = exception->ExceptionRecord->ExceptionAddress;
         if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -157,23 +158,140 @@ uint32_t unpackMidi(MidiBuffer& midi, const uint8_t* data, uint32_t bytes) {
     return dropped;
 }
 
+std::wstring childExecutable() {
+    return File::getSpecialLocation(File::currentExecutableFile).getFullPathName().toWideCharPointer();
+}
+
+struct GroupProcess {
+    GroupMapping mapping{(String("Local\\AFM-group-") + Uuid().toString()).toWideCharPointer(), true};
+    std::shared_ptr<Child> child = std::make_shared<Child>(childExecutable(),
+        L"--plugin-host --remote-group \"" + mapping.name + L"\"");
+    std::mutex attachment, termination;
+    std::atomic<int> fault{0};
+    std::atomic<bool> plannedStop{false};
+    std::atomic<int64_t> calls{0}, totalTicks{0}, maxTicks{0}, timeouts{0};
+
+    int quarantine(int reason) noexcept {
+        int healthy = 0;
+        if (fault.compare_exchange_strong(healthy, reason) && reason == 2)
+            timeouts.fetch_add(1, std::memory_order_relaxed);
+        return fault.load();
+    }
+
+    bool stop(DWORD& wait, DWORD& error) {
+        std::lock_guard lock(termination);
+        wait = WaitForSingleObject(child->process, 0);
+        if (wait == WAIT_OBJECT_0) return true;
+        if (!TerminateJobObject(child->job, 0xAF01)) {
+            error = GetLastError();
+            return false;
+        }
+        wait = WaitForSingleObject(child->process, 5000);
+        if (wait == WAIT_OBJECT_0) return true;
+        error = wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT;
+        return false;
+    }
+
+    void attach(const File& config) {
+        std::lock_guard lock(attachment);
+        if (fault.load()) throw std::runtime_error("Plugin group is unavailable");
+        const std::wstring path = config.getFullPathName().toWideCharPointer();
+        auto& box = *mapping.mailbox;
+        if (path.size() >= std::size(box.config)) throw std::runtime_error("Remote plugin configuration path is too long");
+        std::copy(path.cbegin(), path.cend(), box.config);
+        box.config[path.size()] = 0;
+        const auto seq = InterlockedIncrement64(&box.request);
+        const auto end = ticks() + fromUs(120000000);
+        while (read(box.complete) != seq) {
+            if (fault.load() || WaitForSingleObject(child->process, 0) == WAIT_OBJECT_0) {
+                quarantine(1);
+                throw std::runtime_error("Plugin group exited while loading");
+            }
+            if (ticks() >= end) {
+                quarantine(2);
+                throw std::runtime_error("Plugin group loading timed out");
+            }
+            Sleep(1);
+        }
+    }
+
+    void measure(int64_t elapsed) noexcept {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        totalTicks.fetch_add(elapsed, std::memory_order_relaxed);
+        auto max = maxTicks.load(std::memory_order_relaxed);
+        while (elapsed > max && !maxTicks.compare_exchange_weak(max, elapsed, std::memory_order_relaxed)) {}
+    }
+};
+
+struct ProcessGroup {
+    const GroupRoute route;
+    const String id = Uuid().toString();
+    std::mutex mutex;
+    std::shared_ptr<GroupProcess> current;
+    std::atomic<bool> reloading{false};
+
+    explicit ProcessGroup(GroupRoute r) : route(std::move(r)) {}
+
+    std::shared_ptr<GroupProcess> process() {
+        std::lock_guard lock(mutex);
+        if (!current) current = std::make_shared<GroupProcess>();
+        if (current->fault.load()) throw std::runtime_error("Reload the unavailable plugin group before adding instances");
+        return current;
+    }
+
+    bool retire(String& error, bool failed = false) {
+        std::lock_guard lock(mutex);
+        if (!current) return true;
+        if (failed) current->quarantine(1);
+        else current->plannedStop.store(true, std::memory_order_release);
+        DWORD wait = 0, code = 0;
+        if (!current->stop(wait, code)) {
+            current->plannedStop.store(false, std::memory_order_release);
+            current->quarantine(2);
+            error = "Could not terminate plugin group: " + String((int64)code);
+            return false;
+        }
+        current.reset();
+        return true;
+    }
+};
+
+std::shared_ptr<ProcessGroup> findGroup(const GroupRoute& route) {
+    if (route.grouping.isEmpty() || route.grouping == "instance") return {};
+    using Key = std::tuple<String, String, String>;
+    static std::mutex mutex;
+    static std::map<Key, std::weak_ptr<ProcessGroup>> groups;
+    std::lock_guard lock(mutex);
+    for (auto entry = groups.begin(); entry != groups.end();) {
+        if (entry->second.expired()) entry = groups.erase(entry);
+        else ++entry;
+    }
+    auto& entry = groups[{route.scope, route.grouping, route.key}];
+    if (auto group = entry.lock()) return group;
+    auto group = std::make_shared<ProcessGroup>(route);
+    entry = group;
+    return group;
+}
+
 struct Generation {
     Mapping mapping;
     std::unique_ptr<AudioMapping> audio;
     uint64_t audioRevision = 0;
     File config;
-    std::unique_ptr<Child> child;
+    std::shared_ptr<GroupProcess> group;
+    std::shared_ptr<Child> child;
     Handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
     LONG64 sequence = 0, controlSequence = 0;
     uint64_t number;
     DWORD pid = 0;
     std::atomic<int> fault{0}; // 1 = process exit, 2 = timeout, 3 = rejected state
+    std::atomic<int64_t> calls{0}, totalTicks{0}, maxTicks{0}, timeouts{0};
     std::atomic_flag audioOwned = ATOMIC_FLAG_INIT;
     bool reaped = false; // written by supervisor; active readers protected by barrier
     bool validator = false;
     DWORD terminationError = 0, lastTerminationWait = WAIT_TIMEOUT;
-    Generation(const PluginDescription& d, double rate, int block, uint64_t n)
-        : mapping((String("Local\\AFM-product-") + Uuid().toString()).toWideCharPointer(), true), number(n) {
+    Generation(const PluginDescription& d, double rate, int block, uint64_t n, std::shared_ptr<GroupProcess> process)
+        : mapping((String("Local\\AFM-product-") + Uuid().toString()).toWideCharPointer(), true), group(std::move(process)), number(n) {
         auto dir = runtimeRoot.exists() ? runtimeRoot : File::getSpecialLocation(File::tempDirectory).getChildFile("AIForMusic-remote");
         dir.createDirectory();
         config = dir.getChildFile("plugin-" + Uuid().toString() + ".xml");
@@ -182,15 +300,65 @@ struct Generation {
         xml.addChildElement(d.createXml().release());
         if (!xml.writeTo(config)) throw std::runtime_error("Cannot write remote plugin configuration");
         mapping.s->sampleRate = rate; mapping.s->blockSize = block;
-        child = std::make_unique<Child>(File::getSpecialLocation(File::currentExecutableFile).getFullPathName().toWideCharPointer(),
-            (String("--plugin-host --remote \"") + config.getFullPathName() + "\"").toWideCharPointer());
+        try {
+            if (group) {
+                child = group->child;
+                group->attach(config);
+            } else {
+                child = std::make_shared<Child>(childExecutable(),
+                    (String("--plugin-host --remote \"") + config.getFullPathName() + "\"").toWideCharPointer());
+            }
+        } catch (...) {
+            config.deleteFile();
+            throw;
+        }
         pid = GetProcessId(child->process);
     }
-    ~Generation() { config.deleteFile(); }
+    ~Generation() {
+        if (group && !reaped) {
+            // An exception before the proxy publishes this candidate can leave
+            // a live slot in the shared child. Request child-side destruction.
+            InterlockedExchange(&mapping.s->stop, 1);
+            SetEvent(group->mapping.audioRequest);
+        }
+        config.deleteFile();
+    }
+
+    int faultReason() const noexcept {
+        const auto local = fault.load();
+        return local ? local : group ? group->fault.load() : 0;
+    }
+
+    void measure(int64_t elapsed) noexcept {
+        if (group) { group->measure(elapsed); return; }
+        calls.fetch_add(1, std::memory_order_relaxed);
+        totalTicks.fetch_add(elapsed, std::memory_order_relaxed);
+        auto max = maxTicks.load(std::memory_order_relaxed);
+        while (elapsed > max && !maxTicks.compare_exchange_weak(max, elapsed, std::memory_order_relaxed)) {}
+    }
+
     bool tryReap() noexcept {
         if (!child || reaped) return true;
         InterlockedExchange(&mapping.s->stop, 1); SetEvent(mapping.request);
         // Only called by the control/supervisor worker, never processBlock.
+        if (group) {
+            SetEvent(group->mapping.audioRequest);
+            if (group->fault.load() || fault.load()) {
+                if (!group->stop(lastTerminationWait, terminationError)) return false;
+            } else {
+                const auto end = ticks() + fromUs(100000);
+                while (!read32(mapping.s->detached) && ticks() < end) {
+                    if (WaitForSingleObject(child->process, 1) == WAIT_OBJECT_0) break;
+                }
+                if (!read32(mapping.s->detached) && WaitForSingleObject(child->process, 0) != WAIT_OBJECT_0) {
+                    terminationError = ERROR_TIMEOUT;
+                    return false;
+                }
+            }
+            reaped = true;
+            terminationError = 0;
+            return true;
+        }
         lastTerminationWait = WaitForSingleObject(child->process, 100);
         if (lastTerminationWait != WAIT_OBJECT_0) {
             if (lastTerminationWait == WAIT_FAILED) { terminationError = GetLastError(); return false; }
@@ -249,6 +417,8 @@ struct RemoteParameter final : HostedAudioProcessorParameter {
 class Proxy final : public AudioPluginInstance, private AsyncUpdater {
 public:
     PluginDescription description;
+    const GroupRoute groupRoute;
+    const std::shared_ptr<ProcessGroup> group;
     std::atomic<Generation*> active{nullptr};
     std::unique_ptr<Generation> generation; // owned and retired by supervisor only
     std::unique_ptr<Generation> pendingReap; // at most one unpublished failed candidate
@@ -290,7 +460,9 @@ public:
     std::thread supervisor;
     std::atomic<bool> displayDirty{false};
     String lastError;
-    Proxy(const PluginDescription& d, double r, int b) : AudioPluginInstance(BusesProperties{}), description(d), rate(r), block(b) {
+    Proxy(const PluginDescription& d, double r, int b, GroupRoute route)
+        : AudioPluginInstance(BusesProperties{}), description(d), groupRoute(std::move(route)),
+          group(findGroup(groupRoute)), rate(r), block(b) {
         supervisor = std::thread([this] { supervise(); });
     }
     ~Proxy() override {
@@ -390,8 +562,13 @@ public:
     }
     void changed() { if (exiting.load(std::memory_order_acquire)) return; displayDirty = true; triggerAsyncUpdate(); }
     void markFault(Generation& g, int why) {
+        if (g.group) {
+            if (g.group->plannedStop.load(std::memory_order_acquire) && !g.group->fault.load()) return;
+            why = g.group->quarantine(why);
+        }
         int expected = 0;
         if (g.fault.compare_exchange_strong(expected, why)) {
+            if (!g.group && why == 2) g.timeouts.fetch_add(1, std::memory_order_relaxed);
             if (g.validator) return; // checkpoint helper failure is not a live-source fault
             cachedFault = why; lastFaultPid = g.pid; lastFaultGeneration = g.number; lastFaultReason = why;
             lastFaultExitCode = STILL_ACTIVE;
@@ -401,8 +578,9 @@ public:
         }
     }
     MemoryBlock control(Generation& g, Command command, const MemoryBlock& payload = {}, int timeoutMs = 30000) {
-        if (g.fault.load() || payload.getSize() > controlBytes) throw std::runtime_error("Remote generation unavailable or state exceeds 64 MiB");
+        if (g.faultReason() || payload.getSize() > controlBytes) throw std::runtime_error("Remote generation unavailable or state exceeds 64 MiB");
         auto& s = *g.mapping.s;
+        g.mapping.commitControl(payload.getSize());
         if (payload.getSize()) std::memcpy(g.mapping.control, payload.getData(), payload.getSize());
         s.command = (uint32_t)command; s.controlSize = (uint32_t)payload.getSize(); s.controlError = 0;
         const auto seq = ++g.controlSequence;
@@ -410,9 +588,9 @@ public:
         const auto end = ticks() + fromUs(timeoutMs * 1000.0);
         while (read(s.controlComplete) != seq) {
             if (exiting.load()) throw std::runtime_error("Remote plugin is closing");
-            if (g.validator) if (auto* source = active.load(); source && source->fault.load())
+            if (g.validator) if (auto* source = active.load(); source && source->faultReason())
                 throw std::runtime_error("Source plugin faulted while checkpoint validation was pending");
-            if (g.fault.load()) throw std::runtime_error("Remote generation was quarantined during control request");
+            if (g.faultReason()) throw std::runtime_error("Remote generation was quarantined during control request");
             if (WaitForSingleObject(g.child->process, 0) == WAIT_OBJECT_0) {
                 DWORD code = 0; GetExitCodeProcess(g.child->process, &code);
                 markFault(g, 1);
@@ -437,7 +615,7 @@ public:
     }
     std::unique_ptr<Generation> launch(uint64_t number, bool validator = false) {
         if (!retryPendingReap()) throw std::runtime_error("Previous plugin child has not exited; background termination retry is pending");
-        auto g = std::make_unique<Generation>(description, rate, block, number);
+        auto g = std::make_unique<Generation>(description, rate, block, number, group && !validator ? group->process() : nullptr);
         g->validator = validator;
         try {
             const auto end = ticks() + fromUs(120000000);
@@ -578,6 +756,7 @@ public:
             if (!retryPendingReap()) throw std::runtime_error("Previous plugin child termination is still pending");
             state = 3; changed();
             auto* old = active.load(); if (old) {
+                if (!old->fault.load() && old->faultReason()) markFault(*old, old->faultReason());
                 if (!old->tryReap()) { markFault(*old, 2); state = 2; updateTerminationStatus(); changed(); throw std::runtime_error("Plugin child has not exited; background termination retry is pending"); }
                 cacheIdentity(*old); updateTerminationStatus();
             }
@@ -633,7 +812,10 @@ public:
             if (work) { try { work(); } catch (const std::exception& e) { lastError = e.what(); changed(); } catch (...) {} }
             auto* g = active.load();
             if (!g) continue;
-            if (!g->reaped && !g->fault.load() && WaitForSingleObject(g->child->process, 0) == WAIT_OBJECT_0) markFault(*g, 1);
+            if (!g->reaped && !g->fault.load()) {
+                if (const auto reason = g->faultReason()) markFault(*g, reason);
+                else if (WaitForSingleObject(g->child->process, 0) == WAIT_OBJECT_0) markFault(*g, 1);
+            }
             if (g->fault.load() && !g->reaped) {
                 try { Barrier lock(*this); adopt(*latestRecovery(recovery)); g->tryReap(); cacheIdentity(*g); updateTerminationStatus(); changed(); }
                 catch (...) {}
@@ -875,38 +1057,10 @@ public:
         }, error);
         if (error.isNotEmpty()) { lastError = error; changed(); }
     }
-    void processBlock(AudioBuffer<float>& audio, MidiBuffer& midi) override {
-        auto fallback = [&] {
-            if (description.isInstrument) { audio.clear(); midi.clear(); }
-            else for (int c = getMainBusNumOutputChannels(); c < audio.getNumChannels(); ++c)
-                audio.clear(c, 0, audio.getNumSamples());
-        };
-        if (!entered()) { fallback(); return; }
-        struct Exit { std::atomic<uint32_t>& b; ~Exit() { b.fetch_sub(2, std::memory_order_release); } } exit{barrier};
-        auto* g = active.load(std::memory_order_acquire);
-        if (!g || g->reaped || g->fault.load() || !g->audio
-            || audio.getNumSamples() > g->audio->frames) { fallback(); return; }
-        if (g->audioOwned.test_and_set(std::memory_order_acquire)) { concurrentCalls.fetch_add(1, std::memory_order_relaxed); fallback(); return; }
-        struct AudioExit { std::atomic_flag& flag; ~AudioExit() { flag.clear(std::memory_order_release); } } audioExit{g->audioOwned};
-        const auto now = ticks();
-        // Explicit offline processing (or a host that has never entered a live
-        // callback) has no live deadline. An expired live graph budget stays
-        // expired for every subsequent proxy, however late it gets here.
-        auto end = deadline.load(std::memory_order_acquire);
-        if (isNonRealtime() || end == 0) end = now + fromUs(30000000);
-        if (end <= now) { fallback(); return; }
-        lastEntryBudgetTicks.store(end - now, std::memory_order_relaxed);
-        auto& s = *g->mapping.s;
-        s.frames = (uint32_t)audio.getNumSamples(); s.nonRealtime = isNonRealtime();
-        const auto inputChannels = jmin((int)s.nativeInputChannels, audio.getNumChannels());
-        const auto bytes = s.frames * sizeof(float);
-        for (int c = 0; c < inputChannels; ++c)
-            std::memcpy(g->audio->channel(c), audio.getReadPointer(c), bytes);
-        for (int c = inputChannels; c < g->audio->channels; ++c)
-            std::memset(g->audio->channel(c), 0, bytes);
-        s.midiSize = packMidi(midi, [&s](uint32_t offset, const void* data, size_t size) {
-            std::memcpy(s.midi + offset, data, size);
-        }).bytes;
+    void stageBlock(Generation& g, int frames) {
+        g.mapping.s->frames = (uint32_t)frames;
+        g.mapping.s->nonRealtime = isNonRealtime();
+        auto& s = *g.mapping.s;
         s.position = {};
         if (auto* play = getPlayHead()) if (auto pos = play->getPosition()) {
             auto& p = s.position;
@@ -920,12 +1074,24 @@ public:
             p.playing = pos->getIsPlaying(); p.recording = pos->getIsRecording(); p.looping = pos->getIsLooping();
         }
         recording.store(s.position.recording != 0, std::memory_order_relaxed);
-        publishParameters(*g);
-        const auto seq = ++g->sequence;
+        publishParameters(g);
+    }
+    void copyInput(Generation& g, const AudioBuffer<float>& audio) {
+        const auto& s = *g.mapping.s;
+        const auto inputChannels = jmin((int)s.nativeInputChannels, audio.getNumChannels());
+        const auto bytes = s.frames * sizeof(float);
+        for (int c = 0; c < inputChannels; ++c)
+            std::memcpy(g.audio->channel(c), audio.getReadPointer(c), bytes);
+        for (int c = inputChannels; c < g.audio->channels; ++c)
+            std::memset(g.audio->channel(c), 0, bytes);
+    }
+    bool requestAudio(Generation& g, LONG64 seq, int64_t end) {
+        auto& s = *g.mapping.s;
         const auto submitted = ticks();
         lastBudgetTicks.store(end - submitted, std::memory_order_relaxed);
         lastRequest.store(seq, std::memory_order_relaxed);
-        InterlockedExchange64(&s.request, seq); SetEvent(g->mapping.request);
+        InterlockedExchange64(&s.request, seq);
+        SetEvent(g.group ? g.group->mapping.audioRequest.h : g.mapping.request.h);
         const auto spinEnd = std::min(end, ticks() + fromUs(5));
         while (read(s.complete) != seq && ticks() < spinEnd) _mm_pause();
         bool ok = false;
@@ -934,19 +1100,53 @@ public:
             auto left = end - ticks();
             if (left <= fromUs(150)) { _mm_pause(); continue; }
             LARGE_INTEGER due; due.QuadPart = -std::max<int64_t>(1, (int64_t)(micros(left - fromUs(150)) * 10));
-            if (!SetWaitableTimer(g->timer, &due, 0, nullptr, nullptr, FALSE)) break;
-            HANDLE handles[]{g->mapping.done.h, g->child->process.h, g->timer.h};
+            if (!SetWaitableTimer(g.timer, &due, 0, nullptr, nullptr, FALSE)) break;
+            HANDLE handles[]{g.mapping.done.h, g.child->process.h, g.timer.h};
             auto result = WaitForMultipleObjects(3, handles, FALSE, INFINITE);
-            if (result == WAIT_OBJECT_0 + 1) { markFault(*g, 1); break; }
+            if (result == WAIT_OBJECT_0 + 1) { markFault(g, 1); break; }
             if (result == WAIT_FAILED) break;
         }
-        lastWaitTicks.store(ticks() - submitted, std::memory_order_relaxed);
+        const auto elapsed = ticks() - submitted;
+        g.measure(elapsed);
+        lastWaitTicks.store(elapsed, std::memory_order_relaxed);
         lastEntered.store(read(s.entered), std::memory_order_relaxed);
         lastComplete.store(read(s.complete), std::memory_order_relaxed);
         const auto childStart = read(s.audioStartTick), childFinish = read(s.audioCompleteTick);
         lastChildTicks.store(childFinish >= childStart ? childFinish - childStart : 0, std::memory_order_relaxed);
         lastChildStage.store(read32(s.audioStage), std::memory_order_relaxed);
-        if (!ok) { markFault(*g, WaitForSingleObject(g->child->process, 0) == WAIT_OBJECT_0 ? 1 : 2); fallback(); return; }
+        if (!ok) markFault(g, WaitForSingleObject(g.child->process, 0) == WAIT_OBJECT_0 ? 1 : 2);
+        return ok && !g.faultReason();
+    }
+    void processBlock(AudioBuffer<float>& audio, MidiBuffer& midi) override {
+        auto fallback = [&] {
+            if (description.isInstrument) { audio.clear(); midi.clear(); }
+            else for (int c = getMainBusNumOutputChannels(); c < audio.getNumChannels(); ++c)
+                audio.clear(c, 0, audio.getNumSamples());
+        };
+        if (!entered()) { fallback(); return; }
+        struct Exit { std::atomic<uint32_t>& b; ~Exit() { b.fetch_sub(2, std::memory_order_release); } } exit{barrier};
+        auto* g = active.load(std::memory_order_acquire);
+        if (!g || g->reaped || g->faultReason() || (group && group->reloading.load()) || !g->audio
+            || audio.getNumSamples() > g->audio->frames) { fallback(); return; }
+        if (g->audioOwned.test_and_set(std::memory_order_acquire)) { concurrentCalls.fetch_add(1, std::memory_order_relaxed); fallback(); return; }
+        struct AudioExit { std::atomic_flag& flag; ~AudioExit() { flag.clear(std::memory_order_release); } } audioExit{g->audioOwned};
+        const auto now = ticks();
+        // Explicit offline processing (or a host that has never entered a live
+        // callback) has no live deadline. An expired live graph budget stays
+        // expired for every subsequent proxy, however late it gets here.
+        auto end = deadline.load(std::memory_order_acquire);
+        if (isNonRealtime() || end == 0) end = now + fromUs(30000000);
+        if (end <= now) { fallback(); return; }
+        lastEntryBudgetTicks.store(end - now, std::memory_order_relaxed);
+        stageBlock(*g, audio.getNumSamples());
+        copyInput(*g, audio);
+        auto& s = *g->mapping.s;
+        s.batchNext = -1;
+        s.midiSize = packMidi(midi, [&s](uint32_t offset, const void* data, size_t size) {
+            std::memcpy(s.midi + offset, data, size);
+        }).bytes;
+        if (!requestAudio(*g, ++g->sequence, end)) { fallback(); return; }
+        const auto bytes = s.frames * sizeof(float);
         const auto outputs = jmin((int)s.nativeOutputChannels, audio.getNumChannels());
         for (int c = 0; c < outputs; ++c)
             std::memcpy(audio.getWritePointer(c), g->audio->channel(c), bytes);
@@ -1008,14 +1208,14 @@ float RemoteParameter::getValueForText(const String& t) const { return jlimit(0.
 void configure(const File& root) { runtimeRoot = root.getChildFile("plugin-hosts"); runtimeRoot.createDirectory(); }
 void beginBlock(double sampleRate, int frames) { deadline.store(ticks() + fromUs(0.5e6 * frames / jmax(1.0, sampleRate)), std::memory_order_release); }
 void setRecording(bool recording) { recordingActive.store(recording, std::memory_order_release); }
-std::unique_ptr<AudioPluginInstance> create(const PluginDescription& d, double rate, int block, String& error) {
+std::unique_ptr<AudioPluginInstance> create(const PluginDescription& d, double rate, int block, String& error, const GroupRoute& route) {
     if (d.pluginFormatName == "VST" && pluginBinaryBits(File(d.fileOrIdentifier)) != 64) {
         error = "Only 64-bit VST2 plugins are supported"; return {};
     }
     if (d.pluginFormatName != "VST3" && d.pluginFormatName != "VST") { error = "Per-instance isolation supports VST2 and VST3 only"; return {}; }
     if (block > maxFrames || block < 1) { error = "Per-instance isolation supports blocks of 1 to 32768 samples"; return {}; }
     try {
-        auto p = std::make_unique<Proxy>(d, rate, block);
+        auto p = std::make_unique<Proxy>(d, rate, block, route);
         if (!p->sync([&] { p->initialise(); }, error)) return {};
         p->setRateAndBufferSizeDetails(rate, block);
         p->setLatencySamples(p->reportedLatency.load());
@@ -1023,6 +1223,64 @@ std::unique_ptr<AudioPluginInstance> create(const PluginDescription& d, double r
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 bool isRemote(AudioPluginInstance* p) { return dynamic_cast<Proxy*>(p) != nullptr; }
+bool canBatchTrackPlugin(AudioPluginInstance* instance) {
+    const auto* p = dynamic_cast<Proxy*>(instance);
+    return p && p->groupRoute.grouping == "track" && !p->description.isInstrument
+        && !p->acceptsMidi() && !p->producesMidi() && p->getTotalNumInputChannels() == 2
+        && p->getTotalNumOutputChannels() == 2;
+}
+
+bool processTrackChain(te::ExternalPlugin* const* chain, size_t size, const te::PluginRenderContext& context) {
+    if (size < 2 || size > maxTrackBatch) return false;
+    struct Slots {
+        std::array<Proxy*, maxTrackBatch> proxies{};
+        std::array<Generation*, maxTrackBatch> generations{};
+        size_t entered = 0;
+        ~Slots() {
+            for (size_t i = 0; i < entered; ++i) {
+                if (auto* g = generations[i]) g->audioOwned.clear(std::memory_order_release);
+                proxies[i]->barrier.fetch_sub(2, std::memory_order_release);
+            }
+        }
+    } slots;
+    auto& audio = *context.destBuffer;
+    const auto now = ticks();
+    auto end = deadline.load(std::memory_order_acquire);
+    if (context.isRendering || end == 0) end = now + fromUs(30000000);
+    if (end <= now) return false;
+
+    for (size_t i = 0; i < size; ++i) {
+        auto* p = dynamic_cast<Proxy*>(chain[i]->getAudioPluginInstance());
+        if (!canBatchTrackPlugin(p) || !p->entered()) return false;
+        slots.proxies[i] = p;
+        ++slots.entered;
+        auto* g = p->active.load(std::memory_order_acquire);
+        if (!g || !g->group || g->faultReason() || g->reaped || !g->audio
+            || g->audio->channels != 2 || g->audio->frames < audio.getNumSamples()
+            || g->mapping.s->groupSlot < 0 || p->group->reloading.load()
+            || (i && g->group != slots.generations[0]->group)
+            || g->audioOwned.test_and_set(std::memory_order_acquire)) return false;
+        slots.generations[i] = g;
+    }
+
+    for (size_t i = 0; i < size; ++i) {
+        auto& g = *slots.generations[i];
+        auto& p = *slots.proxies[i];
+        chain[i]->setIsolationBatchContext(context);
+        p.stageBlock(g, audio.getNumSamples());
+        g.mapping.s->midiSize = 0;
+        g.mapping.s->batchNext = i + 1 < size ? slots.generations[i + 1]->mapping.s->groupSlot : -1;
+        g.mapping.s->batchSequence = ++g.sequence;
+    }
+    auto& first = *slots.generations[0];
+    auto& last = *slots.generations[size - 1];
+    slots.proxies[0]->copyInput(first, audio);
+    if (slots.proxies[0]->requestAudio(first, first.sequence, end))
+        for (int c = 0; c < 2; ++c)
+            std::memcpy(audio.getWritePointer(c), last.audio->channel(c), (size_t)audio.getNumSamples() * sizeof(float));
+    return true;
+}
+
 std::vector<float> cachedParameterValues(AudioPluginInstance& instance) {
     if (auto* p = dynamic_cast<Proxy*>(&instance)) return exportedRecovery(p->recovery)->parameters;
     return {};
@@ -1041,13 +1299,30 @@ var status(AudioPluginInstance& instance) {
     Proxy::ReadGuard guard(*p);
     auto* g = guard ? p->active.load(std::memory_order_acquire) : nullptr;
     DWORD exitCode = p->recoveryFailed.load() ? p->recoveryExitCode.load() : p->cachedExitCode.load(); if (g && !p->recoveryFailed.load()) GetExitCodeProcess(g->child->process, &exitCode);
-    const auto fault = g ? g->fault.load() : p->cachedFault.load();
+    const auto fault = g ? g->faultReason() : p->cachedFault.load();
+    const auto state = p->group && p->group->reloading.load() ? 3
+        : fault && p->state.load() == 0 ? (fault == 2 ? 2 : 1) : p->state.load();
     const char* states[]{"running", "crashed", "unresponsive", "loading"};
     Array<var> nativeValues;
     if (g) for (int i = 0; i < jmin(diagnosticParameters, p->getParameters().size()); ++i)
         nativeValues.add(object({{"id", p->getHostedParameter(i)->getParameterID()}, {"name", p->getParameters()[i]->getName(1024)}, {"current", p->getParameters()[i]->getValue()},
             {"host", parameterValue(read(g->mapping.s->parameters[i].hostState))}, {"child", parameterValue(read(g->mapping.s->parameters[i].childState))}, {"observed", value(g->mapping.s->observedParameters[i])}}));
-    return object({{"mode", "per_instance"}, {"status", states[jlimit(0, 3, p->state.load())]}, {"name", p->description.name}, {"version", p->description.version},
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    const bool memoryAvailable = g && GetProcessMemoryInfo(g->child->process,
+        reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+    auto* process = g && g->group ? g->group.get() : nullptr;
+    const auto calls = process ? process->calls.load() : g ? g->calls.load() : 0;
+    const auto total = process ? process->totalTicks.load() : g ? g->totalTicks.load() : 0;
+    const auto maximum = process ? process->maxTicks.load() : g ? g->maxTicks.load() : 0;
+    const auto timeouts = process ? process->timeouts.load() : g ? g->timeouts.load() : 0;
+    auto group = object({{"id", p->group ? p->group->id : p->groupRoute.instanceId},
+        {"key", p->groupRoute.key}, {"pid", (int64)p->cachedPid.load()},
+        {"workingSetBytes", memoryAvailable ? var((int64)memory.WorkingSetSize) : var()},
+        {"commitBytes", memoryAvailable ? var((int64)memory.PrivateUsage) : var()},
+        {"roundTrips", (int64)calls}, {"averageRoundTripUs", calls ? micros(total) / calls : 0.0},
+        {"maxRoundTripUs", micros(maximum)}, {"timeouts", (int64)timeouts}});
+    return object({{"mode", "per_instance"}, {"grouping", p->group ? p->groupRoute.grouping : "instance"},
+        {"group", group}, {"status", states[jlimit(0, 3, state)]}, {"name", p->description.name}, {"version", p->description.version},
         {"generation", (int64)p->generationNumber.load()}, {"crashCount", p->crashes.load()}, {"pid", (int64)p->cachedPid.load()},
         {"latencySamples", p->reportedLatency.load()}, {"editorOpen", p->editorState.load() != 0}, {"mmcssError", p->cachedMmcssError.load()},
         {"nativeInputChannels", g ? (int)g->mapping.s->nativeInputChannels : 0}, {"nativeOutputChannels", g ? (int)g->mapping.s->nativeOutputChannels : 0},
@@ -1067,7 +1342,32 @@ var status(AudioPluginInstance& instance) {
             {"nativeError", g && read32(g->mapping.s->audioErrorReady) ? String::fromUTF8(g->mapping.s->audioError) : String()}})},
         {"exitCode", (int64)exitCode}, {"reason", p->recoveryFailed.load() ? "recovery_failed" : fault ? (fault == 1 ? "process_exited" : fault == 3 ? "native_state_rejected" : "deadline_exceeded") : ""}, {"automaticReload", false}});
 }
-bool reload(AudioPluginInstance& p, String& error) { if (auto* remote = dynamic_cast<Proxy*>(&p)) return remote->restart(error); error = "Plugin is not isolated"; return false; }
+bool reloadGroup(AudioPluginInstance& instance, const std::vector<AudioPluginInstance*>& instances, String& error) {
+    auto* target = dynamic_cast<Proxy*>(&instance);
+    if (!target) { error = "Plugin is not isolated"; return false; }
+    if (!target->group) return target->restart(error);
+    const auto group = target->group;
+    if (std::find(instances.begin(), instances.end(), &instance) == instances.end()) { error = "Plugin group member is unavailable"; return false; }
+    if (group->reloading.exchange(true)) { error = "Plugin group is already reloading"; return false; }
+    struct Publish {
+        ProcessGroup& group;
+        ~Publish() { group.reloading.store(false, std::memory_order_release); }
+    } publish{*group};
+
+    // Keep every member on its dry/silent fallback until all replacement slots
+    // have been prepared and restored. Failed attempts quarantine the candidate.
+    if (!group->retire(error)) return false;
+    for (auto* instanceToRestore : instances) {
+        auto* member = dynamic_cast<Proxy*>(instanceToRestore);
+        if (member && member->group == group && !member->restart(error)) {
+            String cleanupError;
+            group->retire(cleanupError, true);
+            if (cleanupError.isNotEmpty()) error += "; " + cleanupError;
+            return false;
+        }
+    }
+    return true;
+}
 void openEditor(AudioPluginInstance& p, uintptr_t owner) {
     if (auto* remote = dynamic_cast<Proxy*>(&p)) remote->async([remote, owner] {
         // Legacy editors can hold the plugin's DSP lock while constructing UI.
@@ -1118,6 +1418,22 @@ public:
         return p;
     }
 };
+class ChildRuntime;
+
+struct GroupWorker {
+    static constexpr size_t capacity = 1024;
+    GroupMapping& mapping;
+    std::array<std::atomic<ChildRuntime*>, capacity> slots{};
+    std::atomic<bool> stopping{false};
+    std::atomic<LONG> mmcss{-1};
+    std::thread worker;
+
+    explicit GroupWorker(GroupMapping& m);
+    ~GroupWorker();
+    void add(ChildRuntime&);
+    void run();
+};
+
 class ChildRuntime final : private AudioProcessorListener, private Timer {
 public:
     Mapping mapping;
@@ -1130,6 +1446,8 @@ public:
     std::unique_ptr<AudioMapping> audioMapping;
     uint32_t midiOutputCursor = 0;
     std::atomic<uint64_t> barrierRequest{0}, barrierComplete{0};
+    GroupWorker* const worker;
+    LONG64 lastAudio = 0;
     std::thread audio;
     std::atomic<bool> audioDone{false};
     std::vector<uint32_t> hostVersions;
@@ -1147,8 +1465,9 @@ public:
         void closeButtonPressed() override { setVisible(false); host.closeRequested = true; InterlockedExchange(&host.mapping.s->editorOpen, 0); }
     };
     std::unique_ptr<Window> window;
-    ChildRuntime(const XmlElement& config) : mapping(config.getStringAttribute("mapping").toWideCharPointer(), false) {
-        childCrashDiagnostics = mapping.s;
+    ChildRuntime(const XmlElement& config, GroupWorker* grouped = nullptr)
+        : mapping(config.getStringAttribute("mapping").toWideCharPointer(), false), worker(grouped) {
+        const ScopedValueSetter<Shared*> diagnostics(childCrashDiagnostics, mapping.s);
         PluginDescription description;
         auto* descriptionXml = config.getChildByName("PLUGIN");
         if (!descriptionXml || !description.loadFromXml(*descriptionXml)) throw std::runtime_error("Invalid remote plugin description");
@@ -1173,19 +1492,28 @@ public:
         midi.ensureSize(midiBytes);
         plugin->addListener(this); publishAll();
         InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
-        audio = std::thread([this] { audioLoop(); });
-        while (read32(mapping.s->mmcssError) == -1) Sleep(1);
-        InterlockedExchange(&mapping.s->ready, 1);
         startTimer(10);
+        if (worker) {
+            InterlockedExchange(&mapping.s->mmcssError, worker->mmcss.load());
+            worker->add(*this);
+        } else {
+            audio = std::thread([this] { audioLoop(); });
+            while (read32(mapping.s->mmcssError) == -1) Sleep(1);
+        }
+        InterlockedExchange(&mapping.s->ready, 1);
     }
     ~ChildRuntime() override {
         stopTimer();
-        InterlockedExchange(&mapping.s->stop, 1); SetEvent(mapping.request);
+        InterlockedExchange(&mapping.s->stop, 1); signalAudio();
         while (!audioDone.load()) MessageManager::getInstance()->runDispatchLoopUntil(2);
         if (audio.joinable()) audio.join();
         window.reset();
         if (plugin) { plugin->removeListener(this); plugin->releaseResources(); plugin->setPlayHead(nullptr); }
-        childCrashDiagnostics = nullptr;
+        plugin.reset();
+        InterlockedExchange(&mapping.s->detached, 1);
+    }
+    void signalAudio() {
+        SetEvent(worker ? worker->mapping.audioRequest.h : mapping.request.h);
     }
     void audioProcessorParameterChanged(AudioProcessor*, int index, float v) override {
         if (index < 0 || index >= (int)mapping.s->parameterCount) return;
@@ -1278,67 +1606,83 @@ public:
         }
         audioMapping = std::move(audio);
     }
+    bool audioStep() {
+        const ScopedValueSetter<Shared*> diagnostics(childCrashDiagnostics, mapping.s);
+        const auto requestedBarrier = barrierRequest.load(std::memory_order_acquire);
+        if (requestedBarrier != barrierComplete.load(std::memory_order_relaxed)) {
+            InterlockedExchange(&mapping.s->audioStage, 1);
+            applyParameters();
+            barrierAudio.clear(); midi.clear();
+            auto saved = playhead.data;
+            playhead.setPosition(mapping.s->position);
+            // The first checkpoint precedes any graph callback. VST3
+            // requires a valid sample position even for a silent flush.
+            if (playhead.data.valid == 0) playhead.data.valid = 1 | 2 | 4 | 8 | 16 | 32;
+            playhead.data.playing = playhead.data.recording = 0;
+            InterlockedExchange(&mapping.s->audioStage, 2);
+            plugin->processBlock(barrierAudio, midi);
+            InterlockedExchange(&mapping.s->audioStage, 3);
+            playhead.setPosition(saved);
+            InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
+            barrierComplete.store(requestedBarrier, std::memory_order_release);
+            SetEvent(mapping.done);
+            return true;
+        }
+        const auto seq = read(mapping.s->request);
+        if (seq == lastAudio) return false;
+        processAudio(seq, true);
+        return true;
+    }
+    void processAudio(LONG64 seq, bool publish) {
+        const ScopedValueSetter<Shared*> diagnostics(childCrashDiagnostics, mapping.s);
+        auto& s = *mapping.s;
+        if (!audioMapping || s.frames > (uint32_t)audioMapping->frames)
+            throw std::runtime_error("Remote request exceeds the prepared slot");
+        InterlockedExchange64(&s.audioStartTick, ticks());
+        InterlockedExchange64(&s.entered, seq);
+        InterlockedExchange(&s.audioStage, 10);
+        applyParameters();
+        for (int i = 0; i < jmin(diagnosticParameters, plugin->getParameters().size()); ++i) value(s.observedParameters[i], plugin->getParameters()[i]->getValue());
+        InterlockedExchange(&s.audioStage, 20);
+        playhead.setPosition(s.position);
+        InterlockedExchange(&s.audioStage, 30);
+        plugin->setNonRealtime(s.nonRealtime != 0);
+        InterlockedExchange(&s.audioStage, 40);
+        for (int c = 0; c < audioMapping->channels; ++c)
+            channelPointers[c] = audioMapping->channel(c);
+        processView.setDataToReferTo(channelPointers.data(), audioMapping->channels, (int)s.frames);
+        InterlockedExchange(&s.audioStage, 50);
+        unpackMidi(midi, s.midi, s.midiSize);
+        InterlockedExchange(&s.audioStage, 60);
+        plugin->processBlock(processView, midi);
+        InterlockedExchange(&s.audioStage, 70);
+        const auto output = packMidi(midi, [this, &s](uint32_t offset, const void* data, size_t size) {
+            writeMidiRing(s.midiOutput, midiOutputCursor + offset, data, size);
+        });
+        s.midiOutputStart = midiOutputCursor;
+        s.midiOutputSize = output.bytes;
+        s.midiOutputDropped = output.dropped;
+        midiOutputCursor = (midiOutputCursor + output.bytes) % midiBytes;
+        InterlockedExchange(&s.latency, plugin->getLatencySamples());
+        InterlockedExchange(&s.audioStage, 80);
+        InterlockedExchange64(&s.audioCompleteTick, ticks());
+        lastAudio = seq;
+        if (publish) completeAudio(seq);
+    }
+    void completeAudio(LONG64 seq) {
+        InterlockedExchange64(&mapping.s->complete, seq);
+        SetEvent(mapping.done);
+        InterlockedExchange(&mapping.s->audioStage, 90);
+    }
     void audioLoop() {
         ScopedNoDenormals noDenormals;
         Mmcss registration; InterlockedExchange(&mapping.s->mmcssError, registration.error);
-        LONG64 last = 0;
         try {
             while (!read32(mapping.s->stop)) {
-                const auto requestedBarrier = barrierRequest.load(std::memory_order_acquire);
-                if (requestedBarrier != barrierComplete.load(std::memory_order_relaxed)) {
-                    InterlockedExchange(&mapping.s->audioStage, 1);
-                    applyParameters();
-                    barrierAudio.clear(); midi.clear();
-                    auto saved = playhead.data;
-                    playhead.setPosition(mapping.s->position);
-                    // The first checkpoint precedes any graph callback. VST3
-                    // requires a valid sample position even for a silent flush.
-                    if (playhead.data.valid == 0) playhead.data.valid = 1 | 2 | 4 | 8 | 16 | 32;
-                    playhead.data.playing = playhead.data.recording = 0;
-                    InterlockedExchange(&mapping.s->audioStage, 2);
-                    plugin->processBlock(barrierAudio, midi);
-                    InterlockedExchange(&mapping.s->audioStage, 3);
-                    playhead.setPosition(saved);
-                    InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
-                    barrierComplete.store(requestedBarrier, std::memory_order_release);
-                    SetEvent(mapping.done);
-                    continue;
-                }
-                auto spinEnd = ticks() + fromUs(5);
-                while (read(mapping.s->request) == last && ticks() < spinEnd) _mm_pause();
-                if (read(mapping.s->request) == last) { WaitForSingleObject(mapping.request, 100); continue; }
-                auto seq = read(mapping.s->request); auto& s = *mapping.s;
-                if (!audioMapping || s.frames > (uint32_t)audioMapping->frames) break;
-                InterlockedExchange64(&s.audioStartTick, ticks());
-                InterlockedExchange64(&s.entered, seq);
-                InterlockedExchange(&s.audioStage, 10);
-                applyParameters();
-                for (int i = 0; i < jmin(diagnosticParameters, plugin->getParameters().size()); ++i) value(s.observedParameters[i], plugin->getParameters()[i]->getValue());
-                InterlockedExchange(&s.audioStage, 20);
-                playhead.setPosition(s.position);
-                InterlockedExchange(&s.audioStage, 30);
-                plugin->setNonRealtime(s.nonRealtime != 0);
-                InterlockedExchange(&s.audioStage, 40);
-                for (int c = 0; c < audioMapping->channels; ++c)
-                    channelPointers[c] = audioMapping->channel(c);
-                processView.setDataToReferTo(channelPointers.data(), audioMapping->channels, (int)s.frames);
-                InterlockedExchange(&s.audioStage, 50);
-                unpackMidi(midi, s.midi, s.midiSize);
-                InterlockedExchange(&s.audioStage, 60);
-                plugin->processBlock(processView, midi);
-                InterlockedExchange(&s.audioStage, 70);
-                const auto output = packMidi(midi, [this, &s](uint32_t offset, const void* data, size_t size) {
-                    writeMidiRing(s.midiOutput, midiOutputCursor + offset, data, size);
-                });
-                s.midiOutputStart = midiOutputCursor;
-                s.midiOutputSize = output.bytes;
-                s.midiOutputDropped = output.dropped;
-                midiOutputCursor = (midiOutputCursor + output.bytes) % midiBytes;
-                InterlockedExchange(&s.latency, plugin->getLatencySamples());
-                InterlockedExchange(&s.audioStage, 80);
-                InterlockedExchange64(&s.audioCompleteTick, ticks());
-                InterlockedExchange64(&s.complete, seq); last = seq; SetEvent(mapping.done);
-                InterlockedExchange(&s.audioStage, 90);
+                if (audioStep()) continue;
+                const auto spinEnd = ticks() + fromUs(5);
+                while (read(mapping.s->request) == lastAudio && ticks() < spinEnd) _mm_pause();
+                if (read(mapping.s->request) == lastAudio) WaitForSingleObject(mapping.request, 100);
             }
         } catch (const std::exception& e) {
             const auto bytes = std::min(std::strlen(e.what()), sizeof(mapping.s->audioError) - 1);
@@ -1386,7 +1730,7 @@ public:
         // Run the barrier on the sole MMCSS audio worker, using preallocated
         // silence and no MIDI; the parent has already paused this proxy.
         const auto request = barrierRequest.fetch_add(1, std::memory_order_release) + 1;
-        SetEvent(mapping.request);
+        signalAudio();
         const auto barrierBudget = jlimit(100000.0, 2000000.0, 2.0e6 * mapping.s->blockSize / jmax(1.0, mapping.s->sampleRate));
         const auto end = ticks() + fromUs(barrierBudget);
         while (barrierComplete.load(std::memory_order_acquire) != request) {
@@ -1429,6 +1773,7 @@ public:
         publishAll(); InterlockedExchange(&mapping.s->latency, plugin->getLatencySamples());
     }
     void service() {
+        const ScopedValueSetter<Shared*> diagnostics(childCrashDiagnostics, mapping.s);
         // Native X requests are finalized outside the window callback, without
         // retaining a raw host pointer in an asynchronous JUCE message.
         if (closeRequested) { closeRequested = false; window.reset(); }
@@ -1464,15 +1809,124 @@ public:
         } catch (const NativeStateRejected& e) { String error(e.what()); response = MemoryBlock(error.toRawUTF8(), error.getNumBytesAsUTF8()); s.controlError = 3; }
         catch (const std::exception& e) { String error(e.what()); response = MemoryBlock(error.toRawUTF8(), error.getNumBytesAsUTF8()); s.controlError = error.contains("processing barrier timed out") ? 2 : 1; }
         catch (...) { String error("Native plugin rejected control operation"); response = MemoryBlock(error.toRawUTF8(), error.getNumBytesAsUTF8()); s.controlError = 1; }
+        mapping.commitControl(response.getSize());
         if (response.getSize()) std::memcpy(mapping.control, response.getData(), response.getSize());
         s.responseSize = (uint32_t)response.getSize(); InterlockedExchange64(&s.controlComplete, seq); lastControl = seq; SetEvent(mapping.controlDone);
     }
 };
+GroupWorker::GroupWorker(GroupMapping& m) : mapping(m), worker([this] { run(); }) {
+    while (mmcss.load() == -1) Sleep(1);
+}
+
+GroupWorker::~GroupWorker() {
+    stopping = true;
+    SetEvent(mapping.audioRequest);
+    worker.join();
+}
+
+void GroupWorker::add(ChildRuntime& runtime) {
+    for (size_t i = 0; i < slots.size(); ++i) {
+        auto* empty = static_cast<ChildRuntime*>(nullptr);
+        runtime.mapping.s->groupSlot = (int32_t)i;
+        if (slots[i].compare_exchange_strong(empty, &runtime)) return;
+    }
+    throw std::runtime_error("Plugin group has reached its 1024-instance capacity");
+}
+
+void GroupWorker::run() {
+    ScopedNoDenormals noDenormals;
+    Mmcss registration;
+    mmcss = (LONG)registration.error;
+    while (!stopping.load()) {
+        bool worked = false;
+        for (auto& slot : slots) {
+            auto* runtime = slot.load(std::memory_order_acquire);
+            if (!runtime) continue;
+            if (read32(runtime->mapping.s->stop)) {
+                slot.store(nullptr, std::memory_order_release);
+                runtime->audioDone.store(true, std::memory_order_release);
+                continue;
+            }
+            try {
+                auto& firstState = *runtime->mapping.s;
+                const auto seq = read(firstState.request);
+                if (seq == runtime->lastAudio || firstState.batchNext < 0) {
+                    worked |= runtime->audioStep();
+                    continue;
+                }
+                // Publish the head's completion only when the entire chain has
+                // returned. Until then the parent still owns its original input.
+                const auto frames = firstState.frames;
+                auto* stage = runtime;
+                stage->processAudio(seq, false);
+                size_t chainSize = 1;
+                while (const int next = stage->mapping.s->batchNext + 1) {
+                    if (next < 1 || (size_t)next > slots.size() || ++chainSize > maxTrackBatch)
+                        throw std::runtime_error("Invalid remote track chain");
+                    auto* following = slots[(size_t)next - 1].load(std::memory_order_acquire);
+                    if (!following || !following->audioMapping || following->mapping.s->frames != frames)
+                        throw std::runtime_error("Remote track chain slot unavailable");
+                    float* outputs[] { stage->audioMapping->channel(0), stage->audioMapping->channel(1) };
+                    AudioBuffer<float> output(outputs, 2, (int)frames);
+                    te::zeroDenormalisedValuesIfNeeded(output);
+                    for (int c = 0; c < 2; ++c)
+                        std::memcpy(following->audioMapping->channel(c), outputs[c], frames * sizeof(float));
+                    const auto batchSeq = following->mapping.s->batchSequence;
+                    InterlockedExchange64(&following->mapping.s->request, batchSeq);
+                    following->processAudio(batchSeq, true);
+                    stage = following;
+                }
+                runtime->completeAudio(seq);
+                worked = true;
+            } catch (...) { ExitProcess(3); }
+        }
+        if (!worked) WaitForSingleObject(mapping.audioRequest, 100);
+    }
+}
+
+void reportChildLoadError(const XmlElement& config, const char* error) {
+    Mapping mapping(config.getStringAttribute("mapping").toWideCharPointer(), false);
+    const auto bytes = jmin(std::strlen(error), controlBytes - 1);
+    mapping.commitControl(bytes + 1);
+    std::memcpy(mapping.control, error, bytes);
+    mapping.control[bytes] = 0;
+    InterlockedExchange(&mapping.s->ready, -1);
+    InterlockedExchange(&mapping.s->detached, 1);
+}
+
+int runGroupedChild(const String& name) {
+    GroupMapping mapping(name.toWideCharPointer(), false);
+    GroupWorker worker(mapping);
+    std::vector<std::unique_ptr<ChildRuntime>> instances;
+    auto& box = *mapping.mailbox;
+    LONG64 last = 0;
+    for (;;) {
+        const auto next = read(box.request);
+        if (next != last) {
+            auto config = XmlDocument::parse(File(String(box.config)));
+            if (!config) return 2;
+            try { instances.emplace_back(std::make_unique<ChildRuntime>(*config, &worker)); }
+            catch (const std::exception& e) { reportChildLoadError(*config, e.what()); }
+            last = next;
+            InterlockedExchange64(&box.complete, next);
+        }
+        for (auto i = instances.begin(); i != instances.end();) {
+            if (read32((*i)->mapping.s->stop)) i = instances.erase(i);
+            else { (*i)->service(); ++i; }
+        }
+        MessageManager::getInstance()->runDispatchLoopUntil(1);
+    }
+}
+
 }
 
 int runChild(const StringArray& args) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(childExceptionFilter);
+    if (args.size() == 3 && args[1] == "--remote-group") {
+        try { return runGroupedChild(args[2]); }
+        catch (...) { return 3; }
+    }
     auto index = args.indexOf("--remote"); if (index < 0 || index + 1 >= args.size()) return 2;
     auto config = XmlDocument::parse(File(args[index + 1])); if (!config) return 2;
     try {
@@ -1485,9 +1939,7 @@ int runChild(const StringArray& args) {
     } catch (const std::exception& e) {
         childCrashDiagnostics = nullptr;
         try {
-            Mapping mapping(config->getStringAttribute("mapping").toWideCharPointer(), false);
-            auto text = String(e.what()); auto bytes = jmin((size_t)text.getNumBytesAsUTF8(), controlBytes - 1);
-            std::memcpy(mapping.control, text.toRawUTF8(), bytes); mapping.control[bytes] = 0; InterlockedExchange(&mapping.s->ready, -1);
+            reportChildLoadError(*config, e.what());
             Sleep(100);
         } catch (...) {}
         return 3;
