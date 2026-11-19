@@ -75,6 +75,37 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(stats.prune(counters[0], 2, 1, 1), {0: [4, 4]})
         self.assertEqual(stats.prune(counters[2], 2, 5, 2), {4 * base + 5: [6, 2]})
 
+    def test_tag_boundaries_and_overlap(self):
+        self.assertEqual(stats.chordonomicon_buckets("", "'baroque pop' 'dream pop' 'classic city pop'"),
+                         ["city_pop", "shoegaze"])
+        self.assertEqual(stats.chordonomicon_buckets("rock", "'art rock' 'progressive rock'", "art rock"),
+                         ["art_rock", "rock"])
+        self.assertEqual(stats.chordonomicon_buckets("", "'indie game soundtrack' 'smooth jazz'"),
+                         ["game", "jazz", "smooth_jazz"])
+
+    def test_supplement_readers(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "ui/tests") as folder:
+            root = Path(folder)
+            song = root / "001"
+            song.mkdir()
+            (song / "key_audio.txt").write_text("0 8 C:maj\n8 10 A:min\n", encoding="utf-8")
+            (song / "chord_audio.txt").write_text(
+                "0 2 C:maj\n2 4 G:maj/3\n4 8 A:min7\n8 9 A:min\n9 10 E:maj\n", encoding="utf-8"
+            )
+            self.assertEqual(list(stats.pop909(root)), [
+                (("ballad",), (0, "major"), [["Cmaj", "Gmaj/B", "Amin7"], ["Amin", "Emaj"]]),
+            ])
+            self.assertEqual(stats.pop909_symbol("A:min/b3"), "Amin/C")
+            (root / "movement.harmonies.tsv").write_text(
+                "mc\tglobalkey\tlocalkey\tchord\tchord_type\troot\tbass_note\n"
+                "1\tF\tI\tI\tM\t0\t0\n2\tF\tV\tV7\tMm7\t1\t1\n"
+                "3\tF\tV\tI6\tM\t0\t4\n4\tF\tV\t@none\t\t\t\n", encoding="utf-8"
+            )
+            self.assertEqual(list(stats.dcml(root, "classicism")), [
+                (("classicism",), (5, "major"), [["F", "G7", "C/E", "N"]]),
+            ])
+            self.assertEqual(stats.dcml_local_root((0, "major"), "V/ii"), 9)
+
     def test_corpus_readers_and_reproducible_artifact(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "ui/tests") as folder:
             root = Path(folder)
@@ -101,13 +132,16 @@ class StatsTests(unittest.TestCase):
             self.assertEqual(samples["bossa:major", "tokens"], 8)
             self.assertEqual(summary["jazzstandards"], (1, 1, 1))
             self.assertEqual(sum(counters["bossa:major"][0].values()), 6)
-            output, report = root / "model.ts", root / "report.md"
+            output, report = root / "models", root / "report.md"
             stats.build(root, output, report)
-            first = output.read_bytes(), report.read_bytes()
+            first = {p.name: p.read_bytes() for p in output.glob("*.ts")}, report.read_bytes()
             stats.build(root, output, report)
-            self.assertEqual(first, (output.read_bytes(), report.read_bytes()))
-            self.assertIn(b'"waltz:minor"', first[0])
-            self.assertLess(len(first[0]), stats.REQUIRED_BYTES)
+            self.assertEqual(first, ({p.name: p.read_bytes() for p in output.glob("*.ts")}, report.read_bytes()))
+            self.assertIn(b'"waltz:minor"', first[0]["chordStats.jazz.ts"])
+            self.assertNotIn(b'"waltz:minor"', first[0]["chordStats.world.ts"])
+            self.assertIn(b'"waltz": false', first[0]["chordStats.coverage.ts"])
+            self.assertTrue(all(len(data) < stats.REQUIRED_BYTES for data in first[0].values()))
+            self.assertLess(sum(map(len, first[0].values())), stats.TOTAL_BYTES)
 
 
 if __name__ == "__main__":
