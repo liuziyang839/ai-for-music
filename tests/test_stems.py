@@ -105,7 +105,9 @@ def main():
         check(request == duplicate and request["result"]["total"] == 5, "a repeated request reuses the five-file job")
         job_id = request["result"]["jobId"]
         check(not list(exports.glob("Stems-*")), "the final folder stays hidden during rendering")
-        reject("project.save_as", {"path": str(host.workspace / "Should not copy")}, "stem export")
+        copy_target = host.workspace / "Should not copy"
+        reject("project.save_as", {"path": str(copy_target)}, "Wait for background jobs before copying the project")
+        check(not copy_target.exists(), "a rejected project copy writes no destination folder")
         gain(group, 6)
         edited = stable(host.read()["tracks"])
         result, progress = wait(job_id)
