@@ -1,3 +1,4 @@
+#include "ProjectHub.h"
 #include "Commands.h"
 #include "VcaControls.h"
 #include "FollowActions.h"
@@ -42,11 +43,11 @@ inline File portableFolder() {
 }
 inline File projectArgument(const StringArray& args) {
     for (int i = 0; i < args.size(); ++i) {
-        if (args[i] == "--workspace" || args[i] == "--dev-ui") { ++i; continue; }
+        if (args[i] == "--workspace" || args[i] == "--dev-ui" || args[i] == "--settings-dir" || args[i] == "--crash-dump-dir") { ++i; continue; }
         if (args[i].startsWith("--") || !File::isAbsolutePath(args[i].unquoted())) continue;
         File f(args[i].unquoted());
         if (f.isDirectory()) f = f.getChildFile("project.aimusic");
-        if (f.hasFileExtension("aimusic") && f.existsAsFile()) return f;
+        if (f.hasFileExtension("aimusic")) return f;
     }
     return {};
 }
@@ -157,12 +158,6 @@ public:
             setApplicationReturnValue(2); quit(); return;
         }
         launchRequest.deleteFile();
-        // Opening a project file at launch: make it the startup project so the
-        // previous one is never loaded (and its plugins instantiated) first.
-        if (projectToOpen != File() && !args.contains("--headless")) {
-            workspace.getChildFile(".runtime").createDirectory();
-            workspace.getChildFile(".runtime/recent.txt").replaceWithText(projectToOpen.getFullPathName());
-        }
         try {
             threadDiagnostics = MessageThreadDiagnostics::create(workspace);
             const bool testInputs = args.contains("--test-inputs");
@@ -177,7 +172,8 @@ public:
                 && SystemStats::getEnvironmentVariable("AFM_SETTINGS_DIR", {}).trim().isEmpty())
                 settingsDirectory = workspace.getChildFile(".runtime/test-settings");
             session = std::make_unique<Session>(workspace,
-                (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory);
+                (!args.contains("--headless") || args.contains("--audio-devices")) && !testInputs, true, settingsDirectory, projectToOpen);
+            session->onQuitConfirmed = [this] { quitDeferred = false; stopTimer(); quit(); };
             if (args.contains("--builtin-wrapper-benchmark")) {
                 workspace.getChildFile(".runtime/builtin-wrapper.json").replaceWithText(JSON::toString(benchmarkBuiltinWrappers(*session)));
                 quit(); return;
@@ -208,7 +204,6 @@ public:
                 window = std::make_unique<Window>(*web, workspace.getChildFile(".runtime/window.txt")); window->setVisible(true);
                 if (auto* peer = window->getPeer()) setPluginEditorOwner(reinterpret_cast<uintptr_t>(peer->getNativeHandle()));
                 web->focusBrowser();
-                if (projectToOpen != File()) openFromLaunch(projectToOpen);
                 launchWatch.start(launchRequest, [this](const var& request) {
                     if (window) { window->setMinimised(false); window->toFront(true); }
                     const auto path = request["open"].toString();
@@ -237,6 +232,11 @@ public:
             return;
         }
         try { if (session) session->prepareForShutdown(); }
+        catch (const projectHub::UnsavedChanges& e) {
+            if (session->onQuitRequested)
+                session->onQuitRequested(object({{"errorCode", "unsaved_changes"}, {"projectName", e.projectName}}));
+            return;
+        }
         catch (const std::exception& ex) { AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, String::fromUTF8("保存失败"), ex.what()); return; }
         quitDeferred = false; stopTimer(); quit();
     }

@@ -1,3 +1,4 @@
+#include "ProjectHistory.h"
 #include "Commands.h"
 #include "AiPlayers.h"
 #include "AraEdits.h"
@@ -232,7 +233,7 @@ class HostUI final : public te::UIBehaviour {
     }
 };
 
-Session::Session(File folder, bool devices, bool initialiseProject, File settingsDirectory)
+Session::Session(File folder, bool devices, bool initialiseProject, File settingsDirectory, File startupProject)
     : engine(std::make_unique<SettingsStorage>(settingsDirectory), std::make_unique<HostUI>(),
              std::make_unique<DeviceBehaviour>(devices)), root(folder) {
     // Configure the private runtime before any edit is created, including --render sessions.
@@ -294,14 +295,18 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     root.getChildFile(".runtime").createDirectory();
     autosaveEnabled = (bool)engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_AUTOSAVE_ENABLED", true);
     autosaveSeconds = jlimit(1.0, 3600.0, (double)engine.getPropertyStorage().getPropertiesFile().getDoubleValue("AFM_AUTOSAVE_SECONDS", 120));
+    autosaveVersions = jlimit(1, 50, engine.getPropertyStorage().getPropertiesFile().getIntValue("AFM_AUTOSAVE_VERSIONS", 10));
     startTimer(100);
     auto cache = root.getChildFile(".runtime/plugins.xml");
     if (auto xml = XmlDocument::parse(cache)) engine.getPluginManager().knownPluginList.recreateFromXml(*xml);
-    auto recent = root.getChildFile(".runtime/recent.txt").loadFileAsString().trim();
-    if (File::isAbsolutePath(recent) && File(recent).existsAsFile()) {
-        try { openProject(File(recent)); return; } catch (const std::exception&) {}
+    const auto action = engine.getPropertyStorage().getPropertiesFile().getValue("AFM_STARTUP_ACTION", "hub");
+    const auto recent = startupProject != File() ? startupProject : action == "last" ? projectHub::lastProject(root) : File();
+    if (recent != File()) {
+        try { openProject(recent); return; }
+        catch (const std::exception&) { /* openProject keeps the failed entry and its error. */ }
     }
-    newProject();
+    initialiseScratch();
+    if (startupProject == File() && action == "new") newProject();
 }
 Session::~Session() {
     remotePlugin::setRecording(false);
@@ -341,42 +346,96 @@ Session::~Session() {
     commandTransactions.reset();
     builtinContinuity.reset();
     edit.reset();
+    if (isScratch()) removeScratch(projectFolder);
 }
-void Session::newProject() {
-    const ScopedValueSetter<bool> operation(requestActive, true);
+void Session::removeScratch(const File& folder) {
+    const auto scratchRoot = root.getChildFile(".runtime/scratch");
+    if (folder.getParentDirectory() == scratchRoot) folder.deleteRecursively(false);
+}
+
+bool Session::projectDirty() const {
+    if (!edit) return false;
+    auto& undo = edit->getUndoManager();
+    return workingDirty || edit->getTransport().isRecording()
+        || undo.getTimeOfUndoTransaction() != savedUndoTime || (undo.canRedo() ? undo.getTimeOfRedoTransaction() : Time()) != savedRedoTime
+        || undo.getNumberOfUnitsTakenUpByStoredCommands() != savedUndoUnits;
+}
+
+void Session::resetProjectDirty() {
+    auto& undo = edit->getUndoManager();
+    savedUndoTime = undo.getTimeOfUndoTransaction();
+    savedRedoTime = undo.canRedo() ? undo.getTimeOfRedoTransaction() : Time();
+    savedUndoUnits = undo.getNumberOfUnitsTakenUpByStoredCommands();
+    workingDirty = false;
+    edit->resetChangedStatus();
+}
+
+var Session::projectState() const {
+    return object({{"path", isScratch() ? var() : var(projectManifest.getFullPathName())},
+        {"scratch", isScratch()}, {"dirty", projectDirty()}});
+}
+
+void Session::resolveUnsaved(const var& p) {
+    const auto choice = p.hasProperty("unsaved") ? stringField(p, "unsaved") : String();
+    require(choice.isEmpty() || choice == "save" || choice == "discard", "unsaved must be save or discard");
+    if (!edit) return;
+    if (projectDirty() && choice.isEmpty())
+        throw projectHub::UnsavedChanges(isScratch() ? String::fromUTF8("未命名") : projectFolder.getFileName());
+    // Finalise before deciding whether to publish so recorded takes reach the edit or history.
+    const bool recording = edit->getTransport().isRecording();
     stopTakePreview();
     finishRecording();
-    if (edit) save();
+    if (recording) workingDirty = true;
+    if (projectDirty() && choice == "save") save();
+    if (recording && choice == "discard" && recovery && !recovery->pending) {
+        recovery->wait();
+        captureNativeParameterState();
+        edit->flushState();
+        recovery->write(edit->state.createCopy(), autosaveVersions);
+        recovery->wait();
+        require(recovery->error.isEmpty(), recovery->error);
+    }
+}
+
+void Session::initialiseScratch() {
+    const auto oldScratch = isScratch() ? projectFolder : File();
     const auto nextId = Uuid().toString();
-    const auto nextFolder = root.getChildFile("Projects").getNonexistentChildFile("Untitled-" + nextId.substring(0, 8), "", true);
-    require(nextFolder.createDirectory().wasOk(), "Cannot create project folder");
-    auto nextRecovery = std::make_unique<ProjectRecovery>(nextFolder);
+    const auto nextFolder = root.getChildFile(".runtime/scratch").getChildFile(nextId);
     replaceEdit([&] { return te::createEmptyEdit(engine, nextFolder.getChildFile("session.tracktionedit")); });
-    projectId = nextId;
     projectFolder = nextFolder;
-    recovery = std::move(nextRecovery);
-    for (auto* t : te::getAudioTracks(*edit)) edit->deleteTrack(t);
+    projectManifest = File();
+    projectId = nextId;
+    recovery.reset();
+    for (auto* track : te::getAudioTracks(*edit)) edit->deleteTrack(track);
     edit->playInStopEnabled = true;
     edit->tempoSequence.getTempo(0)->setBpm(120.0);
     edit->getUndoManager().clearUndoHistory();
-    save();
+    resetProjectDirty();
+    removeScratch(oldScratch);
 }
-void Session::openProject(File manifest) {
+
+void Session::openProject(File path, const var& p) {
     const ScopedValueSetter<bool> operation(requestActive, true);
-    auto data = JSON::parse(manifest.loadFileAsString());
-    require(data["format"].toString() == "ai-for-music-project" && (int)data["schemaVersion"] == 1,
-        "Unsupported project format");
-    require(data["editFile"].toString() == "session.tracktionedit", "Invalid edit file reference");
-    stringField(data, "id");
-    auto source = manifest.getSiblingFile("session.tracktionedit");
-    require(source.existsAsFile() && XmlDocument::parse(source) != nullptr, "Missing or invalid session file");
+    const auto manifest = projectHub::manifestAt(path);
+    const auto source = manifest.getSiblingFile("session.tracktionedit");
     require(!recovery || !recovery->pending, "Choose a recovery version before changing projects");
+    const auto oldScratch = isScratch() ? projectFolder : File();
     const bool sameProject = recovery && manifest.getParentDirectory() == projectFolder;
-    auto nextRecovery = sameProject ? nullptr : std::make_unique<ProjectRecovery>(manifest.getParentDirectory());
-    stopTakePreview();
-    finishRecording();
-    if (edit) save();
-    replaceEdit([&] { return te::loadEditFromFile(engine, source); });
+    std::unique_ptr<ProjectRecovery> nextRecovery;
+    var data;
+    try {
+        data = projectHub::readManifest(manifest);
+        projectHub::readEdit(source);
+        if (!sameProject) nextRecovery = std::make_unique<ProjectRecovery>(manifest.getParentDirectory());
+        resolveUnsaved(p);
+        replaceEdit([&] { return te::loadEditFromFile(engine, source); });
+    } catch (const projectHub::UnsavedChanges&) { throw; }
+    catch (const std::exception& e) {
+        try { projectHub::recordOpen(root, manifest, String::fromUTF8(e.what())); }
+        catch (const std::exception&) { /* Preserve the actual project open error. */ }
+        throw;
+    }
+    projectManifest = manifest;
     edit->playInStopEnabled = true;
     edit->initialiseAllPlugins();
     restoreNativeParameterState();
@@ -395,10 +454,14 @@ void Session::openProject(File manifest) {
     }
     if (resumedPitchCache) edit->getUndoManager().clearUndoHistory();
     if (nextRecovery) recovery = std::move(nextRecovery);
-    edit->resetChangedStatus();
+    resetProjectDirty();
     autosavedRevision = -1; autosavedChange = -1;
     nextAutosave = Time::getMillisecondCounterHiRes() + autosaveSeconds * 1000;
-    root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
+    try { projectHub::recordOpen(root, manifest); }
+    catch (const std::exception& e) {
+        if (onActivity) onActivity(object({{"method", "projects.list"}, {"ok", false}, {"error", String::fromUTF8(e.what())}}));
+    }
+    removeScratch(oldScratch);
 }
 void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
     const auto previousState = edit ? edit->state.createCopy() : ValueTree();
@@ -482,12 +545,9 @@ void Session::prepareEdit() {
     if (midiControllers) midiControllers->refresh();
     else if (midiMapping) midiMapping->refresh();
 }
-void Session::prepareForShutdown() {
-    require(!requestActive, "Wait for the current request before closing the project");
+void Session::prepareForShutdown(const var& p) {
     const ScopedValueSetter<bool> operation(requestActive, true);
-    if (!edit) return;
-    finishRecording();
-    if (!recovery || !recovery->pending) save();
+    resolveUnsaved(p);
 }
 void Session::finishRecording(bool keepPlaying) {
     if (automationModes && !keepPlaying) automationModes->finishPass();
@@ -504,6 +564,7 @@ void Session::save() {
     const ScopedValueSetter<bool> operation(requestActive, true);
     if (aiPlayers && aiPlayers->finishGesture()) ++revision;
     require(edit != nullptr, "No project loaded");
+    if (isScratch()) { saveAs({}, false); }
     require(!recovery || !recovery->pending, "Choose a recovery version before saving");
     if (recovery) recovery->wait();
     captureNativeParameterState(true);
@@ -511,14 +572,15 @@ void Session::save() {
     TemporaryFile tempEdit(editFile);
     require(te::EditFileOperations(*edit).writeToFile(tempEdit.getFile(), false), "Could not write session");
     require(tempEdit.overwriteTargetFileWithTemporary(), "Could not replace session");
-    auto manifest = projectFolder.getChildFile("project.aimusic");
+    auto manifest = projectManifest;
     TemporaryFile tempManifest(manifest);
     auto data = object({{"format", "ai-for-music-project"}, {"schemaVersion", 1}, {"id", projectId},
         {"editFile", "session.tracktionedit"}, {"applicationVersion", "0.1.0"}});
     require(tempManifest.getFile().replaceWithText(JSON::toString(data, false))
         && tempManifest.overwriteTargetFileWithTemporary(), "Could not write project manifest");
-    root.getChildFile(".runtime/recent.txt").replaceWithText(manifest.getFullPathName());
-    edit->resetChangedStatus();
+    projectHub::writeMetadata(manifest, *edit);
+    projectHub::saveVersion(projectFolder, editFile, false, autosaveVersions);
+    resetProjectDirty();
     if (recovery) recovery->saved();
     nextAutosave = Time::getMillisecondCounterHiRes() + autosaveSeconds * 1000;
 }
@@ -650,6 +712,9 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "projects.list" || method == "projects.trash_list" || method == "templates.list"
+        || method == "startup.get" || method == "project.versions" || method == "project.media_report"
+        || method == "project.reveal") return true;
     if (method == "file.save_text") return true;
     if (method == "logical.presets") return true;
     if (method == "cue.get") return true;
@@ -1101,7 +1166,8 @@ var Session::request(const var& envelope, Source source) {
             || midiPreviewCommand || midiPreviewStop || mixAuditionCommand;
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
-        const bool engineOnly = method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+        const bool engineOnly = projectHub::handles(method) || method.startsWith("template.")
+            || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
             require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");
@@ -1118,7 +1184,8 @@ var Session::request(const var& envelope, Source source) {
                     || method == "scene.capture_end" || method == "scene.capture_discard" || method == "transport.stop"
                     || method == "transport.toggle" || method == "project.save" || method == "plugin.editor" || method == "ara.editor",
                     "Finish scene capture before changing the project");
-            if (method == "project.new" || method == "project.open" || method == "project.save_as")
+            if (method == "project.new" || method == "project.create" || method == "project.open" || method == "project.close"
+                || method == "project.save_as" || method == "project.version_open" || method == "project.version_restore")
                 require(!sceneCapture, "Write or discard the scene capture before changing projects");
             if (chainPlayback && !chainStop && method != "chain.play" && method != "project.save" && method != "midi.export")
                 stopChainPlayback();
@@ -1171,6 +1238,7 @@ var Session::request(const var& envelope, Source source) {
         if (!readOnly && !engineOnly) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.
+            if (liveCommit || (method == "recovery.choose" && args["version"].toString() == "autosave")) workingDirty = true;
             if (recovery && (liveCommit || editsMusicalState(method) || method == "scene.follow_set" || method == "scene.follow_seed"
                 || method == "edit.undo" || method == "edit.redo"
                 || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
@@ -1189,7 +1257,9 @@ var Session::request(const var& envelope, Source source) {
                 result.getDynamicObject()->setProperty("revision", revision);
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
-            if (method == "project.new" || method == "project.open") result = snapshot();
+            if (method == "project.new" || method == "project.create" || method == "project.open"
+                || method == "project.close" || method == "project.version_open" || method == "project.version_restore")
+                result = snapshot();
         }
         if (method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty()) {
             drumSaveBurst.revision = revision;
@@ -1201,9 +1271,13 @@ var Session::request(const var& envelope, Source source) {
             result.getDynamicObject()->setProperty("elapsedMicros",
                 (Time::getMillisecondCounterHiRes() - requestStarted) * 1000.0);
         auto response = object({{"id", id}, {"ok", true}, {"revision", revision}, {"result", result}});
+        if (method == "app.quit" && source == Source::ui && onQuitConfirmed) MessageManager::callAsync(onQuitConfirmed);
         responses.emplace_back(id, std::make_pair(fingerprint, response));
         if (responses.size() > 256) responses.pop_front();
         return report(response);
+    } catch (const projectHub::UnsavedChanges& e) {
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", "unsaved_changes"},
+            {"errorCode", "unsaved_changes"}, {"projectName", e.projectName}}));
     } catch (const std::exception& e) {
         if (transaction && edit) {
             edit->getUndoManager().undoCurrentTransactionOnly();

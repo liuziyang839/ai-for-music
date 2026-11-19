@@ -213,6 +213,12 @@ void ControlServer::run() {
         previousCloseBegin = tracing ? Time::getHighResolutionTicks() : 0;
         client.reset();
         previousCloseEnd = tracing ? Time::getHighResolutionTicks() : 0;
+        if (envelope["method"].toString() == "app.quit" && (bool)response["ok"]) {
+            auto guard = alive;
+            MessageManager::callAsync([guard, model = &session] {
+                if (guard->load() && model->onQuitConfirmed) model->onQuitConfirmed();
+            });
+        }
     }
 }
 }

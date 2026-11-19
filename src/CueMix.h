@@ -2,6 +2,7 @@
 #include "Session.h"
 
 namespace afm {
+void initializeProjectTemplateCue(te::Edit&);
 
 inline constexpr auto cueSendPluginType = "afm_cue_send";
 inline constexpr auto staticCueGainProperty = "AFM_STATIC_CUE_GAIN";
