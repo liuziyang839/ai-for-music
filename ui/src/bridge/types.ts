@@ -399,6 +399,7 @@ export interface Cue {
 }
 
 export interface Track {
+  monitor?: TrackMonitorMode;
   arpeggiator?: ArpeggiatorSettings;
   chordPads?: ChordPadSettings;
   automationMode?: "off" | "read" | "touch" | "latch" | "write";
@@ -688,10 +689,74 @@ export interface SessionInput {
   channels?: number[];
 }
 
+export type TrackMonitorMode = "in" | "auto" | "off";
+export type StartupAction = "hub" | "last" | "new";
+export type UnsavedChoice = "save" | "discard";
+
+export interface ProjectState {
+  path: string | null;
+  scratch: boolean;
+  dirty: boolean;
+}
+export interface ProjectMetadata {
+  bpm: number;
+  key: { root: number; mode: string };
+  timeSig: { numerator: number; denominator: number };
+  sampleRate: number;
+  lengthBeats: number;
+  lengthSeconds: number;
+  trackCount: number;
+  modifiedAt: number;
+  hostVersion: string;
+  cover: { colour: string | null; clips: { startSeconds: number; endSeconds: number }[] }[];
+}
+export interface ProjectCard {
+  path: string;
+  name: string;
+  lastOpenedAt: number;
+  pinned: boolean;
+  starred: boolean;
+  tags: string[];
+  status: "ok" | "failed" | "missing";
+  lastOpenResult: "ok" | "failed" | null;
+  error: string | null;
+  recoverable: boolean;
+  metadata: ProjectMetadata | null;
+}
+export interface ProjectListParams {
+  scope: "recent" | "all";
+  query?: string;
+  tag?: string;
+  sort?: "recent" | "modified" | "name" | "bpm";
+}
+export interface ProjectList { projects: ProjectCard[]; folders: string[] }
+export interface ProjectCreateParams {
+  template?: string;
+  name?: string;
+  location?: string;
+  bpm?: number;
+  key?: { root: number; mode: string };
+  timeSig?: { numerator: number; denominator: number };
+  sampleRate?: 44100 | 48000 | 96000;
+  unsaved?: UnsavedChoice;
+}
+export interface ProjectTemplate { id: string; name: string; category: string; builtin: boolean }
+export interface ProjectTrashEntry { id: string; path: string; name: string; trashedAt: number }
+export interface ProjectVersion { id: string; kind: "manual" | "auto"; createdAt: number; bytes: number }
+export interface ProjectMedia {
+  path: string;
+  name: string;
+  status: "internal" | "external" | "missing";
+  bytes: number | null;
+  references: number;
+}
+export interface QuitRequested { errorCode: "unsaved_changes"; projectName: string }
+
 export interface Session {
+  project?: ProjectState;
   midiEditor?: MidiEditorSettings;
   syncRevision?: number;
-  recovery?: { enabled: boolean; intervalSeconds: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
+  recovery?: { enabled: boolean; intervalSeconds: number; versions?: number; pending: boolean; writing: boolean; error: string; savedAt: number; path: string };
   harmony?: HarmonyMap;
   drumPatterns?: DrumPatternSummary[];
   patterns?: PatternSummary[];
@@ -1210,6 +1275,8 @@ export interface AvailablePlugin {
 }
 
 export interface Response<T = any> {
+  errorCode?: "unsaved_changes";
+  projectName?: string;
   id: string;
   ok: boolean;
   revision: number;
@@ -1237,6 +1304,7 @@ export interface Backend {
   on(event: "afm_state", fn: (s: Session) => void): () => void;
   on(event: "afm_transport", fn: (t: Transport) => void): () => void;
   on(event: "afm_meters", fn: (m: Meters) => void): () => void;
+  on(event: "afm_quit_requested", fn: (event: QuitRequested) => void): () => void;
   on(event: "afm_activity", fn: (a: Activity) => void): () => void;
 }
 

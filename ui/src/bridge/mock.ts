@@ -4,6 +4,7 @@
 import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
+import { mockProjectHub, MockUnsavedChanges } from "./mockProjectHub";
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
@@ -454,9 +455,6 @@ export function createMockBackend(): Backend {
   };
 
   const write: Record<string, Handler> = {
-    "project.new": () => { s = { ...initialSession(), tracks: [], projectName: "Untitled", lengthBeats: 0 }; undoStack.length = 0; },
-    "project.save": () => ({ path: s.projectPath }),
-    "project.open": () => { s = initialSession(); },
     "transport.play": () => { s.playing = true; lastTick = performance.now(); },
     "transport.stop": () => { s.playing = false; s.recording = false; },
     "transport.toggle": () => { s.playing = !s.playing; lastTick = performance.now(); },
@@ -919,6 +917,26 @@ export function createMockBackend(): Backend {
   const chordPads = mockChordPadHandlers({ state: () => s });
   Object.assign(read, chordPads.read, chordPads.live);
   Object.assign(write, chordPads.edit);
+  const projectHub = mockProjectHub({
+    state: () => s,
+    replace(next) {
+      s = { ...next, revision: s.revision };
+      position = 0;
+      undoStack.length = redoStack.length = 0;
+    },
+    build(names) {
+      const state = initialSession();
+      state.bpm = 120;
+      state.lengthBeats = 0;
+      state.tracks = names.map((name, index) => ({ id: uid(), name, color: palette[index % palette.length],
+        kind: "audio", clips: [], plugins: [], muted: false, solo: false, armed: false, gainDb: -12, pan: 0 }));
+      state.master.plugins = [];
+      state.loop.enabled = false;
+      return state;
+    },
+  });
+  Object.assign(read, projectHub.read);
+  Object.assign(write, projectHub.write);
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {
@@ -930,14 +948,18 @@ export function createMockBackend(): Backend {
       if (method === "edit.undo" || method === "edit.redo") {
         const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];
         const entry = from.pop();
-        if (entry) { to.push({ label: entry.label, state: clone(s) }); const keep = { playing: s.playing }; s = { ...entry.state, ...keep }; }
+        if (entry) { to.push({ label: entry.label, state: clone(s) }); const keep = { playing: s.playing }; s = { ...entry.state, ...keep }; if (s.project) s.project.dirty = true; }
       } else {
         const h = write[method];
         if (!h) throw new Error("Unknown method: " + method);
         const before = clone(s);
         const result = h(params);
         audioDefaults(s);
-        if (!noUndo.has(method)) { undoStack.push({ label: method, state: before }); redoStack.length = 0; }
+        const projectDataOnly = method in projectHub.write && !["track.monitor", "project.collect", "project.relink", "project.relink_search"].includes(method);
+        if (!projectDataOnly && !noUndo.has(method)) {
+          undoStack.push({ label: method, state: before }); redoStack.length = 0;
+          if (s.project) s.project.dirty = true;
+        }
         s.revision++;
         recompute();
         emit("afm_state", clone(s));
@@ -949,7 +971,8 @@ export function createMockBackend(): Backend {
       return { id, ok: true, revision: s.revision, result: true };
     } catch (e) {
       emit("afm_activity", { source: "ui", method, ok: false, error: String((e as Error).message), revision: s.revision, at: Date.now() });
-      return { id, ok: false, revision: s.revision, error: (e as Error).message };
+      const details = e instanceof MockUnsavedChanges ? { errorCode: "unsaved_changes" as const, projectName: e.projectName } : {};
+      return { id, ok: false, revision: s.revision, error: (e as Error).message, ...details };
     }
   }
 

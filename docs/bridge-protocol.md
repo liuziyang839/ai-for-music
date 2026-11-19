@@ -516,7 +516,8 @@ interface Session {
   syncRevision?: number; // present in cached UI full snapshots
   presetLibraryRevision: number; // increments after a library save or metadata update
   projectName: string;            // project folder name
-  projectPath: string;            // absolute path to project.aimusic
+  projectPath: string;            // absolute path to project.aimusic, or empty in scratch
+  project: { path: string | null; scratch: boolean; dirty: boolean };
   bpm: number;
   timeSig: { numerator: number; denominator: number };
   timeSignatureMap: { beat: number; bar: number; numerator: number; denominator: number }[];
@@ -619,7 +620,60 @@ Track IDs may be the literal `"master"` where noted.
 ### Project / transport
 - `session.get` {}
 - `session.sync` {baseRevision?: number} — read-only UI stream handshake/pull/recovery (§2.1)
-- `project.new` {} · `project.open` {path} · `project.save` {} · ★`project.save_as` {path: folder path; copies the project folder contents and switches to it}
+### Project hub
+
+The host returns `session.get.project: {path: string | null, scratch: boolean, dirty: boolean}`.
+The compatibility fields `projectPath` and `projectName` remain available. `projectPath` is an empty string in the hub.
+Session snapshots and incremental state use the same fields.
+
+| Method | Parameters and result |
+|---|---|
+| `projects.list` | `{scope: "recent" \| "all", query?, tag?, sort?: "recent" \| "modified" \| "name" \| "bpm"} → {projects, folders}`. Query matches names and tags. Pinned cards sort first. The all scope adds projects found under the workspace Projects directory and configured folders. |
+| `projects.folders_set` | `{folders: string[]} → string[]` replaces the additional folder list. |
+| `projects.pin`, `projects.star`, `projects.tag` | `{path, pinned}`, `{path, starred}`, `{path, tags}` respectively. Returns the saved recent record. |
+| `projects.forget` | `{path} → true` removes a recent record. |
+| `project.rename` | `{path, name} → {path}` renames a closed project's directory. Paths refer to project manifests. |
+| `project.duplicate` | `{path, name?, location?, collectExternal?} → {path}` copies the last saved project to a new folder. |
+| `project.trash` | `{path} → {id, path, name, trashedAt}` moves a closed project to workspace trash. |
+| `project.restore_trash` | `{id} → {path}` restores to the original location. |
+| `projects.trash_list`, `projects.trash_empty` | `{} → entries` and `{} → []`. Empty is an explicit permanent deletion command. |
+| `project.reveal` | `{path} → true` reveals the manifest in the file manager. |
+| `startup.get`, `startup.set` | Read or write `{action: "hub" \| "last" \| "new"}`. Defaults to hub. An explicit launch path takes precedence. |
+| `project.create` | `{template?, name?, location?, bpm?, key?: {root, mode}, timeSig?: {numerator, denominator}, sampleRate?, unsaved?} → Session`. `location` is the absolute parent directory. `project.new` is the legacy alias. |
+| `project.open`, `project.close` | `{path, unsaved?} → Session` and `{unsaved?} → Session`. Close returns to scratch. |
+| `project.save` | `{} → {path}`. Returns the current project directory. Saving scratch creates and opens a named project. |
+| `project.save_as` | `{path, collectExternal?} → {path}`. The input and result are directory paths. Publishes and switches to a new copy, leaving the original saved files intact. |
+| `app.quit` | `{unsaved?} → true` confirms a host quit. |
+| `templates.list` | `{} → [{id, name, category, builtin}]`. Built-in IDs are blank, arrangement, beat, vocals and mix. |
+| `template.save_current`, `template.delete` | `{name, category, includeMedia?} → template` and `{id} → true`. |
+| `project.versions` | `{path?} → [{id, kind: "manual" \| "auto", createdAt, bytes}]`. Defaults to the active project. |
+| `project.version_open` | `{id, path?, name?, location?, unsaved?} → Session` opens a version as a new project copy. |
+| `project.version_restore` | `{id, path?, unsaved?} → Session` restores a saved version in its project and opens it. |
+| `project.media_report` | `{} → [{path, name, status: "internal" \| "external" \| "missing", bytes, references}]`. Bytes is null when the file is missing. |
+| `project.collect` | `{paths?: string[]} → {changed, media}` collects the selected external references in one undo transaction. Omit paths to collect all available external media. |
+| `project.relink`, `project.relink_search` | `{from, to}` and `{folder}` both return `{changed, media}`. Search updates missing references with unambiguous matches. |
+| `project.archive_export` | `{path, includeMedia} → {path, files, bytes}`. Path is a new ZIP file. |
+| `project.archive_import` | `{zip, location} → {path, files}`. Location is the new project directory. Path in the result is the imported project manifest. |
+| `track.monitor` | `{trackId, mode: "in" \| "auto" \| "off"} → {mode}`. Track snapshots expose `monitor` and retain the independent `armed` field. |
+
+Project cards include `path`, `name`, `lastOpenedAt`, `pinned`, `starred`,
+`tags`, `status` (ok, failed or missing), `lastOpenResult` (ok, failed or null),
+`error`, `recoverable` and `metadata`. Metadata can be null. Its schema
+includes `bpm`, `key`, `timeSig`, `sampleRate`, `lengthBeats`,
+`lengthSeconds`, `trackCount`, `modifiedAt`, `hostVersion` and `cover`.
+Each cover entry is `{colour, clips: [{startSeconds, endSeconds}]}`.
+All time stamps for cards, metadata and versions are Unix milliseconds.
+
+A dirty project switch or quit without a decision returns
+`{ok: false, error: "unsaved_changes", errorCode: "unsaved_changes", projectName}`.
+Retry with a fresh request ID and `unsaved: "save"` or `"discard"`.
+Cancel leaves the command unconfirmed. The native window emits
+`afm_quit_requested {errorCode, projectName}` when it needs the UI to confirm
+a quit. Save As publishes activity events with `method: "project.save_as"`,
+`phase: "copying" | "validating" | "complete" | "failed"` and the destination `path`.
+
+See [project hub storage and compatibility](project-hub.md).
+
 - `transport.play` {} · `transport.stop` {} · ★`transport.toggle` {}
 - `transport.seek` {seconds} **or** ★{beat}
 - ★`transport.loop` {enabled?, startBeat?, endBeat?} — sets edit loop range and transport looping
@@ -860,11 +914,11 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - Freeze and bounce produce stereo 32-bit float WAVs in project `Assets` at the current device rate (48 kHz when headless). Tails accept 0–30 seconds. The render must end within 30 minutes of project start. The worker plays preroll before an in-song range so the audio retains note, automation and detector history. The `track_render` job reports `operation`, `trackName`, and on success the target track and clip IDs, WAV path, sample rate, frame count and start seconds.
 - Queueing a track render leaves the revision and undo history unchanged. The finished file and track update publish as one edit if the project path and revision still match. If the project changed, the job fails without applying the edit. Undo retains the managed file for redo.
 - The `track_render` job for pads uses `operation: "slice_pads"`. It renders the selected clip with its visible trim, Warp, gain and fades, then creates a drum rack, one MIDI clip and optional source clip mute. Completion adds `trackId`, `clipId`, `sourceClipId`, `padCount`, `sampleRate`, `sourceMuted` and the managed sample folder `path`. Publication also requires that the source version still matches.
-- `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be 0.1 to 1800 seconds including a tail of 0 to 30 seconds. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, 48000 Hz, 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
+- `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be at least 0.1 seconds within the project timeline, including a tail of 0 to 30 seconds. Output is streamed in blocks after a disk space check. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, the project sample rate (48000 Hz for older projects), 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
 - `render.stems` also accepts a range `markerId` in place of both explicit bounds. The destination folder carries the marker name. The job result and `stems.json` carry the original marker as it was when the job was queued.
 - `mix_stems` renders each selected top-level channel before master processing. Groups include their sources, returns include their sends, and track mute and solo are respected. `tracks` renders individual material tracks with inserts, gain, pan and automation, independent of downstream groups and returns. This mode bypasses track mute and solo and preserves clip mute. `includeMix` adds the entire original master mix with master processing in either mode.
 - While a stem job runs, `jobs.get` reports `{completed, total, trackName}` in its result. On success, the result contains the export folder `path`, start/end beats, absolute start seconds, format, common frame count, and file entries with absolute paths, relative names, track IDs, peak and RMS. The on-disk `stems.json` has relative file names and no machine-specific paths.
-- `jobs.cancel` {jobId} cancels a running stem or track render job. Each job renders one immutable snapshot and publishes only after the files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting either kind requires no active scan/render or recording. `project.save_as` reports an error while either job is running in the project being copied. Stem export and job cancellation are outside the edit undo history.
+- `jobs.cancel` {jobId} cancels a running mix, cue, stem or track render job. Each job renders one immutable snapshot and publishes only after the files are complete. A cancelled or failed job returns `ok: false` and cleans up temporary files. Starting either kind requires no active scan/render or recording. `project.save_as` reports an error while either job is running in the project being copied. Stem export and job cancellation are outside the edit undo history.
 
 ## 5. Native host requirements
 
@@ -902,7 +956,7 @@ Commands (each mutating one is a single undo transaction):
 - Track gains `input: string | null` (assigned input device id).
 - `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
 - Audio entries in `session.get.inputs` include one-based `channels`. A stereo group and its mono inputs have distinct input IDs and can be assigned to different tracks at the same time.
-- `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). Arming an instrument track also enables MIDI monitoring through its instrument.
+- `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). In auto monitor mode, arming an instrument track also enables MIDI monitoring through its instrument.
 - `transport.record {}` toggles recording. Loop recording starts at the left marker. With an armed audio input, the loop must be at least two seconds and captures separate audio passes. A subsequent audio recording can add takes to an existing untrimmed stack at the same range. Stopping commits available recordings in the "Record" undo transaction.
 - `transport.midi_cycle {mode: "takes"|"overdub"}` saves the project's mode, exposed as `session.get.midiCycleMode`. The default is `overdub`. MIDI-only cycles can be as short as 100 ms or two audio buffers, whichever is greater. `takes` keeps each nonempty pass and selects the latest complete take if available. `overdub` replays previous passes as the loop wraps and merges their notes into one independent clip. An existing untrimmed, unlinked MIDI clip can be reused when its range and channel match.
 - `transport.punch {enabled?, startBeat?, endBeat?, preRollBars?, postRollBars?, countIn?, midiMode?}` sets the project’s audio and MIDI punch settings. Bounds are absolute quarter-note beats and at least 20 ms apart. Roll lengths are whole bars from 0 to 8, defaulting to 1 before and 0 after. Pre-roll clamps to the start of the project. `countIn` adds pre-roll clicks while retaining the metronome setting. Punch and loop modes exclude each other and retain their own markers.
@@ -915,19 +969,19 @@ Commands (each mutating one is a single undo transaction):
 
 ## Automatic save and crash recovery
 
-`recovery.status {}` is read-only and returns `{enabled, intervalSeconds, pending,
+`recovery.status {}` is read-only and returns `{enabled, intervalSeconds, versions, pending,
 previousExitUnclean, writing, error, path, savedAt}`. The session snapshot includes
-the same object as `recovery`. `autosave.set {enabled?, intervalSeconds?}` accepts
-1–3600 seconds (default 120), persists engine preferences and does not advance
+the same object as `recovery`. `autosave.set {enabled?, intervalSeconds?, versions?}` accepts
+1–3600 seconds (default 120) and 1–50 retained automatic versions (default 10), persists engine preferences and does not advance
 the project revision or enter undo history. Both bridges use normal request IDs.
 
 `recovery.choose {version: "autosave" | "saved"}` requires the current revision on
 TCP, advances revision and creates no undo transaction. Until a choice is made,
 project edits, saves and switches are blocked. Both on-disk versions survive the
-choice; explicit save or normal close confirms the version and cleans recovery
-copies. Closing an unresolved prompt retains recovery for the next launch.
+choice. Explicit save confirms the version and cleans recovery
+copies while keeping version history. Closing an unresolved prompt retains recovery for the next launch.
 Autosave only writes dirty edits to `.autosave/recovery.tracktionedit`, using a
-detached engine tree and background serialization/atomic replacement. It never
+detached engine tree and background serialization/atomic replacement. The worker also retains a dated copy in `.versions/`. It never
 updates the formal manifest or session file, and never requests plugin state or
 stops transport during playback/recording. Unsynchronized plugin-internal state
 and unfinished recordings are outside the recovery guarantee.
