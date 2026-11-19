@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "ProjectLifecycle.h"
 #include "TextSave.h"
 #include "CueMix.h"
 #include "BuiltinContinuity.h"
@@ -23,43 +24,19 @@
 namespace afm {
 using namespace juce;
 
-void Session::saveAs(File folder) {
-    require(!edit->getTransport().isRecording(), "Stop recording before copying the project");
-    for (auto& job : jobs) {
-        if (job->stems && job->stems->stage.isAChildOf(projectFolder))
-            require(job->collected, "Wait for stem export before copying this project");
-        if (job->trackRender && job->trackRender->project == projectFolder)
-            require(job->collected, "Wait for track rendering before copying this project");
-        if (job->slicePads && job->slicePads->project == projectFolder)
-            require(job->collected, "Wait for slice rendering before copying this project");
-    }
-    require(folder != projectFolder && !folder.isAChildOf(projectFolder), "Choose a different project folder outside the current project");
-    require(!folder.exists() || (folder.isDirectory() && folder.getNumberOfChildFiles(File::findFilesAndDirectories) == 0),
-        "Destination folder must be empty");
-    save();
-    const auto previous = projectFolder;
-    require(previous.copyDirectoryTo(folder), "Could not copy project folder");
-    openProject(folder.getChildFile("project.aimusic"));
-    // Existing versions may have written absolute asset paths. Rebind those too.
-    auto rebind = [&](ValueTree state) {
-        if (!state.hasProperty(te::IDs::source)) return;
-        te::SourceFileReference reference(*edit, state, te::IDs::source);
-        const auto file = reference.getFile();
-        if (file.isAChildOf(previous)) {
-            const bool pitchSource = state["AFM_PITCH_SOURCE"] == state[te::IDs::source];
-            reference.setToFile(folder.getChildFile(file.getRelativePathFrom(previous)), te::SourceFileReference::PathStyle::chooseBest, true);
-            if (pitchSource && state.hasProperty("AFM_PITCH_STATE")) state.setProperty("AFM_PITCH_SOURCE", state[te::IDs::source], nullptr);
-        }
-    };
-    const auto rebindClips = [&](const auto& visit, ValueTree state) -> void {
-        if (te::Clip::isClipState(state) || state.hasType("AFM_TAKE") || state.hasType(te::IDs::TAKE)) rebind(state);
-        for (const auto& child : state) visit(visit, child);
-    };
-    for (auto* t : te::getAudioTracks(*edit)) rebindClips(rebindClips, t->state);
-    save();
-}
-
 var Session::execute(const String& method, const var& p) {
+    if (edit && isScratch() && !isReadOnly(method) && !projectHub::handles(method)
+        && !method.startsWith("project.") && !method.startsWith("startup.") && !method.startsWith("template.")
+        && method != "app.quit") {
+        // JUCE treats a nonexistent edit path as a directory when making a
+        // relative media reference. Keep a private anchor after the first edit.
+        const auto anchor = projectFolder.getChildFile(".session-path");
+        if (!anchor.existsAsFile()) require(anchor.create().wasOk(), "Cannot prepare scratch media storage");
+    }
+    if (projectHub::handles(method)) return projectHub::command(*this, method, p);
+    if ((method.startsWith("project.") && method != "project.key") || method.startsWith("startup.")
+        || method.startsWith("template.") || method == "templates.list" || method == "app.quit")
+        return executeProject(method, p);
     if (method == "file.save_text") {
         require(juce::JUCEApplicationBase::getCommandLineParameterArray().contains("--test-inputs"), "Text save requires the desktop save dialog");
         textSaveExtension(p);
@@ -130,7 +107,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("cue.") || method == "transport.metronome_target") return executeCueMix(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
     if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
-    if (method == "track.input" || method == "track.arm" || method == "transport.record" || method == "transport.punch"
+    if (method == "track.input" || method == "track.arm" || method == "track.monitor" || method == "transport.record" || method == "transport.punch"
         || method == "transport.midi_cycle")
     {
         auto result=executeRecording(method,p);
@@ -138,10 +115,6 @@ var Session::execute(const String& method, const var& p) {
         return result;
     }
     if (method == "plugin.state" || method == "plugin.state_set") return executePluginState(method, p);
-    if (method == "project.save") { save(); return object({{"path", projectFolder.getFullPathName()}}); }
-    if (method == "project.new") { newProject(); return snapshot(); }
-    if (method == "project.open") { openProject(File(stringField(p, "path"))); return snapshot(); }
-    if (method == "project.save_as") { saveAs(File(stringField(p, "path"))); return object({{"path", projectFolder.getFullPathName()}}); }
     auto& transport = edit->getTransport();
     if (method == "transport.play" || method == "transport.stop" || method == "transport.toggle") {
         if (chainPlayback && method != "transport.play") { stopChainPlayback(); return true; }

@@ -76,10 +76,12 @@ def main():
         client = HostClient(endpoint)
         def edit(method, params=None, **overrides):
             revision = client.call("session.get")["revision"]
+            params = {"unsaved": "save", **(params or {})} if method in {"project.new", "project.open"} else params
             response = client.request(method, params or {}, expected_revision=revision, **overrides)
             check(response.get("ok"), str(response))
             return response
 
+        edit("project.create", {"name": "Integration fixture"})
         state = client.call("session.get")
         request_id = str(uuid.uuid4())
         payload = {"name": "Audio verification"}
@@ -110,7 +112,7 @@ def main():
         after_undo = client.call("session.get")["result"]
         check(abs(after_undo["tracks"][0]["gainDb"] + 12) < 0.1, "Undo failed to restore track gain: " + json.dumps(after_undo))
         edit("project.save")
-        project = client.call("session.get")["result"]["project"]
+        project = client.call("session.get")["result"]["projectPath"]
         edit("project.open", {"path": project})
         check(client.call("session.get")["result"]["tracks"][0]["clips"], "Project reopen lost audio clips")
         report["checks"].extend(["gain undo", "project save and reopen"])
@@ -170,7 +172,7 @@ def main():
         check(synth_render["rms"] > 0.0001, "Native MIDI synthesizer rendered silence")
         edit("project.save")
         report["renders"].append(synth_render)
-        report["demoProject"] = client.call("session.get")["result"]["project"]
+        report["demoProject"] = client.call("session.get")["result"]["projectPath"]
         report["checks"].extend(["MIDI range validation without partial edits", "native MIDI synthesizer sound"])
         if options.instrument:
             edit("project.new")

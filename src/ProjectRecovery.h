@@ -9,7 +9,7 @@ class ProjectRecovery {
 public:
     explicit ProjectRecovery(const juce::File& project);
     ~ProjectRecovery();
-    void write(juce::ValueTree);
+    void write(juce::ValueTree, int historyLimit);
     void poll();
     void wait();
     void saved();

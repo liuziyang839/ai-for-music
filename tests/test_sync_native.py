@@ -108,7 +108,7 @@ def main():
         call('track.rename',{'trackId':one,'name':'Gap one'});verify('gap first materialization')
         call('track.rename',{'trackId':one,'name':'Gap two'});verify('gap second materialization')
         assert call('session.sync',{'baseRevision':old})['kind']=='full';checks.append('old base receives full recovery')
-        call('project.new');verify('project replacement')
+        call('project.new', {'unsaved': 'discard'});verify('project replacement')
         # Native hosted recording generates changes after transport.record, without a new request.
         recording=call('track.add',{'name':'Record','kind':'audio'})['trackId']
         inputs=call('session.get')['inputs'];audio=next(i for i in inputs if i['type']=='audio')

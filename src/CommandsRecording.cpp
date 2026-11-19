@@ -4,6 +4,11 @@
 #include "AudioDriverProbe.h"
 #include "RemotePluginInstance.h"
 #include "ChordPads.h"
+#include "TrackMonitoring.h"
+#include <tracktion_engine/playback/graph/tracktion_WaveInputDeviceNode.h>
+#include <tracktion_engine/playback/graph/tracktion_MidiInputDeviceNode.h>
+#include <tracktion_graph/tracktion_graph/tracktion_TestUtilities.h>
+#include <tracktion_graph/tracktion_graph/tracktion_TestNodes.h>
 
 namespace afm {
 using namespace juce;
@@ -221,6 +226,27 @@ var Session::executeAudioDevice(const String& method, const var& p) {
 }
 
 namespace {
+class MonitorAnchor final : public te::Plugin {
+public:
+    explicit MonitorAnchor(te::PluginCreationInfo info) : Plugin(info) {}
+    ~MonitorAnchor() override { notifyListenersOfDeletion(); }
+    static constexpr auto xmlTypeName = monitorAnchorType;
+    String getName() const override { return "Input Monitor"; }
+    String getPluginType() override { return xmlTypeName; }
+    String getSelectableDescription() override { return getName(); }
+    bool takesMidiInput() override { return true; }
+    bool takesAudioInput() override { return true; }
+    bool producesAudioWhenNoAudioInput() override { return true; }
+    bool shouldMeasureCpuUsage() const noexcept override { return false; }
+    int getNumOutputChannelsGivenInputs(int channels) override { return channels; }
+    double getLatencySeconds() override { return 0.0; }
+    BusLayout getBusses() const override { return BusLayout::singleStereoInOut(); }
+    void initialise(const te::PluginInitialisationInfo&) override {}
+    void deinitialise() override {}
+    void applyToBuffer(const te::PluginRenderContext&) override {}
+};
+
+
 const Identifier punchType("AFM_PUNCH");
 constexpr double minPunchSeconds = 0.02;
 
@@ -233,6 +259,41 @@ te::TimePosition recordingPosition(te::TransportControl& transport) {
     if (auto* context = transport.getCurrentPlaybackContext()) return context->getUnloopedPosition();
     return transport.getPosition();
 }
+}
+
+void registerTrackMonitoring(te::Engine& engine) {
+    engine.getPluginManager().createBuiltInType<MonitorAnchor>();
+}
+
+void ensureMonitorAnchor(te::AudioTrack& track, UndoManager* undo) {
+    if (track.pluginList.findFirstPluginOfType<MonitorAnchor>()) return;
+    auto plugin = track.edit.getPluginCache().createNewPlugin(MonitorAnchor::xmlTypeName, {});
+    require(plugin != nullptr, "Cannot create track input monitor");
+    track.pluginList.insertPlugin(plugin, 0, nullptr);
+}
+
+std::unique_ptr<te::graph::Node> addTrackMonitoring(te::AudioTrack& track, std::unique_ptr<te::graph::Node> node,
+    te::graph::PlayHeadState& playHead, const te::CreateNodeParams& params) {
+    if (params.forRendering || params.midiTakeAuditionIndex >= 0) return node;
+    const auto mode = track.state.getProperty("AFM_INPUT_MONITOR", "auto").toString();
+    if (mode == "off") return node;
+    auto* context = track.edit.getCurrentPlaybackContext();
+    if (!context) return node;
+    std::vector<std::unique_ptr<te::graph::Node>> inputs;
+    for (auto* instance : context->getAllInputs()) {
+        auto& device = instance->getInputDevice();
+        if (device.isTrackDevice() || device.getMonitorMode() != te::InputDevice::MonitorMode::off
+            || !instance->getTargets().contains(track.itemID)
+            || (mode != "in" && !instance->isRecordingEnabled(track.itemID))) continue;
+        if (auto* wave = dynamic_cast<te::WaveInputDevice*>(&device))
+            inputs.push_back(te::graph::makeNode<te::WaveInputDeviceNode>(*instance, *wave, wave->getChannelSet()));
+        else if (auto* midi = dynamic_cast<te::MidiInputDevice*>(&device))
+            inputs.push_back(te::graph::makeNode<te::MidiInputDeviceNode>(*instance, *midi, midi->getMPESourceID(),
+                playHead, track.itemID, te::HostedAudioDeviceInterface::isHostedMidiInputDevice(*midi)));
+    }
+    if (inputs.empty()) return node;
+    if (node) inputs.insert(inputs.begin(), std::move(node));
+    return std::make_unique<te::graph::SummingNode>(std::move(inputs));
 }
 
 bool isInstrumentTrack(te::AudioTrack& track) {
@@ -319,9 +380,10 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
         }
         require(selected && selected->isAvailableToEdit(), "Input device could not be enabled");
         if (auto* midi = dynamic_cast<te::MidiInputDevice*>(selected)) midi->recordingEnabled = true;
-        // Automatic monitoring follows each destination's armed state. MIDI
-        // enters the track's plugin chain, including its instrument, in stop too.
-        selected->setMonitorMode(te::InputDevice::MonitorMode::automatic);
+        // The device is shared by all its destinations. The graph applies
+        // each track's policy before its plug-ins, with recording still armed independently.
+        selected->setMonitorMode(te::InputDevice::MonitorMode::off);
+        ensureMonitorAnchor(track, undoable ? &edit->getUndoManager() : nullptr);
         transport.ensureContextAllocated();
         require(edit->getCurrentInstanceForInputDevice(selected) != nullptr, "Input device has no active playback instance");
     }
@@ -343,6 +405,7 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
         destination->recordEnabled.setValue((bool)track.state["AFM_ARMED"], undo);
     }
     track.state.setProperty("AFM_INPUT", inputId.isEmpty() ? var() : var(inputId), undo);
+    edit->restartPlayback();
 }
 
 Session::PunchSettings Session::punchSettings() const {
@@ -508,6 +571,18 @@ var Session::executeRecording(const String& method, const var& p) {
         assignInput(*t, p["inputId"].toString());
         return true;
     }
+    if (method == "track.monitor") {
+        const auto mode = stringField(p, "mode");
+        require(mode == "in" || mode == "auto" || mode == "off", "Monitor mode must be in, auto or off");
+        if (!transport.isRecording() && mode == "in" && t->state["AFM_INPUT"].toString().isEmpty())
+            for (auto* device : availableInputs()) if (device->isMidi() == isInstrumentTrack(*t)) {
+                assignInput(*t, device->getDeviceID());
+                break;
+            }
+        t->state.setProperty("AFM_INPUT_MONITOR", mode, &edit->getUndoManager());
+        edit->restartPlayback();
+        return object({{"mode", mode}});
+    }
     require(method == "track.arm", "Unknown recording method");
     require(!punchCapture, "Stop recording before changing armed tracks during a punch");
     auto enabled = boolField(p, "enabled");
@@ -525,6 +600,7 @@ var Session::executeRecording(const String& method, const var& p) {
     for (auto* instance : edit->getAllInputDevices())
         if (auto* destination = te::getDestination(*instance, *t, 0))
             destination->recordEnabled.setValue(enabled, &edit->getUndoManager());
+    edit->restartPlayback();
     return true;
 }
 

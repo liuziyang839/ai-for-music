@@ -860,6 +860,25 @@ static CueSendPlugin& upsertCueSend(te::AudioTrack& source, const String& cueId,
     return *send;
 }
 
+void initializeProjectTemplateCue(te::Edit& edit) {
+    auto root = edit.state.getOrCreateChildWithName(cuesTreeType, nullptr);
+    ValueTree cue(cueTreeType);
+    const auto id = Uuid().toString();
+    cue.setProperty("id", id, nullptr);
+    cue.setProperty("name", "Headphones", nullptr);
+    cue.setProperty("color", cuePalette[0], nullptr);
+    cue.setProperty("gainDb", 0.0, nullptr);
+    cue.setProperty("muted", false, nullptr);
+    root.addChild(cue, -1, nullptr);
+    auto tracks = te::getAudioTracks(edit);
+    for (auto* track : tracks) {
+        auto plugin = edit.getPluginCache().createNewPlugin(CueSendPlugin::xmlTypeName, {});
+        require(plugin != nullptr, "Cannot create template cue send");
+        plugin->state.setProperty("cueId", id, nullptr);
+        track->pluginList.insertPlugin(plugin, 0, nullptr);
+    }
+}
+
 var Session::executeCueMix(const String& method, const var& p) {
     auto* undo = &edit->getUndoManager();
     auto& transport = edit->getTransport();

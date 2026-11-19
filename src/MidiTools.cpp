@@ -213,6 +213,8 @@ var projectKey(Session& session, const var& p) {
 }
 }
 
+bool isProjectScaleMode(const String& mode) { return scales.contains(mode); }
+
 var midiEditorSettings(const te::Edit& edit) {
     const auto state = edit.state.getChildWithName(midiEditorType);
     auto result = settings(state);

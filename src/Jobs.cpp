@@ -66,7 +66,8 @@ void Session::updateJob(Job& job) {
         if (!job.process.isRunning()) collectSlicePads(job, object({{"ok", false}, {"error", "Slice render cancelled"}}));
         return;
     }
-    if (job.process.isRunning() && Time::getMillisecondCounterHiRes() - job.started > (job.kind == "scan" ? 90000 : 300000)) {
+    if (job.process.isRunning() && (job.kind == "scan" || job.trackRender || job.slicePads)
+        && Time::getMillisecondCounterHiRes() - job.started > (job.kind == "scan" ? 90000 : 300000)) {
         job.process.kill();
         job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Worker timed out"}})));
     }
@@ -96,6 +97,7 @@ void Session::updateJob(Job& job) {
         if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}});
     }
     job.result = result;
+    if (job.kind == "render" && !(bool)result["ok"]) job.outputFile.deleteFile();
     job.snapshotFile.deleteFile();
     job.collected = true;
 }
@@ -237,7 +239,7 @@ var Session::startJob(const String& method, const var& p) {
         require(!edit->getTransport().isRecording(), "Stop recording before exporting a mix");
         const bool cueExport = method == "render.cue";
         const auto cueInfo = cueExport ? findCueSnapshot(*edit, stringField(p, "cueId")) : var();
-        const auto format = audioExportFormat(p, 24);
+        const auto format = audioExportFormat(p, 24, "export", exportSampleRate(*edit));
         const auto explicitSceneId = (p.hasProperty("sceneId") && !p["sceneId"].isVoid()) ? stringField(p, "sceneId") : String();
         const auto explicitTrackId = (p.hasProperty("trackId") && !p["trackId"].isVoid()) ? stringField(p, "trackId") : String();
         double start = 0, seconds;
@@ -248,7 +250,7 @@ var Session::startJob(const String& method, const var& p) {
                 && !p.hasProperty("seconds"), "Choose a playback order or a render range");
             chain = chainPlan(stringField(p, "chainId"));
             seconds = (double)chain["seconds"] + (p.hasProperty("tailSeconds") ? numberField(p, "tailSeconds", 0, 30) : 0);
-            require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+            require(seconds >= 0.1, "Render duration must be at least 0.1 seconds");
         } else {
             marker = exportMarkerRange(*edit, p);
         }
@@ -258,28 +260,33 @@ var Session::startJob(const String& method, const var& p) {
             auto endBeat = (range.hasProperty("endBeat") || explicitSceneId.isEmpty())
                 ? numberField(range, "endBeat", 0, 1000000)
                 : (p.hasProperty("seconds")
-                    ? timeBeat(*edit, te::TimePosition::fromSeconds(beatTime(*edit, startBeat).inSeconds() + numberField(p, "seconds", 0.1, 600)))
+                    ? timeBeat(*edit, te::TimePosition::fromSeconds(beatTime(*edit, startBeat).inSeconds() + numberField(p, "seconds", 0.1, te::Edit::getMaximumEditEnd().inSeconds())))
                     : defaultSceneRenderEndBeat(*edit, startBeat, explicitSceneId));
             require(endBeat > startBeat, "Render end must be after start");
             start = beatTime(*edit, startBeat).inSeconds();
             seconds = beatTime(*edit, endBeat).inSeconds() - start;
-            require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+            require(seconds >= 0.1, "Render duration must be at least 0.1 seconds");
         } else if (!chain.isObject()) {
             if (explicitSceneId.isNotEmpty() && !p.hasProperty("seconds")) {
                 const double endBeat = defaultSceneRenderEndBeat(*edit, 0.0, explicitSceneId);
                 seconds = beatTime(*edit, endBeat).inSeconds();
-                require(seconds >= 0.1 && seconds <= 600, "Render duration must be 0.1..600 seconds");
+                require(seconds >= 0.1, "Render duration must be at least 0.1 seconds");
             } else {
-                seconds = numberField(p, "seconds", 0.1, 600);
+                seconds = numberField(p, "seconds", 0.1, te::Edit::getMaximumEditEnd().inSeconds());
             }
         }
-        auto exports = projectFolder.getChildFile("Exports"); exports.createDirectory();
+        require(start + seconds <= te::Edit::getMaximumEditEnd().inSeconds(), "Render exceeds the project time limit");
+        auto exports = projectFolder.getChildFile("Exports");
+        require(exports.createDirectory().wasOk(), "Could not create the Exports folder");
+        requireExportSpace(exports, seconds, format, 1);
         const auto label = File::createLegalFileName((chain.isObject() ? chain : marker)["name"].toString()).trim().substring(0, 60);
         const auto cueLabel = cueExport
             ? File::createLegalFileName(cueInfo["name"].toString()).trim().substring(0, 40) : String();
         const auto prefix = cueExport
             ? ("Cue-" + (cueLabel.isEmpty() ? String("Mix-") : cueLabel + "-")) : String("Mix-");
         auto output = exports.getChildFile(prefix + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8) + "." + format.name);
+        job->outputFile = output;
+        job->started = Time::getMillisecondCounterHiRes();
         job->snapshotFile = projectFolder.getChildFile("render-" + job->id + ".tracktionedit");
         try {
             if (chain.isObject()) writeChainSnapshot(chain["chainId"].toString(), job->snapshotFile);

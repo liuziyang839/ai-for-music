@@ -43,8 +43,9 @@ var Session::startStemExport(const var& p) {
     batch.startSeconds = beatTime(*edit, batch.startBeat).inSeconds();
     const auto end = chain.isObject() ? te::TimePosition::fromSeconds((double)chain["seconds"]) : beatTime(*edit, batch.endBeat);
     batch.seconds = end.inSeconds() - batch.startSeconds + batch.tailSeconds;
-    require(batch.seconds >= 0.1 && batch.seconds <= 1800, "Stem export duration must be 0.1..1800 seconds");
-    const auto format = audioExportFormat(p, 32, "stem");
+    require(batch.seconds >= 0.1 && batch.startSeconds + batch.seconds <= te::Edit::getMaximumEditEnd().inSeconds(),
+        "Stem export must be at least 0.1 seconds and within the project time limit");
+    const auto format = audioExportFormat(p, 32, "stem", exportSampleRate(*edit));
     batch.sampleRate = format.sampleRate;
     batch.bitDepth = format.bitDepth;
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
@@ -89,10 +90,7 @@ var Session::startStemExport(const var& p) {
     require(batch.targets.size() > (includeMix ? 1u : 0u), "No tracks match this stem export");
     auto exports = projectFolder.getChildFile("Exports");
     require(exports.createDirectory().wasOk(), "Could not create the Exports folder");
-    const auto requiredBytes = (int64)std::ceil(batch.seconds * batch.sampleRate + 1) * 2 * (batch.bitDepth / 8)
-        * (int64)batch.targets.size() + 1024 * 1024;
-    const auto free = exports.getBytesFreeOnVolume();
-    require(free < 0 || free >= requiredBytes, "Not enough free space for this stem export");
+    requireExportSpace(exports, batch.seconds, format, (int)batch.targets.size());
     const auto label = File::createLegalFileName((chain.isObject() ? chain : batch.rangeMarker)["name"].toString()).trim().substring(0, 60);
     batch.destination = exports.getNonexistentChildFile("Stems-" + (label.isEmpty() ? String() : label + "-") + job->id.substring(0, 8), "", false);
     batch.stage = exports.getChildFile(".afm-partial-" + job->id);
@@ -162,7 +160,7 @@ void Session::collectStem(Job& job, const var& result) {
     }
     batch.frames = frames;
     batch.files.add(object({{"trackId", target.id}, {"name", target.name}, {"kind", target.kind}, {"fileName", target.fileName},
-        {"peak", result["peak"]}, {"rms", result["rms"]}}));
+        {"peak", result["peak"]}, {"rms", result["rms"]}, {"peakWorkingSetBytes", result["peakWorkingSetBytes"]}}));
     if (batch.files.size() < (int)batch.targets.size()) {
         if (!startStemWorker(job)) fail("Could not start the next stem worker");
         return;
@@ -203,13 +201,14 @@ var Session::cancelExport(const String& id) {
             stopMixJob(*job);
             return true;
         }
-        require((job->stems || job->trackRender || job->slicePads) && !job->collected,
-            "No running stem export or track render for this job");
+        require((job->kind == "render" || job->stems || job->trackRender || job->slicePads) && !job->collected,
+            "No running export for this job");
         if (job->process.isRunning() && !job->process.kill())
             require(!job->process.isRunning(), "Could not stop the render worker");
         if (job->stems) job->stems->cancelled = true;
         else if (job->trackRender) job->trackRender->cancelled = true;
-        else job->slicePads->cancelled = true;
+        else if (job->slicePads) job->slicePads->cancelled = true;
+        else job->resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"cancelled", true}, {"error", "Export cancelled"}})));
         updateJob(*job);
         return true;
     }

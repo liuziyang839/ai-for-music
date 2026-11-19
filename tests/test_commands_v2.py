@@ -106,6 +106,7 @@ def main():
             return next(c for t in state["tracks"] for c in t["clips"] if c["id"] == clip_id)
 
         state = read()
+        edit("project.create", {"name": "Commands fixture"})
         required = {"revision", "projectName", "projectPath", "bpm", "timeSig", "loop", "metronome", "undo", "redo",
                     "canUndo", "canRedo", "playing", "positionBeats", "positionSeconds", "lengthBeats", "audioDevice",
                     "sampleRate", "bufferSize", "aiEndpoint", "master", "tracks", "jobs"}
@@ -428,6 +429,7 @@ def main():
         check(0.48 < gain_ratio(0.7, 0.9) < 0.52, "Clip gain was not applied to the rendered audio")
         check(gain_ratio(0.05, 0.1) < 0.25 and gain_ratio(1.9, 1.95) < 0.25, "Fades did not attenuate both edges of the rendered WAV")
         checks.append("rendered WAV reflects clip gain and fade-in/fade-out")
+        edit("project.save")
         original = Path(read()["projectPath"]).parent
         copied = workspace / "Copied Project"
         edit("project.save_as", {"path": str(copied)})

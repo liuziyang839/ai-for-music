@@ -190,6 +190,9 @@ void Session::valueTreePropertyChanged(ValueTree& state, const Identifier& prope
     // Engine bookkeeping and live playhead are telemetry, not project state.
     if (state == observedState && (property == te::IDs::lastSignificantChange || property == te::IDs::modifiedBy)) return;
     if (state.hasType(te::IDs::TRANSPORT) && property == te::IDs::position) return;
+    if (state.hasType(te::IDs::TRACK) && (property == Identifier("AFM_INPUT_MONITOR")
+        || property == Identifier("AFM_ARMED") || property == Identifier("AFM_INPUT")))
+        edit->restartPlayback();
     if (property == Identifier("AFM_DRUM_PATTERN_ID") || property == patternProperty || property == patternInstanceProperty)
         syncGlobalsDirty = syncHeaderDirty = true;
     if (state.hasType(te::IDs::TRACK) && property == Identifier("AFM_ARTICULATIONS")) {

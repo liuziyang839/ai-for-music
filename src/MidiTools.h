@@ -5,6 +5,7 @@ namespace afm {
 inline constexpr auto originalStartProperty = "AFM_ORIGINAL_START";
 inline constexpr auto originalLengthProperty = "AFM_ORIGINAL_LENGTH";
 inline constexpr auto noteIdProperty = "AFM_NOTE_ID";
+bool isProjectScaleMode(const String&);
 inline const juce::Identifier midiEditorType("AFM_MIDI_EDITOR"), clipScaleType("AFM_SCALE");
 var midiEditorSettings(const te::Edit&);
 std::vector<int> midiScalePitches(int root, const String& mode);

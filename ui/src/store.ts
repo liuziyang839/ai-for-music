@@ -297,6 +297,12 @@ export async function togglePlayback() {
 
 export function translateError(e: string): string {
   const map: [RegExp, string][] = [
+    [/^unsaved_changes$/, "工程有未保存的改动"],
+    [/^Project manifest is missing$/i, "找不到工程清单"],
+    [/^Cannot move an open or trashed project$/i, "请先关闭工程，再移动或删除"],
+    [/^Destination folder must be empty$/i, "请选择空目录"],
+    [/^Unsafe or duplicate archive entry$/i, "归档包含不安全或重复的路径"],
+    [/^SHA-256 mismatch/i, "归档校验失败"],
     [/Factory preset cannot be overwritten/i, "内置预设不能覆盖，请换个名字"],
     [/pitches must be/i, "试听的音高无效"],
     [/Choose an instrument track to audition harmony/i, "选一条乐器轨来试听和弦"],

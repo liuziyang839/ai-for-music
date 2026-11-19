@@ -43,6 +43,7 @@ inline bool isUserPlugin(te::Plugin* p) {
         && p->state[te::IDs::type].toString() != "afm_arpeggiator"
         && p->state[te::IDs::type].toString() != "afm_chord_pads"
         && p->state[te::IDs::type].toString() != "afm_vca_gain"
+        && p->state[te::IDs::type].toString() != "afm_input_monitor"
         && p->state[te::IDs::type].toString() != cueSendPluginType;
 }
 inline bool isGroupTrack(const te::AudioTrack& track) { return track.state["AFM_KIND"].toString() == "group"; }

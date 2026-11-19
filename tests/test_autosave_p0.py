@@ -39,6 +39,8 @@ def run(report):
     workspace.mkdir(parents=True)
     report["workspace"] = str(workspace)
     with launch(workspace) as (host, process):
+        host.edit("startup.set", {"action": "last"})
+        host.edit("project.create", {"name": "Recovery fixture"})
         import mcp_server
         with patch.object(mcp_server, "host", host.client):
             assert mcp_server.get_recovery_status()["intervalSeconds"] == 120

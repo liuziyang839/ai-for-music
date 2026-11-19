@@ -31,7 +31,7 @@ class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
 public:
     explicit Session(juce::File workspace, bool audioDevices = true, bool initialiseProject = true,
-                     juce::File settingsDirectory = {});
+                     juce::File settingsDirectory = {}, juce::File startupProject = {});
     ~Session();
     var execute(const String& method, const var& params);
     enum class Source { ui, ai };
@@ -43,7 +43,8 @@ public:
     var transportSnapshot() const;
     te::Edit& monitoredEdit() const;
     juce::Array<te::InputDevice*> availableInputs() const;
-    std::function<void(const var&)> onActivity;
+    std::function<void(const var&)> onActivity, onQuitRequested;
+    std::function<void()> onQuitConfirmed;
     // Test-device callbacks quiesce the hosted callback before replacing an Edit.
     std::function<void()> onEditWillChange, onEditDidChange;
     bool aiEndpoint = false;
@@ -51,14 +52,21 @@ public:
     std::unique_ptr<MidiControllers> midiControllers;
     std::unique_ptr<BuiltinContinuity> builtinContinuity;
     std::unique_ptr<AiPlayers> aiPlayers;
-    void newProject();
-    void openProject(juce::File manifest);
+    void newProject(const var& = {});
+    void openProject(juce::File manifest, const var& = {});
+    void initialiseScratch();
+    bool projectDirty() const;
+    bool isScratch() const { return projectManifest == juce::File(); }
+    void resolveUnsaved(const var&);
+    var projectState() const;
+    var executeProject(const String&, const var&);
+    var executeProjectStorage(const String&, const var&);
     void save();
     bool isRequestActive() const noexcept { return requestActive; }
-    void prepareForShutdown();
+    void prepareForShutdown(const var& = {});
     var recoveryStatus() const;
     void finishRecording(bool keepPlaying = false);
-    void saveAs(juce::File folder);
+    void saveAs(juce::File folder, bool collectExternal = false);
     void captureNativeParameterState(bool requireFreshCheckpoint = false);
     void restoreNativeParameterState(te::Plugin* instance = nullptr);
     te::AudioTrack* track(const String& id) const;
@@ -71,7 +79,7 @@ public:
     var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     te::Engine engine;
     std::unique_ptr<te::Edit> edit;
-    juce::File root, projectFolder;
+    juce::File root, projectFolder, projectManifest;
     juce::int64 revision = 0;
     int notePreviewGeneration = 0; // bumped on release so delayed first notes cannot hang
 private:
@@ -109,6 +117,11 @@ private:
     var executeLiveParameter(const var&, const LiveGesture* resolved = nullptr);
     var executeVca(const String&, const var&);
     bool requestActive = false;
+    bool workingDirty = false;
+    juce::Time savedUndoTime, savedRedoTime;
+    int savedUndoUnits = 0;
+    void resetProjectDirty();
+    void removeScratch(const juce::File&);
     bool isolationInitialHistoryPending = true;
     void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override;
@@ -140,6 +153,7 @@ private:
     juce::int64 autosavedRevision = -1, autosavedChange = -1;
     bool autosaveEnabled = true;
     double autosaveSeconds = 120;
+    int autosaveVersions = 10;
     var executeAudioDevice(const String&, const var&);
     void refreshAudioDevices();
     bool audioDevicesInitialised = false;
@@ -360,7 +374,7 @@ private:
     struct Job {
         String id, kind;
         juce::ChildProcess process;
-        juce::File resultFile, snapshotFile;
+        juce::File resultFile, snapshotFile, outputFile;
         var result;
         bool collected = false;
         bool folderScan = false;

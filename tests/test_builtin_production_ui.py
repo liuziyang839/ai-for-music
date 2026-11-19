@@ -64,7 +64,13 @@ def production_host(exe, mode, opened=False, *, harness='builtin_production_ui_h
             if path == '/config':
                 data, mime = json.dumps(config).encode(), 'application/json'
             elif path == '/metrics':
-                data, mime = (runtime/'test-inputs.json').read_bytes(), 'application/json'
+                def published_metrics():
+                    try:
+                        return (runtime/'test-inputs.json').read_bytes()
+                    except (FileNotFoundError, PermissionError):
+                        # JUCE can be replacing the preceding metrics file on Windows.
+                        return None
+                data, mime = wait_until(published_metrics, 'Hosted metrics unavailable', timeout=1), 'application/json'
             elif path == '/harness.js':
                 data, mime = bundle.read_bytes(), 'text/javascript'
             elif path == '/audio':

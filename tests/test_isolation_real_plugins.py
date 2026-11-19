@@ -623,7 +623,7 @@ def run_case(exe, key, record, *, mode_name="per_instance", kontakt_drop=False):
             host.edit("project.save")
             before_state = saved_state(host, instance_id)
             record["savedState"] = before_state
-            host.edit("project.open", {"path": before_state["project"]})
+            host.edit("project.open", {"path": before_state["projectPath"]})
             record["isolationAfterReopen"] = wait_running(host, instance_id, mode_name=mode_name)
             after_parameters = parameter_values(host, instance_id)
             record["parameterContinuity"] = parameter_continuity(before_parameters, after_parameters)

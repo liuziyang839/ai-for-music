@@ -113,6 +113,10 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
             time.sleep(0.05)
         bridge = Bridge(HostClient(endpoint), workspace)
         bridge.process = child
+        bridge.legacy_project_switch = True
+        project = bridge.read().get("project")
+        if isinstance(project, dict) and project["scratch"]:
+            bridge.edit("project.create", {"name": "Test project"})
         if not inputs:
             assert_hardware_midi_isolated(bridge.read('audio.devices'))
         yield bridge
@@ -131,11 +135,14 @@ def native_host(exe, *, inputs=False, midi_script=None, capture_midi_output=Fals
 class Bridge:
     def __init__(self, client, workspace):
         self.client, self.workspace = client, workspace
+        self.legacy_project_switch = False
 
     def read(self, method="session.get", params=None):
         return self.client.call(method, params)["result"]
 
     def edit(self, method, params=None):
+        if self.legacy_project_switch and method in {"project.new", "project.open"}:
+            params = {"unsaved": "save", **(params or {})}
         return self.client.call(method, params, expected_revision=self.read()["revision"])["result"]
 
     def track(self, track_id):

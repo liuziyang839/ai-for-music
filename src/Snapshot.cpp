@@ -175,7 +175,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"outputId", destination ? destination->itemID.toString() : "master"}, {"sends", sendSnapshot(*t)},
         {"instrumentOutput", instrumentOutputSource(*t)},
         {"canFreeze", canFreezeTrack(*t)}, {"frozen", frozenTrackSnapshot(*t)},
-        {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
+        {"monitor", t->state.getProperty("AFM_INPUT_MONITOR", "auto")}, {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
         {"polarityInverted", volume ? volume->polarity.get() : false},
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
@@ -233,7 +233,7 @@ var Session::snapshotHeader(double length, bool incremental) {
     auto loop = transport.getLoopRange();
     auto* ts = edit->tempoSequence.getTimeSig(0);
     auto volume = edit->getMasterVolumePlugin();
-    auto manifest = projectFolder.getChildFile("project.aimusic").getFullPathName();
+    const auto manifest = isScratch() ? String() : projectManifest.getFullPathName();
     Array<var> inputs;
     for (auto* input : availableInputs()) {
         auto description = object({{"id", input->getDeviceID()}, {"name", input->getName()},
@@ -245,7 +245,7 @@ var Session::snapshotHeader(double length, bool incremental) {
         }
         inputs.add(description);
     }
-    return object({{"recovery", recoveryStatus()}, {"project", manifest}, {"projectPath", manifest}, {"projectName", projectFolder.getFileName()},
+    return object({{"recovery", recoveryStatus()}, {"project", projectState()}, {"projectPath", manifest}, {"projectName", isScratch() ? String::fromUTF8("未命名") : projectFolder.getFileName()},
         {"audioDevice", audioDevice ? audioDevice->getName() : String()},
         {"audioDeviceType", audioDevice ? audioDevice->getTypeName() : String()},
         {"audioOutputIsVirtual", isVirtualAudioOutput(engine.getDeviceManager().deviceManager.getAudioDeviceSetup().outputDeviceName)},

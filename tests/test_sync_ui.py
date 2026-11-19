@@ -34,7 +34,8 @@ def main():
         '--define:process.env.NODE_ENV="production"','--outfile='+str(bundle)],check=True,cwd=ROOT)
     page='<!doctype html><html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script type="module" src="/harness.js"></script></body></html>'
     try:
-        result=run(ROOT/'app/AIForMusic.exe',workspace,page=page,resources={'/harness.js':bundle.read_bytes(),'/styles.css':(ROOT/'ui/src/styles.css').read_bytes()})
+        result = run(ROOT/'app/AIForMusic.exe', workspace, page=page, project=project/'project.aimusic',
+                     resources={'/harness.js': bundle.read_bytes(), '/styles.css': (ROOT/'ui/src/styles.css').read_bytes()})
         result.update(workspace=str(workspace),originalUnchanged=before is None or before==hashes(original))
         assert result['originalUnchanged'],'Original project changed'
         report='sync-large-ui-verification.json' if args.synthetic else 'sync-project-ui-verification.json'

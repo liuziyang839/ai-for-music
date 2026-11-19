@@ -24,7 +24,7 @@ import {getNativeFunction, getBackendResourceAddress} from '/interop.js';
 const call = getNativeFunction('afm_request');
 const dialog = getNativeFunction('afm_dialog');
 const windowAction = getNativeFunction('afm_window');
-const events = {afm_state: [], afm_transport: [], afm_meters: [], afm_activity: []};
+const events = {afm_state: [], afm_transport: [], afm_meters: [], afm_activity: [], afm_quit_requested: []};
 for (const key of Object.keys(events)) window.__JUCE__.backend.addEventListener(key, payload => {
   events[key].push({at: performance.now(), payload});
 });
@@ -121,11 +121,21 @@ try {
   await windowAction({action:'toggle_maximize'});
   await windowAction({action:'toggle_maximize'});
   checks.push('native window actions');
+  const projectBeforeQuit = await req('session.get');
+  check(projectBeforeQuit.project.dirty, 'Window quit fixture was unexpectedly clean');
+  await windowAction({action:'close'});
+  const quitDeadline = performance.now() + 1500;
+  while (!events.afm_quit_requested.length && performance.now() < quitDeadline) await sleep(25);
+  const prompt = events.afm_quit_requested.at(-1)?.payload;
+  check(prompt?.errorCode === 'unsaved_changes' && prompt.projectName === projectBeforeQuit.projectName,
+    'Window close did not request an unsaved choice');
+  check((await req('session.get')).project.dirty, 'Window close discarded edits before confirmation');
+  checks.push('native window close requests save or discard');
   const result = {ok:true, checksPassed:checks.length, checks, transportHz:hz,
     counts:Object.fromEntries(Object.entries(events).map(([key,value])=>[key,value.length]))};
   document.querySelector('#status').textContent = JSON.stringify(result,null,2);
   await fetch('/result', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(result)});
-  await windowAction({action:'close'});
+  await req('app.quit', {unsaved:'save'});
 } catch (error) {
   const result = {ok:false,error:String(error.stack || error),checks,events};
   document.querySelector('#status').textContent = result.error;
@@ -196,11 +206,11 @@ def main():
         if not result.get("ok"):
             raise AssertionError(result.get("error"))
         child.wait(timeout=15)
-        # afm_window.close must take the ordinary save-on-quit path.
-        recent = (workspace / ".runtime" / "recent.txt").read_text(encoding="utf-8-sig")
-        if not Path(recent).is_file():
-            raise AssertionError("Window close did not save the project")
-        saved_edit = Path(recent).with_name("session.tracktionedit").read_text(encoding="utf-8-sig")
+        recent = json.loads((workspace / ".runtime" / "recent.txt").read_text(encoding="utf-8-sig"))
+        manifest = Path(recent[0]["path"])
+        if not manifest.is_file():
+            raise AssertionError("Confirmed save on window close did not publish the project")
+        saved_edit = manifest.with_name("session.tracktionedit").read_text(encoding="utf-8-sig")
         if "AI renamed" not in saved_edit:
             raise AssertionError("Window close did not persist the latest edits")
         print(json.dumps(result, indent=2))
