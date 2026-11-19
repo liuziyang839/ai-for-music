@@ -545,10 +545,10 @@ index a6833bc..efa7782 100644
      // Iterate all nodes, for each input, increment the dest Node output count
 diff --git a/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h b/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h
 new file mode 100644
-index 0000000..02f37b4
+index 0000000..60c1141
 --- /dev/null
 +++ b/modules/tracktion_graph/utilities/tracktion_RetimingDelay.h
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -569,7 +569,9 @@ index 0000000..02f37b4
 +
 +    RetimingDelay (int channels, int maximumDelay, int maximumBlock, double rate, int initialDelay)
 +        : numChannels (channels), capacity (maximumDelay + maximumBlock),
-+          settleFrames (std::max (1, static_cast<int> (rate / 10))),
++          // Leave the rest of the 200 ms observation window for asynchronous
++          // latency notification and graph publication.
++          settleFrames (std::max (1, static_cast<int> (rate / 20))),
 +          samples (static_cast<size_t> (channels) * static_cast<size_t> (capacity)),
 +          lastOutput (static_cast<size_t> (channels))
 +    {
