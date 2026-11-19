@@ -112,7 +112,7 @@ try {
 </script></body></html>'''
 
 
-def run(exe: Path, workspace: Path, timeout=240, page=PAGE, resources=None):
+def run(exe: Path, workspace: Path, timeout=240, page=PAGE, resources=None, project: Path | None = None):
     result, done = {}, threading.Event()
     interop = ROOT/'.deps/tracktion_engine/modules/juce/modules/juce_gui_extra/native/typescript/webview-interop/dist/index.js'
     class Handler(BaseHTTPRequestHandler):
@@ -126,7 +126,11 @@ def run(exe: Path, workspace: Path, timeout=240, page=PAGE, resources=None):
             self.send_response(200); self.end_headers()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    child=subprocess.Popen([str(exe),'--test-inputs','--workspace',str(workspace),'--settings-dir',str(workspace/'.runtime/settings'),'--dev-ui',f'http://127.0.0.1:{server.server_port}'],cwd=ROOT,creationflags=subprocess.CREATE_NO_WINDOW)
+    command = [str(exe), '--test-inputs', '--workspace', str(workspace), '--settings-dir',
+               str(workspace/'.runtime/settings'), '--dev-ui', f'http://127.0.0.1:{server.server_port}']
+    if project is not None:
+        command.append(str(project.resolve()))
+    child = subprocess.Popen(command, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         if not done.wait(timeout): raise TimeoutError(f'Benchmark timed out; host exit={child.poll()}, workspace={workspace}')
         if not result.get('ok'):
@@ -161,7 +165,7 @@ def main():
         else:generate(project,tracks,clips,notes)
         (workspace/'.runtime').mkdir(parents=True)
         (workspace/'.runtime/recent.txt').write_text(str(project/'project.aimusic'),encoding='utf-8')
-        result=run(exe,workspace);result['workspace']=str(workspace);entry['scales'].append(result)
+        result=run(exe,workspace,project=project/"project.aimusic");result['workspace']=str(workspace);entry['scales'].append(result)
         output.write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(result),flush=True)
 
 

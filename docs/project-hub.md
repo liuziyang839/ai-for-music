@@ -8,7 +8,7 @@
 
 `.runtime/recent.txt` 保存 UTF-8 JSON 数组，最多 50 条。记录包含 `path`、`name`、`lastOpenedAt`（Unix 毫秒）、`pinned`、`starred`、`tags`、`lastOpenResult`（ok、failed 或 null）和 `error`。列表额外计算 `status`、`recoverable` 和 `metadata`。旧版绝对路径文本在读取时当作一条历史记录，下一次更新写入 JSON。保存不更新打开时间。启动打开失败保留原记录和错误。缺少清单时卡片显示 missing，历史打开结果仍可读取。
 
-`.runtime/project-folders.json` 是额外扫描目录的绝对路径数组。扫描结果与最近记录按规范化路径合并。回收站 `.runtime/ProjectTrash/<id>/` 保存 `trash.json` 和原工程目录 `project/`。恢复需要原位置可用。工程打开、重命名、移动、复制和恢复使用以工程目录为键的现有工程锁。
+`.runtime/project-folders.json` 是额外扫描目录的绝对路径数组。扫描结果与最近记录按规范化路径合并。回收站 `.runtime/ProjectTrash/<id>/` 保存 `trash.json` 和原工程目录 `project/`。恢复需要原位置可用。Windows 的回收站目录移动要求工程与工作区位于同一卷。工程打开、重命名、移动、复制和恢复使用以工程目录为键的现有工程锁。
 
 ## 元数据和模板
 
