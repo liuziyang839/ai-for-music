@@ -296,8 +296,18 @@ export interface Plugin {
   selector?: { position: number; param: string | null; automated: boolean };
 }
 
+export type IsolationGrouping = "instance" | "manufacturer" | "track" | "shared";
+export interface IsolationGroup {
+  id: string; key: string; grouping: IsolationGrouping;
+  instances: { instanceId: string; name: string; status: PluginIsolation["status"] }[];
+  pid?: number | null; workingSetBytes?: number | null; commitBytes?: number | null;
+  roundTrips?: number; averageRoundTripUs?: number; maxRoundTripUs?: number; timeouts?: number;
+}
 export interface PluginIsolation {
   mode: "in_process" | "per_instance";
+  /** Which instances share a child process (per-instance mode only). */
+  grouping?: IsolationGrouping;
+  group?: { id: string; key: string; grouping: IsolationGrouping };
   status: "running" | "crashed" | "unresponsive" | "loading";
   name?: string;
   version?: string;

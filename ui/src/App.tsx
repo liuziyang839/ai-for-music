@@ -5,7 +5,7 @@ import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
 import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
-import { PluginIsolationSuggestion } from "./components/PluginIsolation";
+import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
@@ -426,6 +426,7 @@ export function App() {
       <Settings />
       <Recovery />
       <PluginIsolationSuggestion />
+      <PluginProcesses />
       <FileExchange />
       <AddTrackDialog />
       <AudioSettings />

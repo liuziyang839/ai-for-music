@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { backend, cmd } from "../store";
+import { openPluginProcesses, RUN_MODES } from "./PluginIsolation";
+import { Select } from "./Select";
+
+type DefaultGrouping = "format_default" | "in_process" | "instance" | "manufacturer" | "track" | "shared";
 
 export function PluginScanSettings() {
   const [showAllFormats, setShowAllFormats] = useState(false);
   const [paths, setPaths] = useState<string[]>([]);
-  useEffect(() => { void backend.request<{ paths: string[]; showAllFormats: boolean }>("plugins.settings").then((r) => {
-    if (r.ok && r.result) { setPaths(r.result.paths); setShowAllFormats(r.result.showAllFormats); }
+  const [grouping, setGrouping] = useState<DefaultGrouping | null>(null);
+  useEffect(() => { void backend.request<{ paths: string[]; showAllFormats: boolean; defaultIsolationGrouping?: DefaultGrouping }>("plugins.settings").then((r) => {
+    if (r.ok && r.result) { setPaths(r.result.paths); setShowAllFormats(r.result.showAllFormats); setGrouping(r.result.defaultIsolationGrouping ?? null); }
   }); }, []);
   const save = async (next: string[]) => {
     const saved = await cmd<{ paths: string[] }>("plugins.settings_set", { paths: next });
@@ -27,5 +32,20 @@ export function PluginScanSettings() {
       if (path && !paths.includes(path)) await save([...paths, path]);
     }}>添加文件夹…</button>
     <div className="settings-hint">支持 64 位 VST2 和 VST3。32 位插件不受支持。</div>
+    {grouping !== null && <div className="plugin-default-mode">
+      <div className="label">新插件默认运行方式</div>
+      <div className="row">
+        <Select className="input" aria-label="新插件默认运行方式" value={grouping} onChange={async (e) => {
+          const value = e.target.value as DefaultGrouping;
+          const saved = await cmd<{ defaultIsolationGrouping: DefaultGrouping }>("plugins.settings_set", { defaultIsolationGrouping: value });
+          if (saved) setGrouping(saved.defaultIsolationGrouping);
+        }}>
+          <option value="format_default">按格式（VST3 主进程，VST2 独立进程）</option>
+          {RUN_MODES.map((m) => <option key={m.id} value={m.id} title={m.tip}>{m.label}</option>)}
+        </Select>
+        <button className="btn small" onClick={openPluginProcesses}>查看插件进程…</button>
+      </div>
+      <div className="settings-hint">{RUN_MODES.find((m) => m.id === grouping)?.tip ?? "沿用以往的行为。"} 只影响之后新载入的插件，已有插件在各自的菜单里切换。</div>
+    </div>}
   </div>;
 }
