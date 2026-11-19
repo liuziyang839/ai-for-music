@@ -5,7 +5,7 @@
 #include <bit>
 namespace afm::remotePlugin::ipc {
 using namespace isolation;
-constexpr uint32_t magic = 0x504d4641, version = 4;
+constexpr uint32_t magic = 0x504d4641, version = 5;
 constexpr int maxFrames = 32768, maxParameters = 32768, midiBytes = 65536;
 constexpr int maxAudioChannels = 256, maxBuses = 256;
 constexpr int diagnosticParameters = 16;
@@ -46,7 +46,9 @@ struct alignas(64) Shared {
     volatile LONG64 exceptionOffset = 0;
     char audioError[256]{};
     volatile LONG observedParameters[diagnosticParameters]{};
-    volatile LONG stop = 0, ready = 0, mmcssError = -1, latency = 0, editorOpen = 0;
+    volatile LONG stop = 0, ready = 0, detached = 0, mmcssError = -1, latency = 0, editorOpen = 0;
+    int32_t groupSlot = -1, batchNext = -1;
+    LONG64 batchSequence = 0;
     uint32_t parameterCount = 0, midiSize = 0, midiOutputSize = 0, nonRealtime = 0;
     uint32_t nativeInputChannels = 0, nativeOutputChannels = 0;
     uint32_t midiOutputStart = 0, midiOutputDropped = 0;
@@ -137,7 +139,7 @@ struct Mapping {
     uint8_t* control = nullptr;
     Mapping(std::wstring n, bool create) : name(std::move(n)),
         memory(create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), name.c_str()) : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str())),
-        controlMemory(create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD)controlBytes, (name + L"-control").c_str()) : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, (name + L"-control").c_str())),
+        controlMemory(create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, 0, (DWORD)controlBytes, (name + L"-control").c_str()) : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, (name + L"-control").c_str())),
         request(event(name + L"-request", create)), done(event(name + L"-done", create)),
         controlRequest(event(name + L"-control-request", create)), controlDone(event(name + L"-control-done", create)) {
         s = (Shared*)MapViewOfFile(memory, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared));
@@ -146,7 +148,34 @@ struct Mapping {
         if (create) new(s) Shared;
         else check(s->tag == magic && s->protocol == version && s->bytes == sizeof(Shared), "remote protocol");
     }
+    void commitControl(size_t bytes) {
+        if (bytes != 0) check(VirtualAlloc(control, bytes, MEM_COMMIT, PAGE_READWRITE) != nullptr,
+                              "remote control commit");
+    }
     static HANDLE event(const std::wstring& n, bool create) { return create ? CreateEventW(nullptr, FALSE, FALSE, n.c_str()) : OpenEventW(EVENT_ALL_ACCESS, FALSE, n.c_str()); }
     ~Mapping() { if (s) UnmapViewOfFile(s); if (control) UnmapViewOfFile(control); }
+};
+
+struct GroupMailbox {
+    volatile LONG64 request = 0, complete = 0;
+    bool offline = false;
+    wchar_t config[32768]{};
+};
+
+struct GroupMapping {
+    std::wstring name;
+    Handle memory, audioRequest;
+    GroupMailbox* mailbox;
+
+    GroupMapping(std::wstring n, bool create) : name(std::move(n)),
+        memory(create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(GroupMailbox), name.c_str())
+                      : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str())),
+        audioRequest(Mapping::event(name + L"-audio-request", create)),
+        mailbox(static_cast<GroupMailbox*>(MapViewOfFile(memory, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(GroupMailbox)))) {
+        check(mailbox != nullptr, "remote group mailbox");
+        if (create) new(mailbox) GroupMailbox;
+    }
+
+    ~GroupMapping() { UnmapViewOfFile(mailbox); }
 };
 }

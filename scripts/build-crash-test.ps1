@@ -14,7 +14,7 @@ foreach ($entry in $compilerEnvironment) {
 }
 $buildDirectory = Join-Path $projectRoot 'build'
 $fixtureOptions = @('-DAFM_BUILD_CRASH_TEST=ON')
-$targets = @('AFMCrashTest_VST3', 'AFMCrashTest_VST')
+$targets = @('AFMCrashTest_VST3', 'AFMCrashTest_VST', 'AFMChainTest_VST3')
 if ($MultiOut) {
     $fixtureOptions += '-DAFM_BUILD_MULTI_OUT_TEST=ON'
     $targets += 'AFMMultiOutTest_VST3'

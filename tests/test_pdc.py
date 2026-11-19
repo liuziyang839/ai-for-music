@@ -53,8 +53,22 @@ def add_track(h, name, channel=None, kind="audio", markers=MARKERS, start=0, uni
     return track
 
 
+def isolation_args(backend):
+    if backend in ("in_process", "per_instance"):
+        return {"isolationMode": backend}
+    return {"isolationMode": "per_instance", "isolationGrouping": backend}
+
+
+def set_backend(h, instance, backend):
+    if backend in ("in_process", "per_instance"):
+        return mode(h, instance, backend)
+    h.edit("plugin.isolation.set", {"instanceId": instance, "mode": "per_instance", "grouping": backend})
+    wait_until(lambda: isolation(h, instance)["status"] == "running"
+               and isolation(h, instance)["grouping"] == backend, f"{backend} did not start", timeout=30)
+
+
 def effect(h, desc, samples=0, mode="in_process", **destination):
-    instance = h.edit("plugin.load", {"pluginId": desc["id"], "isolationMode": mode, **destination})["instanceId"]
+    instance = h.edit("plugin.load", {"pluginId": desc["id"], **isolation_args(mode), **destination})["instanceId"]
     wait_until(lambda: parameter(h, instance, "Gain"), "Fixture did not load", timeout=30)
     parameter(h, instance, "Sample Latency", samples / 8192)
     return instance
@@ -543,19 +557,32 @@ PHASE2_END = 4
 PRO_Q = Path(r"C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3")
 
 
-def phase2_capture(h, frames=96000, inject=None):
+def phase2_capture(h, frames=96000, inject=None, measure_from_playback=False):
     """Keep every hosted sample at its PDC-adjusted timeline address."""
     h.edit("transport.seek", {"beat": 0})
     h.edit("transport.play")
     time.sleep(.18)
     h.edit("transport.stop")
     h.edit("transport.seek", {"beat": 0})
+    if measure_from_playback:
+        # Metrics publish asynchronously. Require a fresh stopped interval so a
+        # stale snapshot cannot make a warm-up block anchor the next capture.
+        stopped = metrics(h)["frames"]
+        wait_until(lambda: metrics(h)["capturedFrames"] >= stopped + RATE // 5,
+                   "Stopped callback capture did not advance", timeout=30)
     first = metrics(h)["frames"]
     h.edit("transport.play")
     if inject:
         wait_until(lambda: h.read()["positionBeats"] > .25, "Playback did not reach the fault point")
         inject()
-    limit = first + frames + 9600
+    # Loading a large graph can delay the start command while the device clock
+    # keeps advancing. Measure a whole playback interval in that case.
+    playing_start = first
+    if measure_from_playback:
+        playing_start = wait_until(
+            lambda: next((block[0] for block in capture_blocks(h, first) if block[3]), None),
+            "Hosted playback did not start", timeout=30)
+    limit = playing_start + frames + 9600
     wait_until(lambda: metrics(h)["frames"] >= limit, "Hosted playback stalled", timeout=12)
     h.edit("transport.stop")
     wait_until(lambda: metrics(h)["capturedFrames"] >= limit, "Hosted capture stalled")
@@ -590,7 +617,7 @@ def phase2_project(h, feature, backend="in_process"):
         delay = {effect(h, desc, trackId=key): 1000, source_instance: 37}
     elif feature == "multiout":
         identifier = scan(h, MULTI, "AFM Multi Out Test")["id"]
-        loaded = h.edit("plugin.load", {"newTrack": True, "pluginId": identifier, "isolationMode": backend})
+        loaded = h.edit("plugin.load", {"newTrack": True, "pluginId": identifier, **isolation_args(backend)})
         target, source_instance = loaded["trackId"], loaded["instanceId"]
         wait_until(lambda: isolation(h, source_instance).get("status") == "running", "Multi-output fixture loading")
         parameter(h, source_instance, "Impulse Mode", 1)
@@ -670,7 +697,7 @@ def phase2_renders(h, targets, onsets_by_track, reference):
     return signals, checks
 
 
-def phase2_case(exe, feature):
+def phase2_case(exe, feature, isolated_backend="per_instance"):
     with native_host(exe, inputs=True, audio_config={}) as h:
         source_instance, targets, by_track, onsets, delays = phase2_project(h, feature)
         baseline = offline(h)
@@ -680,8 +707,8 @@ def phase2_case(exe, feature):
         for instance, samples in delays.items():
             parameter(h, instance, "Sample Latency", samples / 8192)
         results, native_assets = {"workspace": str(h.workspace)}, {}
-        for backend in ("in_process", "per_instance"):
-            mode(h, source_instance, backend)
+        for backend in ("in_process", isolated_backend):
+            set_backend(h, source_instance, backend)
             live, _, _ = phase2_capture(h)
             rendered = offline(h)
             assets, checks = phase2_renders(h, targets, by_track, baseline)
@@ -733,7 +760,7 @@ def phase2_faults(exe):
     return results
 
 
-def phase2_commercial_sidechain(exe):
+def phase2_commercial_sidechain(exe, isolated_backend="per_instance"):
     from test_routing import amplitude, sine
     with native_host(exe, inputs=True, audio_config={}) as h:
         h.edit("tempo.set", {"bpm": 120})
@@ -755,14 +782,14 @@ def phase2_commercial_sidechain(exe):
         native = offline(h, end=6)
         assert amplitude(native[0], RATE, 220, 1.35, .2) < .4 * amplitude(clean[0], RATE, 220, 1.35, .2)
         native_rt, _, _ = phase2_capture(h, len(native[0]))
-        mode(h, instance, "per_instance")
+        set_backend(h, instance, isolated_backend)
         isolated = offline(h, end=6)
         isolated_rt, _, _ = phase2_capture(h, len(native[0]))
         return {"offlineBackendParity": equality(native, isolated), "realtimeBackendParity": equality(native_rt, isolated_rt),
                 "plugin": desc["name"], "version": desc["version"], "workspace": str(h.workspace)}
 
 
-def phase2_midi_offsets(exe):
+def phase2_midi_offsets(exe, isolated_backend="per_instance"):
     observed = {}
     with native_host(exe, inputs=True, capture_midi_output=True,
                      midi_script={"clock": "playing", "events": []}, audio_config={}) as h:
@@ -773,8 +800,8 @@ def phase2_midi_offsets(exe):
         midi_part(h, track, markers=PHASE2_MARKERS)
         (h.workspace / ".runtime/test-midi-output").write_text(track, encoding="utf8")
         wait_until(lambda: metrics(h).get("midiOutputTrack") == track, "MIDI output route not ready")
-        for backend in ("in_process", "per_instance"):
-            mode(h, instance, backend)
+        for backend in ("in_process", isolated_backend):
+            set_backend(h, instance, backend)
             _, capture, info = phase2_capture(h)
             events = []
             for event in info["midiOutput"]:
@@ -791,7 +818,7 @@ def phase2_midi_offsets(exe):
                 assert on == 0x9f and offset == note + 128 * (velocity - 1), events
                 assert off[2:] == (0x8f, note, 0), events
             observed[backend] = events
-        assert observed["in_process"] == observed["per_instance"], observed
+        assert observed["in_process"] == observed[isolated_backend], observed
         parameter(h, instance, "MIDI Probe", 1)
         phase2_capture(h)
         state = isolation(h, instance)
@@ -867,6 +894,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
     parser.add_argument("--only", help="Comma-separated case names")
+    parser.add_argument("--grouped", action="store_true", help="Add manufacturer, track and shared isolation coverage")
     parser.add_argument("--legacy-exe", type=Path, help="Phase 1 executable for project format compatibility")
     parser.add_argument("--report", type=Path, default=REPORT)
     args = parser.parse_args()
@@ -903,6 +931,21 @@ def main():
     cases['builtin_drum_machine_zero'] = lambda: sampler_case(args.exe, True)
     cases.update({name: lambda kind=kind, values=values, bypassed=name.endswith('_bypass'): builtin_case(args.exe, kind, values, bypassed)
                   for name, (kind, values) in BUILTIN_PDC_CONFIGURATIONS.items()})
+    if args.grouped:
+        for backend in ("manufacturer", "track", "shared"):
+            cases.update({
+                f"{backend}_insert": lambda b=backend: insert_case(args.exe, 256, b),
+                f"{backend}_groups": lambda b=backend: group_case(args.exe, b),
+                f"{backend}_send_pre": lambda b=backend: send_case(args.exe, True, b),
+                f"{backend}_send_post": lambda b=backend: send_case(args.exe, False, b),
+                f"{backend}_renders": lambda b=backend: render_case(args.exe, b),
+                f"{backend}_automation": lambda b=backend: automation_case(args.exe, b),
+                f"{backend}_midi_offsets": lambda b=backend: phase2_midi_offsets(args.exe, b),
+                **{f"{backend}_{feature}": lambda f=feature, b=backend: phase2_case(args.exe, f, b)
+                   for feature in ("sidechain", "multiout", "midi_out")},
+            })
+            if PRO_Q.exists():
+                cases[f"{backend}_pro_q_sidechain"] = lambda b=backend: phase2_commercial_sidechain(args.exe, b)
     report = {"sampleRate": RATE, "hostedBlockSize": 480, "offlineBlockSize": 512, "toleranceSamples": 0,
               "executableSha256": hashlib.sha256(args.exe.read_bytes()).hexdigest(),
               "testSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

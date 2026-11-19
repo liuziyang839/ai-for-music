@@ -1,0 +1,133 @@
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -52,6 +52,10 @@
+ 
+     /// Decorates only the transient creation request; ExternalPlugin::desc and saved identity stay original.
+     virtual juce::PluginDescription decoratePluginCreationDescription (ExternalPlugin&, const juce::PluginDescription& d) { return d; }
++
++    virtual bool canBatchExternalPlugin (ExternalPlugin&) { return false; }
++    virtual size_t getExternalPluginChainLimit() const { return 0; }
++    virtual bool processExternalPluginChain (ExternalPlugin* const*, size_t, const PluginRenderContext&) { return false; }
+ 
+     /// Called once at the start of the complete device callback, before any graph work.
+     /// Must be realtime-safe and must not block.
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.h
+@@ -50,6 +50,8 @@
+     /// Recreate only the native processor, retaining this plugin's identity and automation tree.
+     /// The caller must first flush plugin state and must not be recording.
+     void recreatePluginInstance();
++    bool canRunIsolationBatch();
++    void setIsolationBatchContext (const PluginRenderContext&);
+ 
+     /// Synchronise automation caches after direct native parameter restoration.
+     void refreshParameterValues();
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalPlugin.cpp
+@@ -1416,6 +1416,24 @@
+     incoming.clear();
+ }
+ 
++bool ExternalPlugin::canRunIsolationBatch()
++{
++    return hasLoadedInstance.load (std::memory_order_acquire)
++        && isInstancePrepared.load (std::memory_order_acquire) && isEnabled()
++        && ! isAutomationNeeded() && ! getSidechainSourceID().isValid()
++        && dryGain->getCurrentValue() <= 0.00004f && wetGain->getCurrentValue() >= 0.999f;
++}
++
++void ExternalPlugin::setIsolationBatchContext (const PluginRenderContext& fc)
++{
++    if (playhead != nullptr)
++        playhead->setCurrentContext (&fc);
++
++    auto* instance = getAudioPluginInstance();
++    if (instance->isNonRealtime() != fc.isRendering)
++        instance->setNonRealtime (fc.isRendering);
++}
++
+ void ExternalPlugin::applyToBuffer (const PluginRenderContext& fc)
+ {
+     if (! hasLoadedInstance.load (std::memory_order_acquire))
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.h
+@@ -78,6 +78,14 @@
+     std::optional<NodeProperties> cachedNodeProperties;
+     bool isPrepared = false, canUseSourceBuffers = false;
+ 
++    struct ExternalChain
++    {
++        std::vector<ExternalPlugin*> plugins;
++        bool processed = false;
++    };
++    std::shared_ptr<ExternalChain> externalChain;
++    bool chainHead = false, chainTail = false;
++
+     //==============================================================================
+     void initialisePlugin (double sampleRateToUse, int blockSizeToUse);
+     PluginRenderContext getPluginRenderContext (TimeRange, juce::AudioBuffer<float>&);
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -58,6 +58,29 @@
+     jassert (input != nullptr);
+     jassert (plugin != nullptr);
+     initialisePlugin (sampleRateToUse, blockSizeToUse);
++
++    auto* external = dynamic_cast<ExternalPlugin*> (plugin.get());
++    auto& behaviour = plugin->engine.getEngineBehaviour();
++    if (external != nullptr && latencyNumSamples == 0 && behaviour.canBatchExternalPlugin (*external)
++        && input->getNodeProperties().numberOfChannels == 2)
++    {
++        if (auto* previous = dynamic_cast<PluginNode*> (input.get());
++            previous != nullptr && previous->externalChain != nullptr
++            && previous->trackMuteState == trackMuteState
++            && previous->externalChain->plugins.size() < behaviour.getExternalPluginChainLimit())
++        {
++            externalChain = previous->externalChain;
++            previous->chainTail = false;
++        }
++        else
++        {
++            externalChain = std::make_shared<ExternalChain>();
++            chainHead = true;
++        }
++
++        externalChain->plugins.push_back (external);
++        chainTail = true;
++    }
+ }
+ 
+ PluginNode::~PluginNode()
+@@ -226,5 +249,32 @@
+         {
+             shouldProcessPlugin = shouldProcessPlugin && trackMuteState->shouldTrackBeAudible();
+             isAllNotesOff = isAllNotesOff || trackMuteState->wasJustMuted();
++        }
++    }
++
++    if (externalChain != nullptr)
++    {
++        if (chainHead)
++        {
++            externalChain->processed = false;
++            if (! chainTail && shouldProcessPlugin && ! isAllNotesOff && inputBuffers.midi.isEmpty()
++                && outputAudioView.getNumChannels() == 2
++                && std::all_of (externalChain->plugins.begin(), externalChain->plugins.end(),
++                                [] (auto* slot) { return slot->canRunIsolationBatch(); }))
++            {
++                auto audio = toAudioBuffer (outputAudioView);
++                auto context = getPluginRenderContext (getEditTimeRange(), audio);
++                externalChain->processed = plugin->engine.getEngineBehaviour().processExternalPluginChain (
++                    externalChain->plugins.data(), externalChain->plugins.size(), context);
++            }
++        }
++
++        if (externalChain->processed)
++        {
++            outputBuffers.midi.clear();
++           #if TRACKTION_SANITISE_PLUGIN_OUTPUT
++            sanitise (outputAudioView);
++           #endif
++            return;
+         }
+     }

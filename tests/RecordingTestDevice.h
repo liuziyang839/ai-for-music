@@ -54,6 +54,7 @@ private:
         juce::int64 frame = 0, timelineSample = 0;
         int latency = 0, playing = 0;
         std::array<float, 960> samples{};
+        double processingMicros = 0;
     };
     struct MultiAudioBlock {
         juce::int64 frame = 0, timelineSample = 0;
@@ -63,7 +64,7 @@ private:
     std::vector<AudioBlock> audioBlocks;
     std::vector<MultiAudioBlock> multiAudioBlocks;
     juce::AbstractFifo audioQueue{1024};
-    std::unique_ptr<std::ofstream> audioCapture, multiAudioCapture;
+    std::unique_ptr<std::ofstream> audioCapture, multiAudioCapture, timingCapture;
     int configuredOutputChannels = 2;
     std::atomic<int> captureOverflows{0};
     std::atomic<int> callbackOverruns{0};

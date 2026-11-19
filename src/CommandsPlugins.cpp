@@ -18,6 +18,34 @@
 namespace afm {
 using namespace juce;
 
+namespace {
+String defaultIsolationGrouping(te::Engine& engine) {
+    return engine.getPropertyStorage().getPropertiesFile().getValue(defaultPluginIsolationGroupingSetting, "format_default");
+}
+
+Array<var> isolationGroups(te::Edit& edit) {
+    std::map<String, var> groups;
+    for (auto* plugin : te::getAllPlugins(edit, true)) {
+        auto* external = dynamic_cast<te::ExternalPlugin*>(plugin);
+        if (!external || !remotePlugin::isRemote(external->getAudioPluginInstance())) continue;
+        auto status = remotePlugin::status(*external->getAudioPluginInstance());
+        auto group = status["group"];
+        const auto id = group["id"].toString();
+        auto [found, inserted] = groups.try_emplace(id, group);
+        auto& entry = found->second;
+        if (inserted) {
+            entry.getDynamicObject()->setProperty("grouping", status["grouping"]);
+            entry.getDynamicObject()->setProperty("instances", Array<var>{});
+        }
+        entry.getDynamicObject()->getProperty("instances").getArray()->add(object({
+            {"instanceId", plugin->itemID.toString()}, {"name", plugin->getName()}, {"status", status["status"]}}));
+    }
+    Array<var> result;
+    for (const auto& [id, group] : groups) result.add(group);
+    return result;
+}
+}
+
 var Session::executePlugins(const String& method, const var& p) {
     if ((method == "plugin.telemetry" || method == "plugin.analysis_reset") && p["instanceId"].toString() == "master") {
         require(builtinContinuity != nullptr, "Master measurement is unavailable");
@@ -28,9 +56,17 @@ var Session::executePlugins(const String& method, const var& p) {
         require(!isVcaTrack(*target), String::fromUTF8("VCA 是电平控制轨，请在成员轨添加插件"));
         require(!isFolderTrack(*target) || isSummingFolder(*target), String::fromUTF8("请先将文件夹转换为汇总型，再添加插件"));
     }
+    if (method == "plugin.isolation.status" && !p.hasProperty("instanceId"))
+        return object({{"groups", isolationGroups(*edit)}, {"defaultIsolationGrouping", defaultIsolationGrouping(engine)}});
     if (method == "plugins.settings" || method == "plugins.settings_set") {
         auto& settings = engine.getPropertyStorage().getPropertiesFile();
         if (method == "plugins.settings_set") {
+            if (p.hasProperty("defaultIsolationGrouping")) {
+                const auto grouping = stringField(p, "defaultIsolationGrouping");
+                require(validPluginIsolationGrouping(grouping) || grouping == "format_default" || grouping == "in_process",
+                    "Unknown default plugin isolation grouping");
+                settings.setValue(defaultPluginIsolationGroupingSetting, grouping);
+            }
             if (p.hasProperty("showAllFormats")) {
                 require(p["showAllFormats"].isBool(), "showAllFormats must be a boolean");
             }
@@ -51,7 +87,7 @@ var Session::executePlugins(const String& method, const var& p) {
         }
         Array<var> paths;
         for (const auto& path : pluginScanPaths(engine)) paths.add(path);
-        return object({{"paths", paths}, {"showAllFormats", settings.getBoolValue("AFM_PLUGIN_SHOW_ALL_FORMATS", false)}});
+        return object({{"paths", paths}, {"defaultIsolationGrouping", defaultIsolationGrouping(engine)}, {"showAllFormats", settings.getBoolValue("AFM_PLUGIN_SHOW_ALL_FORMATS", false)}});
     }
     if (method == "plugins.list") {
         Array<var> list;
@@ -122,6 +158,13 @@ var Session::executePlugins(const String& method, const var& p) {
         const int pluginCount = branchTarget ? branch.devices.size() : list ? userPlugins(*list).size() : 0;
         int index = p.hasProperty("index") ? integerField(p, "index", 0, pluginCount) : pluginCount;
         te::Plugin::Ptr instance;
+        auto addTrackForPlugin = [&](const String& name, bool instrument) {
+            auto args = object({{"name", p.hasProperty("name") ? stringField(p, "name") : name},
+                {"kind", instrument ? "instrument" : "audio"}, {"instrument", false}});
+            if (p.hasProperty("color")) args.getDynamicObject()->setProperty("color", p["color"]);
+            id = execute("track.add", args)["trackId"].toString();
+            list = &track(id)->pluginList;
+        };
         if (method == "plugin.builtin") {
             auto type = p.hasProperty("type") ? stringField(p, "type") : "4osc";
             const char* xmlType = nullptr;
@@ -146,12 +189,23 @@ var Session::executePlugins(const String& method, const var& p) {
             auto pluginId = stringField(p, "pluginId");
             for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
                 if (d.createIdentifierString() == pluginId) {
-                    const auto mode = p.hasProperty("isolationMode") ? stringField(p, "isolationMode")
-                        : String(d.pluginFormatName == "VST" ? "per_instance" : "in_process");
+                    const auto preference = defaultIsolationGrouping(engine);
+                    const auto defaultMode = preference == "format_default"
+                        ? String(d.pluginFormatName == "VST" ? "per_instance" : "in_process")
+                        : preference == "in_process" ? String("in_process") : String("per_instance");
+                    const auto mode = p.hasProperty("isolationMode") ? stringField(p, "isolationMode") : defaultMode;
+                    const auto grouping = p.hasProperty("isolationGrouping") ? stringField(p, "isolationGrouping")
+                        : !p.hasProperty("isolationMode") && validPluginIsolationGrouping(preference) ? preference : String("instance");
                     require(mode == "in_process" || mode == "per_instance", "Unknown plugin isolation mode");
-                    require(mode != "per_instance" || d.pluginFormatName == "VST3" || d.pluginFormatName == "VST", "Per-instance isolation supports VST2/VST3 plugins");
+                    require(validPluginIsolationGrouping(grouping), "Unknown plugin isolation grouping");
+                    require(mode == "per_instance" || !p.hasProperty("isolationGrouping"), "Grouping requires plugin isolation");
+                    require(mode != "per_instance" || d.pluginFormatName == "VST3" || d.pluginFormatName == "VST", "Isolation supports VST2/VST3 plugins");
                     auto state = te::ExternalPlugin::create(engine, d);
-                    setPluginIsolationMode(state, mode);
+                    setPluginIsolationMode(state, mode, grouping);
+                    if (mode == "per_instance" && grouping == "track") {
+                        if (newTrack) addTrackForPlugin(d.name, d.isInstrument);
+                        state.setProperty(pluginIsolationTrackProperty, id, nullptr);
+                    }
                     instance = edit->getPluginCache().createNewPlugin(state);
                 }
         }
@@ -167,13 +221,7 @@ var Session::executePlugins(const String& method, const var& p) {
             for (auto* slot : userPlugins(*list))
                 require(!isInstrumentSlot(*slot), "Choose a track without an instrument for the drum rack");
         }
-        if (newTrack) {
-            auto args = object({{"name", p.hasProperty("name") ? stringField(p, "name") : instance->getName()},
-                {"kind", instance->isSynth() ? "instrument" : "audio"}, {"instrument", false}});
-            if (p.hasProperty("color")) args.getDynamicObject()->setProperty("color", p["color"]);
-            id = execute("track.add", args)["trackId"].toString();
-            list = &track(id)->pluginList;
-        }
+        if (newTrack && !list) addTrackForPlugin(instance->getName(), instance->isSynth());
         if (instance->isSynth()) {
             require(!isModernSampler(*instance) || id != "master", "Choose an instrument track for the sampler or drum machine");
             require(!destination || !isFrozenTrack(*destination), "Unfreeze the track before adding an instrument");
@@ -292,7 +340,12 @@ var Session::executePlugins(const String& method, const var& p) {
         require(external != nullptr, "Isolation is available for external VST2/VST3 plugins only");
         if (method == "plugin.isolation.status") {
             updatePluginCrashHistory(*external);
-            return pluginIsolationStatus(*external);
+            auto result = pluginIsolationStatus(*external);
+            if (result["group"].isObject()) {
+                for (const auto& group : isolationGroups(*edit))
+                    if (group["id"] == result["group"]["id"]) result.getDynamicObject()->setProperty("group", group);
+            }
+            return result;
         }
         auto* instance = external->getAudioPluginInstance();
         if (method == "plugin.isolation.reload") {
@@ -309,16 +362,19 @@ var Session::executePlugins(const String& method, const var& p) {
                 external->changed();
                 return pluginIsolationStatus(*external);
             }
-            require(remotePlugin::isRemote(instance), "This plugin is running in the main process; enable per-instance isolation before reloading");
+            require(remotePlugin::isRemote(instance), "This plugin is running in the main process; enable plugin isolation before reloading");
             String error;
-            require(remotePlugin::reload(*instance, error), error.isNotEmpty() ? error : "Could not reload isolated plugin");
+            require(reloadPluginIsolation(*external, error), error.isNotEmpty() ? error : "Could not reload isolated plugin");
             // Recovery is an operational action. It leaves transport, revision and undo untouched.
             updatePluginCrashHistory(*external);
             external->changed();
             return pluginIsolationStatus(*external);
         }
         if (method == "plugin.isolation.set") {
-            auto mode = stringField(p, "mode");
+            const auto mode = stringField(p, "mode");
+            const auto grouping = p.hasProperty("grouping") ? stringField(p, "grouping") : String("instance");
+            require(validPluginIsolationGrouping(grouping), "Unknown plugin isolation grouping");
+            require(mode == "per_instance" || !p.hasProperty("grouping"), "Grouping requires plugin isolation");
             if ((bool)external->state["AFM_ARA_INSTANCE"]) {
                 require(mode == "in_process", "ARA plugins run in the main process");
                 return pluginIsolationStatus(*external);
@@ -328,9 +384,10 @@ var Session::executePlugins(const String& method, const var& p) {
             require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(), "Stop playback and recording before changing plugin isolation mode");
             if (auto* owner = deviceOwnerTrack(*plug)) require(!isFrozenTrack(*owner) && !isFreezing(*owner), "Unfreeze the track before changing plugin isolation");
             const auto before = effectivePluginIsolationMode(*external);
-            if (before == mode) return pluginIsolationStatus(*external);
+            const auto previousGrouping = pluginIsolationGrouping(*external);
+            if (before == mode && (mode == "in_process" || previousGrouping == grouping)) return pluginIsolationStatus(*external);
             auto checkpointWarning = std::make_shared<String>();
-            auto switchMode = [this, keepAlive = plug, checkpointWarning](const String& next) {
+            auto switchMode = [this, keepAlive = plug, checkpointWarning](const String& next, const String& nextGrouping) {
                 auto* target = static_cast<te::ExternalPlugin*>(keepAlive.get());
                 // Only the hosting preference changes. Flush/recreate the processor in place,
                 // retaining plugin ID, automation children, native identities and routing.
@@ -350,13 +407,21 @@ var Session::executePlugins(const String& method, const var& p) {
                 }
                 const auto previousMode = target->state[pluginIsolationModeProperty];
                 const auto previousRoutingMode = target->state[pluginIsolationRoutingModeProperty];
-                setPluginIsolationMode(target->state, next);
+                const auto previousGrouping = target->state[pluginIsolationGroupingProperty];
+                const auto previousTrack = target->state[pluginIsolationTrackProperty];
+                if (nextGrouping == "track") {
+                    auto* owner = deviceOwnerTrack(*target);
+                    target->state.setProperty(pluginIsolationTrackProperty, owner ? owner->itemID.toString() : "master", nullptr);
+                }
+                setPluginIsolationMode(target->state, next, nextGrouping);
                 target->recreatePluginInstance();
                 resetPluginCrashObservation(target->itemID.toString());
                 if (!target->getAudioPluginInstance() && !target->isInitialisingAsync()) {
                     const auto error = target->getLoadError();
                     for (const auto& [key, value] : {std::pair{pluginIsolationModeProperty, previousMode},
-                                                          std::pair{pluginIsolationRoutingModeProperty, previousRoutingMode}}) {
+                                                          std::pair{pluginIsolationRoutingModeProperty, previousRoutingMode},
+                                                          std::pair{pluginIsolationGroupingProperty, previousGrouping},
+                                                          std::pair{pluginIsolationTrackProperty, previousTrack}}) {
                         if (value.isVoid()) target->state.removeProperty(key, nullptr);
                         else target->state.setProperty(key, value, nullptr);
                     }
@@ -366,8 +431,8 @@ var Session::executePlugins(const String& method, const var& p) {
                 }
                 restoreNativeParameterState(target);
             };
-            edit->getUndoManager().perform(new CallbackAction([switchMode, mode] { switchMode(mode); },
-                [switchMode, before] { switchMode(before); }));
+            edit->getUndoManager().perform(new CallbackAction([switchMode, mode, grouping] { switchMode(mode, grouping); },
+                [switchMode, before, previousGrouping] { switchMode(before, previousGrouping); }));
             auto result = pluginIsolationStatus(*external);
             if (checkpointWarning->isNotEmpty()) result.getDynamicObject()->setProperty("checkpointWarning", *checkpointWarning);
             return result;
