@@ -6,14 +6,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../bridge/types";
 import { MAX_PADS, voicePad, type ChordPadState } from "../lib/chordPads";
 import {
-  CATEGORY_LABELS, STYLES, continueProgression, groupByCategory, keyName, loadChordStats, roman, suggestNext, symbol, toPad,
+  CATEGORY_LABELS, STYLES, STYLE_FAMILIES, continueProgression, groupByCategory, keyName, loadChordStats, roman, suggestNext, symbol, toPad,
   type Category, type Chord, type Continuation, type Key, type Style, type Suggestion,
 } from "../lib/chordSuggest";
 import { barAt, snapBeat } from "../lib/music";
+import { isChordStatsLoaded } from "../lib/chordModel";
 import { backend, cmd, transportRef, translateError, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
-import { Select } from "./Select";
 
 export type SketchItem = { chord: Chord; key: Key };
 export const MAX_SKETCH = 16;
@@ -25,24 +25,18 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* convenience only */ } },
 };
 
-/** True once the corpus statistics have loaded; until then suggestions come from the rules alone. */
-let statsReady = false;
-export function useChordStats() {
-  const [ready, setReady] = useState(statsReady);
+/** True once the corpus statistics for this style's family have loaded; until then ideas come from the rules alone. */
+export function useChordStats(style: Style) {
+  const [, bump] = useState(0);
+  const ready = isChordStatsLoaded(style);
   useEffect(() => {
     if (ready) return;
     let live = true;
-    void loadChordStats().then(() => { statsReady = true; if (live) setReady(true); }).catch(() => {});
+    void loadChordStats(style).then(() => { if (live) bump((n) => n + 1); }).catch(() => {});
     return () => { live = false; };
-  }, [ready]);
+  }, [style, ready]);
   return ready;
 }
-
-/** Styles grouped for the picker: everyday styles, then jazz and soul sub-styles. */
-const STYLE_GROUPS: { label: string; ids: Style[] }[] = [
-  { label: "常用", ids: ["pop", "ballad", "rock", "film", "rnb", "classical"] },
-  { label: "爵士与灵魂", ids: ["jazz", "swing", "bossa", "ballad_jazz", "waltz", "neosoul", "gospel"] },
-];
 
 export type AssistPrefs = {
   style: Style; adventure: number; length: 4 | 8;
@@ -180,7 +174,7 @@ export const SUGGESTION_KEYS = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", 
 export const SUGGESTION_DRAG = "application/x-afm-chord";
 
 export function useNextIdeas(after: SketchItem[], keyNow: Key, prefs: AssistPrefs) {
-  const ready = useChordStats();
+  const ready = useChordStats(prefs.style);
   return useMemo(() => suggestNext(after.map((s) => s.chord), { key: keyNow, style: prefs.style, adventure: prefs.adventure }).slice(0, SUGGESTION_KEYS.length),
     [after, keyNow, prefs.style, prefs.adventure, ready]);
 }
@@ -226,7 +220,7 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
   const chords = history.map((s) => s.chord);
   const key = history[history.length - 1]?.key ?? keyNow;
   const opts = { key, style: prefs.style, adventure: prefs.adventure };
-  const ready = useChordStats();
+  const ready = useChordStats(prefs.style);
   const ideas = useMemo(() => suggestNext(chords, opts), [JSON.stringify(chords), key.root, key.scale, prefs.style, prefs.adventure, ready]);
   const best = ideas[0];
   const groups = useMemo(() => groupByCategory(ideas.slice(1), 6), [ideas]);
@@ -388,12 +382,7 @@ function IdeaCard({ s, contextKey, onPlay, onAdd }: { s: Suggestion; contextKey:
 export function AssistControls({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p: Partial<AssistPrefs>): void }) {
   return <>
     <span className="cpad-label">风格</span>
-    <Select className="input ca-style" aria-label="和声风格" value={prefs.style} title={STYLES.find((s) => s.id === prefs.style)?.tip}
-      onChange={(e) => setPrefs({ style: e.target.value as Style })}>
-      {STYLE_GROUPS.map((g) => <optgroup key={g.label} label={g.label}>
-        {g.ids.map((id) => STYLES.find((s) => s.id === id)).filter((s) => !!s).map((s) => <option key={s!.id} value={s!.id} title={s!.tip}>{s!.label}</option>)}
-      </optgroup>)}
-    </Select>
+    <StylePicker value={prefs.style} onChange={(style) => setPrefs({ style })} />
     <label className="ca-adv" title="越大胆，借用、离调、转调的和弦越多">
       <span>稳</span>
       <input type="range" min={0} max={100} step={5} value={Math.round(prefs.adventure * 100)} aria-label="冒险度"
@@ -403,6 +392,73 @@ export function AssistControls({ prefs, setPrefs }: { prefs: AssistPrefs; setPre
     </label>
     <AuditionSettings prefs={prefs} setPrefs={setPrefs} />
   </>;
+}
+
+/** Two-level style picker: families on the left, sub-styles with what they sound like on the right. */
+function StylePicker({ value, onChange }: { value: Style; onChange(style: Style): void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const familyOf = (id: Style) => STYLE_FAMILIES.find((f) => f.styles.some((s) => s.id === id)) ?? STYLE_FAMILIES[0];
+  const [family, setFamily] = useState(() => familyOf(value).id);
+  const pop = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
+  const current = STYLES.find((s) => s.id === value) ?? STYLES[0];
+  useEffect(() => {
+    if (!open) return;
+    setFamily(familyOf(value).id); setQuery("");
+    requestAnimationFrame(() => search.current?.focus());
+    const away = (e: PointerEvent) => { const t = e.target as Node; if (!pop.current?.contains(t) && !button.current?.contains(t)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); setOpen(false); } };
+    window.addEventListener("pointerdown", away, true); window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("pointerdown", away, true); window.removeEventListener("keydown", esc, true); };
+  }, [open]);
+  // The toolbar scrolls sideways (and clips), so the popover is fixed to the window next to its button.
+  const place = (): React.CSSProperties => {
+    const r = button.current?.getBoundingClientRect();
+    if (!r) return {};
+    const width = Math.min(620, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left));
+    const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+    const height = Math.min(440, Math.max(below, above));
+    return below >= Math.min(440, above) ? { left, top: r.bottom + 6, width, maxHeight: height } : { left, bottom: window.innerHeight - r.top + 6, width, maxHeight: height };
+  };
+  const q = query.trim().toLowerCase();
+  const matches = (st: (typeof STYLES)[number]) => !q || [st.label, st.tip, st.id, ...st.examples].some((t) => t.toLowerCase().includes(q));
+  const list = q ? STYLES.filter(matches) : STYLE_FAMILIES.find((f) => f.id === family)?.styles ?? [];
+  const pick = (id: Style) => { onChange(id); setOpen(false); };
+  return <span className="ca-sty">
+    <button type="button" ref={button} className={"btn small ca-sty-btn" + (open ? " on" : "")} aria-haspopup="dialog" aria-expanded={open}
+      aria-label={`和声风格：${familyOf(value).label} · ${current.label}`} title={`${current.tip}${current.examples.length ? `\n像：${current.examples.join("、")}` : ""}`}
+      onClick={() => setOpen((v) => !v)}>
+      <span className="ca-sty-fam">{familyOf(value).label}</span><span className="ca-sty-name">{current.label}</span><I.Chevron size={10} />
+    </button>
+    {open && <div className="ca-sty-pop" ref={pop} role="dialog" aria-label="选择和声风格" style={place()}>
+      <div className="ca-sty-search">
+        <I.Search size={12} />
+        <input ref={search} className="input" placeholder="搜索风格、艺人或特点，例如 Radiohead、City pop、减七" value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && list[0]) pick(list[0].id); }} aria-label="搜索风格" />
+      </div>
+      <div className="ca-sty-body">
+        {!q && <div className="ca-sty-fams" role="tablist" aria-label="风格大类">
+          {STYLE_FAMILIES.map((f) => <button key={f.id} type="button" role="tab" aria-selected={f.id === family}
+            className={"ca-sty-famtab" + (f.id === family ? " on" : "") + (f.id === familyOf(value).id ? " has" : "")}
+            onClick={() => setFamily(f.id)} onPointerEnter={() => setFamily(f.id)}>
+            <span>{f.label}</span><em>{f.styles.length}</em></button>)}
+        </div>}
+        <div className="ca-sty-list" role="listbox" aria-label="子风格">
+          {list.map((st) => <button key={st.id} type="button" role="option" aria-selected={st.id === value}
+            className={"ca-sty-item" + (st.id === value ? " on" : "")} onClick={() => pick(st.id)}>
+            <span className="ca-sty-item-head"><strong>{st.label}</strong>
+              {q && <span className="ca-sty-tag">{familyOf(st.id).label}</span>}
+              {st.ruleOnly && <span className="ca-sty-tag rule" title="曲库里这个风格的样本较少，推荐主要来自乐理规则">规则为主</span>}</span>
+            <span className="ca-sty-tip">{st.tip}</span>
+            {st.examples.length > 0 && <span className="ca-sty-ex">像 {st.examples.join(" · ")}</span>}
+          </button>)}
+          {!list.length && <p className="ca-sty-none">没有找到“{query}”，换个关键词试试。</p>}
+        </div>
+      </div>
+    </div>}
+  </span>;
 }
 
 /** Audition tempo, chord length and sustain pedal. The pedal is one click away; the rest sits in a small popover. */
