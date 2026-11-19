@@ -126,6 +126,23 @@ author's explicit MIT grant for the released pretrained weights. No dataset is
 included or downloaded by this implementation. See the model cards and retained
 provenance for the unresolved downstream reach of dataset terms.
 
+### Stem separation research
+
+The M2-1 comparison uses local research assets. The candidate checkpoints and
+audio datasets are outside the application bundle.
+
+| Asset | License and provenance |
+|---|---|
+| MUSDB18-HQ | Educational use. Commercial use requires the copyright holders' express permission. [Zenodo 3338373](https://zenodo.org/records/3338373) |
+| MUSDB18 7-second excerpts | Derived from the original MUSDB18 tracks, which retain their individual rights. [Zenodo 3270814](https://zenodo.org/records/3270814), [SigSep track and rights overview](https://github.com/sigsep/website/blob/master/content/datasets/musdb.md) |
+| Kim Mel-Band RoFormer | The author labels the checkpoint MIT at the pinned model revision. [KimberleyJSN model card](https://huggingface.co/KimberleyJSN/melbandroformer/blob/ac9b0614ab3cd7f77219e18ba494dfd93956c348/README.md) |
+| BS-RoFormer viperx 1297 | The public UVR release provides the checkpoint. A separate weight license could not be verified. [UVR release](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) |
+| BS-RoFormer four-stem (`model_bs_roformer_ep_17_sdr_9.6568.ckpt`) | ZFTurbo explicitly identifies this checkpoint as MIT and identifies MUSDB18-HQ as training data. [Author's grant](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/254#issuecomment-5914058767) |
+| HTDemucs-ft and HTDemucs 6s | Demucs 4.0.1 code is MIT. The maintainer's statement about pretrained weights limits them to scientific use. An explicit weight grant for these v4 checkpoints could not be verified. [Code license](https://github.com/facebookresearch/demucs/blob/e976d93ecc3865e5757426930257e200846a520a/LICENSE), [Maintainer's statement](https://github.com/facebookresearch/demucs/issues/327#issuecomment-1134828611) |
+| BS PolarFormer and SCNet XL IHF | The checkpoints are publicly listed. An explicit weight license for either specific release asset could not be verified. [BS PolarFormer license discussion](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/259), [SCNet XL IHF license discussion](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/245) |
+| MSST Python reference | MIT at `1f700c386e0dd763fe0a57242bb9420dce987354`. [Source license](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/1f700c386e0dd763fe0a57242bb9420dce987354/LICENSE) |
+| PyTorch and fast-bss-eval | BSD-3-Clause for PyTorch and MIT for fast-bss-eval. Used by the offline reference evaluation. [PyTorch license](https://github.com/pytorch/pytorch/blob/v2.6.0/LICENSE), [fast-bss-eval license](https://github.com/fakufaku/fast_bss_eval/blob/v0.1.4/LICENSE) |
+
 ## Score engraving (VexFlow)
 
 The score editor draws notation with VexFlow 5.2.0 (`vexflow` on npm, pinned exactly in

@@ -123,6 +123,22 @@ SDR 使用 fast-bss-eval 0.1.4、512 抽头失真滤波器、固定分轨对应�
 
 ## 复验
 
+### 2026-11-19 A/B 通道复验
+
+在 `9643d8f` 的独立工作树重构建后，以一分钟 48 kHz 素材测量了两档的完整分离与工程发布。
+全程持续播放，执行 80 次编辑。实际后端均为 GTX 1060 上的 DirectML。
+
+| 现有档位 | 完整任务墙钟（秒） | 秒/分钟音频 | 峰值工作集 | 播放回调超时 / 捕获溢出 |
+|---|---:|---:|---:|---:|
+| 快速 SCNet | 44.219 | 43.534 | 784,326,656 B | 0 / 0 |
+| 高质量 SCNet-large | 108.782 | 108.147 | 2,304,552,960 B | 0 / 0 |
+
+真实曲目先导试验、候选权重大小及来源见 [M2-1 A/B 报告](research/stem-ab-2026-11.md)。
+用户自用研究评测中的用途限制见 [第三方声明](../THIRD_PARTY_NOTICES.md#stem-separation-research)。
+当前真实曲集覆盖、候选 DirectML 和逐段量化对照仍待验收。
+
+### 命令
+
 ```powershell
 $env:AFM_DISABLE_HARDWARE_MIDI='1'
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -TestMidi -AnalysisTests -PitchTests -AraTests
