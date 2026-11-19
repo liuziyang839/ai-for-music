@@ -76,7 +76,7 @@ CASE_NAMES = {
 }
 CASE_NAMES = {name: tuple(value.split()) for name, value in CASE_NAMES.items()}
 CASE_NAMES['pdc'] += ('isolated_sidechain', 'isolated_multiout', 'isolated_midi_out',
-                      'isolated_midi_offsets', 'isolated_routing_faults', 'dynamic_sweep')
+                      'isolated_midi_offsets', 'isolated_sidechain_repeat', 'isolated_routing_faults', 'dynamic_sweep')
 if Path(r'C:\Program Files\Common Files\VST3\FabFilter\FabFilter Pro-Q 3.vst3').exists():
     CASE_NAMES['pdc'] += ('isolated_pro_q_sidechain',)
 CASE_NAMES['pdc'] += ('isolated_automation', 'builtin_sampler_zero', 'builtin_drum_machine_zero', 'builtin_limiter_short', 'builtin_limiter_long', 'builtin_limiter_true_peak', 'builtin_gate_zero', 'builtin_gate_lookahead', 'builtin_saturator_off', 'builtin_saturator_2x', 'builtin_saturator_4x', 'builtin_limiter_bypass', 'builtin_saturator_bypass', 'builtin_eq_zero', 'builtin_lufs_zero', 'builtin_spectrum_zero')
@@ -106,7 +106,7 @@ QUICK = {
     'builtin_eq_meters': ('eq', 'host', 'realtime'),
     'sampler_drums': ('root_pitch', 'host_assets', 'drum_patterns_kits', 'realtime'),
     'vst2': ('preference', 'fixture'),
-    'pdc': ('insert_37', 'serial', 'renders', 'isolated_insert'),
+    'pdc': ('insert_37', 'serial', 'renders', 'isolated_insert', 'isolated_sidechain_repeat'),
     'stems': ('folders_undo_reopen', 'fades_alignment', 'cancel_stale', 'tamper_mcp'),
     'smart_tempo': ('contracts', 'editing', 'conform', 'performance', 'mcp', 'ui_node'),
     'mix_assistant': ('polarity', 'diagnostics_and_solver', 'apply_undo_stale', 'realtime_performance', 'mcp', 'ui_node'),
