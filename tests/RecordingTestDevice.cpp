@@ -60,6 +60,11 @@ RecordingTestDevice::RecordingTestDevice(Session& owner)
         audioCapture = std::make_unique<std::ofstream>(
             session.root.getChildFile(".runtime/test-output.blocks").getFullPathName().toWideCharPointer(), std::ios::binary);
         require((bool)*audioCapture, "Could not create private audio capture");
+        if ((bool)audioConfig["captureCallbackTiming"]) {
+            timingCapture = std::make_unique<std::ofstream>(
+                session.root.getChildFile(".runtime/test-output.timing").getFullPathName().toWideCharPointer(), std::ios::binary);
+            require((bool)*timingCapture, "Could not create private callback timing capture");
+        }
         if (configuredOutputChannels > 2) {
             multiAudioBlocks.resize(1024);
             multiAudioCapture = std::make_unique<std::ofstream>(
@@ -136,6 +141,7 @@ void RecordingTestDevice::hiResTimerCallback() {
         audioQueue.write(1).forEach([&](int index) {
             auto& block = audioBlocks[(size_t)index];
             block.frame = start;
+            block.processingMicros = micros;
             if (const auto* context = session.edit->getTransport().getCurrentPlaybackContext()) {
                 block.timelineSample = (juce::int64)std::llround(context->getPosition().inSeconds() * 48000.0);
                 block.latency = context->getLatencySamples();
@@ -276,12 +282,16 @@ void RecordingTestDevice::timerCallback() {
 }
 void RecordingTestDevice::run() {
     static_assert(std::endian::native == std::endian::little);
-    static_assert(offsetof(AudioBlock, samples) == 24 && sizeof(AudioBlock) == 24 + 960*sizeof(float));
+    static_assert(offsetof(AudioBlock, samples) == 24 && offsetof(AudioBlock, processingMicros) == 24 + 960*sizeof(float));
     double maximumPublicationMicros = 0;
     do {
         if (audioCapture) audioQueue.read(audioQueue.getNumReady()).forEach([&](int index) {
             const auto& block = audioBlocks[(size_t)index];
-            audioCapture->write(reinterpret_cast<const char*>(&block), sizeof(block));
+            audioCapture->write(reinterpret_cast<const char*>(&block), offsetof(AudioBlock, processingMicros));
+            if (timingCapture) {
+                timingCapture->write(reinterpret_cast<const char*>(&block.frame), sizeof(block.frame));
+                timingCapture->write(reinterpret_cast<const char*>(&block.processingMicros), sizeof(block.processingMicros));
+            }
             if (multiAudioCapture) {
                 const auto& mblock = multiAudioBlocks[(size_t)index];
                 const auto bytes = 32 + (size_t)(480 * configuredOutputChannels) * sizeof(float);
@@ -301,6 +311,7 @@ void RecordingTestDevice::run() {
             // hundreds of milliseconds; that must never stall the message loop.
             if (audioCapture) {
                 audioCapture->flush();
+                if (timingCapture) timingCapture->flush();
                 if (multiAudioCapture) multiAudioCapture->flush();
                 data.getDynamicObject()->setProperty("capturedFrames", capturedFrames);
             }

@@ -1076,7 +1076,7 @@ in `failed` for existing clients. Shell subplugins retain individual JUCE IDs.
 Each scan candidate has a disposable child and the existing 90-second timeout.
 
 Read-only `plugins.settings {}` returns `{paths:string[],showAllFormats:boolean}`. Engine command
-`plugins.settings_set {paths?:string[],showAllFormats?:boolean}` replaces supplied settings with up to 64 absolute paths,
+`plugins.settings_set {paths?:string[],showAllFormats?:boolean,defaultIsolationGrouping?:string}` updates supplied settings, with up to 64 absolute paths,
 persists in the private/settings directory, and returns the same shape. Missing
 directories are allowed for removable drives and skipped when scanning. An empty
 array disables default folder scanning. This setting changes neither project revision
@@ -1086,33 +1086,43 @@ Device preset keys accept `vst2:` as well as `vst3:`; they never cross formats.
 The complete format-preference and explicit Ildaeil-conversion commands are not yet
 implemented: phase A's real-plugin gate must pass first.
 
-Ordinary VST3 plugins use the native factory by default. `plugin.load` accepts
-`isolationMode?: "in_process" | "per_instance"`; this choice is persisted on the
-individual plugin before its first instantiation. The saved VST3 description stays
-original, so older hosts ignore the optional setting and load the native plugin.
+New VST3 loads default to the main process and new VST2 loads default to
+per-instance isolation. `plugins.settings` returns `defaultIsolationGrouping`.
+Set it through `plugins.settings_set` to `format_default`, `in_process`,
+`instance`, `manufacturer`, `track`, or `shared`. The setting applies to new
+loads, with the selected preference persisted on each plugin. Saved projects
+keep their existing preferences when this setting changes.
+
+`plugin.load` accepts `isolationMode?: "in_process" | "per_instance"` and
+`isolationGrouping?: "instance" | "manufacturer" | "track" | "shared"`.
+Supply `isolationMode:"per_instance"` with the grouping to override the saved
+application default. For an explicit per-instance mode the omitted grouping is
+`instance`. Clip-level ARA always uses the main process.
 
 - `plugin.isolation.status {instanceId}` is read-only. It returns `mode`,
-  `status` (`running`, `crashed`, `unresponsive` or `loading`), plugin `name` and
-  `version`, `generation`, `crashCount`, `pid`, `latencySamples`,
-  `previousCrashCount`, `automaticReload`, `autoReloadBlocked` and optional
-  `lastCrash`/diagnostic fields. External plugin snapshot rows include the same
-  `isolation` object, including native mode. Fault/reload notifications invalidate
-  affected rows without rebuilding every track on each timer tick.
-- `plugin.isolation.set {instanceId, mode}` requires the current revision on TCP
-  and uses ordinary request-ID retry/activity rules. Mode switching is one undoable
-  hosting-preference action. It recreates the processor in the same ExternalPlugin
-  and preserves instance ID, native state, parameter identities, automation and
-  routing. Undo/redo changes the mode while retaining the current coherent native
-  state. Playback and recording must stop before switching mode. If a new
-  checkpoint cannot be validated, switching back to native remains available
-  using the preceding accepted state and returns `checkpointWarning`.
-- `plugin.isolation.reload {instanceId}` requires the current revision for request
-  validation and deduplication, emits activity, and creates neither an undo entry
-  nor a project-revision increment. It restores the coherent cached state in a new
-  child generation. Other tracks can continue recording. If initial loading failed
-  before a proxy existed, retry recreates that processor in place while retaining
-  its requested mode and saved cache; this initial-load retry requires recording
-  to stop and returns the actual load error if creation still fails.
+  `grouping`, `status` (`running`, `crashed`, `unresponsive` or `loading`),
+  `name`, `version`, `generation`, `crashCount`, `pid`, `latencySamples`,
+  `previousCrashCount`, `automaticReload`, `autoReloadBlocked` and diagnostics.
+  Isolated instances also have a `group` object. Omit `instanceId` to read
+  `{groups, defaultIsolationGrouping}` for the edit. Group rows include `id`,
+  `key`, `grouping`, `instances` (instance ID, name and status), `pid`,
+  `workingSetBytes`, `commitBytes` (private commit), `roundTrips`,
+  `averageRoundTripUs`, `maxRoundTripUs` and `timeouts`. Memory is null when
+  Windows cannot query the process. Round trips count audio submissions,
+  including batches, per child generation.
+- `plugin.isolation.set {instanceId, mode, grouping?}` uses the same mode and
+  grouping values as `plugin.load`. It requires the current revision on TCP
+  and is one undoable preference action. It recreates the processor in place
+  while retaining the instance ID, native state, parameter identities, automation
+  and routing. Stop playback and recording before switching. A rejected
+  checkpoint returns `checkpointWarning` when the switch uses the preceding
+  accepted state instead.
+- `plugin.isolation.reload {instanceId}` restores each member's accepted
+  state and parameter tuple in a new child process and makes the whole
+  group available together. It requires the current TCP revision for request
+  validation and deduplication and leaves revision and undo history intact.
+  If initial loading failed before a proxy existed, stop recording to retry
+  the initial load for that instance.
 - `plugin.editor {instanceId}` opens an isolated plugin's own child window, owned
   by the main application window. `open:false` closes that child editor. No extra
   host plugin-editor wrapper is created for an isolated instance.
@@ -1136,7 +1146,7 @@ exit code). A timeout discovered before process reaping stores a null exit code
 with `exitCodePending:true`; the existing event is finalized after reaping without
 incrementing its count or changing its timestamp. Catalog entries with prior
 faults include `isolationSuggested` and `previousCrashCount` for the next-load
-choice; the default stays native.
+choice. The configured default still applies to new loads.
 
 Version-scoped acceptance exceptions include optional `mainProcessReason` in
 `plugins.list`. The load dialog displays that reason and starts with main-process
