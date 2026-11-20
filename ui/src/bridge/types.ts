@@ -399,6 +399,7 @@ export interface Cue {
 }
 
 export interface Track {
+  height?: number;
   monitor?: TrackMonitorMode;
   arpeggiator?: ArpeggiatorSettings;
   chordPads?: ChordPadSettings;

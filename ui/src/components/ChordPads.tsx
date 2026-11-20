@@ -115,8 +115,20 @@ export function ChordPads() {
     ? suggestNext(recent.map((s) => s.chord), { key: nextKey, style: prefs.style, adventure: prefs.adventure }).slice(0, 3).map((s) => padIndexOf(pads, s.chord))
     : [];
 
+  const [autoPad, setAutoPad] = useState<number | null>(null);
+  useEffect(() => { if (!audition.playing && autoPad !== null) setAutoPad(null); }, [audition.playing]); // eslint-disable-line react-hooks/exhaustive-deps
   const trigger = (pad: number, on: boolean, velocity = 100) => {
     if (!trackId || frozen) return;
+    if (prefs.autoPlay) {
+      // Auto-play: a press starts this chord in the accompaniment pattern (latched); pressing it again stops.
+      if (!on) return;
+      if (autoPad === pad) { audition.stop(); setAutoPad(null); return; }
+      const p = pads[pad];
+      if (!p) return;
+      setAutoPad(pad);
+      audition.playSequence("auto", [p], pad, undefined, true);
+      return;
+    }
     if (on) { if (held.current.has(pad)) return; held.current.add(pad); }
     else { if (!held.current.has(pad)) return; held.current.delete(pad); }
     void backend.request("chordpads.trigger", { trackId, pad, on, ...(on ? { velocity } : {}) }).then((r) => {
@@ -252,7 +264,7 @@ export function ChordPads() {
       <div className="seg cpad-view" role="group" aria-label="视图">
         <button className={"btn" + (view === "play" ? " on" : "")} aria-pressed={view === "play"} onClick={() => setView("play")} title="弹奏和编辑格子">弹奏</button>
         <button className={"btn" + (view === "ideas" ? " on" : "")} aria-pressed={view === "ideas"} onClick={() => setView("ideas")}
-          title="作曲助手：推荐下一个和弦、续写整段进行"><I.Sparkle size={12} />灵感</button>
+          title="作曲助手：推荐下一个和弦、续写整段进行">灵感</button>
       </div>
       <span className="cpad-sep" />
       <span className="cpad-label">调性</span>
@@ -267,14 +279,20 @@ export function ChordPads() {
       <AssistControls prefs={prefs} setPrefs={setPrefs} />
       {view === "play" && <>
         <span className="cpad-sep" />
+        <button className={"btn small" + (prefs.autoPlay ? " on" : "")} aria-pressed={prefs.autoPlay}
+          title="自动演奏：点一下格子，就按伴奏型（在“试听设置”里选）循环演奏这个和弦；点另一个格子换和弦，再点一次停止。录音时也会录进去。"
+          onClick={() => { if (prefs.autoPlay) { audition.stop(); setAutoPad(null); } setPrefs({ autoPlay: !prefs.autoPlay }); }}>
+          <I.Play size={11} />自动演奏</button>
+        <span className="cpad-sep" />
         <button className="btn small" disabled={!editable} title="按调性填入顺阶三和弦" onClick={() => fill("triads")}>填入三和弦</button>
         <button className="btn small" disabled={!editable} title="按调性填入顺阶七和弦" onClick={() => fill("sevenths")}>填入七和弦</button>
       </>}
-      <span className="cpad-fill" />
+      <span className="cpad-end">
       <span className="cpad-chip" title="MIDI 键盘上这段键弹和弦，其余键照常发声">触发键 {triggerRange}</span>
       <button className={"btn small" + (keysOn ? " on" : "")} aria-pressed={keysOn}
         title="打开后，电脑键盘 1–9 弹对应的格子，Q 到 P 这一排按住试听推荐的 10 个和弦（期间这些键不再作为快捷键）"
         onClick={() => { setKeysOn(!keysOn); writeKeysPref(!keysOn); }}><I.Keyboard size={13} />键盘演奏</button>
+      </span>
     </div>
 
     {error && !state ? <div className="cpad-empty"><span>{error}</span></div> : view === "ideas"
@@ -287,7 +305,7 @@ export function ChordPads() {
             const active = activity.active.includes(i);
             const rank = ranked.indexOf(i);
             return <button key={i} type="button"
-              className={"cpad-pad" + (active ? " active" : "") + (i === selected ? " selected" : "") + (rank >= 0 && !active ? " rec rec-" + (rank + 1) : "") + (dropAt === i ? " drop" : "")}
+              className={"cpad-pad" + (active || autoPad === i ? " active" : "") + (autoPad === i ? " auto" : "") + (i === selected ? " selected" : "") + (rank >= 0 && !active ? " rec rec-" + (rank + 1) : "") + (dropAt === i ? " drop" : "")}
               disabled={!state || frozen}
               aria-label={`和弦 ${i + 1}：${p.symbol ?? chordSymbol(p)}`}
               onPointerDown={(e) => {

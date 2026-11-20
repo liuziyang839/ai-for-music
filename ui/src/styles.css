@@ -1278,3 +1278,8 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 .plugin-default-mode { margin-top: 12px; }
 .plugin-default-mode .row { display: flex; gap: 8px; align-items: center; }
 .plugin-default-mode .row > :first-child { flex: 1; min-width: 0; }
+
+/* per-track height (Cubase: drag the lower edge of a track) */
+.track-head .main { position: relative; }
+.track-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 4; touch-action: none; }
+.track-resize:hover, .resizing-rows .track-resize:active { background: linear-gradient(transparent 2px, var(--accent) 2px 3px, transparent 3px); }

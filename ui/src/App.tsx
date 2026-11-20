@@ -6,6 +6,7 @@ import { StemSeparationDialog, StemSeparationTask } from "./components/StemSepar
 import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
+import { ChordMidiDialog } from "./components/ChordMidi";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
@@ -429,6 +430,7 @@ export function App() {
       <Settings />
       <Recovery />
       <ProjectDialogs />
+      <ChordMidiDialog />
       <PluginIsolationSuggestion />
       <PluginProcesses />
       <FileExchange />
