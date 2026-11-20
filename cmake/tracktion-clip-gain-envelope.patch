@@ -1,0 +1,168 @@
+--- a/modules/tracktion_engine/playback/graph/tracktion_FadeInOutNode.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_FadeInOutNode.h
+@@ -22,11 +22,19 @@
+                             public DynamicallyOffsettableNodeBase
+ {
+ public:
++    struct GainEnvelope
++    {
++        tempo::Sequence tempoSequence;
++        BeatPosition start;
++        std::vector<std::pair<double, double>> points;
++    };
++
+     FadeInOutNode (std::unique_ptr<tracktion::graph::Node> input,
+                    ProcessState&,
+                    TimeRange fadeIn, TimeRange fadeOut,
+                    AudioFadeCurve::Type fadeInType, AudioFadeCurve::Type fadeOutType,
+-                   bool clearSamplesOutsideFade);
++                   bool clearSamplesOutsideFade,
++                   std::unique_ptr<GainEnvelope> = {});
+ 
+     void setDynamicOffsetTime (TimeDuration) override;
+ 
+@@ -43,6 +51,8 @@
+     AudioFadeCurve::Type fadeInType, fadeOutType;
+     bool clearExtraSamples = true;
+     TimeDuration dynamicOffset;
++    std::unique_ptr<GainEnvelope> envelope;
++    void applyEnvelope (choc::buffer::ChannelArrayView<float>, TimeRange) const;
+ 
+     //==============================================================================
+     bool renderingNeeded (TimeRange);
+--- a/modules/tracktion_engine/playback/graph/tracktion_FadeInOutNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_FadeInOutNode.cpp
+@@ -128,14 +128,16 @@
+                               ProcessState& ps,
+                               TimeRange in, TimeRange out,
+                               AudioFadeCurve::Type fadeInType_, AudioFadeCurve::Type fadeOutType_,
+-                              bool clearSamplesOutsideFade)
++                              bool clearSamplesOutsideFade,
++                              std::unique_ptr<GainEnvelope> clipEnvelope)
+     : TracktionEngineNode (ps),
+       input (std::move (inputNode)),
+       fadeIn (in),
+       fadeOut (out),
+       fadeInType (fadeInType_),
+       fadeOutType (fadeOutType_),
+-      clearExtraSamples (clearSamplesOutsideFade)
++      clearExtraSamples (clearSamplesOutsideFade),
++      envelope (std::move (clipEnvelope))
+ {
+     setOptimisations ({ tracktion::graph::ClearBuffers::no,
+                         tracktion::graph::AllocateAudioBuffer::yes });
+@@ -180,7 +182,9 @@
+ 
+     destMidiBlock.copyFrom (sourceBuffers.midi);
+ 
+-    if (! renderingNeeded (editTimeRange))
++    const bool fade = renderingNeeded (editTimeRange);
++    const bool gain = envelope && ! editTimeRange.isEmpty();
++    if (! fade && ! gain)
+     {
+         // If we don't need to apply the fade, just pass through the buffer
+         setAudioOutput (input.get(), sourceBuffers.audio);
+@@ -190,10 +194,49 @@
+     // Otherwise copy the source in to the dest ready for fading
+     graph::copyIfNotAliased (destAudioBlock, sourceBuffers.audio);
+ 
+-    fade_utils::processSection (destAudioBlock, editTimeRange,
++    if (gain)
++        applyEnvelope (destAudioBlock, editTimeRange - dynamicOffset);
++
++    if (fade)
++        fade_utils::processSection (destAudioBlock, editTimeRange,
+                                 fadeIn + dynamicOffset, fadeInType,
+                                 fadeOut + dynamicOffset, fadeOutType,
+                                 clearExtraSamples);
++}
++
++void FadeInOutNode::applyEnvelope (choc::buffer::ChannelArrayView<float> audio, TimeRange range) const
++{
++    const auto frames = audio.getNumFrames();
++    if (frames == 0)
++        return;
++
++    const auto& points = envelope->points;
++    const auto step = range.getLength() / static_cast<double> (frames);
++    const auto beatAt = [&] (auto time)
++    {
++        return (envelope->tempoSequence.toBeats (time) - envelope->start).inBeats();
++    };
++    auto first = std::lower_bound (points.begin(), points.end(), beatAt (range.getStart()),
++                                  [] (auto point, double beat) { return point.first < beat; });
++    for (choc::buffer::FrameCount i = 0; i < frames; ++i)
++    {
++        const auto beat = beatAt (range.getStart() + step * i);
++        while (first != points.end() && first->first < beat)
++            ++first;
++
++        double db = points.back().second;
++        if (first == points.begin())
++            db = first->second;
++        else if (first != points.end())
++        {
++            const auto& left = *std::prev (first);
++            db = std::lerp (left.second, first->second, (beat - left.first) / (first->first - left.first));
++        }
++
++        const auto gain = static_cast<float> (std::pow (10.0, db / 20.0));
++        for (choc::buffer::ChannelCount channel = 0; channel < audio.getNumChannels(); ++channel)
++            audio.getSample (channel, i) *= gain;
++    }
+ }
+ 
+ bool FadeInOutNode::renderingNeeded (const TimeRange timelineRange)
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -444,7 +444,20 @@
+     auto fIn = clip.getFadeIn();
+     auto fOut = clip.getFadeOut();
+ 
+-    if (fIn > 0_td || fOut > 0_td)
++    const auto gainState = clip.state.getChildWithName ("AFM_CLIP_GAIN_ENVELOPE");
++    std::unique_ptr<FadeInOutNode::GainEnvelope> envelope;
++    if (gainState.getNumChildren() > 0)
++    {
++        std::vector<std::pair<double, double>> points;
++        points.reserve (static_cast<size_t> (gainState.getNumChildren()));
++        for (auto point : gainState)
++            points.emplace_back (static_cast<double> (point["beatInClip"]), static_cast<double> (point["gainDb"]));
++        envelope = std::make_unique<FadeInOutNode::GainEnvelope> (FadeInOutNode::GainEnvelope {
++            clip.edit.tempoSequence.getInternalSequence(),
++            toBeats (clipTimeRangeToUse, clip.edit.tempoSequence).getStart(), std::move (points) });
++    }
++
++    if (fIn > 0_td || fOut > 0_td || envelope)
+     {
+         const bool speedIn = clip.getFadeInBehaviour() == AudioClipBase::speedRamp && fIn > 0_td;
+         const bool speedOut = clip.getFadeOutBehaviour() == AudioClipBase::speedRamp && fOut > 0_td;
+@@ -476,7 +489,7 @@
+         node = makeNode<FadeInOutNode> (std::move (node), params.processState,
+                                         in, out,
+                                         clip.getFadeInType(), clip.getFadeOutType(),
+-                                        true);
++                                        true, std::move (envelope));
+     }
+ 
+     return node;
+--- a/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
++++ b/modules/tracktion_engine/model/clips/tracktion_AudioClipBase.cpp
+@@ -2691,7 +2691,7 @@
+             patternGenerator = std::make_unique<PatternGenerator> (*this, child);
+         else if (child.hasType (IDs::LOOPINFO) && isInitialised)
+             loopInfo.state = child;
+-        else if (child.hasType (IDs::AFM_WARP))
++        else if (child.hasType (IDs::AFM_WARP) || child.hasType ("AFM_CLIP_GAIN_ENVELOPE"))
+             edit.restartPlayback();
+     }
+     else if (parentState.hasType (IDs::LOOPINFO) || child.hasType (IDs::WARPMARKER))
+@@ -2716,7 +2716,7 @@
+             patternGenerator = nullptr;
+         else if (child.hasType (IDs::LOOPINFO) && isInitialised)
+             copyValueTree (loopInfo.state, LoopInfo (edit.engine).state, nullptr); // Resets to default
+-        else if (child.hasType (IDs::AFM_WARP))
++        else if (child.hasType (IDs::AFM_WARP) || child.hasType ("AFM_CLIP_GAIN_ENVELOPE"))
+             edit.restartPlayback();
+     }
+     else if (parentState.hasType (IDs::LOOPINFO) || child.hasType (IDs::WARPMARKER))

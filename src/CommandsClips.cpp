@@ -349,6 +349,13 @@ var Session::executeClips(const String& method, const var& p) {
         } else c->setPosition({{beatTime(*edit, newStart), beatTime(*edit, newStart + newLength)}, offset});
         return true;
     }
+    if (method == "clip.gain_envelope_set") {
+        auto* audio = dynamic_cast<te::AudioClipBase*>(c);
+        require(audio != nullptr, "Audio clip required");
+        require(!edit->getTransport().isRecording(), "Stop recording before editing clip gain");
+        setClipGainEnvelope(*audio, p);
+        return true;
+    }
     if (method == "clip.split") {
         require(!c->state.hasProperty(patternProperty) && !c->state.hasProperty(patternInstanceProperty),
             "Detach the pattern instance before splitting its clips");
@@ -361,7 +368,9 @@ var Session::executeClips(const String& method, const var& p) {
         const auto original = c->getPosition();
         auto* audio = dynamic_cast<te::AudioClipBase*>(c);
         SourceFade fadeIn, fadeOut;
+        std::vector<ClipGainPoint> envelope;
         if (audio) {
+            envelope = readClipGain(*audio);
             fadeIn = sourceClipFade(*audio, true);
             fadeOut = sourceClipFade(*audio, false);
             const auto sourceTime = (original.offset + (splitAt - original.getStart())).inSeconds();
@@ -377,7 +386,12 @@ var Session::executeClips(const String& method, const var& p) {
         if (audio) {
             const auto shift = warped ? (right->getPosition().offset - original.offset - (splitAt - original.getStart())).inSeconds() : 0.0;
             setClipFadeSpans(*audio, fadeIn, fadeOut, 0.0);
-            setClipFadeSpans(*static_cast<te::AudioClipBase*>(right), fadeIn, fadeOut, shift);
+            auto& rightAudio = *static_cast<te::AudioClipBase*>(right);
+            setClipFadeSpans(rightAudio, fadeIn, fadeOut, shift);
+            if (!envelope.empty()) {
+                replaceClipGain(*audio, sliceClipGain(envelope, 0, beat - start));
+                replaceClipGain(rightAudio, sliceClipGain(envelope, beat - start, length));
+            }
         }
         if (leftHarmony && rightHarmony) {
             replaceHarmonyNotes(*static_cast<te::MidiClip*>(c), *leftHarmony);

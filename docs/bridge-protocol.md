@@ -794,6 +794,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - ★`clip.split` {clipId, beat} → {clipIds: [left, right]}. Splits inside a gain fade preserve the original curve across both pieces.
 - ★`clip.rename` {clipId, name}
 - ★`clip.mute` {clipId, enabled}
+- `clip.gain_envelope_set {clipId, points: [{beatInClip, gainDb}]}` returns true. Use at most 10000 unique beat positions within the audio clip and gains from -120 to +48 dB. The host sorts the points and interpolates linearly in dB between them, holding the first and last gains outside their points. `points: []` clears the envelope. Audio clip snapshots include optional `gainEnvelope` of the same shape. Clip moves and copies carry these clip-relative points. Splits interpolate and add an edge point to both pieces. Clip gain and envelope gain multiply before the fades in playback and rendering.
 - `clip.audio_set` {clipId, gainDb?, fadeInMs?, fadeOutMs?, fadeInEndBeat?, fadeOutStartBeat?, fadeInCurve?, fadeOutCurve?} updates clip gain and fades in one transaction. `FadeCurve` is `linear`, `equal_power`, `smooth` or `slow`. Choose a millisecond duration or an absolute timeline handle beat for each edge. Pass 0 milliseconds to clear that edge's fade.
 - `clip.crossfade_preview` {leftClipId, rightClipId, lengthMs?, curve?} previews two adjoining or overlapping audio clips on one arrangement track. The default uses the existing overlap or tries 20 ms at a cut. `curve` is `equal_power` by default or `linear` for equal gain. The plan reports the sorted IDs, `startBeat`, `endBeat`, `startSeconds`, `endSeconds`, `lengthMs`, `requestedMs`, `curve` and `clamped`. Request `lengthMs: 0` to preview collapsing the overlap at its midpoint.
 - `clip.crossfade` uses the same parameters as the preview. Apply against the preview's `expectedRevision` to update both edges and gain fades in one undo step. The two source positions remain aligned in the timeline. A preview can cap extension to the available source audio and adjacent fades or clips.
@@ -808,6 +809,49 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - For `pads`, choose 1–31 cut points in a mono or stereo clip. `firstNote` defaults to 36 and `muteSource` defaults to true. The plan adds `sampleRate` and `pads` with the consecutive MIDI `note`, absolute `startBeat` and `endBeat`, and 48 kHz WAV frame count for each slice.
 - `audio.transient_apply` uses the preview parameters, the returned `sourceVersion` and the preview's `expectedRevision`. A timeline slice result includes `clipIds` in timeline order. Quantizing creates or extends the pitch-preserving Warp map. Pads mode requires stopped playback and returns the plan and a `jobId` without changing the revision. Each mode commits in one undo transaction.
 - In `groove` mode, pass `grooveId` and the optional timing, capture and phase settings below. The plan reports moved or protected onsets and the resulting Warp anchors. The selected internal anchors may move while unselected existing anchors and visible edges stay fixed.
+
+### Timeline range edits
+
+All seven commands return true, reject during recording and use one undo
+transaction per successful edit. The range object is
+`{startBeat, endBeat, trackIds?}`, with a positive half-open interval
+`[startBeat, endBeat)`. Omit `trackIds`, use `"*"`, or pass `[]` to select all
+arrangement tracks. Otherwise use a unique array of track IDs. Track order
+follows the session and preserves gaps between selected tracks.
+
+| Method | Parameters | Effect |
+| --- | --- | --- |
+| `range.delete` | `{range, close?}` | Removes content in the interval. With `close: true`, shifts subsequent content left by the interval length. |
+| `range.cut` | `{range}` | Copies the interval to the clipboard and removes the selected content. |
+| `range.copy` | `{range}` | Copies the interval and its relative clip, lane and track positions. Undo and redo restore the corresponding clipboard contents. |
+| `range.paste` | `{atBeat, trackId?, insert?}` | Places copied clips at the destination and replaces the corresponding automation interval. Omit `trackId` to use the original track IDs. A supplied ID anchors the first copied track. With `insert: true`, opens an interval of the copied length before placing the contents. |
+| `range.insert_silence` | `{range}` | Opens an interval at `startBeat` and shifts the remainder right by the interval length. |
+| `range.split` | `{range}` | Splits audio and MIDI clips at interior edges of the interval. |
+| `range.duplicate` | `{range}` | Places a copy immediately at `endBeat` using the same tracks. |
+
+Clipboard contents belong to the open project. Paste rejects if a source track
+used for default mapping has been deleted, if the relative destination tracks
+do not exist, or if a destination lacks the source automation target ID.
+Clip copies have new IDs. Ordinary paste and duplicate may overlap existing
+clips. Grouped clips and linked pattern instances must be ungrouped or detached
+before a range edit can affect them. Audio splits use the normal clip split path
+to preserve source offsets, Warp and gain fade anchors. Fixed-speed audio keeps
+its sample duration when relocated. A clipboard excerpt keeps its original
+audio source window across tempo edits.
+
+A MIDI note intersected by an edge ends at the edge and its continuation begins
+at the edge of the right piece with the same pitch and velocity. A piece removed
+by the operation drops the corresponding fragment. This follows Cubase's
+[Split MIDI Events](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/preferences/preferences_editing_midi_r.html)
+setting when enabled. Looped MIDI clips keep the source phrase and clip the
+events at the new visible edges.
+
+Automation on the selected tracks follows the same delete, copy and shift
+intervals. Boundary points preserve the one-sided values and curved subsegments.
+A gap holds the automation value at its beginning. Coincident points represent
+a jump and are evaluated in order, with the right-hand value at the jump.
+Marker, chord, tempo, meter and other global timeline positions stay fixed.
+
 
 ### Project groove templates
 
@@ -948,7 +992,22 @@ Normalisation: volume uses Tracktion's fader position (0..1, ~0.77 = 0 dB); pan 
 
 Commands (each mutating one is a single undo transaction):
 - `automation.params {trackId}` → read-only list of automatable params on the track: `[{param, name, value, valueText}]` (volume, pan, then every automatable parameter of every user plugin; cap 400).
-- `automation.set {trackId, param, points: [{beat, value}]}` — replaces the whole curve. `points: []` removes the curve and leaves the parameter at its current value. Validate beat ≥ 0, 0 ≤ value ≤ 1, ≤ 10000 points.
+- `automation.set {trackId, param, points: [{beat, value, curve?}]}` — replaces the whole curve. `points: []` removes the curve and leaves the parameter at its current value. Validate beat ≥ 0, 0 ≤ value ≤ 1, ≤ 10000 points.
+- `automation.point_curve {trackId, param, index, curve}` and
+  `automation.point_curve_batch {trackId, param, points: [{index, curve}]}` return true.
+  Each zero-based index addresses the starting point of an existing segment.
+  Batch updates affect one lane and use one undo step. Use distinct indices and
+  at most 10000 updates. The last point has no outgoing segment.
+- Curvature ranges from -1 to +1. Zero gives linear interpolation and is the
+  default for saved points without a curve. Positive values delay the change
+  and negative values bring it forward, approaching a step at either extreme.
+  Snapshots include the point's `curve`. After a range edit, a point can also
+  include `curveWindow: {start, end, from, to}`, describing the fraction of the
+  original segment traversed by the new segment and the original normalized
+  endpoint values. Setting the point's curvature replaces that slice.
+- Playback, snapshots and export evaluate the same curve. The native track
+  fader and pan evaluate curved automation at audio sample positions.
+  Plugin automation uses the plugin's supported control update rate.
 - Playback must follow the curves (Tracktion does this once the curve exists). The track's static `gainDb`/`pan` stay as the value when no curve exists.
 
 ### Recording

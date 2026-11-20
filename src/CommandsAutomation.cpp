@@ -6,6 +6,7 @@
 #include "VcaControls.h"
 #include <algorithm>
 #include <limits>
+#include <set>
 
 namespace afm {
 using namespace juce;
@@ -50,9 +51,15 @@ Array<var> automationSnapshot(te::AudioTrack& track) {
         auto& curve = target.parameter->getCurve();
         if (curve.getNumPoints() == 0) continue;
         Array<var> points;
-        for (int i = 0; i < curve.getNumPoints(); ++i)
-            points.add(object({{"beat", timeBeat(track.edit, curve.getPointTime(i))},
-                {"value", target.parameter->valueRange.convertTo0to1(curve.getPointValue(i))}}));
+        const auto& range = target.parameter->valueRange;
+        for (int i = 0; i < curve.getNumPoints(); ++i) {
+            auto point = object({{"beat", timeBeat(track.edit, curve.getPointTime(i))},
+                {"value", range.convertTo0to1(curve.getPointValue(i))}, {"curve", curve.getPointCurve(i)}});
+            if (const auto window = te::AutomationCurve::SegmentWindow::read(curve.state.getChild(i)))
+                point.getDynamicObject()->setProperty("curveWindow", object({{"start", window->start}, {"end", window->end},
+                    {"from", range.convertTo0to1(window->from)}, {"to", range.convertTo0to1(window->to)}}));
+            points.add(point);
+        }
         // valueText is optional. Live values stream separately; keep afm_state stable.
         lanes.add(object({{"param", target.param}, {"name", target.name}, {"points", points}}));
     }
@@ -105,38 +112,67 @@ var Session::executeAutomation(const String& method, const var& p) {
         }
         return list;
     }
-    require(method == "automation.set", "Unknown automation method");
+    const bool set = method == "automation.set";
+    const bool batch = method == "automation.point_curve_batch";
+    require(set || batch || method == "automation.point_curve", "Unknown automation method");
     auto id = stringField(p, "param");
     auto found = std::find_if(targets.begin(), targets.end(), [&](const auto& target) { return target.param == id; });
     require(found != targets.end(), "Automation parameter unavailable on this track");
-    auto* points = p["points"].getArray();
-    require(points != nullptr && points->size() <= 10000, "points must be an array of at most 10000 points");
-    std::vector<std::pair<double, float>> values;
-    for (const auto& point : *points) {
-        require(point.isObject(), "Each automation point must be an object");
-        auto beat = numberField(point, "beat", 0, std::numeric_limits<double>::max());
-        auto value = (float)numberField(point, "value", 0, 1);
-        require(std::isfinite(beatTime(*edit, beat).inSeconds()), "Automation beat cannot be represented");
-        values.emplace_back(beat, value);
-    }
-    std::stable_sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     auto& parameter = *found->parameter;
+    auto& curve = parameter.getCurve();
+    struct Point { double beat; float value, curve; };
+    std::vector<Point> values;
+    std::vector<std::pair<int, float>> changes;
+    if (!set) {
+        require(!edit->getTransport().isRecording(), "Stop recording before editing automation curves");
+        const Array<var> single{p};
+        const auto* entries = batch ? p["points"].getArray() : &single;
+        require(entries && !entries->isEmpty() && entries->size() <= 10000,
+                "Curve updates require 1 to 10000 points");
+        std::set<int> seen;
+        for (const auto& entry : *entries) {
+            const auto index = integerField(entry, "index", 0, curve.getNumPoints() - 2);
+            require(seen.insert(index).second, "Automation point indices must be unique");
+            changes.emplace_back(index, (float)numberField(entry, "curve", -1, 1));
+        }
+    } else {
+        auto* points = p["points"].getArray();
+        require(points != nullptr && points->size() <= 10000, "points must be an array of at most 10000 points");
+        for (const auto& point : *points) {
+            require(point.isObject(), "Each automation point must be an object");
+            auto beat = numberField(point, "beat", 0, std::numeric_limits<double>::max());
+            auto value = (float)numberField(point, "value", 0, 1);
+            require(std::isfinite(beatTime(*edit, beat).inSeconds()), "Automation beat cannot be represented");
+            const auto shape = point.hasProperty("curve") ? (float)numberField(point, "curve", -1, 1) : 0.0f;
+            values.push_back({beat, value, shape});
+        }
+        std::stable_sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+    }
     auto* macro = dynamic_cast<te::MacroParameter*>(&parameter);
     const bool modParam = isModulatorAutomationParam(parameter);
     if (auto* plugin = parameter.getPlugin())
         require(controllingMacro(*plugin, parameter.paramID).isEmpty(), String::fromUTF8("This parameter is controlled by a track macro；请使用对应宏"));
     if (macro) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing macros；请先解冻轨道再编辑宏"));
     if (modParam) require(!isFrozenTrack(*t) && !isFreezing(*t), String::fromUTF8("Unfreeze the track before editing modulators；请先解冻轨道再编辑调制器"));
-    if (id.startsWith("vca:"))
-        parameter.getPlugin()->state.removeProperty("AFM_VCA_BAKED_READ", &edit->getUndoManager());
-    auto& curve = parameter.getCurve();
     const auto current = parameter.getCurrentValue();
     auto* undo = &edit->getUndoManager();
     beginParameterEdit(*edit);
+    if (id.startsWith("vca:"))
+        parameter.getPlugin()->state.removeProperty("AFM_VCA_BAKED_READ", undo);
+    if (!set) {
+        for (const auto& [index, shape] : changes) {
+            curve.setCurveValue(index, shape, undo);
+            auto node = curve.state.getChild(index);
+            for (const auto* field : {"AFM_SEGMENT_START", "AFM_SEGMENT_END", "AFM_SEGMENT_FROM", "AFM_SEGMENT_TO"})
+                node.removeProperty(field, undo);
+        }
+        parameter.updateStream();
+        return true;
+    }
     curve.clear(undo);
     curve.bypass.setValue(false, undo);
-    for (const auto& [beat, value] : values)
-        curve.addPoint(beatTime(*edit, beat), parameter.valueRange.convertFrom0to1(value), 0, undo);
+    for (const auto& [beat, value, shape] : values)
+        curve.addPoint(beatTime(*edit, beat), parameter.valueRange.convertFrom0to1(value), shape, undo);
     if (values.empty() && macro) {
         macro->value = current;
         macro->updateFromAttachedValue();

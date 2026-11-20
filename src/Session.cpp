@@ -494,6 +494,7 @@ void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& crea
     mixAssistant.reset();
     detachStateListeners();
     pendingNativeRestores.clear();
+    rangeClipboard.reset();
     commandTransactions.reset();
     builtinContinuity.reset();
     if (edit) {
@@ -1116,7 +1117,8 @@ static bool editsMusicalState(const String& method) {
         || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("midi_map.") || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
         || method == "modulator.configure" || method == "modulator.remove"
-        || method.startsWith("rack.") || method == "automation.set" || method.startsWith("folder.") || method.startsWith("vca.");
+        || method.startsWith("rack.") || method == "automation.set" || method.startsWith("automation.point_curve")
+        || (method.startsWith("range.") && method != "range.copy") || method.startsWith("folder.") || method.startsWith("vca.");
 }
 
 var Session::request(const var& envelope, Source source) {
@@ -1239,7 +1241,8 @@ var Session::request(const var& envelope, Source source) {
         const bool drumSaved = method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty();
         if (aiPlayers && !live && !readOnly && (transaction || drumSaved) && !startsTrackRender
             && method != "project.save" && method != "project.save_as") aiPlayers->refresh(&edit->getUndoManager());
-        if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate") refreshAraClips(*edit);
+        if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate"
+            || (method.startsWith("range.") && method != "range.copy")) refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
             || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
             || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set" || method.startsWith("cue."))) midiControllers->refresh();

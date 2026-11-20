@@ -163,6 +163,8 @@ private:
     bool audioDevicesInitialised = false;
     std::unique_ptr<AudioTestTone> audioTestTone;
     var executeClips(const String&, const var&);
+    var executeRange(const String&, const var&);
+    std::shared_ptr<const struct RangeClipboard> rangeClipboard;
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);
     var executeFolders(const String&, const var&);
