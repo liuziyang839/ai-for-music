@@ -56,6 +56,7 @@ export interface Clip {
   pan?: number;
   sourceChannels?: 1 | 2;
   gainDb?: number;
+  gainEnvelope?: ClipGainPoint[];
   fadeInMs?: number;
   fadeOutMs?: number;
   fadeInEndBeat?: number;
@@ -486,10 +487,33 @@ export interface ChordPadActivity {
   notes: number[];
 }
 
+export interface EditRange {
+  startBeat: number;
+  endBeat: number;
+  trackIds?: string[] | "*";
+}
+
+export interface ClipGainPoint {
+  beatInClip: number;
+  gainDb: number;
+}
+
+export interface AutomationCurveChange {
+  index: number;
+  curve: number;
+}
+
+export interface AutomationPoint {
+  beat: number;
+  value: number;
+  curve?: number;
+  curveWindow?: { start: number; end: number; from: number; to: number };
+}
+
 export interface AutomationLane {
   param: string;
   name: string;
-  points: { beat: number; value: number }[];
+  points: AutomationPoint[];
   valueText?: string;
 }
 

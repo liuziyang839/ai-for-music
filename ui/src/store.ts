@@ -298,6 +298,12 @@ export async function togglePlayback() {
 export function translateError(e: string): string {
   if (e === "no_midi_input") return "???????????? MIDI ???????? MIDI ????????";
   const map: [RegExp, string][] = [
+    [/^Stop recording before range editing$/i, "请停止录音后再编辑范围"],
+    [/^Range must have positive length$/i, "范围结束位置必须晚于开始位置"],
+    [/^Range clipboard is empty$/i, "范围剪贴板为空"],
+    [/^Not enough destination tracks for the range$/i, "目标轨道数量不足"],
+    [/^Destination track has no matching automation parameter/i, "目标轨道上没有对应的自动化参数"],
+    [/^Clip gain point beats must be unique$/i, "片段增益点的拍位不能重复"],
     [/^unsaved_changes$/, "工程有未保存的改动"],
     [/^Project manifest is missing$/i, "找不到工程清单"],
     [/^Cannot move an open or trashed project$/i, "请先关闭工程，再移动或删除"],
