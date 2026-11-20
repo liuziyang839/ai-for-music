@@ -8,6 +8,7 @@ import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
 import { ChordMidiDialog } from "./components/ChordMidi";
 import { openShortcuts, ShortcutsDialog } from "./components/Shortcuts";
+import { rangeKey } from "./components/RangeTool";
 import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
 import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
@@ -349,6 +350,8 @@ function useShortcuts() {
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);
+      const onRange = rangeKey(e);
+      if (onRange) return go(onRange);
       if (ctrl && e.shiftKey && k === "o") return go(() => openHub());
       if (ctrl && k === "o") return go(openProject);
       if (ctrl && k === "n") return go(() => openNewProject());

@@ -23,7 +23,7 @@ let togglingPlayback = false;
 
 export type DockTab = "editor" | "steps" | "score" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players" | "chordpads";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
-export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
+export type Tool = "pointer" | "draw" | "split" | "erase" | "mute" | "range";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
 export type PresetAction = { kind: "device"; instanceId: string; name: string }
   | { kind: "track" | "effects"; trackId: string; name: string }
@@ -68,6 +68,8 @@ interface State {
   trackHeight: number;
   follow: boolean;
   tool: Tool;
+  /** Range tool selection: a time range across tracks (Cubase Range Selection). */
+  timeRange: { startBeat: number; endBeat: number; trackIds: string[] } | null;
   showHelp: boolean;
   showSettings: boolean;
   addTrackKind: "instrument" | "audio" | "group" | "return" | null;
@@ -144,6 +146,7 @@ export const useStore = create<State>((set, get) => ({
   trackHeight: 58,
   follow: true,
   tool: "pointer",
+  timeRange: null,
   showHelp: false,
   showSettings: false,
   addTrackKind: null,

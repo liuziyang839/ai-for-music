@@ -18,6 +18,7 @@ export const COMMANDS: Command[] = [
   { id: "toolSplit", group: "工具", label: "剪刀工具", key: "3" },
   { id: "toolErase", group: "工具", label: "橡皮工具", key: "4" },
   { id: "toolMute", group: "工具", label: "静音工具", key: "5" },
+  { id: "toolRange", group: "工具", label: "范围工具", key: "6" },
   { id: "undo", group: "编辑", label: "撤销", key: "Ctrl+Z" },
   { id: "redo", group: "编辑", label: "重做", key: "Ctrl+Y" },
   { id: "duplicate", group: "编辑", label: "复制所选片段", key: "Ctrl+D" },

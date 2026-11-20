@@ -44,6 +44,7 @@ import { audioProcessItems } from "./AudioProcess";
 import { Select } from "./Select";
 import { MonitorButton, monitorMenuItems } from "./MonitorButton";
 import { dropSample, SAMPLE_DRAG } from "./SampleLibrary";
+import { rangeMenuItems } from "./RangeTool";
 import type { LibraryItem } from "../bridge/types";
 import { create } from "zustand";
 
@@ -375,6 +376,19 @@ export function Arranger() {
     }
     // automation lanes
     for (const r of R) if (r.lane) drawLane(r);
+    // range tool selection
+    const tr = st.timeRange;
+    if (tr) {
+      const xa = b2x(tr.startBeat), xb = b2x(tr.endBeat);
+      for (const r of R) {
+        if (!tr.trackIds.includes(r.t.id)) continue;
+        const top = rulerHeight + r.y - sy;
+        if (top > h || top + r.h < rulerHeight) continue;
+        ctx.fillStyle = rgba(T.accent, 0.2); ctx.fillRect(xa, top, xb - xa, r.th);
+        ctx.fillStyle = rgba(T.accent, 0.9); ctx.fillRect(Math.round(xa), top, 1, r.th); ctx.fillRect(Math.round(xb) - 1, top, 1, r.th);
+      }
+      ctx.fillStyle = rgba(T.accent, 0.35); ctx.fillRect(xa, rulerHeight - 3, xb - xa, 3);
+    }
     ctx.restore();
 
     function drawRegion(c: Clip, t: Track, start: number, len: number, rowIndex: number, selected: boolean, alpha: number) {
@@ -566,7 +580,7 @@ export function Arranger() {
     signature: () => {
       if (drag.current) return null;
       const st = useStore.getState();
-      return [st.session, st.selectedTrackId, st.selectedClipIds, st.tool, st.snap,
+      return [st.session, st.selectedTrackId, st.selectedClipIds, st.tool, st.snap, st.timeRange,
         st.tool === "split" ? hoverX.current : null, T, waveformVersion];
     },
   });
@@ -793,6 +807,33 @@ export function Arranger() {
       dragPointer(e, (dx, dy) => { const hh = hit(x + dx, y + dy); if (hh && !hh.track.frozen) doomed.add(hh.clip.id); }, () => { if (doomed.size) cmd("clip.delete", { clipIds: [...doomed] }); });
       return;
     }
+    if (tool === "range" && tracks[ti]) {
+      // Range tool: drag across time and tracks; a click without dragging clears the range.
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const g = e.altKey ? 0 : snap;
+      const anchor = Math.max(0, snapBeat(x2b(x), g, session));
+      const order = tracks.map((t) => t.id);
+      const pick = (yy: number) => Math.max(0, Math.min(tracks.length - 1, rowIndexAt(yy)));
+      const extend = e.shiftKey && st.timeRange;
+      let moved = false;
+      dragPointer(e, (dx, dy, ev) => {
+        if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+        moved = true;
+        const b = Math.max(0, snapBeat(x2b(x + dx), ev.altKey ? 0 : snap, session));
+        const a0 = ti, a1 = pick(y + dy);
+        const ids = order.slice(Math.min(a0, a1), Math.max(a0, a1) + 1);
+        if (Math.abs(b - anchor) > 1e-9) st.set({ timeRange: { startBeat: Math.min(anchor, b), endBeat: Math.max(anchor, b), trackIds: ids } });
+      }, () => {
+        if (moved) return;
+        if (extend && st.timeRange) {
+          const r = st.timeRange;
+          const ids = new Set([...r.trackIds, order[ti]]);
+          st.set({ timeRange: { startBeat: Math.min(r.startBeat, anchor), endBeat: Math.max(r.endBeat, anchor), trackIds: order.filter((id) => ids.has(id)) } });
+        } else st.set({ timeRange: null });
+      });
+      return;
+    }
     if (tool === "draw" && !h && tracks[ti]) {
       const t = tracks[ti];
       if (t.kind !== "instrument") { st.toast("音频轨不能画 MIDI 片段，请在乐器轨上画"); return; }
@@ -951,6 +992,9 @@ export function Arranger() {
     const h = hit(x, y);
     const st = useStore.getState();
     const beat = x2b(x);
+    const rangeHere = st.timeRange && beat >= st.timeRange.startBeat && beat <= st.timeRange.endBeat
+      && st.timeRange.trackIds.includes(tracks[rowIndexAt(y)]?.id ?? "");
+    if (rangeHere) { openMenu(e, rangeMenuItems()); return; }
     if (h) {
       st.selectTrack(h.track.id);
       const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];

@@ -29,12 +29,15 @@ export async function exportMix() {
 }
 export const save = saveProject;
 
+const RangeIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 2.5v11M13 2.5v11" /><rect x="5" y="5" width="6" height="6" rx="1" fill="currentColor" stroke="none" opacity=".45" /></svg>;
+
 export const TOOLS: { id: Tool; icon: JSX.Element; name: string; key: string; hint: string }[] = [
   { id: "pointer", icon: <I.Pointer size={14} />, name: "选择", key: "1", hint: "选择工具：点选/框选片段，拖动移动，拖边缘改长度，Alt+拖动复制" },
   { id: "draw", icon: <I.Pencil size={14} />, name: "画笔", key: "2", hint: "画笔工具：在乐器轨空白处点击或拖动画出 MIDI 片段；在钢琴卷帘里画音符" },
   { id: "split", icon: <I.Scissors size={14} />, name: "剪刀", key: "3", hint: "剪刀工具：点击片段在该位置（按网格吸附）拆分" },
   { id: "erase", icon: <I.Eraser size={14} />, name: "橡皮", key: "4", hint: "橡皮工具：点击或划过片段/音符将其删除" },
   { id: "mute", icon: <I.MuteTool size={14} />, name: "静音", key: "5", hint: "静音工具：点击片段切换静音" },
+  { id: "range", icon: <RangeIcon />, name: "范围", key: "6", hint: "范围工具：跨轨拖出一段时间，Delete 删除、Shift+Delete 删除并合拢、Ctrl+X/C/V 剪切复制粘贴、Ctrl+D 复制到后面，右键看全部操作" },
 ];
 
 function Position() {
