@@ -4,6 +4,8 @@
 import type {
   Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
+import { editNumber, mockClipSlice, mockRange, relocateMockClip, setMockClipGain, setMockCurves } from "./mockEditTools";
+import type { MockRangeClipboard } from "./mockEditTools";
 import { mockProjectHub, MockUnsavedChanges } from "./mockProjectHub";
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
@@ -116,8 +118,10 @@ export function createMockBackend(): Backend {
     for (const child of Object.values(value)) if (child && typeof child === "object") audioDefaults(child);
   };
   audioDefaults(s);
-  const undoStack: { label: string; state: Session }[] = [];
-  const redoStack: { label: string; state: Session }[] = [];
+  let rangeClipboard: MockRangeClipboard | undefined;
+  type History = { label: string; state: Session; rangeClipboard?: MockRangeClipboard };
+  const undoStack: History[] = [];
+  const redoStack: History[] = [];
   const listeners: Record<string, Set<(p: any) => void>> = {};
   const emit = (e: string, p: unknown) => listeners[e]?.forEach((fn) => fn(p));
   let position = 0;
@@ -224,8 +228,8 @@ export function createMockBackend(): Backend {
     for (const track of s.tracks) for (const clip of track.clips) if (clip.type === "audio") {
       const start = timeAt(clip.startBeat), end = timeAt(clip.startBeat + clip.lengthBeats);
       Object.assign(clip, { startSeconds: start, lengthSeconds: end - start,
-        fadeInEndBeat: beatAt(Math.min(end, start + (clip.fadeInMs ?? 0) / 1000)),
-        fadeOutStartBeat: beatAt(Math.max(start, end - (clip.fadeOutMs ?? 0) / 1000)) });
+        fadeInEndBeat: clip.fadeInRange?.endBeat ?? beatAt(Math.min(end, start + (clip.fadeInMs ?? 0) / 1000)),
+        fadeOutStartBeat: clip.fadeOutRange?.startBeat ?? beatAt(Math.max(start, end - (clip.fadeOutMs ?? 0) / 1000)) });
     }
     s.lengthBeats = Math.max(0, ...s.tracks.flatMap((t) => t.clips.map((c) => c.startBeat + c.lengthBeats)));
     s.canUndo = undoStack.length > 0; s.canRedo = redoStack.length > 0;
@@ -660,7 +664,7 @@ export function createMockBackend(): Backend {
     },
     "clip.move": (p) => {
       const [t, c] = findClip(p.clipId);
-      c.startBeat = Math.max(0, p.startBeat);
+      relocateMockClip(c, Math.max(0, p.startBeat), timeAt, beatAt);
       if (p.trackId && p.trackId !== t.id) {
         t.clips = t.clips.filter((x) => x !== c);
         findTrack(p.trackId).clips.push(c);
@@ -679,23 +683,23 @@ export function createMockBackend(): Backend {
     "clip.delete": (p) => { for (const t of s.tracks) t.clips = t.clips.filter((c) => !p.clipIds.includes(c.id)); },
     "clip.duplicate": (p) => {
       const [t, c] = findClip(p.clipId);
-      const copy = { ...clone(c), id: uid(), startBeat: p.startBeat ?? c.startBeat + c.lengthBeats };
+      const copy = { ...clone(c), id: uid() };
+      relocateMockClip(copy, p.startBeat ?? c.startBeat + c.lengthBeats, timeAt, beatAt);
       (p.trackId ? findTrack(p.trackId) : t).clips.push(copy);
       return { clipId: copy.id };
     },
     "clip.split": (p) => {
       const [t, c] = findClip(p.clipId);
-      const at = p.beat - c.startBeat;
-      if (at <= 0 || at >= c.lengthBeats) throw new Error("Split point outside clip");
-      const right: Clip = { ...clone(c), id: uid(), startBeat: p.beat, lengthBeats: c.lengthBeats - at };
-      if (c.type === "audio") right.offsetBeats = c.offsetBeats + at;
-      if (c.notes) {
-        right.notes = c.notes.filter((n) => n.startBeat >= at).map((n) => ({ ...n, startBeat: n.startBeat - at }));
-        c.notes = c.notes.filter((n) => n.startBeat < at);
-      }
-      c.lengthBeats = at;
-      t.clips.push(right);
+      if (p.beat <= c.startBeat || p.beat >= c.startBeat + c.lengthBeats) throw new Error("Split point outside clip");
+      const left = mockClipSlice(c, c.startBeat, p.beat, c.id, timeAt, beatAt);
+      const right = mockClipSlice(c, p.beat, c.startBeat + c.lengthBeats, uid(), timeAt, beatAt);
+      t.clips.splice(t.clips.indexOf(c), 1, left, right);
       return { clipIds: [c.id, right.id] };
+    },
+    "clip.gain_envelope_set": (p) => {
+      if (s.recording) throw new Error("Stop recording before editing clip gain");
+      const [, clip] = findClip(p.clipId);
+      return setMockClipGain(clip, p.points);
     },
     "clip.rename": (p) => { findClip(p.clipId)[1].name = p.name; },
     "clip.mute": (p) => { findClip(p.clipId)[1].muted = p.enabled; },
@@ -718,6 +722,8 @@ export function createMockBackend(): Backend {
       if (fadeInMs < 0 || fadeOutMs < 0 || fadeInMs + fadeOutMs > (end - start) * 1000 + 1e-6) throw new Error("Fades cannot overlap inside the clip");
       for (const key of ["transpose", "reversed", "polarityInverted", "channels", "pan"] as const)
         if (p[key] !== undefined) Object.assign(c, { [key]: key === "transpose" ? Math.sign(p[key]) * Math.round(Math.abs(p[key]) * 100) / 100 : key === "pan" && Math.abs(p[key]) < 0.01 ? 0 : p[key] });
+      if (p.fadeInMs !== undefined || p.fadeInEndBeat !== undefined) delete c.fadeInRange;
+      if (p.fadeOutMs !== undefined || p.fadeOutStartBeat !== undefined) delete c.fadeOutRange;
       Object.assign(c, { fadeInMs, fadeOutMs, gainDb: p.gainDb ?? c.gainDb,
         fadeInCurve: p.fadeInCurve ?? c.fadeInCurve, fadeOutCurve: p.fadeOutCurve ?? c.fadeOutCurve });
       return true;
@@ -795,12 +801,31 @@ export function createMockBackend(): Backend {
     },
     "automation.set": (p) => {
       const t = findTrack(p.trackId);
+      if (!Array.isArray(p.points) || p.points.length > 10000)
+        throw new Error("points must be an array of at most 10000 points");
+      const points = p.points.map((point: { beat: number; value: number; curve?: number }) => ({
+        beat: editNumber(point?.beat, "beat", 0, Number.MAX_VALUE),
+        value: editNumber(point?.value, "value", 0, 1),
+        curve: point?.curve === undefined ? 0 : editNumber(point.curve, "curve", -1, 1),
+      })).sort((a: { beat: number }, b: { beat: number }) => a.beat - b.beat);
       const lanes = (t.automation ??= []);
       const i = lanes.findIndex((a) => a.param === p.param);
-      if (!p.points.length) { if (i >= 0) lanes.splice(i, 1); return; }
-      const name = p.param === "volume" ? "音量" : p.param === "pan" ? "声像" : p.param;
-      const lane = { param: p.param, name, points: [...p.points].sort((a: any, b: any) => a.beat - b.beat) };
-      if (i >= 0) lanes[i] = lane; else lanes.push(lane);
+      if (!points.length) {
+        if (i >= 0) lanes.splice(i, 1);
+      } else {
+        const name = p.param === "volume" ? "\u97f3\u91cf" : p.param === "pan" ? "\u58f0\u50cf" : p.param;
+        const lane = { param: p.param, name, points };
+        if (i >= 0) lanes[i] = lane; else lanes.push(lane);
+      }
+      return true;
+    },
+    "automation.point_curve": (p) => {
+      if (s.recording) throw new Error("Stop recording before editing automation curves");
+      return setMockCurves(findTrack(p.trackId), p.param, [p]);
+    },
+    "automation.point_curve_batch": (p) => {
+      if (s.recording) throw new Error("Stop recording before editing automation curves");
+      return setMockCurves(findTrack(p.trackId), p.param, p.points);
     },
     "track.duplicate": (p) => {
       const t = findTrack(p.trackId);
@@ -924,6 +949,7 @@ export function createMockBackend(): Backend {
       s = { ...next, revision: s.revision };
       position = 0;
       undoStack.length = redoStack.length = 0;
+      rangeClipboard = undefined;
     },
     build(names) {
       const state = initialSession();
@@ -938,6 +964,15 @@ export function createMockBackend(): Backend {
   });
   Object.assign(read, projectHub.read);
   Object.assign(write, projectHub.write);
+  for (const action of ["copy", "cut", "paste", "delete", "split", "duplicate", "insert_silence"]) {
+    const method = "range." + action;
+    write[method] = (p) => {
+      rangeClipboard = mockRange(s, method, p, rangeClipboard, uid, timeAt, beatAt,
+        (trackId, param) => (read["automation.params"]({ trackId }) as { param: string }[])
+          .some((target) => target.param === param), isMixTrack);
+      return true;
+    };
+  }
   const library = mockLibraryHandlers((id) => {
     const track = s.tracks.find((t) => t.id === id);
     if (!track) throw new Error("Track not found");
@@ -982,17 +1017,24 @@ export function createMockBackend(): Backend {
       if (method === "edit.undo" || method === "edit.redo") {
         const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];
         const entry = from.pop();
-        if (entry) { to.push({ label: entry.label, state: clone(s) }); const keep = { playing: s.playing }; s = { ...entry.state, ...keep }; if (s.project) s.project.dirty = true; }
+        if (entry) {
+          to.push({ label: entry.label, state: clone(s), rangeClipboard });
+          rangeClipboard = entry.rangeClipboard;
+          const keep = { playing: s.playing };
+          s = { ...entry.state, ...keep };
+          if (s.project && entry.label !== "range.copy") s.project.dirty = true;
+        }
       } else {
         const h = write[method];
         if (!h) throw new Error("Unknown method: " + method);
         const before = clone(s);
+        const previousClipboard = rangeClipboard;
         const result = h(params);
         audioDefaults(s);
         const projectDataOnly = method in projectHub.write && !["track.monitor", "project.collect", "project.relink", "project.relink_search"].includes(method);
         if (!projectDataOnly && !noUndo.has(method)) {
-          undoStack.push({ label: method, state: before }); redoStack.length = 0;
-          if (s.project) s.project.dirty = true;
+          undoStack.push({ label: method, state: before, rangeClipboard: previousClipboard }); redoStack.length = 0;
+          if (s.project && method !== "range.copy") s.project.dirty = true;
         }
         s.revision++;
         recompute();

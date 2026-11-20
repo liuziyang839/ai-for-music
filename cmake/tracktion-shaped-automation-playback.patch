@@ -1,0 +1,161 @@
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -187,6 +187,7 @@
+         through automation or a ModifierAssignment.
+     */
+     bool isAutomationActive() const;
++    bool hasCurvedAutomation() const noexcept;
+ 
+     /**  Forces the parameter to update its automation stream for reading automation. */
+     void updateStream();
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -273,6 +273,8 @@
+             deferredUpdateTimer.timerCallback();
+     }
+ 
++    bool hasCurvature() const noexcept { return curved.load (std::memory_order_relaxed); }
++
+     bool isActive() const noexcept
+     {
+         return automationActive.load (std::memory_order_relaxed);
+@@ -330,6 +332,7 @@
+     LambdaTimer deferredUpdateTimer;
+     juce::CriticalSection parameterStreamLock;
+     std::unique_ptr<AutomationIterator> parameterStream;
++    std::atomic<bool> curved { false };
+     std::atomic<bool> automationActive { false };
+     std::atomic<TimePosition> lastTime { TimePosition::fromSeconds (-1.0) };
+     std::unique_ptr<AutomatableParameter::ScopedActiveParameter> scopedActiveParameter;
+@@ -343,6 +346,10 @@
+         if (! editLoading)
+             TRACKTION_ASSERT_MESSAGE_THREAD
+ 
++        bool hasCurve = false;
++        for (int i = 0; i + 1 < curve.getNumPoints() && ! hasCurve; ++i)
++            hasCurve = curve.getPointCurve (i) != 0.0f;
++
+         std::unique_ptr<AutomationIterator> newStream;
+ 
+         if (curve.getNumPoints() > 0)
+@@ -355,6 +362,7 @@
+ 
+         {
+             const juce::ScopedLock sl (parameterStreamLock);
++            curved.store (hasCurve, std::memory_order_relaxed);
+             automationActive.store (newStream != nullptr, std::memory_order_relaxed);
+             parameter.curveStreamActive.store (newStream != nullptr, std::memory_order_relaxed);
+             parameterStream = std::move (newStream);
+@@ -1463,6 +1471,11 @@
+ }
+ 
+ //==============================================================================
++bool AutomatableParameter::hasCurvedAutomation() const noexcept
++{
++    return curveSource->hasCurvature();
++}
++
+ bool AutomatableParameter::isAutomationActive() const
+ {
+     return numActiveAutomationSources.load (std::memory_order_acquire) > 0;
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -234,8 +234,11 @@
+                                             inputAudioBlock.getFirstChannels (numInputChannelsToCopy));
+ 
+     // Init block
+-    auto subBlockSize = subBlockSizeToUse < 0 ? blockNumSamples
+-                                              : (choc::buffer::FrameCount) subBlockSizeToUse;
++    const auto& parameters = plugin->getAutomatableParameters();
++    const bool curved = subBlockSizeToUse > 0
++        && std::any_of (parameters.begin(), parameters.end(), [] (auto* p) { return p->hasCurvedAutomation(); });
++    const auto subBlockSize = subBlockSizeToUse < 0 ? blockNumSamples
++                                                    : (choc::buffer::FrameCount) subBlockSizeToUse;
+ 
+     choc::buffer::FrameCount numSamplesDone = 0;
+     auto numSamplesLeft = blockNumSamples;
+@@ -301,7 +304,7 @@
+             // existing control-rate grid on the same source-timeline samples,
+             // including the short final sub-block of each device block. Merely
+             // subtracting latency from editTime phase-shifts this grid.
+-            if (subBlockSizeToUse > 0 && inputLatency > 0)
++            if (subBlockSizeToUse > 0 && inputLatency > 0 && ! curved)
+             {
+                 const auto timelineSample = toSamples (blockTimeRange.getStart() + automationAdjustmentTime, sampleRate)
+                                               + (int64_t) numSamplesDone;
+@@ -313,7 +316,7 @@
+                 numSamplesThisBlock = std::min (numSamplesThisBlock, (choc::buffer::FrameCount) (controlEnd - phase));
+                 automationTime = TimePosition::fromSamples (timelineSample - phase + controlStart, sampleRate);
+             }
+-            else if (subBlockSizeToUse > 0 && alignControlToTimeline)
++            else if (subBlockSizeToUse > 0 && (alignControlToTimeline || curved))
+             {
+                 // Modulated plugins: cut control blocks on the song's sample grid and evaluate at the grid
+                 // point, so the same song position gets the same value wherever playback or export starts.
+--- a/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
++++ b/modules/tracktion_engine/plugins/internal/tracktion_VolumeAndPan.cpp
+@@ -252,21 +252,52 @@
+             if (auto observer = liveGainObserver.load())
+                 observer (*volParam, consumedSliderPos, fc);
+ 
+-            smoothedGainL.applyGain (buffer->getWritePointer (0, fc.bufferStartSample), fc.bufferNumSamples);
+-
+-            if (numChansIn > 1)
++            if (fc.isPlaying && fc.bufferNumSamples > 0
++                && (volParam->hasCurvedAutomation() || panParam->hasCurvedAutomation()))
+             {
+-                smoothedGainR.applyGain (buffer->getWritePointer (1, fc.bufferStartSample), fc.bufferNumSamples);
+-
+-                // If the number of channels is greater than two, apply volume to the rest
+-                if (numChansIn > 2)
++                // Evaluate the native fader on the source timeline so gain
++                // does not depend on render/device buffer boundaries.
++                float gainL = 1, gainR = 1, gain = 1;
++                const auto step = fc.editTime.getLength() / static_cast<double> (fc.bufferNumSamples);
++                const auto sign = polarity ? -1.0f : 1.0f;
++                const auto law = getPanLaw();
++                for (int i = 0; i < fc.bufferNumSamples; ++i)
+                 {
+-                    auto originalGain = smoothedGain;
+-
+-                    for (int i = 2; i < numChansIn; ++i)
++                    const auto time = fc.editTime.getStart() + step * i;
++                    const auto position = volParam->getControlValueAt (time) + getVCAPosDelta (time);
++                    getGainsFromVolumeFaderPositionAndPan (position, panParam->getControlValueAt (time), law, gainL, gainR);
++                    buffer->getWritePointer (0, fc.bufferStartSample)[i] *= sign * gainL;
++                    if (numChansIn > 1)
++                        buffer->getWritePointer (1, fc.bufferStartSample)[i] *= sign * gainR;
++                    if (numChansIn > 2)
+                     {
+-                        smoothedGain = originalGain;
+-                        smoothedGain.applyGain (buffer->getWritePointer (i, fc.bufferStartSample), fc.bufferNumSamples);
++                        gain = volumeFaderPositionToGain (position);
++                        for (int ch = 2; ch < numChansIn; ++ch)
++                            buffer->getWritePointer (ch, fc.bufferStartSample)[i] *= sign * gain;
++                    }
++                }
++                smoothedGainL.setCurrentAndTargetValue (sign * gainL);
++                smoothedGainR.setCurrentAndTargetValue (sign * gainR);
++                smoothedGain.setCurrentAndTargetValue (sign * gain);
++            }
++            else
++            {
++                smoothedGainL.applyGain (buffer->getWritePointer (0, fc.bufferStartSample), fc.bufferNumSamples);
++
++                if (numChansIn > 1)
++                {
++                    smoothedGainR.applyGain (buffer->getWritePointer (1, fc.bufferStartSample), fc.bufferNumSamples);
++
++                    // If the number of channels is greater than two, apply volume to the rest
++                    if (numChansIn > 2)
++                    {
++                        auto originalGain = smoothedGain;
++
++                        for (int i = 2; i < numChansIn; ++i)
++                        {
++                            smoothedGain = originalGain;
++                            smoothedGain.applyGain (buffer->getWritePointer (i, fc.bufferStartSample), fc.bufferNumSamples);
++                        }
+                     }
+                 }
+             }
