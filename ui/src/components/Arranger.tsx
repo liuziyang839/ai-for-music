@@ -45,7 +45,7 @@ import { Select } from "./Select";
 import { MonitorButton, monitorMenuItems } from "./MonitorButton";
 import { dropSample, SAMPLE_DRAG } from "./SampleLibrary";
 import { rangeMenuItems } from "./RangeTool";
-import { curveValue, dragCurve } from "../lib/autoCurve";
+import { curveValue, dragCurve, segmentValue, type CurveWindow } from "../lib/autoCurve";
 import { dbToY, gainAt, placePoint, yToDb, type GainPoint } from "../lib/clipGain";
 import type { LibraryItem } from "../bridge/types";
 import { create } from "zustand";
@@ -536,12 +536,12 @@ export function Arranger() {
       ctx.beginPath();
       ctx.moveTo(-1, vy(pts[0].value));
       pts.forEach((pt, i) => {
-        const prev = pts[i - 1] as typeof pt & { curve?: number } | undefined;
+        const prev = pts[i - 1] as typeof pt & { curve?: number; curveWindow?: CurveWindow } | undefined;
         const c = prev?.curve ?? 0;
         if (prev && c) {
           const xa = b2x(prev.beat), xb = b2x(pt.beat);
           const steps = Math.max(4, Math.min(48, Math.round((xb - xa) / 4)));
-          for (let k = 1; k < steps; k++) ctx.lineTo(xa + (xb - xa) * k / steps, vy(curveValue(k / steps, prev.value, pt.value, c)));
+          for (let k = 1; k < steps; k++) ctx.lineTo(xa + (xb - xa) * k / steps, vy(segmentValue(k / steps, prev.value, pt.value, c, prev.curveWindow)));
         }
         ctx.lineTo(b2x(pt.beat), vy(pt.value));
       });
@@ -551,11 +551,11 @@ export function Arranger() {
       ctx.fillStyle = rgba(col, 0.12); ctx.fill();
       // curve handles at segment midpoints (drag up/down to bend, double-click to straighten)
       for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i] as { beat: number; value: number; curve?: number }, b = pts[i + 1];
+        const a = pts[i] as { beat: number; value: number; curve?: number; curveWindow?: CurveWindow }, b = pts[i + 1];
         if (a.value === b.value) continue;
         const xa = b2x(a.beat), xb = b2x(b.beat);
         if (xb - xa < 18 || xb < 0 || xa > w) continue;
-        const mx = (xa + xb) / 2, my = vy(curveValue(0.5, a.value, b.value, a.curve ?? 0));
+        const mx = (xa + xb) / 2, my = vy(segmentValue(0.5, a.value, b.value, a.curve ?? 0, a.curveWindow));
         ctx.beginPath(); ctx.moveTo(mx, my - 3.5); ctx.lineTo(mx + 3.5, my); ctx.lineTo(mx, my + 3.5); ctx.lineTo(mx - 3.5, my); ctx.closePath();
         ctx.fillStyle = a.curve ? col : rgba(col, 0.45); ctx.fill();
       }

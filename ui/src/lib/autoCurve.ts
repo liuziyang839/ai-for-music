@@ -49,3 +49,12 @@ export function dragCurve(start: number, from: number, to: number, dy: number, p
   const sign = to > from ? -1 : 1;
   return Math.max(-1, Math.min(1, Math.round((start + sign * (-dy / pixels)) * 100) / 100));
 }
+
+export type CurveWindow = { start: number; end: number; from: number; to: number };
+/** Like curveValue, but for a segment that keeps only a window of an original curved segment (after a range edit). */
+export function segmentValue(alpha: number, from: number, to: number, curve = 0, window?: CurveWindow | null): number {
+  if (!window) return curveValue(alpha, from, to, curve);
+  if (alpha <= 0) return from;
+  if (alpha >= 1) return to;
+  return curveValue(window.start + (window.end - window.start) * alpha, window.from, window.to, curve);
+}
