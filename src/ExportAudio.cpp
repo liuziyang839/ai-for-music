@@ -24,16 +24,15 @@ builtin::LoudnessReading measure(AudioFormatReader& reader) {
         meter.process(left, right, left, right, length);
         meter.drain();
     }
-    // Drain the interpolation tail without introducing another gated block.
+    // Flush a partial meter packet and the oversampling filter with zeros
+    // while leaving the integration windows limited to the actual audio.
     auto result = meter.loudness();
-    builtin::TruePeakDetector tail;
-    const auto length = (int)std::min<int64>(12, reader.lengthInSamples);
-    require(reader.read(&audio, 0, length, reader.lengthInSamples - length, true, true), "Could not measure export tail");
-    for (int c = 0; c < audio.getNumChannels(); ++c) {
-        for (int i = 0; i < length; ++i) tail.process(c, audio.getSample(c, i));
-        for (int i = 0; i < 12; ++i)
-            result.truePeak = std::max(result.truePeak, (double)Decibels::gainToDecibels(tail.process(c, 0).peak, -120.0f));
-    }
+    meter.setRunning(false);
+    audio.clear();
+    const auto* silence = audio.getReadPointer(0);
+    meter.process(silence, silence, silence, silence, blockSize);
+    meter.drain();
+    result.truePeak = meter.loudness().truePeak;
     return result;
 }
 
@@ -125,7 +124,7 @@ void encode(AudioFormatReader& source, const File& output, const AudioExportForm
     AudioBuffer<float> audio((int)source.numChannels, blockSize);
     AudioBuffer<int> integerAudio((int)source.numChannels, pcm16 ? blockSize : 0);
     std::vector<uint32> interleaved(aifc ? source.numChannels * blockSize : 0);
-    Random random(0x41464d);
+    Random random(output.getFullPathName().hashCode64());
     std::array<double, 2> error{};
     for (int64 frame = 0; frame < feedFrames; frame += blockSize) {
         const auto count = (int)std::min<int64>(blockSize, feedFrames - frame);

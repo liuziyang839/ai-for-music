@@ -22,7 +22,7 @@ def run(exe):
         expected = {
             'pitchbend': [point(.5, 12)],
             'pressure': [point(.625, 96)],
-            'timbre': [point(.75, 105)],
+            'timbre': [point(0, 78), point(.75, 105)],
         }
         for kind, points in expected.items():
             undo_redo(host, 'midi.note_expression_set', dict(clipId=cid, noteIndex=0, kind=kind, points=points))
@@ -30,8 +30,10 @@ def run(exe):
         before = clip(host, cid)['notes']
         for kind, points in expected.items():
             result = before[0]['expression'][kind]
-            assert len(result) == 1 and abs(result[0]['value'] - points[0]['value']) < 1e-5
-            assert result[0]['beat'] == points[0]['beat']
+            assert len(result) == len(points)
+            for actual, expected_point in zip(result, points):
+                assert actual['beat'] == expected_point['beat']
+                assert abs(actual['value'] - expected_point['value']) < 1e-5
         host.edit('midi.cc_set', dict(clipId=cid, lane='cc1', points=[point(.75, 23)]))
         print('PASS lower-zone settings, expression and undo')
 
@@ -43,8 +45,10 @@ def run(exe):
                 return False
             positive_bend = any(status == (0xe0 | c1) and abs((low | (high << 7)) - 12288) <= 1
                                 for status, low, high in events)
-            return positive_bend and {(0xe0 | c2, 0, 32), (0xd0 | c1, 96, 0), (0xb0 | c1, 74, 105),
-                                      (0xb0, 1, 23), (0xb0, 6, 15), (0xb0 | c1, 6, 24)} <= set(events)
+            initial_timbre = (0xb0 | c1, 74, 78)
+            return (positive_bend and {(0xe0 | c2, 0, 32), (0xd0 | c1, 96, 0), (0xb0 | c1, 74, 105),
+                                       (0xb0, 1, 23), (0xb0, 6, 15), (0xb0 | c1, 6, 24), initial_timbre} <= set(events)
+                    and events.index(initial_timbre) < events.index((0x90 | c1, 60, 90)))
 
         capture(host, track, expression, end=1.75)
         print('PASS distinct channels, per-note bend/pressure/timbre and global CC')

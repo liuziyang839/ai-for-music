@@ -77,13 +77,14 @@ int bendRange(te::MidiClip& clip) {
 }
 
 var midiControllerSnapshot(te::MidiClip& clip) {
+    auto result = object({});
+    if (clip.getSequence().getControllerEvents().isEmpty()) return result;
     std::map<int, std::vector<Point>> lanes;
     for (const auto* event : clip.getSequenceLooped().getControllerEvents())
         if (laneName(event->getType()).isNotEmpty())
             lanes[event->getType()].push_back({event->getBeatPosition().inBeats(),
                 controllerValue(event->getType(), event->getControllerValue())});
     const auto offset = clip.getOffsetInBeats().inBeats();
-    auto result = object({});
     for (const auto& [type, points] : lanes) {
         auto visible = windowPoints(points, offset, offset + clipLength(clip));
         if (!visible.isEmpty()) result.getDynamicObject()->setProperty(laneName(type), visible);
@@ -163,9 +164,16 @@ var executeMidiExpression(Session& session, const String& method, const var& p) 
             for (int i = state.getNumChildren(); --i >= 0;)
                 if (state.getChild(i).hasType(dimension->type)) state.removeChild(i, undo);
             for (auto point : points) {
+                const auto relativeBeat = point.beat + from - onset;
+                const auto value = point.value / dimension->maximum;
+                if (relativeBeat == 0 && !state.hasProperty(dimension->initial)) {
+                    // MPE instruments may latch timbre before handling Note On.
+                    state.setProperty(dimension->initial, value, undo);
+                    continue;
+                }
                 ValueTree child(dimension->type);
-                child.setProperty(te::IDs::b, point.beat + from - onset, nullptr);
-                child.setProperty(te::IDs::v, point.value / dimension->maximum, nullptr);
+                child.setProperty(te::IDs::b, relativeBeat, nullptr);
+                child.setProperty(te::IDs::v, value, nullptr);
                 state.appendChild(child, undo);
             }
             return true;

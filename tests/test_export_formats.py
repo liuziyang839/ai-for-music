@@ -123,6 +123,11 @@ def run(exe):
             assert abs(lufs - report['after']['integratedLufs']) <= .1, (lufs, report)
             print('PASS decoded loudness and true peak', target, round(lufs, 4), round(peak, 4))
 
+        tail_job = host.edit('render.start', dict(seconds=1.0004, bitDepth=32))['jobId']
+        tail = wait_for_job(host.client, tail_job)
+        assert tail['peak'] > .25 and tail['loudness']['after']['truePeakDb'] >= 20 * log10(tail['peak']) - .001, tail
+        print('PASS true peak includes the final partial meter block')
+
         options = dict(format='ogg', quality=7, loudness=dict(targetLufs=-14, truePeakDb=-1, mode='normalize'))
         stem = host.edit('render.stems', dict(startBeat=0, endBeat=4, trackIds=[track], **options))['jobId']
         manifest = wait_for_job(host.client, stem)

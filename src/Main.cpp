@@ -309,7 +309,7 @@ private:
     File resultFile;
     double started = 0;
     bool quitDeferred = false;
-    bool rendersSlicePads() const { return args.size() >= 11 && args[7] == "clip_pads"; }
+    bool rendersSlicePads() const { return args.size() == 11 && args[7] == "clip_pads"; }
     void finish(var result) {
         resultFile.replaceWithText(JSON::toString(result, false));
         setApplicationReturnValue((bool)result["ok"] ? 0 : 1); stopTimer(); quit();
@@ -455,7 +455,7 @@ private:
             const bool isFlac = format.name == "flac";
             var exportMetadata = object({});
             const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
-            const bool needsPreroll = args.size() >= 11 && args[7].startsWith("track_") && startSeconds > 0.0;
+            const bool needsPreroll = args.size() == 11 && args[7].startsWith("track_") && startSeconds > 0.0;
             params.destFile = needsPreroll ? destination.getSiblingFile(destination.getFileNameWithoutExtension() + ".preroll.wav") : destination;
             if (transcode) params.destFile = floatExportSource(destination);
             params.audioFormat = isFlac && !transcode ? static_cast<AudioFormat*>(&flac) : static_cast<AudioFormat*>(&wav);
@@ -465,7 +465,7 @@ private:
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
             params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
                 te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
-            const bool stemInput = args.size() >= 11 && args[7] == "clip_separation";
+            const bool stemInput = args.size() == 11 && args[7] == "clip_separation";
             params.usePlugins = !rendersSlicePads() && !stemInput;
             params.useMasterPlugins = !stemInput && (args.size() < 11 || args[8] == "master");
             params.canRenderInMono = rendersSlicePads();
