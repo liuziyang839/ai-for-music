@@ -45,6 +45,8 @@ import { Select } from "./Select";
 import { MonitorButton, monitorMenuItems } from "./MonitorButton";
 import { dropSample, SAMPLE_DRAG } from "./SampleLibrary";
 import { rangeMenuItems } from "./RangeTool";
+import { curveValue, dragCurve } from "../lib/autoCurve";
+import { dbToY, gainAt, placePoint, yToDb, type GainPoint } from "../lib/clipGain";
 import type { LibraryItem } from "../bridge/types";
 import { create } from "zustand";
 
@@ -59,10 +61,11 @@ type Drag =
   | { kind: "resize"; id: string; start: number; length: number }
   | { kind: "fade"; id: string; side: FadeSide; beat: number }
   | { kind: "gain"; id: string; db: number }
+  | { kind: "genv"; id: string; points: GainPoint[] }
   | { kind: "range"; start: number; end: number }
   | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "draw"; trackIndex: number; start: number; length: number }
-  | { kind: "auto"; trackId: string; points: { beat: number; value: number }[] }
+  | { kind: "auto"; trackId: string; points: { beat: number; value: number; curve?: number }[] }
   | null;
 
 interface Row { t: Track; i: number; y: number; h: number; th: number; lane: string | null }
@@ -474,6 +477,22 @@ export function Arranger() {
           drawEnvelope(fadeX(first), fadeX(last), cy, y + ch, side, incoming ? c.fadeInCurve : c.fadeOutCurve, T.regionInk, x, x + cw);
         }
       }
+      if (c.type === "audio") {
+        const env: GainPoint[] = d?.kind === "genv" && d.id === c.id ? d.points : ((c as { gainEnvelope?: GainPoint[] }).gainEnvelope ?? []);
+        if (env.length || (st.tool === "draw" && ch >= 30)) {
+          const et = y + 17, eh = ch - 20;
+          const ex = (beat: number) => x + (beat / Math.max(c.lengthBeats, 1e-6)) * cw;
+          ctx.strokeStyle = "rgba(255,214,90,.95)"; ctx.lineWidth = 1.4;
+          if (!env.length) ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(x, dbToY(gainAt(env, 0), et, eh));
+          for (const pt of env) ctx.lineTo(ex(pt.beatInClip), dbToY(pt.gainDb, et, eh));
+          ctx.lineTo(x + cw, dbToY(gainAt(env, c.lengthBeats), et, eh)); ctx.stroke(); ctx.setLineDash([]);
+          for (const pt of env) {
+            ctx.beginPath(); ctx.arc(ex(pt.beatInClip), dbToY(pt.gainDb, et, eh), 3, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255,214,90,1)"; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 1; ctx.stroke();
+          }
+        }
+      }
       ctx.restore();
       if (selected) {
         roundRect(ctx, x, y, cw, ch, 4);
@@ -513,14 +532,33 @@ export function Arranger() {
         ctx.fillText("点击添加自动化点 · 画笔工具拖动可连续绘制", 10, top + hh / 2);
         return;
       }
-      // fill + line
+      // fill + line (curved segments are sampled with the engine's curve shape)
       ctx.beginPath();
       ctx.moveTo(-1, vy(pts[0].value));
-      for (const pt of pts) ctx.lineTo(b2x(pt.beat), vy(pt.value));
+      pts.forEach((pt, i) => {
+        const prev = pts[i - 1] as typeof pt & { curve?: number } | undefined;
+        const c = prev?.curve ?? 0;
+        if (prev && c) {
+          const xa = b2x(prev.beat), xb = b2x(pt.beat);
+          const steps = Math.max(4, Math.min(48, Math.round((xb - xa) / 4)));
+          for (let k = 1; k < steps; k++) ctx.lineTo(xa + (xb - xa) * k / steps, vy(curveValue(k / steps, prev.value, pt.value, c)));
+        }
+        ctx.lineTo(b2x(pt.beat), vy(pt.value));
+      });
       ctx.lineTo(w + 1, vy(pts[pts.length - 1].value));
       ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.lineTo(w + 1, top + hh); ctx.lineTo(-1, top + hh); ctx.closePath();
       ctx.fillStyle = rgba(col, 0.12); ctx.fill();
+      // curve handles at segment midpoints (drag up/down to bend, double-click to straighten)
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i] as { beat: number; value: number; curve?: number }, b = pts[i + 1];
+        if (a.value === b.value) continue;
+        const xa = b2x(a.beat), xb = b2x(b.beat);
+        if (xb - xa < 18 || xb < 0 || xa > w) continue;
+        const mx = (xa + xb) / 2, my = vy(curveValue(0.5, a.value, b.value, a.curve ?? 0));
+        ctx.beginPath(); ctx.moveTo(mx, my - 3.5); ctx.lineTo(mx + 3.5, my); ctx.lineTo(mx, my + 3.5); ctx.lineTo(mx - 3.5, my); ctx.closePath();
+        ctx.fillStyle = a.curve ? col : rgba(col, 0.45); ctx.fill();
+      }
       for (const pt of pts) {
         const x = b2x(pt.beat);
         if (x < -6 || x > w + 6) continue;
@@ -637,6 +675,7 @@ export function Arranger() {
     }, () => setCursor("default"));
   };
 
+  const lastCurveClick = useRef({ key: "", at: 0 });
   const laneEdit = (e: React.PointerEvent, row: Row, x: number, y: number) => {
     const param = row.lane!;
     const top = rulerHeight + row.y - view.current.scrollY + row.th + 4, hh = LANE_H - 9;
@@ -644,6 +683,36 @@ export function Arranger() {
     const existing = [...(row.t.automation?.find((a) => a.param === param)?.points ?? [])].sort((a, b) => a.beat - b.beat);
     const g = snap || 0.25;
     const nearest = existing.findIndex((pt) => Math.abs(b2x(pt.beat) - x) < 7 && Math.abs(top + (1 - pt.value) * hh - y) < 7);
+    // Segment curve handle: drag vertically to bend, double-click to straighten (Cubase / Logic curved automation).
+    const handle = nearest < 0 && tool !== "draw" && e.button === 0 ? existing.findIndex((a, i) => {
+      const b = existing[i + 1];
+      if (!b || a.value === b.value) return false;
+      const xa = b2x(a.beat), xb = b2x(b.beat);
+      if (xb - xa < 18) return false;
+      const c = (a as { curve?: number }).curve ?? 0;
+      return Math.abs((xa + xb) / 2 - x) < 7 && Math.abs(top + (1 - curveValue(0.5, a.value, b.value, c)) * hh - y) < 7;
+    }) : -1;
+    if (handle >= 0) {
+      const a = existing[handle] as { beat: number; value: number; curve?: number }, b = existing[handle + 1];
+      const c0 = a.curve ?? 0;
+      const now = performance.now();
+      if (lastCurveClick.current.key === `${row.t.id}:${handle}` && now - lastCurveClick.current.at < 350) {
+        lastCurveClick.current = { key: "", at: 0 };
+        if (c0) void cmd("automation.point_curve", { trackId: row.t.id, param, index: handle, curve: 0 });
+        return;
+      }
+      lastCurveClick.current = { key: `${row.t.id}:${handle}`, at: now };
+      e.preventDefault();
+      let c = c0;
+      dragPointer(e, (_dx, dy) => {
+        c = dragCurve(c0, a.value, b.value, dy);
+        drag.current = { kind: "auto", trackId: row.t.id, points: existing.map((p, i) => (i === handle ? { ...p, curve: c } : p)) };
+      }, () => {
+        drag.current = null;
+        if (c !== c0) void cmd("automation.point_curve", { trackId: row.t.id, param, index: handle, curve: c });
+      }, () => { drag.current = null; });
+      return;
+    }
     const commit = (pts: { beat: number; value: number }[]) => {
       const sorted = [...pts].sort((a, b) => a.beat - b.beat);
       drag.current = { kind: "auto", trackId: row.t.id, points: sorted };
@@ -801,6 +870,37 @@ export function Arranger() {
       return;
     }
     if (tool === "mute" && h) { cmd("clip.mute", { clipId: h.clip.id, enabled: !h.clip.muted }); return; }
+    if (h && h.clip.type === "audio" && (tool === "draw" || tool === "erase")) {
+      // Clip gain envelope: pencil adds / drags points (Shift: no snap), right-click or eraser removes a point.
+      const clip = h.clip;
+      const row = rows.find((r) => r.t.id === h.track.id);
+      if (row) {
+        const top = rulerHeight + row.y - view.current.scrollY + 1.5 + 17, eh = row.th - 3 - 20;
+        const env = [...((clip as { gainEnvelope?: GainPoint[] }).gainEnvelope ?? [])];
+        const cx = (b: number) => b2x(clip.startBeat + b);
+        const near = env.findIndex((pt) => Math.abs(cx(pt.beatInClip) - x) < 7 && Math.abs(dbToY(pt.gainDb, top, eh) - y) < 7);
+        const save = (points: GainPoint[]) => cmd("clip.gain_envelope_set", { clipId: clip.id, points }).finally(() => { drag.current = null; });
+        if (tool === "erase" || e.button === 2) {
+          if (near >= 0) { e.preventDefault(); void save(env.filter((_, i) => i !== near)); return; }
+          if (tool === "draw") return;
+        } else {
+          e.preventDefault();
+          st.selectClips([clip.id]);
+          const g = snap || 0.25;
+          const beatAt = (px: number, free: boolean) => {
+            const b = x2b(px) - clip.startBeat;
+            return free ? b : snapBeat(clip.startBeat + b, g, session) - clip.startBeat;
+          };
+          let state = near >= 0 ? { points: env, index: near } : placePoint(env, -1, beatAt(x, e.shiftKey), yToDb(y, top, eh), clip.lengthBeats);
+          drag.current = { kind: "genv", id: clip.id, points: state.points };
+          dragPointer(e, (dx, dy, ev) => {
+            state = placePoint(state.points, state.index, beatAt(x + dx, ev.shiftKey), yToDb(y + dy, top, eh), clip.lengthBeats);
+            drag.current = { kind: "genv", id: clip.id, points: state.points };
+          }, () => void save(state.points), () => { drag.current = null; });
+          return;
+        }
+      }
+    }
     if (tool === "erase") {
       const doomed = new Set<string>();
       if (h) doomed.add(h.clip.id);
