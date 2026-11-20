@@ -110,7 +110,7 @@ export function askUnsaved(name: string, verb: string): Promise<UnsavedChoice | 
 
 type TextAsk = { title: string; label: string; value: string; ok: string; hint?: string; validate?: (v: string) => string; resolve: (v: string | null) => void } | null;
 const useTextAsk = create<{ ask: TextAsk }>(() => ({ ask: null }));
-function askText(o: Omit<NonNullable<TextAsk>, "resolve">): Promise<string | null> {
+export function askText(o: Omit<NonNullable<TextAsk>, "resolve">): Promise<string | null> {
   return new Promise(resolve => useTextAsk.setState({ ask: { ...o, resolve } }));
 }
 

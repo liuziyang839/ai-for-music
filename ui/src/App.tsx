@@ -7,6 +7,8 @@ import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./compon
 import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
 import { ChordMidiDialog } from "./components/ChordMidi";
+import { openShortcuts, ShortcutsDialog } from "./components/Shortcuts";
+import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
 import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
@@ -222,6 +224,13 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出混音"], ["Ctrl+Shift+E", "分轨导出"], ["Ctrl+T", "新建乐器轨"]]],
 ];
 
+/** Shows a user's own key where the help table lists a rebindable command's built-in key. */
+function custom(key: string) {
+  const b = loadBindings();
+  const c = COMMANDS.find((x) => x.key === key);
+  return c && b[c.id] !== undefined ? (effectiveKey(c, b) || "无") : key;
+}
+
 function Help() {
   const show = useStore((s) => s.showHelp);
   const set = useStore((s) => s.set);
@@ -229,12 +238,14 @@ function Help() {
   return (
     <div className="modal-back" onPointerDown={() => set({ showHelp: false })}>
       <div className="modal" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="phead"><span className="title">快捷键</span><button className="btn flat icon small" onClick={() => set({ showHelp: false })}><I.X size={13} /></button></div>
+        <div className="phead"><span className="title">快捷键</span><span style={{ flex: 1 }} />
+          <button className="btn small" onClick={openShortcuts}><I.Keyboard size={12} />自定义…</button>
+          <button className="btn flat icon small" onClick={() => set({ showHelp: false })}><I.X size={13} /></button></div>
         <div className="body">
           {SHORTCUTS.map(([group, rows]) => (
             <div key={group}>
               <h4>{group}</h4>
-              {rows.map(([k, d]) => <div key={k} className="krow"><span>{d}</span><kbd>{k}</kbd></div>)}
+              {rows.map(([k, d]) => <div key={k} className="krow"><span>{d}</span><kbd>{custom(k)}</kbd></div>)}
             </div>
           ))}
         </div>
@@ -250,7 +261,11 @@ function Toasts() {
 
 function useShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (raw: KeyboardEvent) => {
+      // User key bindings: translate to the built-in key (or swallow a key that was moved elsewhere).
+      const mapped = applyKeymap(raw);
+      if (!mapped) return;
+      const e = mapped as KeyboardEvent;
       const st = useStore.getState();
       if (st.showSettings) {
         if (e.key === "Escape") st.set({ showSettings: false });
@@ -436,6 +451,7 @@ export function App() {
       <Recovery />
       <ProjectDialogs />
       <ChordMidiDialog />
+      <ShortcutsDialog />
       <PluginIsolationSuggestion />
       <PluginProcesses />
       <FileExchange />

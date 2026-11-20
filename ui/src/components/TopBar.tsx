@@ -15,6 +15,8 @@ import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
 import { openMixAssistant } from "./MixAssistant";
 import { openSampleLibrary } from "./SampleLibrary";
+import { openShortcuts } from "./Shortcuts";
+import { WorkspaceButton, workspaceMenu } from "./Workspaces";
 import { browseAndOpenProject, closeProject, exportArchive, HomeIcon, importArchive, openHub, openMediaManager, openNewProject, openTemplateSave, openVersions, saveProject } from "./ProjectHub";
 
 export const openProject = browseAndOpenProject;
@@ -269,6 +271,9 @@ function Menus() {
     return [
       { label: mark(st.browserOpen) + "浏览器", action: () => set({ browserOpen: !st.browserOpen }) },
       { label: "　 采样库", kbd: "F5", action: openSampleLibrary },
+      { label: "　 自定义快捷键…", action: openShortcuts },
+      { sep: true },
+      ...workspaceMenu(),
       { label: mark(st.inspectorOpen) + "检查器", kbd: "F6", action: () => set({ inspectorOpen: !st.inspectorOpen }) },
       { sep: true },
       { label: mark(st.dockOpen && st.dock === "editor") + "钢琴卷帘", kbd: "F7", action: () => set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }) },
@@ -355,6 +360,7 @@ export function TopBar() {
           <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP
         </span>
         <span className="vsep" />
+        <WorkspaceButton />
         <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器（F5 打开采样库）" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
         <button className={"btn icon" + (ui.editor ? " on" : "")} title="钢琴卷帘 (F7)" onClick={() => set({ dockOpen: !ui.editor, dock: "editor" })}><I.Piano size={15} /></button>
         <button className={"btn icon" + (ui.mixer ? " on" : "")} title="混音台 (F3)" onClick={() => set({ dockOpen: !ui.mixer, dock: "mixer" })}><I.Sliders size={15} /></button>
