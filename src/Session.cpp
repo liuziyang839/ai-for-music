@@ -1,3 +1,4 @@
+#include "ExportFormat.h"
 #include "RecordingInput.h"
 #include "SampleLibrary.h"
 #include "ProjectHistory.h"
@@ -344,6 +345,8 @@ Session::~Session() {
         if (j->pitch && !j->process.isRunning()) cleanPitch(*j);
         if (j->kind == "render" && !j->process.isRunning()) {
             j->snapshotFile.deleteFile();
+            floatExportSource(j->outputFile).deleteFile();
+            exportStage(j->outputFile).deleteFile();
             if (!j->collected && !(bool)JSON::parse(j->resultFile)["ok"]) j->outputFile.deleteFile();
         }
     }

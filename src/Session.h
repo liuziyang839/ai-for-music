@@ -348,6 +348,8 @@ private:
         var rangeMarker, playbackOrder;
         double startBeat = 0, endBeat = 0, tailSeconds = 0, startSeconds = 0, seconds = 0;
         int sampleRate = 48000, bitDepth = 32;
+        String audioFormat, workerOptions;
+        bool floatingPoint = true;
         juce::int64 frames = 0;
         std::vector<StemTarget> targets;
         juce::Array<var> files;

@@ -1,3 +1,4 @@
+#include "ExportAudio.h"
 #include "ProjectHub.h"
 #include "Commands.h"
 #include "VcaControls.h"
@@ -119,7 +120,7 @@ public:
             File(args[2]).replaceWithText(JSON::toString(object({{"error", error}})));
             quit(); return;
         }
-        if ((args.size() == 6 || args.size() == 7 || args.size() == 11) && args[0] == "--render") {
+        if ((args.size() == 6 || args.size() == 7 || args.size() == 11 || args.size() == 12) && args[0] == "--render") {
             resultFile = File(args[4]);
             try {
                 // Offline child processes never read or write the user's engine preferences.
@@ -133,8 +134,8 @@ public:
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);
                 refreshVcaControls(*worker->edit);
-                if (args.size() == 11 && args[7] == "cue") prepareCueRender(*worker->edit, args[8]);
-                else if (args.size() == 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
+                if (args.size() >= 11 && args[7] == "cue") prepareCueRender(*worker->edit, args[8]);
+                else if (args.size() >= 11 && args[8] != "master" && !rendersSlicePads()) isolateStem(args[7], args[8]);
                 worker->edit->initialiseAllPlugins();
                 started = Time::getMillisecondCounterHiRes(); startTimer(100);
             } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
@@ -308,7 +309,7 @@ private:
     File resultFile;
     double started = 0;
     bool quitDeferred = false;
-    bool rendersSlicePads() const { return args.size() == 11 && args[7] == "clip_pads"; }
+    bool rendersSlicePads() const { return args.size() >= 11 && args[7] == "clip_pads"; }
     void finish(var result) {
         resultFile.replaceWithText(JSON::toString(result, false));
         setApplicationReturnValue((bool)result["ok"] ? 0 : 1); stopTimer(); quit();
@@ -440,28 +441,48 @@ private:
             FlacAudioFormat flac;
             te::Renderer::Parameters params(*worker->edit);
             const File destination(args[2]);
-            const bool isFlac = destination.hasFileExtension("flac");
+            AudioExportFormat format{destination.getFileExtension().substring(1).toLowerCase(),
+                args.size() >= 11 ? args[9].getIntValue() : 48000, args.size() >= 11 ? args[10].getIntValue() : 24};
+            if (args.size() == 12) {
+                const auto options = JSON::parse(args[11]);
+                require(options.isObject(), "Invalid export worker options");
+                format.quality = options["quality"];
+                format.bitrateKbps = options["bitrateKbps"];
+                format.dither = options["dither"].toString();
+                format.loudness = options["loudness"];
+            }
+            const bool transcode = args.size() == 12 && format.needsFloatSource();
+            const bool isFlac = format.name == "flac";
+            var exportMetadata = object({});
             const double startSeconds = args.size() >= 7 ? args[6].getDoubleValue() : 0.0;
-            const bool needsPreroll = args.size() == 11 && args[7].startsWith("track_") && startSeconds > 0.0;
+            const bool needsPreroll = args.size() >= 11 && args[7].startsWith("track_") && startSeconds > 0.0;
             params.destFile = needsPreroll ? destination.getSiblingFile(destination.getFileNameWithoutExtension() + ".preroll.wav") : destination;
-            params.audioFormat = isFlac ? static_cast<AudioFormat*>(&flac) : static_cast<AudioFormat*>(&wav);
-            params.bitDepth = args.size() == 11 ? args[10].getIntValue() : 24;
-            params.sampleRateForAudio = args.size() == 11 ? args[9].getDoubleValue() : 48000;
+            if (transcode) params.destFile = floatExportSource(destination);
+            params.audioFormat = isFlac && !transcode ? static_cast<AudioFormat*>(&flac) : static_cast<AudioFormat*>(&wav);
+            params.bitDepth = transcode ? 32 : format.bitDepth;
+            params.sampleRateForAudio = format.sampleRate;
             params.blockSizeForAudio = shouldRenderSceneSlots(*worker->edit) ? 256 : offlineRenderBlockSize;
             params.tracksToDo = te::toBitSet(te::getAllTracks(*worker->edit));
             params.time = {te::TimePosition::fromSeconds(needsPreroll ? 0.0 : startSeconds),
                 te::TimePosition::fromSeconds(startSeconds + args[3].getDoubleValue())};
-            const bool stemInput = args.size() == 11 && args[7] == "clip_separation";
+            const bool stemInput = args.size() >= 11 && args[7] == "clip_separation";
             params.usePlugins = !rendersSlicePads() && !stemInput;
-            params.useMasterPlugins = !stemInput && (args.size() != 11 || args[8] == "master");
+            params.useMasterPlugins = !stemInput && (args.size() < 11 || args[8] == "master");
             params.canRenderInMono = rendersSlicePads();
-            if (args.size() == 11) params.channelConfig = te::ChannelConfiguration::stereo();
+            if (args.size() >= 11) params.channelConfig = te::ChannelConfiguration::stereo();
             const te::Edit::ScopedRenderStatus renderStatus(*worker->edit, false);
             te::Renderer::RenderTask task("Export", params, nullptr, nullptr);
             while (task.runJob() == ThreadPoolJob::jobNeedsRunningAgain) {}
             require(task.errorMessage.isEmpty() && params.destFile.existsAsFile(), "Render failed: " + task.errorMessage);
             if (needsPreroll) trimPreroll(wav, params.destFile, destination, startSeconds);
             AudioFormatManager formats; formats.registerBasicFormats();
+            if (transcode) {
+                std::unique_ptr<AudioFormatReader> source(formats.createReaderFor(params.destFile));
+                require(source && source->lengthInSamples > 0 && source->numChannels == 2, "Could not read float export source");
+                encodeExport(*source, destination, format, *exportMetadata.getDynamicObject());
+                source.reset();
+                require(params.destFile.deleteFile(), "Could not remove float export source");
+            }
             std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(destination));
             require(reader && reader->lengthInSamples > 0, "No audio frames were rendered");
             AudioBuffer<float> buffer((int)reader->numChannels, 4096);
@@ -477,11 +498,14 @@ private:
             if (rendersSlicePads()) writeSlicePadFiles(*reader, destination.getParentDirectory(), args[8]);
             Array<var> missing;
             for (const auto& name : missingPlugins) missing.add(name);
-            finish(object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
+            auto result = object({{"ok", true}, {"path", destination.getFullPathName()}, {"sampleRate", reader->sampleRate},
                 {"frames", reader->lengthInSamples}, {"channels", (int)reader->numChannels}, {"bitDepth", (int)reader->bitsPerSample},
-                {"floatingPoint", reader->usesFloatingPointData}, {"audioFormat", isFlac ? "flac" : "wav"},
+                {"floatingPoint", reader->usesFloatingPointData}, {"audioFormat", format.name},
                 {"peakWorkingSetBytes", renderPeakMemory()}, {"peak", peak}, {"rms", std::sqrt(energy / jmax((int64)1, samples))},
-                {"missingPlugins", missing}, {"missingPluginErrors", missingPluginErrors}}));
+                {"missingPlugins", missing}, {"missingPluginErrors", missingPluginErrors}});
+            if (args.size() == 12)
+                result.getDynamicObject()->setProperty("loudness", transcode ? exportMetadata["loudness"] : measureExportLoudness(*reader));
+            finish(result);
         } catch (const std::exception& ex) { finish(object({{"ok", false}, {"error", ex.what()}})); }
     }
 };
