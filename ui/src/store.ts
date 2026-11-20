@@ -296,6 +296,7 @@ export async function togglePlayback() {
 }
 
 export function translateError(e: string): string {
+  if (e === "no_midi_input") return "???????????? MIDI ???????? MIDI ????????";
   const map: [RegExp, string][] = [
     [/^unsaved_changes$/, "工程有未保存的改动"],
     [/^Project manifest is missing$/i, "找不到工程清单"],

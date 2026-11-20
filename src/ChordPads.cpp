@@ -894,7 +894,7 @@ double currentRecordingEditSeconds(te::Edit& edit) {
 }
 
 void writeRecordedEventsToClip(te::Edit& edit, te::MidiClip& clip, const std::vector<RecordedMidiEvent>& events,
-                               double startSec, double endSec) {
+                               double startSec, double endSec, bool append = false) {
     Array<var> notes;
     std::map<std::pair<int, int>, std::pair<double, int>> openNotes;
     const double clipStartBeat = timeBeat(edit, te::TimePosition::fromSeconds(startSec));
@@ -902,8 +902,9 @@ void writeRecordedEventsToClip(te::Edit& edit, te::MidiClip& clip, const std::ve
     const double maxLengthBeats = std::max(0.0625, clipEndBeat - clipStartBeat);
 
     auto flushNote = [&](int pitch, double onsetSec, double releaseSec, int velocity) {
-        const double clampedStartSec = std::clamp(onsetSec, startSec, endSec);
-        const double clampedEndSec = std::clamp(releaseSec, clampedStartSec + 0.005, endSec);
+        if (onsetSec >= endSec || releaseSec <= startSec) return;
+        const double clampedStartSec = std::max(onsetSec, startSec);
+        const double clampedEndSec = std::min(endSec, std::max(releaseSec, clampedStartSec + 0.005));
         const double sb = std::max(0.0, timeBeat(edit, te::TimePosition::fromSeconds(clampedStartSec)) - clipStartBeat);
         const double eb = std::min(maxLengthBeats, timeBeat(edit, te::TimePosition::fromSeconds(clampedEndSec)) - clipStartBeat);
         const double len = std::max(0.01, eb - sb);
@@ -935,7 +936,15 @@ void writeRecordedEventsToClip(te::Edit& edit, te::MidiClip& clip, const std::ve
     for (const auto& [key, prev] : openNotes)
         flushNote(key.second, prev.first, endSec, prev.second);
 
-    replaceMidiNotes(clip, notes);
+    if (!append) {
+        replaceMidiNotes(clip, notes);
+    } else {
+        for (const auto& note : notes)
+            clip.getSequence().addNote((int)note["pitch"],
+                te::BeatPosition::fromBeats((double)note["startBeat"]) + clip.getOffsetInBeats(),
+                te::BeatDuration::fromBeats((double)note["lengthBeats"]), (int)note["velocity"], 0,
+                &edit.getUndoManager());
+    }
 }
 } // namespace
 
@@ -1154,19 +1163,17 @@ void finalizeChordPadsRecording(te::Edit& edit, te::TimePosition start, te::Time
         std::vector<RecordedMidiEvent> events;
         if (auto* proc = processor(*track))
             events = proc->endRecording(endSec);
+        const bool replaceNativeNotes = !events.empty();
         {
             const ScopedLock guard(fallbackLock());
             auto it = fallbackStates().find(track->itemID.getRawID());
             if (it != fallbackStates().end()) {
                 it->second.recording = false;
-                if (events.empty() && !it->second.recordedEvents.empty())
-                    events = std::move(it->second.recordedEvents);
+                events.insert(events.end(), it->second.recordedEvents.begin(), it->second.recordedEvents.end());
                 it->second.recordedEvents.clear();
             }
         }
-        if (discard) continue;
-        const bool chordPadsEnabled = processor(*track) != nullptr && processor(*track)->isEnabled();
-        if (!chordPadsEnabled && events.empty()) continue;
+        if (discard || events.empty() || !(bool)track->state["AFM_ARMED"]) continue;
 
         std::stable_sort(events.begin(), events.end(), [](const auto& a, const auto& b) {
             return a.editSeconds < b.editSeconds;
@@ -1181,13 +1188,12 @@ void finalizeChordPadsRecording(te::Edit& edit, te::TimePosition start, te::Time
         }
 
         if (targetClip) {
-            if (events.empty()) {
-                targetClip->removeFromParent();
-            } else {
-                const auto pos = targetClip->getPosition();
-                writeRecordedEventsToClip(edit, *targetClip, events, pos.getStart().inSeconds(), pos.getEnd().inSeconds());
-            }
-        } else if (!events.empty() && (bool)track->state["AFM_ARMED"]) {
+            // Preserve the native take's timeline and input notes when only
+            // the supplemental path (audition or fallback pads) has events.
+            const auto pos = targetClip->getPosition();
+            writeRecordedEventsToClip(edit, *targetClip, events, pos.getStart().inSeconds(),
+                pos.getEnd().inSeconds(), !replaceNativeNotes);
+        } else {
             auto created = track->insertMIDIClip(track->getName() + " Recording",
                 {te::TimePosition::fromSeconds(startSec), te::TimePosition::fromSeconds(endSec)}, nullptr);
             if (created)
@@ -1270,8 +1276,13 @@ var chordPadsCommand(Session& session, const String& method, const var& p) {
             track.injectLiveMidiMessage(MidiMessage::controllerEvent(1, 64, down ? 127 : 0), fb.source);
             fb.auditionPedal = down;
         };
+        const auto emitNote = [&](const MidiMessage& note) {
+            track.injectLiveMidiMessage(note, fb.source);
+            if (fb.recording && transport.isRecording() && (bool)track.state["AFM_ARMED"])
+                fb.recordedEvents.push_back({note, currentRecordingEditSeconds(*session.edit)});
+        };
         const auto release = [&](const std::vector<int>& notes) {
-            for (int n : notes) track.injectLiveMidiMessage(MidiMessage::noteOff(1, n), fb.source);
+            for (int n : notes) emitNote(MidiMessage::noteOff(1, n));
         };
         if (p.hasProperty("stopAll") && boolField(p, "stopAll")) {
             for (const auto& [voice, notes] : fb.auditionVoices) release(notes);
@@ -1302,7 +1313,7 @@ var chordPadsCommand(Session& session, const String& method, const var& p) {
             if (sustain) { pedal(false); pedal(true); }
             else if (fb.auditionPedal) pedal(false);
             for (int n : notes) {
-                track.injectLiveMidiMessage(MidiMessage::noteOn(1, n, (uint8)velocity), fb.source);
+                emitNote(MidiMessage::noteOn(1, n, (uint8)velocity));
                 played.add(n);
             }
             fb.auditionVoices[voice] = std::move(notes);
@@ -1329,9 +1340,9 @@ var chordPadsCommand(Session& session, const String& method, const var& p) {
         transport.ensureContextAllocated();
         session.edit->dispatchPendingUpdatesSynchronously();
         const double editSec = currentRecordingEditSeconds(*session.edit);
-        const bool isRec = transport.isRecording();
+        const bool isRec = transport.isRecording() && (bool)track.state["AFM_ARMED"];
 
-        if (existing && existing->isEnabled()) {
+        if (existing && existing->isEnabled() && existing->stored().enabled && existing->isInAudioGraph()) {
             return existing->triggerFromUI(padIndex, on, velocity, editSec, isRec);
         }
 

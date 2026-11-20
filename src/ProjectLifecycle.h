@@ -1,5 +1,6 @@
 // Session project operations compiled with Commands.cpp.
 #pragma once
+#include "RecordingInput.h"
 #include "ProjectCopies.h"
 #include "ProjectRecovery.h"
 #include "CueMix.h"
@@ -48,6 +49,7 @@ ValueTree builtinTemplateState(Session& session, const String& id, const File& f
         auto* track = te::getAudioTracks(*edit).getLast();
         track->setName(name);
         track->state.setProperty("AFM_KIND", kind, nullptr);
+        if (kind == "instrument") track->state.setProperty("AFM_INPUT", allMidiInputId, nullptr);
         track->getVolumePlugin()->setVolumeDb(kind == "group" ? 0.0f : -12.0f);
         if (device.isNotEmpty()) {
             auto plugin = insertTemplatePlugin(*edit, track->pluginList, device);

@@ -1,3 +1,4 @@
+#include "RecordingInput.h"
 #include "Commands.h"
 #include "ProjectLifecycle.h"
 #include "TextSave.h"
@@ -212,6 +213,7 @@ var Session::execute(const String& method, const var& p) {
         auto* t = te::getAudioTracks(*edit).getLast();
         t->setName(name); t->setColour(colour);
         t->state.setProperty("AFM_KIND", kind, &edit->getUndoManager());
+        if (kind == "instrument") t->state.setProperty("AFM_INPUT", allMidiInputId, &edit->getUndoManager());
         t->state.setProperty(outputRouteProperty, "master", &edit->getUndoManager());
         t->getVolumePlugin()->setVolumeDb(mixerTrack ? 0.0f : -12.0f);
         if (bus >= 0) addReturnInput(*t, bus);

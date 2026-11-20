@@ -1275,7 +1275,7 @@ export interface AvailablePlugin {
 }
 
 export interface Response<T = any> {
-  errorCode?: "unsaved_changes";
+  errorCode?: "unsaved_changes" | "no_midi_input";
   projectName?: string;
   id: string;
   ok: boolean;

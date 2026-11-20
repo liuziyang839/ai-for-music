@@ -1,3 +1,4 @@
+#include "RecordingInput.h"
 #include "Commands.h"
 #include "ParallelRacks.h"
 #include "AudioDevices.h"
@@ -309,9 +310,6 @@ Array<te::InputDevice*> Session::availableInputs() const {
     const auto* hardware = manager.deviceManager.getCurrentAudioDevice();
     const auto activeChannels = hardware ? hardware->getActiveInputChannels() : BigInteger();
     Array<te::InputDevice*> inputs;
-    bool hasPhysicalMidi = false;
-    for (auto device : manager.getMidiInDevices())
-        hasPhysicalMidi |= device->getDeviceType() == te::InputDevice::physicalMidiDevice && device->isAvailableToEdit();
     for (int i = 0; i < manager.getNumInputDevices(); ++i) {
         auto* device = manager.getInputDevice(i);
         if (!device || device->isTrackDevice()) continue;
@@ -322,9 +320,9 @@ Array<te::InputDevice*> Session::availableInputs() const {
             })) continue;
         }
         if (auto* virtualMidi = dynamic_cast<te::VirtualMidiInputDevice*>(device)) {
-            // An aggregate without a physical source cannot record anything.
+            // The aggregate anchors built-in chord recording even without an external keyboard.
             if (virtualMidi->useAllInputs) {
-                if (hasPhysicalMidi && device->isAvailableToEdit()) inputs.insert(0, device);
+                if (device->isAvailableToEdit()) inputs.add(device);
                 continue;
             }
             bool connected = false;
@@ -335,6 +333,17 @@ Array<te::InputDevice*> Session::availableInputs() const {
         if (!device->isMidi() || device->isAvailableToEdit()) inputs.add(device);
     }
     return inputs;
+}
+
+static te::InputDevice* recordingInput(const Array<te::InputDevice*>& inputs, const String& id) {
+    if (id == allMidiInputId) {
+        // Hosted test MIDI goes straight to its own instance, bypassing physical fanout.
+        for (auto* input : inputs)
+            if (input->getDeviceID() == "MIDI Input" && input->getDeviceType() == te::InputDevice::virtualMidiDevice)
+                return input;
+    }
+    for (auto* input : inputs) if (input->getDeviceID() == id) return input;
+    return nullptr;
 }
 
 void Session::enableMidiInputs() {
@@ -355,9 +364,7 @@ void Session::restoreInputAssignments() {
     for (auto* track : te::getAudioTracks(*edit)) {
         auto id = track->state["AFM_INPUT"].toString();
         if (id.isEmpty()) continue;
-        bool available = false;
-        for (auto* input : availableInputs()) available |= input->getDeviceID() == id;
-        if (!available) { inputRestorePending = true; continue; }
+        if (!recordingInput(availableInputs(), id)) { inputRestorePending = true; continue; }
         try { assignInput(*track, id, false); }
         catch (const std::exception&) { inputRestorePending = true; }
     }
@@ -369,7 +376,7 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
     auto& manager = engine.getDeviceManager();
     te::InputDevice* selected = nullptr;
     if (inputId.isNotEmpty()) {
-        for (auto* input : availableInputs()) if (input->getDeviceID() == inputId) selected = input;
+        selected = recordingInput(availableInputs(), inputId);
         require(selected != nullptr, "Input device not found or unavailable");
         require(selected->isMidi() == isInstrumentTrack(track),
             isInstrumentTrack(track) ? "Instrument tracks require a MIDI input" : "Audio tracks require an audio input");
@@ -404,7 +411,7 @@ void Session::assignInput(te::AudioTrack& track, const String& inputId, bool und
         // setRecordingEnabled uses this same property, but without undo support.
         destination->recordEnabled.setValue((bool)track.state["AFM_ARMED"], undo);
     }
-    track.state.setProperty("AFM_INPUT", inputId.isEmpty() ? var() : var(inputId), undo);
+    track.state.setProperty("AFM_INPUT", inputId, undo);
     edit->restartPlayback();
 }
 
@@ -481,10 +488,9 @@ var Session::executeRecording(const String& method, const var& p) {
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"]) {
             armed = true;
             auto id = t->state["AFM_INPUT"].toString();
-            te::InputDevice* input = nullptr;
-            for (auto* device : inputs) if (device->getDeviceID() == id) input = device;
-            require(input != nullptr, "Armed track '" + t->getName() + "' has no available "
-                + (isInstrumentTrack(*t) ? String("MIDI") : String("audio")) + " input device. Connect and assign an input before recording.");
+            auto* input = recordingInput(inputs, id);
+            if (!input && isInstrumentTrack(*t)) throw NoMidiInput("no_midi_input");
+            require(input != nullptr, "Armed track '" + t->getName() + "' has no available audio input device. Connect and assign an input before recording.");
             require(input->isMidi() == isInstrumentTrack(*t), "Assigned input type no longer matches track '" + t->getName() + "'");
             audioArmed |= !input->isMidi();
             midiArmed |= input->isMidi();
@@ -517,7 +523,7 @@ var Session::executeRecording(const String& method, const var& p) {
         if ((cycle || punch.enabled) && transport.isPlaying()) transport.stop(false, false);
         // Restore persisted assignments after device/context changes as needed.
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"])
-            assignInput(*t, t->state["AFM_INPUT"].toString());
+            assignInput(*t, t->state["AFM_INPUT"].toString(), false);
         recordingNotice.clear();
         clipsBeforeCycle.clear();
         recordingCycle = cycle ? std::optional(loop) : std::nullopt;
@@ -574,11 +580,15 @@ var Session::executeRecording(const String& method, const var& p) {
     if (method == "track.monitor") {
         const auto mode = stringField(p, "mode");
         require(mode == "in" || mode == "auto" || mode == "off", "Monitor mode must be in, auto or off");
-        if (!transport.isRecording() && mode == "in" && t->state["AFM_INPUT"].toString().isEmpty())
-            for (auto* device : availableInputs()) if (device->isMidi() == isInstrumentTrack(*t)) {
-                assignInput(*t, device->getDeviceID());
-                break;
+        if (!transport.isRecording() && mode == "in") {
+            auto id = t->state["AFM_INPUT"].toString();
+            const auto inputs = availableInputs();
+            if (id.isEmpty() && !t->state.hasProperty("AFM_INPUT")) {
+                if (isInstrumentTrack(*t)) id = allMidiInputId;
+                else for (auto* device : inputs) if (!device->isMidi()) { id = device->getDeviceID(); break; }
             }
+            if (recordingInput(inputs, id)) assignInput(*t, id);
+        }
         t->state.setProperty("AFM_INPUT_MONITOR", mode, &edit->getUndoManager());
         edit->restartPlayback();
         return object({{"mode", mode}});
@@ -587,13 +597,19 @@ var Session::executeRecording(const String& method, const var& p) {
     require(!punchCapture, "Stop recording before changing armed tracks during a punch");
     auto enabled = boolField(p, "enabled");
     auto inputId = t->state["AFM_INPUT"].toString();
-    if (enabled && inputId.isEmpty())
-        for (auto* device : availableInputs()) if (device->isMidi() == isInstrumentTrack(*t)) { inputId = device->getDeviceID(); break; }
-    if (enabled && !transport.isRecording() && inputId.isNotEmpty()) assignInput(*t, inputId);
+    if (enabled && inputId.isEmpty() && !t->state.hasProperty("AFM_INPUT")) {
+        if (isInstrumentTrack(*t)) inputId = allMidiInputId;
+        else for (auto* device : availableInputs()) if (!device->isMidi()) { inputId = device->getDeviceID(); break; }
+    }
+    const auto inputs = availableInputs();
+    auto* selected = recordingInput(inputs, inputId);
+    if (enabled && !transport.isRecording() && selected) assignInput(*t, inputId);
+    else if (enabled && !t->state.hasProperty("AFM_INPUT") && inputId.isNotEmpty())
+        t->state.setProperty("AFM_INPUT", inputId, &edit->getUndoManager());
     if (enabled && transport.isRecording()) {
         bool assigned = false;
         for (auto* instance : edit->getAllInputDevices())
-            assigned |= instance->getInputDevice().getDeviceID() == inputId && te::getDestination(*instance, *t, 0) != nullptr;
+            assigned |= &instance->getInputDevice() == selected && te::getDestination(*instance, *t, 0) != nullptr;
         require(assigned, "Assign this track's input before arming it during recording");
     }
     t->state.setProperty("AFM_ARMED", enabled, &edit->getUndoManager());

@@ -1,3 +1,4 @@
+#include "RecordingInput.h"
 #include "ProjectHistory.h"
 #include "TrackMonitoring.h"
 #include "Commands.h"
@@ -1282,6 +1283,9 @@ var Session::request(const var& envelope, Source source) {
         responses.emplace_back(id, std::make_pair(fingerprint, response));
         if (responses.size() > 256) responses.pop_front();
         return report(response);
+    } catch (const NoMidiInput&) {
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision},
+            {"error", "no_midi_input"}, {"errorCode", "no_midi_input"}}));
     } catch (const projectHub::UnsavedChanges& e) {
         return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", "unsaved_changes"},
             {"errorCode", "unsaved_changes"}, {"projectName", e.projectName}}));
