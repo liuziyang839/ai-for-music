@@ -1,3 +1,4 @@
+import { sliceMidiPoints } from "./mockMidiExport";
 import type { AutomationLane, AutomationPoint, Clip, ClipGainPoint, EditRange, Session, Track } from "./types";
 
 const epsilon = 1e-8;
@@ -57,6 +58,7 @@ export function mockClipSlice(clip: Clip, start: number, end: number, id: string
                               timeAt: (beat: number) => number, beatAt: (seconds: number) => number): Clip {
   const from = start - clip.startBeat, to = end - clip.startBeat;
   const piece: Clip = { ...clone(clip), id, startBeat: start, lengthBeats: end - start, offsetBeats: clip.offsetBeats + from };
+  if (clip.controllers) piece.controllers = sliceMidiPoints(clip.controllers, from, to);
   if (clip.notes) piece.notes = clip.notes.flatMap((note) => {
     const first = Math.max(note.startBeat, from);
     const last = Math.min(note.startBeat + note.lengthBeats, to);

@@ -1,6 +1,32 @@
 // Mirrors docs/bridge-protocol.md §3. All positions are quarter-note beats.
 
+export interface MidiPoint { beat: number; value: number }
+export type MidiControllerLane = `cc${number}` | "pitchbend" | "chanpressure" | "program";
+export type MidiNoteExpression = Partial<Record<"pitchbend" | "pressure" | "timbre", MidiPoint[]>>;
+export interface TrackMpe { enabled: boolean; zone: "lower"; pitchBendRange: number }
+
+export interface ExportLoudness { mode: "normalize"; targetLufs: number; truePeakDb: number }
+export interface AudioExportOptions {
+  format?: "wav" | "aiff" | "flac" | "ogg" | "mp3";
+  sampleRate?: 44100 | 48000 | 96000;
+  bitDepth?: 16 | 24 | 32;
+  dither?: "none" | "tpdf" | "shaped";
+  quality?: number;
+  bitrateKbps?: 128 | 160 | 192 | 224 | 256 | 320;
+  loudness?: ExportLoudness;
+}
+export interface LoudnessLevels { integratedLufs: number; lra: number; truePeakDb: number }
+export interface ExportLoudnessReport {
+  before: LoudnessLevels;
+  after: LoudnessLevels;
+  appliedGainDb: number;
+  targetLufs?: number;
+  truePeakLimitDb?: number;
+  errorLu?: number;
+}
+
 export interface Note {
+  expression?: MidiNoteExpression;
   noteId?: string;
   originalTiming?: { startBeat: number; lengthBeats: number };
   muted?: boolean;
@@ -24,6 +50,7 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  controllers?: Partial<Record<MidiControllerLane, MidiPoint[]>>;
   seed?: number;
   player?: PlayerSettings;
   scale?: MidiScale & { inherited: boolean };
@@ -400,6 +427,7 @@ export interface Cue {
 }
 
 export interface Track {
+  mpe?: TrackMpe;
   height?: number;
   monitor?: TrackMonitorMode;
   arpeggiator?: ArpeggiatorSettings;

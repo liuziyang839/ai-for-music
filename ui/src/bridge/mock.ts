@@ -6,6 +6,7 @@ import type {
 } from "./types";
 import { editNumber, mockClipSlice, mockRange, relocateMockClip, setMockClipGain, setMockCurves } from "./mockEditTools";
 import type { MockRangeClipboard } from "./mockEditTools";
+import { mockExportOptions, setControllerLane, setNoteExpression, setTrackMpe } from "./mockMidiExport";
 import { mockProjectHub, MockUnsavedChanges } from "./mockProjectHub";
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
@@ -159,6 +160,14 @@ export function createMockBackend(): Backend {
     const found = findClip(id);
     if (editing && found[0].frozen) throw new Error("Unfreeze the track to edit clips");
     return found;
+  };
+  const findMidiEdit = (id: string) => {
+    if (s.recording) throw new Error("Stop recording before editing MIDI expression");
+    const [track, clip] = findAudio(id, true);
+    if (clip.type !== "midi") throw new Error("MIDI clip required");
+    if (clip.player || clip.harmonyPart || clip.drumPatternId || clip.patternId || clip.patternInstanceId)
+      throw new Error("Detach the linked clip before editing MIDI expression");
+    return [track, clip] as const;
   };
   const findPlugin = (id: string): [Plugin[], Plugin] => {
     for (const list of [s.master.plugins, ...s.tracks.map((t) => t.plugins)]) {
@@ -740,6 +749,18 @@ export function createMockBackend(): Backend {
       return { gainDb: c.gainDb, peakDb };
     },
     "clip.crossfade": (p) => crossfade(p, true),
+    "midi.cc_set": (p) => setControllerLane(findMidiEdit(p.clipId)[1], p.lane, p.points ?? null),
+    "midi.cc_clear": (p) => setControllerLane(findMidiEdit(p.clipId)[1], p.lane),
+    "midi.note_expression_set": (p) => {
+      const [track, clip] = findMidiEdit(p.clipId);
+      return setNoteExpression(track, clip, p.noteIndex, p.kind, p.points);
+    },
+    "track.mpe": (p) => {
+      if (s.recording) throw new Error("Stop recording before editing MIDI expression");
+      const track = findTrack(p.trackId);
+      if (track.frozen) throw new Error("Unfreeze the track to edit clips");
+      return setTrackMpe(track, p.enabled, p.zone, p.pitchBendRange);
+    },
     "midi.set_notes": (p) => { findClip(p.clipId)[1].notes = clone(p.notes); },
     "midi.step_set": (p) => {
       const [, c] = findClip(p.clipId);
@@ -862,31 +883,48 @@ export function createMockBackend(): Backend {
     "audio.test_tone": () => ({ played: true, device: audio.output }),
     "plugins.scan": () => ({ jobId: uid() }),
     "plugins.scan_folder": () => ({ jobId: uid() }),
-    "render.start": () => {
+    "render.start": (p) => {
+      const format = mockExportOptions(p, false, s.sampleRate ?? 48000);
+      const seconds = p.seconds ?? timeAt(p.endBeat ?? 4) - timeAt(p.startBeat ?? 0);
+      const { audioFormat } = format;
       const jobId = uid();
       s.jobs.unshift({ jobId, kind: "render", running: true, result: null });
       setTimeout(() => {
         const j = s.jobs.find((j) => j.jobId === jobId);
-        if (j) { j.running = false; j.result = { ok: true, path: "Exports/Mix.wav", peak: 0.81, rms: 0.17 }; s.revision++; emit("afm_state", clone(s)); }
+        if (j?.running) { j.running = false; j.result = { ok: true, path: `Exports/Mix.${audioFormat}`,
+          frames: Math.round(seconds * format.sampleRate), peak: 0.81, rms: 0.17, ...format }; s.revision++; emit("afm_state", clone(s)); }
       }, 2500);
       return { jobId };
     },
     "render.stems": (p) => {
-      const jobId = uid(), total = p.trackIds.length + Number(p.includeMix);
+      const format = mockExportOptions(p, true, s.sampleRate ?? 48000);
+      const tracks = p.trackIds ? p.trackIds.map((id: string) => findTrack(id)) : s.tracks.filter((track) => {
+        if (track.kind === "vca" || (track.kind === "folder" && track.folderType !== "summing")) return false;
+        return p.mode === "tracks" ? !["group", "return", "folder"].includes(track.kind)
+          : !track.outputId || track.outputId === "master";
+      });
+      const targets = [...(p.includeMix ? [{ id: "master", name: "Main Mix", kind: "master" }] : []), ...tracks];
+      const frames = Math.round((timeAt(p.endBeat ?? 4) - timeAt(p.startBeat ?? 0) + (p.tailSeconds ?? 0)) * format.sampleRate);
+      const jobId = uid(), total = targets.length;
       s.jobs.unshift({ jobId, kind: "stems", running: true, result: { completed: 0, total } });
       setTimeout(() => {
         const j = s.jobs.find((item) => item.jobId === jobId && item.running);
         if (!j) return;
         j.running = false;
-        j.result = { ok: true, path: "Exports/Stems-Demo", files: Array.from({ length: total }) };
+        const { loudness, ...audio } = format;
+        const path = "Exports/Stems-Demo";
+        j.result = { ok: true, path, ...audio, frames, files: targets.map((track: Pick<Track, "name" | "id"> & { kind: string }) => {
+          const fileName = `${track.name}.${audio.audioFormat}`;
+          return { trackId: track.id, name: track.name, kind: track.kind, fileName, path: `${path}/${fileName}`, loudness };
+        }) };
         s.revision++;
         emit("afm_state", clone(s));
       }, 1600);
       return { jobId, total };
     },
     "jobs.cancel": (p) => {
-      const job = s.jobs.find((j) => j.jobId === p.jobId && j.kind === "stems" && j.running);
-      if (!job) throw new Error("No running stem export for this job");
+      const job = s.jobs.find((j) => j.jobId === p.jobId && (j.kind === "stems" || j.kind === "render") && j.running);
+      if (!job) throw new Error("No running export for this job");
       job.running = false;
       job.result = { ok: false, cancelled: true };
       return true;
