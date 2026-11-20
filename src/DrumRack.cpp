@@ -7,6 +7,8 @@
 #include "AudioTransients.h"
 #include "SlicePads.h"
 #include "SyntheticDrums.h"
+#include "SampleLibrary.h"
+#include "RecordingInput.h"
 #include <array>
 
 namespace afm {
@@ -344,6 +346,16 @@ public:
     static constexpr auto xmlTypeName = Kind == SamplerKind::drums ? drumMachineType : samplerType;
 };
 
+struct DrumCategory { int note; const char* category; };
+constexpr DrumCategory libraryPads[]{{36, "kick"}, {38, "snare"}, {39, "clap"}, {42, "hihat_closed"},
+    {46, "hihat_open"}, {45, "tom"}, {47, "tom"}, {50, "tom"}, {49, "crash"}, {51, "ride"}, {54, "perc"}, {56, "perc"}};
+
+bool drumSample(const LibraryItem& item) {
+    return item.kind == "oneshot" && item.channels >= 1 && item.channels <= 2
+        && item.sampleRate >= 8000 && item.sampleRate <= 192000
+        && item.durationSeconds <= drumPadMaxSeconds && item.durationSeconds * item.sampleRate >= drumPadMinFrames;
+}
+
 DrumRack* rackOn(te::AudioTrack& track) {
     for (auto* plugin : track.pluginList)
         if (auto* rack = dynamic_cast<DrumRack*>(displayedPlugin(*plugin))) return rack;
@@ -361,6 +373,11 @@ var padsSnapshot(DrumRack& rack) {
             {"gainDb", (double)state["gainDb"]}, {"pan", (double)state["pan"]}, {"tune", (double)state["tune"]}, {"choke", (int)state["choke"]},
             {"startSeconds", (double)state["startSeconds"]}, {"endSeconds", (double)state["endSeconds"]},
             {"muted", (bool)state["muted"]}, {"gated", (bool)state["gated"]}});
+        if (state.hasProperty("AFM_LIBRARY_PATH")) {
+            row.getDynamicObject()->setProperty("libraryPath", state["AFM_LIBRARY_PATH"]);
+            row.getDynamicObject()->setProperty("libraryPack", state["AFM_LIBRARY_PACK"]);
+            row.getDynamicObject()->setProperty("libraryCategory", state["AFM_LIBRARY_CATEGORY"]);
+        }
         if (rack.modern()) {
             row.getDynamicObject()->setProperty("slot", pad.slot);
             row.getDynamicObject()->setProperty("zone", describeRackZones(pad.zones));
@@ -392,7 +409,8 @@ var padsSnapshot(DrumRack& rack) {
     return result;
 }
 
-void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree previous) {
+void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree previous,
+            const LibraryItem* libraryItem = nullptr, bool preserveSettings = false, Array<File>* copied = nullptr) {
     const bool replacing = p.hasProperty("path");
     require(replacing || previous.isValid(), "Load a sample on this drum pad first");
     if (replacing) require(File::isAbsolutePath(stringField(p, "path")), "Use an absolute sample file path");
@@ -416,9 +434,11 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
     set("tune", p.hasProperty("tune") ? numberField(p, "tune", rack.modern() ? -48 : -24, rack.modern() ? 48 : 24) : (double)previous.getProperty("tune", 0.0));
     set("choke", p.hasProperty("choke") ? integerField(p, "choke", 0, 16) : (int)previous.getProperty("choke", 0));
     const auto first = p.hasProperty("startSeconds") ? numberField(p, "startSeconds", 0, duration)
-        : replacing ? 0.0 : (double)previous["startSeconds"];
+        : replacing ? (preserveSettings ? jlimit(0.0, duration - drumPadMinFrames / sample->rate,
+            (double)previous["startSeconds"]) : 0.0) : (double)previous["startSeconds"];
     const auto last = p.hasProperty("endSeconds") ? numberField(p, "endSeconds", 0, duration)
-        : replacing ? duration : (double)previous["endSeconds"];
+        : replacing ? (preserveSettings ? jlimit(first + drumPadMinFrames / sample->rate, duration,
+            (double)previous["endSeconds"]) : duration) : (double)previous["endSeconds"];
     if (sample) require(roundToInt(last * sample->rate) - roundToInt(first * sample->rate) >= drumPadMinFrames,
         "Leave at least 32 sample frames between trim points");
     set("startSeconds", first);
@@ -440,7 +460,7 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
         if (p.hasProperty("zone")) set("zone", JSON::toString(describeRackZones(parseRackZones(p["zone"])), true));
         const auto defaults = samplerDefaults(rack.drums());
         const auto specs = samplerPadSpecs(rack.drums());
-        for (size_t index = 0; index < specs.size(); ++index) {
+        for (size_t index = 0; !preserveSettings && index < specs.size(); ++index) {
             auto parameter = rack.getAutomatableParameterByID(rack.parameterId(slot, (int)index));
             auto value = previous.isValid() ? parameter->getCurrentExplicitValue() : defaults[index];
             if (replacing && index == sampleRoot) value = (float)sample->root.note;
@@ -474,8 +494,16 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
         if (!source.isAChildOf(assets)) {
             destination = assets.getNonexistentChildFile(source.getFileNameWithoutExtension(), source.getFileExtension());
             require(source.copyFileTo(destination), "Could not copy the drum sample into the project");
+            if (copied) copied->add(destination);
         }
         set(te::IDs::source, destination.getRelativePathFrom(project));
+        for (const auto* property : {"AFM_LIBRARY_PATH", "AFM_LIBRARY_PACK", "AFM_LIBRARY_CATEGORY"})
+            next.removeProperty(property, nullptr);
+        if (libraryItem) {
+            set("AFM_LIBRARY_PATH", libraryItem->path);
+            set("AFM_LIBRARY_PACK", libraryItem->pack);
+            set("AFM_LIBRARY_CATEGORY", libraryItem->category);
+        }
     }
     auto* undo = rack.getUndoManager();
     if (previous.isValid()) previous.copyPropertiesFrom(next, undo);
@@ -872,6 +900,126 @@ var Session::executeDrumRack(const String& method, const var& p) {
     }
     auto* target = track(stringField(p, "trackId"));
     auto* rack = rackOn(*target);
+    if (method == "drum.kit_from_library" || method == "drum.pad_candidates" || method == "drum.pad_replace") {
+        auto& library = sampleLibrary();
+        const auto requestedPack = p.hasProperty("pack") ? stringField(p, "pack") : String();
+        const auto trackId = target->itemID.toString();
+        if (method == "drum.pad_candidates") {
+            const int note = integerField(p, "note", 0, 127);
+            const auto previous = rack ? rack->state.getChildWithProperty("note", note) : ValueTree();
+            auto category = previous.getProperty("AFM_LIBRARY_CATEGORY").toString();
+            if (category.isEmpty()) for (const auto& mapping : libraryPads)
+                if (mapping.note == note) category = mapping.category;
+            require(category.isNotEmpty(), "This pad has no library category");
+            const auto priority = requestedPack.isNotEmpty() ? requestedPack : previous.getProperty("AFM_LIBRARY_PACK").toString();
+            const int limit = p.hasProperty("limit") ? integerField(p, "limit", 1, 1000) : 50;
+            Array<var> items;
+            for (bool preferred : {true, false}) {
+                for (const auto& [path, item] : *library.index) if (items.size() < limit &&
+                    item.category == category && drumSample(item) && (item.pack.equalsIgnoreCase(priority) == preferred))
+                    items.add(library.item(item));
+                if (items.size() >= limit) break;
+            }
+            return object({{"trackId", trackId}, {"note", note}, {"category", category}, {"items", items}});
+        }
+        requireEditableClips(*target);
+        require(!isMixerTrack(*target), "Choose an audio or instrument track for the drum machine");
+        require(!edit->getTransport().isPlaying() && !edit->getTransport().isRecording(),
+            "Stop playback before changing drum pads");
+        if (method == "drum.pad_replace") {
+            require(rack, "This track has no drum rack");
+            const int note = integerField(p, "note", 0, 127);
+            const auto previous = rack->state.getChildWithProperty("note", note);
+            require(previous.isValid(), "Load a sample on this drum pad first");
+            const auto path = stringField(p, "path");
+            require(File::isAbsolutePath(path), "Use an absolute sample path");
+            const auto found = library.index->find(File(path).getFullPathName());
+            require(found != library.index->end() && drumSample(found->second), "Choose an indexed one-shot sample");
+            setPad(*rack, projectFolder, note, object({{"path", found->second.path}}), previous, &found->second, true);
+            return padsSnapshot(*rack);
+        }
+
+        const auto style = p.hasProperty("style") ? stringField(p, "style") : String();
+        const auto seed = p.hasProperty("seed") ? integerField(p, "seed", 0, std::numeric_limits<int>::max()) : 0;
+        const auto styleMatch = [&](const LibraryItem& item) {
+            if (style.isEmpty()) return false;
+            if (item.pack.containsIgnoreCase(style) || item.filename.containsIgnoreCase(style)) return true;
+            const auto flags = library.annotations.getDynamicObject()->getProperty(Identifier(item.path));
+            if (const auto* tags = flags["tags"].getArray())
+                for (const auto& tag : *tags) if (tag.toString().containsIgnoreCase(style)) return true;
+            return false;
+        };
+        std::map<String, std::vector<const LibraryItem*>> candidates;
+        std::map<String, std::set<String>> packCoverage;
+        std::set<String> stylePacks;
+        for (const auto& [path, item] : *library.index) {
+            if (!drumSample(item) || std::none_of(std::begin(libraryPads), std::end(libraryPads),
+                    [&](const auto& slot) { return item.category == slot.category; })) continue;
+            candidates[item.category].push_back(&item);
+            packCoverage[item.pack].insert(item.category);
+            if (styleMatch(item)) stylePacks.insert(item.pack);
+        }
+        require(!candidates.empty(), "Scan a sample pack containing drum one-shots first");
+        String pack = requestedPack;
+        if (pack.isEmpty()) {
+            require(!packCoverage.empty(), "No drum sample packs found");
+            const auto best = std::max_element(packCoverage.begin(), packCoverage.end(), [&](const auto& a, const auto& b) {
+                if (stylePacks.contains(a.first) != stylePacks.contains(b.first)) return stylePacks.contains(b.first);
+                return a.second.size() < b.second.size();
+            });
+            pack = best->first;
+        }
+        std::vector<std::pair<DrumCategory, const LibraryItem*>> selected;
+        std::set<String> used;
+        for (const auto& mapping : libraryPads) {
+            auto pool = candidates[mapping.category];
+            if (pool.empty()) { selected.emplace_back(mapping, nullptr); continue; }
+            const auto priority = [&](const LibraryItem* item) {
+                return 4 * item->pack.equalsIgnoreCase(pack) + 2 * !used.contains(item->path) + styleMatch(*item);
+            };
+            const auto best = priority(*std::max_element(pool.begin(), pool.end(), [&](auto* a, auto* b) {
+                return priority(a) < priority(b);
+            }));
+            std::erase_if(pool, [&](auto* item) { return priority(item) != best; });
+            const auto* choice = pool[((size_t)seed + (size_t)mapping.note) % pool.size()];
+            selected.emplace_back(mapping, choice);
+            used.insert(choice->path);
+        }
+        if (!rack || !rack->drums()) {
+            const auto slots = userPlugins(target->pluginList);
+            for (auto* slot : slots) if (isInstrumentSlot(*slot))
+                executePlugins("plugin.remove", object({{"instanceId", displayedPlugin(*slot)->itemID.toString()}}));
+            auto created = edit->getPluginCache().createNewPlugin(drumMachineType, {});
+            rack = dynamic_cast<DrumRack*>(created.get());
+            require(rack && target->pluginList.canInsertPlugin(), "Could not create a drum machine");
+            target->pluginList.insertPlugin(created, pluginInsertIndex(target->pluginList, 0), nullptr);
+            seedParameterState(*rack);
+            target->state.setProperty("AFM_KIND", "instrument", &edit->getUndoManager());
+            if (!target->state.hasProperty("AFM_INPUT"))
+                target->state.setProperty("AFM_INPUT", allMidiInputId, &edit->getUndoManager());
+        }
+        auto* undo = rack->getUndoManager();
+        for (int index = rack->state.getNumChildren(); --index >= 0;)
+            if (rack->state.getChild(index).hasType(drumPadType)) rack->state.removeChild(index, undo);
+        rack->state.removeProperty("AFM_FACTORY_KIT", undo);
+        rack->setKit();
+        Array<var> assignments;
+        Array<File> copied;
+        try {
+            for (const auto& [mapping, source] : selected) {
+                if (source)
+                    setPad(*rack, projectFolder, mapping.note, object({{"path", source->path},
+                        {"choke", String(mapping.category).startsWith("hihat_") ? 1 : 0}}), {}, source, false, &copied);
+                assignments.add(object({{"note", mapping.note}, {"category", mapping.category},
+                    {"path", source ? var(source->path) : var()}, {"pack", source ? var(source->pack) : var()},
+                    {"fallback", source && !source->pack.equalsIgnoreCase(pack)}}));
+            }
+        } catch (...) {
+            for (const auto& file : copied) file.deleteFile();
+            throw;
+        }
+        return object({{"trackId", trackId}, {"instanceId", rack->itemID.toString()}, {"pack", pack}, {"seed", seed}, {"pads", assignments}});
+    }
     require(rack, "This track has no drum rack");
     if (method == "drum.rack_get") return padsSnapshot(*rack);
     requireEditableClips(*target);

@@ -1638,6 +1638,35 @@ and deterministic illustrative waveforms; it does not decode/render audio assets
 ### `file.save_text`
 `{ suggestedName: string, extension: string, text: string }` opens an asynchronous desktop save dialog and returns `{ path }` or `{ cancelled: true }` in the normal response envelope. Export does not modify session revision/history. Extension is 1–16 alphanumeric characters (optional leading dot); UTF-8 text is limited to 16 MiB. The suffix is enforced. Existing project files may be replaced after dialog confirmation; outside the project, only new files in Documents/Desktop/Music are allowed. Canonical paths are checked to prevent junction traversal to system locations. Browser mock downloads a Blob. Headless `--test-inputs` supports an absolute `testPath` (empty/omitted means cancel); ordinary API callers cannot bypass the dialog.
 
+## Sample library and drum kits
+
+Library commands operate on the workspace catalog. They leave the project revision, dirty state and undo history unchanged.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `library.folders_get` | `{}` | `{folders: string[]}` |
+| `library.folders_set` | `{folders: string[]}` with absolute directories | `{folders: string[]}` |
+| `library.scan` | `{folders?: string[]}`. Defaults to configured folders | Job status with `jobId`, `kind: "library.scan"`, `running`, `progress`, `scanned` and `result` |
+| `library.search` | `{query?, category?, kind?, bpmMin?, bpmMax?, key?, folder?, favorites?, sort?, limit?, offset?}` | `{total, items: LibraryItem[]}` with total before pagination |
+| `library.categories` | `{}` | `{categories: [{category, count, packs: string[]}]}` |
+| `library.preview` | `{path, on, syncToTempo?, gainDb?}`. Stop with `{on: false}` | `{active, durationSeconds, path?, synced?}` |
+| `library.preview_status` | `{}` | `{active, path, durationSeconds}`. Inactive preview can return null path and duration |
+| `library.favorite` | `{path, favorite: boolean}` | Updated `LibraryItem` |
+| `library.tag` | `{path, tags: string[]}` | Updated `LibraryItem` |
+| `drum.kit_from_library` | `{trackId, pack?, style?, seed?}` | `{trackId, instanceId, pack, seed, pads: [{note, category, path, pack, fallback}]}` |
+| `drum.pad_candidates` | `{trackId, note, limit?, pack?}` | `{trackId, note, category, items: LibraryItem[]}` |
+| `drum.pad_replace` | `{trackId, note, path}` | Updated drum rack snapshot |
+
+Poll `jobs.get {jobId}` for library scan progress or call `jobs.cancel {jobId}`. A successful result contains `{ok, scanned, cached, updated, removed, skipped, total, unavailableFolders, elapsedSeconds}`. Cancelled jobs return `{ok: false, cancelled: true}` after the worker stops. A failed scan retains the previous index and returns `{ok: false, error}`.
+
+A `LibraryItem` has `path` (absolute), `filename`, `pack`, `folder` (scan root), `category`, `kind` (`oneshot`, `loop` or `midi`), nullable `bpm` and `key`, `durationSeconds`, `sampleRate`, `channels`, `favorite` and `tags`. MIDI rows use zero for sample rate and channels. Categories are inferred from names and paths. Examples include `kick`, `snare`, `clap`, `hihat_closed`, `hihat_open`, `tom`, `crash`, `ride`, `cymbal`, `perc`, `808`, `bass`, `synth`, `keys`, `guitar`, `vocal`, `fx`, `fill`, `loop_drum`, `loop_melodic` and `other`. Minor keys use the suffix `m`. Major keys use the pitch name alone. Search uses case-insensitive text tokens, optional inclusive BPM bounds and the containing folder. `favorites: true` filters to favorites. Sort accepts `name` (default), `pack`, `bpm`, `duration` or `recent`. Omit `limit` for 100 results or specify 1–1000. `offset` defaults to zero.
+
+Library preview shares the host preview output and can run while the project plays. MIDI files use a built-in tone and their tempo map. Starting a preview replaces the previous one. `gainDb` accepts −100 to +12 with a default of −12. With `syncToTempo` and a loop with a known BPM, the host time-stretches it at fixed pitch using the tempo at the playhead and reports the resulting duration. Use `library.preview_status` to detect EOF.
+
+Drag audio onto an arrangement track with `audio.import {trackId, path, startBeat}`. The import copies the file to project Assets. Use `midi.import` with the indexed MIDI path and its existing import options. Use `drum.pad_set {trackId, note, path}` for an empty drum pad.
+
+The kit command fills GM pads using indexed one-shots, selects a main pack when omitted and falls back across packs per category. `style` matches pack, filename or tag text. `seed` is a nonnegative integer. When a drum machine is absent the host installs it, replacing any existing instrument on that track. The complete operation is one project undo action. An unfilled slot reports `path: null, pack: null`. `fallback` marks a sample from outside the preferred pack. Candidates are the same category and list the current pad's pack or explicit preferred pack first. `limit` defaults to 50. Pad replacement preserves pad controls and is undoable. Rack pad snapshots can include `libraryPath`, `libraryPack` and `libraryCategory`.
+
 ## Per-track view height
 
 `track.view {trackId, height}` or `track.view {trackIds, height}` returns `{height, updated}`. Set an integer pixel height from 24 through 400. Set `height: null` to clear the override and use the global track height. A track snapshot includes `height` only when set. The value persists with a project save, and the change leaves the dirty flag and undo history unchanged.

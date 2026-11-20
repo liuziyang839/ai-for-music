@@ -75,7 +75,11 @@ var Session::execute(const String& method, const var& p) {
         return executeAudioDevice(method, p);
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "render.stems") return startStemExport(p);
-    if (method == "jobs.cancel") return cancelExport(stringField(p, "jobId"));
+    if (method == "jobs.cancel") {
+        const auto jobId = stringField(p, "jobId");
+        return libraryJob(jobId) ? cancelLibraryScan(jobId) : cancelExport(jobId);
+    }
+    if (method.startsWith("library.")) return executeLibrary(method, p);
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start" || method == "render.cue") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
