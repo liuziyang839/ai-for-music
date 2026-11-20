@@ -8,6 +8,7 @@ import { symbol, type Chord } from "../lib/chordSuggest";
 import { barAt } from "../lib/music";
 import { backend, cmd, refreshSession, transportRef, useStore } from "../store";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 type Prefs = { pattern: PatternId; chordBars: 0.5 | 1 | 2; bpm: number | null };
 const useChordMidi = create<{ chords: Chord[] | null; prefs: Prefs | null }>(() => ({ chords: null, prefs: null }));
@@ -145,10 +146,10 @@ function Dialog({ chords, prefs }: { chords: Chord[]; prefs: Prefs }) {
               className={"btn small" + (octave === o ? " on" : "")} onClick={() => setOctave(o)}>{o === 3 ? "低" : o === 4 ? "中" : "高"}</button>)}</div></label>
           <label className="cm-field cm-check"><input type="checkbox" checked={bass} onChange={(e) => setBass(e.target.checked)} />加低音（根音或转位低音）</label>
           <label className="cm-field"><span className="cm-label">放到</span>
-            <select className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <Select className="input" aria-label="放到哪条轨道" value={target} onChange={(e) => setTarget(e.target.value)}>
               {instruments.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               <option value={NEW_TRACK}>新建乐器轨</option>
-            </select></label>
+            </Select></label>
           <label className="cm-field"><span className="cm-label">位置</span>
             <div className="seg" role="radiogroup">
               <button type="button" role="radio" aria-checked={at === "playhead"} className={"btn small" + (at === "playhead" ? " on" : "")} onClick={() => setAt("playhead")}>播放头所在小节</button>

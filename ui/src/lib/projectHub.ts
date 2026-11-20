@@ -142,3 +142,48 @@ export function nameProblem(name: string): string {
   if (n.length > 120) return "名称太长";
   return "";
 }
+
+// ---------- template recipes ----------
+// Extra starting points built on the host's blank template: the hub creates the project, then adds
+// these tracks and instruments, and saves once. Built-in host templates stay as they are.
+
+export type RecipeTrack = { name: string; kind: "instrument" | "audio"; instrument?: "synth" | "afm_drum_machine" | "afm_sampler" | null; color: string };
+export type Recipe = {
+  id: string; name: string; category: string; tip: string; art: string;
+  bpm: number; key?: { root: number; mode: string }; timeSig?: [number, number]; tracks: RecipeTrack[];
+};
+const C = { red: "#e5484d", orange: "#f0864a", amber: "#e3b842", green: "#46a758", teal: "#3fc2a2", cyan: "#3ea7d6", blue: "#4d8dff", indigo: "#6e6ade", violet: "#a36bf2", pink: "#e25f8f", gray: "#8b8d98" };
+const inst = (name: string, color: string, instrument: RecipeTrack["instrument"] = "synth"): RecipeTrack => ({ name, kind: "instrument", instrument, color });
+const audio = (name: string, color: string): RecipeTrack => ({ name, kind: "audio", color });
+const drums = (name = "鼓") => inst(name, C.orange, "afm_drum_machine");
+
+export const RECIPES: Recipe[] = [
+  { id: "r:pop", name: "流行歌曲", category: "作曲", art: "pop", tip: "钢琴、贝斯、鼓、弦乐铺底和人声", bpm: 100, key: { root: 0, mode: "major" },
+    tracks: [inst("钢琴", C.blue), inst("贝斯", C.indigo), drums(), inst("弦乐 Pad", C.teal), audio("主唱", C.pink), audio("和声", C.violet)] },
+  { id: "r:ballad", name: "华语抒情", category: "作曲", art: "ballad", tip: "慢速钢琴主导，弦乐和人声", bpm: 72, key: { root: 3, mode: "major" },
+    tracks: [inst("钢琴", C.blue), inst("弦乐", C.teal), inst("贝斯", C.indigo), drums(), audio("主唱", C.pink)] },
+  { id: "r:lofi", name: "Lo-fi Hip Hop", category: "节拍", art: "lofi", tip: "电钢、贝斯、鼓机、采样切片", bpm: 82, key: { root: 9, mode: "minor" },
+    tracks: [inst("电钢 Keys", C.amber), inst("贝斯", C.indigo), drums("鼓机"), inst("采样切片", C.green, "afm_sampler"), audio("黑胶底噪", C.gray)] },
+  { id: "r:trap", name: "Trap", category: "节拍", art: "trap", tip: "808、鼓机、旋律和铺底", bpm: 140, key: { root: 5, mode: "minor" },
+    tracks: [inst("808", C.red, "afm_sampler"), drums("鼓机"), inst("旋律", C.violet), inst("Pad", C.teal), audio("人声", C.pink)] },
+  { id: "r:edm", name: "EDM / House", category: "电子", art: "edm", tip: "四拍底鼓、贝斯、Lead、Pluck、Pad", bpm: 126, key: { root: 9, mode: "minor" },
+    tracks: [drums("鼓"), inst("贝斯", C.indigo), inst("Lead", C.cyan), inst("Pluck", C.green), inst("Pad", C.teal), audio("FX", C.gray)] },
+  { id: "r:rock", name: "摇滚乐队", category: "乐队", art: "rock", tip: "两把电吉他、贝斯、鼓和主唱", bpm: 120, key: { root: 4, mode: "minor" },
+    tracks: [audio("吉他 L", C.red), audio("吉他 R", C.orange), audio("贝斯", C.indigo), drums(), audio("主唱", C.pink)] },
+  { id: "r:jazz", name: "爵士三重奏", category: "乐队", art: "jazz", tip: "钢琴、低音提琴、鼓刷", bpm: 132, key: { root: 10, mode: "major" },
+    tracks: [inst("钢琴", C.blue), inst("低音提琴", C.indigo), drums("鼓刷")] },
+  { id: "r:rnb", name: "R&B / Neo Soul", category: "作曲", art: "rnb", tip: "Rhodes、贝斯、鼓、铺底和多层人声", bpm: 88, key: { root: 3, mode: "major" },
+    tracks: [inst("Rhodes", C.amber), inst("贝斯", C.indigo), drums(), inst("Pad", C.teal), audio("主唱", C.pink), audio("和声", C.violet)] },
+  { id: "r:film", name: "影视配乐", category: "配乐", art: "film", tip: "弦乐、铜管、木管、打击乐、钢琴", bpm: 90, key: { root: 2, mode: "minor" },
+    tracks: [inst("弦乐", C.teal), inst("铜管", C.amber), inst("木管", C.green), drums("打击乐"), inst("钢琴", C.blue), inst("氛围 Pad", C.violet)] },
+  { id: "r:piano", name: "钢琴独奏", category: "作曲", art: "piano", tip: "一条钢琴轨，适合即兴和练习", bpm: 72, key: { root: 0, mode: "major" },
+    tracks: [inst("钢琴", C.blue)] },
+  { id: "r:songwriter", name: "弹唱小样", category: "录音", art: "songwriter", tip: "木吉他和人声，录完就能听", bpm: 96, key: { root: 7, mode: "major" },
+    tracks: [audio("木吉他", C.amber), audio("人声", C.pink), drums("节奏")] },
+  { id: "r:podcast", name: "播客 / 有声书", category: "录音", art: "podcast", tip: "主持、嘉宾两条人声和背景音乐", bpm: 120,
+    tracks: [audio("主持", C.blue), audio("嘉宾", C.green), audio("背景音乐", C.gray)] },
+  { id: "r:bossa", name: "波萨诺瓦", category: "乐队", art: "bossa", tip: "尼龙吉他、贝斯、轻打击", bpm: 128, key: { root: 2, mode: "major" },
+    tracks: [inst("尼龙吉他", C.amber), inst("贝斯", C.indigo), drums("轻打击"), audio("人声", C.pink)] },
+];
+export const RECIPE_CATEGORIES = ["作曲", "节拍", "电子", "乐队", "配乐", "录音"];
+export const recipeOf = (id: string) => RECIPES.find(r => r.id === id);
