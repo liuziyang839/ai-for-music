@@ -12,6 +12,7 @@ import { mockPatternHandlers } from "./mockPatterns";
 import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
 import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
+import { mockLibraryHandlers } from "./mockLibrary";
 import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
@@ -937,11 +938,44 @@ export function createMockBackend(): Backend {
   });
   Object.assign(read, projectHub.read);
   Object.assign(write, projectHub.write);
+  const library = mockLibraryHandlers((id) => {
+    const track = s.tracks.find((t) => t.id === id);
+    if (!track) throw new Error("Track not found");
+    return track;
+  }, () => locate(position, "beat").bpm);
+  const exportJob = read["jobs.get"];
+  Object.assign(read, library.read, {
+    "jobs.get": (p: any) => library.job(p.jobId) ?? exportJob(p),
+    "drum.rack_get": (p: any) => s.tracks.find(t => t.id === p.trackId)?.drumRack,
+  });
+  Object.assign(write, library.write);
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();
     try {
+      if (method === "jobs.cancel" && library.job(params.jobId))
+        return { id, ok: true, revision: s.revision, result: library.cancel(params.jobId) };
+      if (method === "track.view") {
+        const { trackId, trackIds, height } = params;
+        if ((trackId === undefined) === (trackIds === undefined)) throw new Error("Supply trackId or trackIds");
+        if (height !== null && (!Number.isInteger(height) || height < 24 || height > 400))
+          throw new Error("height must be an integer from 24 to 400 or null");
+        const ids = trackIds === undefined ? [trackId] : trackIds;
+        if (!Array.isArray(ids) || !ids.length || ids.length > 512) throw new Error("Invalid track IDs");
+        const selected = new Set(ids);
+        for (const id of selected)
+          if (!s.tracks.some((track) => track.id === id)) throw new Error("Track not found");
+        for (const snapshot of [s, ...undoStack.map((entry) => entry.state), ...redoStack.map((entry) => entry.state)]) {
+          for (const track of snapshot.tracks) {
+            if (!selected.has(track.id)) continue;
+            if (height === null) delete track.height;
+            else track.height = height;
+          }
+        }
+        emit("afm_state", clone(s));
+        return { id, ok: true, revision: s.revision, result: { height, updated: selected.size } };
+      }
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
       if (logical.readOnly(method, params)) return { id, ok: true, revision: s.revision, result: logical.read["midi.logical:readonly"](params) };
       if (expectedRevision !== undefined && expectedRevision !== s.revision) throw new Error("Project changed; read state again");

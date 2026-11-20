@@ -1,3 +1,4 @@
+#include "RecordingInput.h"
 #include "Commands.h"
 #include "ProjectLifecycle.h"
 #include "TextSave.h"
@@ -74,7 +75,11 @@ var Session::execute(const String& method, const var& p) {
         return executeAudioDevice(method, p);
     if (method == "jobs.get") return jobStatus(stringField(p, "jobId"));
     if (method == "render.stems") return startStemExport(p);
-    if (method == "jobs.cancel") return cancelExport(stringField(p, "jobId"));
+    if (method == "jobs.cancel") {
+        const auto jobId = stringField(p, "jobId");
+        return libraryJob(jobId) ? cancelLibraryScan(jobId) : cancelExport(jobId);
+    }
+    if (method.startsWith("library.")) return executeLibrary(method, p);
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start" || method == "render.cue") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
@@ -196,6 +201,26 @@ var Session::execute(const String& method, const var& p) {
         }
         return true;
     }
+    if (method == "track.view") {
+        require(p.hasProperty("height"), "height must be an integer or null");
+        const bool reset = p["height"].isVoid() || p["height"].isUndefined();
+        const int height = reset ? 0 : integerField(p, "height", 24, 400);
+        require(p.hasProperty("trackId") != p.hasProperty("trackIds"), "Supply trackId or trackIds");
+        Array<te::AudioTrack*> targets;
+        if (p.hasProperty("trackIds")) {
+            const auto* ids = p["trackIds"].getArray();
+            require(ids && !ids->isEmpty() && ids->size() <= 512, "trackIds must contain 1 to 512 track IDs");
+            for (const auto& id : *ids) {
+                require(id.isString() && id.toString().isNotEmpty(), "Invalid track ID");
+                targets.addIfNotAlreadyThere(track(id.toString()));
+            }
+        } else targets.add(track(stringField(p, "trackId")));
+        for (auto* target : targets) {
+            if (reset) target->state.removeProperty("AFM_TRACK_HEIGHT", nullptr);
+            else target->state.setProperty("AFM_TRACK_HEIGHT", height, nullptr);
+        }
+        return object({{"height", reset ? var() : var(height)}, {"updated", targets.size()}});
+    }
     if (method == "track.add") {
         auto name = stringField(p, "name").substring(0, 128);
         auto tracks = te::getAudioTracks(*edit);
@@ -212,6 +237,7 @@ var Session::execute(const String& method, const var& p) {
         auto* t = te::getAudioTracks(*edit).getLast();
         t->setName(name); t->setColour(colour);
         t->state.setProperty("AFM_KIND", kind, &edit->getUndoManager());
+        if (kind == "instrument") t->state.setProperty("AFM_INPUT", allMidiInputId, &edit->getUndoManager());
         t->state.setProperty(outputRouteProperty, "master", &edit->getUndoManager());
         t->getVolumePlugin()->setVolumeDb(mixerTrack ? 0.0f : -12.0f);
         if (bus >= 0) addReturnInput(*t, bus);

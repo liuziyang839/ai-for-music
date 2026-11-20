@@ -26,6 +26,8 @@ class BuiltinContinuity;
 class AiPlayers;
 struct PitchPublication;
 struct MixAssistantState;
+struct LibraryScan;
+struct SampleLibrary;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -75,6 +77,8 @@ public:
     te::Clip* sceneClip(const String&) const;
     te::Plugin* plugin(const String& id) const;
     var jobStatus(const String& id);
+    var executeLibrary(const String&, const var&);
+    SampleLibrary& sampleLibrary();
     var executePattern(const String&, const var&);
     var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     te::Engine engine;
@@ -388,9 +392,14 @@ private:
         std::unique_ptr<SeparationJob> separation;
         std::unique_ptr<PitchJob> pitch;
         std::unique_ptr<MixJob> mix;
+        std::shared_ptr<LibraryScan> libraryScan;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;
+    std::unique_ptr<SampleLibrary> library;
+    void updateLibraryScan(Job&);
+    bool libraryJob(const String&) const;
+    var cancelLibraryScan(const String&);
     struct PeakFile {
         juce::int64 size = 0, modified = 0;
         double sampleRate = 0;

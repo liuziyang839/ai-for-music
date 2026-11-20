@@ -1093,6 +1093,9 @@ export interface ChordVoicing {
 }
 
 export interface DrumPad {
+  libraryPath?: string;
+  libraryPack?: string;
+  libraryCategory?: string;
   slot?: number;
   zone?: RackZone;
   detectedRoot?: number;
@@ -1276,7 +1279,7 @@ export interface AvailablePlugin {
 }
 
 export interface Response<T = any> {
-  errorCode?: "unsaved_changes";
+  errorCode?: "unsaved_changes" | "no_midi_input";
   projectName?: string;
   id: string;
   ok: boolean;
@@ -1315,3 +1318,56 @@ export interface Backend {
 /** file.save_text parameters. The native host always asks for the destination. */
 export interface SaveTextParams { suggestedName: string; extension: string; text: string }
 export type SaveTextResult = { path: string } | { cancelled: true };
+
+export interface LibraryItem {
+  path: string;
+  filename: string;
+  folder: string;
+  pack: string;
+  category: string;
+  kind: "oneshot" | "loop" | "midi";
+  bpm: number | null;
+  key: string | null;
+  durationSeconds: number;
+  sampleRate: number;
+  channels: number;
+  favorite: boolean;
+  tags: string[];
+}
+
+export interface LibrarySearch {
+  query?: string;
+  category?: string;
+  pack?: string;
+  kind?: LibraryItem["kind"];
+  bpmMin?: number;
+  bpmMax?: number;
+  key?: string;
+  folder?: string;
+  favorites?: boolean;
+  sort?: "name" | "pack" | "bpm" | "duration" | "recent";
+  limit?: number;
+  offset?: number;
+}
+
+export interface LibraryScanStatus {
+  jobId: string;
+  kind: "library.scan";
+  running: boolean;
+  progress: number;
+  scanned: number;
+  result: null | { ok: true; scanned: number; cached: number; updated: number; removed: number; skipped: number;
+    total: number; unavailableFolders: string[]; elapsedSeconds: number }
+    | { ok: false; cancelled?: boolean; error?: string };
+}
+
+export interface LibraryPreviewState {
+  active: boolean;
+  path?: string | null;
+  durationSeconds: number | null;
+  synced?: boolean;
+}
+
+export interface LibraryCategory { category: string; count: number; packs: string[] }
+export interface LibraryAssignment { note: number; category: string; path: string | null; pack: string | null; fallback: boolean }
+export type TrackView = ({ trackId: string } | { trackIds: string[] }) & { height: number | null };

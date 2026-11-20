@@ -1,3 +1,5 @@
+#include "RecordingInput.h"
+#include "SampleLibrary.h"
 #include "ProjectHistory.h"
 #include "TrackMonitoring.h"
 #include "Commands.h"
@@ -325,6 +327,10 @@ Session::~Session() {
     stopChainPlayback(false);
     stopTakePreview();
     for (auto& j : jobs) {
+        if (j->libraryScan && !j->collected) {
+            j->libraryScan->cancelled.store(true);
+            j->libraryScan->worker.wait();
+        }
         if (j->separation) stopSeparation(*j);
         if (j->analysis) stopAnalysis(*j);
         if (j->mix) stopMixJob(*j);
@@ -724,7 +730,8 @@ bool Session::isReadOnly(const String& method) {
         || method == "project.reveal") return true;
     if (method == "file.save_text") return true;
     if (method == "logical.presets") return true;
-    if (method == "cue.get") return true;
+    if (method == "cue.get" || method == "track.view" || method == "drum.pad_candidates") return true;
+    if (method.startsWith("library.")) return true;
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
     if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;
@@ -1156,7 +1163,8 @@ var Session::request(const var& envelope, Source source) {
             return report(cached.second.second);
         }
         if (!live) for (auto& job : jobs) updateJob(*job);
-        const bool readOnly = readCommand || (method == "track.automation_mode"
+        const bool readOnly = readCommand || (method == "jobs.cancel" && libraryJob(envelope["params"]["jobId"].toString()))
+            || (method == "track.automation_mode"
             && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
         if (!readOnly && method != "drum.pattern_save") drumSaveBurst = {};
         const bool startsTrackRender = method == "stems.separate" || method == "track.freeze" || method == "track.bounce"
@@ -1282,6 +1290,9 @@ var Session::request(const var& envelope, Source source) {
         responses.emplace_back(id, std::make_pair(fingerprint, response));
         if (responses.size() > 256) responses.pop_front();
         return report(response);
+    } catch (const NoMidiInput&) {
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision},
+            {"error", "no_midi_input"}, {"errorCode", "no_midi_input"}}));
     } catch (const projectHub::UnsavedChanges& e) {
         return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", "unsaved_changes"},
             {"errorCode", "unsaved_changes"}, {"projectName", e.projectName}}));
