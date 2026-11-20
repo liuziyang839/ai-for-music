@@ -355,7 +355,7 @@ export function TopBar() {
           <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP
         </span>
         <span className="vsep" />
-        <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器 (F5)" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
+        <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器（F5 打开采样库）" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
         <button className={"btn icon" + (ui.editor ? " on" : "")} title="钢琴卷帘 (F7)" onClick={() => set({ dockOpen: !ui.editor, dock: "editor" })}><I.Piano size={15} /></button>
         <button className={"btn icon" + (ui.mixer ? " on" : "")} title="混音台 (F3)" onClick={() => set({ dockOpen: !ui.mixer, dock: "mixer" })}><I.Sliders size={15} /></button>
         <button className={"btn icon" + (ui.inspector ? " on" : "")} title="检查器 (F6)" onClick={() => set({ inspectorOpen: !ui.inspector })}><I.SidebarRight size={15} /></button>
