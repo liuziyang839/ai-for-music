@@ -197,6 +197,26 @@ var Session::execute(const String& method, const var& p) {
         }
         return true;
     }
+    if (method == "track.view") {
+        require(p.hasProperty("height"), "height must be an integer or null");
+        const bool reset = p["height"].isVoid() || p["height"].isUndefined();
+        const int height = reset ? 0 : integerField(p, "height", 24, 400);
+        require(p.hasProperty("trackId") != p.hasProperty("trackIds"), "Supply trackId or trackIds");
+        Array<te::AudioTrack*> targets;
+        if (p.hasProperty("trackIds")) {
+            const auto* ids = p["trackIds"].getArray();
+            require(ids && !ids->isEmpty() && ids->size() <= 512, "trackIds must contain 1 to 512 track IDs");
+            for (const auto& id : *ids) {
+                require(id.isString() && id.toString().isNotEmpty(), "Invalid track ID");
+                targets.addIfNotAlreadyThere(track(id.toString()));
+            }
+        } else targets.add(track(stringField(p, "trackId")));
+        for (auto* target : targets) {
+            if (reset) target->state.removeProperty("AFM_TRACK_HEIGHT", nullptr);
+            else target->state.setProperty("AFM_TRACK_HEIGHT", height, nullptr);
+        }
+        return object({{"height", reset ? var() : var(height)}, {"updated", targets.size()}});
+    }
     if (method == "track.add") {
         auto name = stringField(p, "name").substring(0, 128);
         auto tracks = te::getAudioTracks(*edit);

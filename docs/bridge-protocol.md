@@ -1638,6 +1638,10 @@ and deterministic illustrative waveforms; it does not decode/render audio assets
 ### `file.save_text`
 `{ suggestedName: string, extension: string, text: string }` opens an asynchronous desktop save dialog and returns `{ path }` or `{ cancelled: true }` in the normal response envelope. Export does not modify session revision/history. Extension is 1–16 alphanumeric characters (optional leading dot); UTF-8 text is limited to 16 MiB. The suffix is enforced. Existing project files may be replaced after dialog confirmation; outside the project, only new files in Documents/Desktop/Music are allowed. Canonical paths are checked to prevent junction traversal to system locations. Browser mock downloads a Blob. Headless `--test-inputs` supports an absolute `testPath` (empty/omitted means cancel); ordinary API callers cannot bypass the dialog.
 
+## Per-track view height
+
+`track.view {trackId, height}` or `track.view {trackIds, height}` returns `{height, updated}`. Set an integer pixel height from 24 through 400. Set `height: null` to clear the override and use the global track height. A track snapshot includes `height` only when set. The value persists with a project save, and the change leaves the dirty flag and undo history unchanged.
+
 ## MIDI recording input
 
 New instrument tracks use `all_midi_in` (All MIDI Ins) by default. An explicitly disconnected input, or a missing assigned MIDI input on an armed track, makes `transport.record` return `errorCode: "no_midi_input"`. With All MIDI Ins, built-in chord sources can record even when an external keyboard is absent. `chordpads.trigger` and `chordpads.audition` capture notes emitted on the armed target track during a recording pass. The resulting notes are part of the recording undo action.

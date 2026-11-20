@@ -725,7 +725,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "project.reveal") return true;
     if (method == "file.save_text") return true;
     if (method == "logical.presets") return true;
-    if (method == "cue.get") return true;
+    if (method == "cue.get" || method == "track.view") return true;
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
     if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;

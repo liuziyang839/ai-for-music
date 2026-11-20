@@ -942,6 +942,26 @@ export function createMockBackend(): Backend {
   function exec(method: string, params: any, expectedRevision?: number): Response {
     const id = uid();
     try {
+      if (method === "track.view") {
+        const { trackId, trackIds, height } = params;
+        if ((trackId === undefined) === (trackIds === undefined)) throw new Error("Supply trackId or trackIds");
+        if (height !== null && (!Number.isInteger(height) || height < 24 || height > 400))
+          throw new Error("height must be an integer from 24 to 400 or null");
+        const ids = trackIds === undefined ? [trackId] : trackIds;
+        if (!Array.isArray(ids) || !ids.length || ids.length > 512) throw new Error("Invalid track IDs");
+        const selected = new Set(ids);
+        for (const id of selected)
+          if (!s.tracks.some((track) => track.id === id)) throw new Error("Track not found");
+        for (const snapshot of [s, ...undoStack.map((entry) => entry.state), ...redoStack.map((entry) => entry.state)]) {
+          for (const track of snapshot.tracks) {
+            if (!selected.has(track.id)) continue;
+            if (height === null) delete track.height;
+            else track.height = height;
+          }
+        }
+        emit("afm_state", clone(s));
+        return { id, ok: true, revision: s.revision, result: { height, updated: selected.size } };
+      }
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
       if (logical.readOnly(method, params)) return { id, ok: true, revision: s.revision, result: logical.read["midi.logical:readonly"](params) };
       if (expectedRevision !== undefined && expectedRevision !== s.revision) throw new Error("Project changed; read state again");

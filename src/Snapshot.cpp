@@ -181,6 +181,8 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
+    if (t->state.hasProperty("AFM_TRACK_HEIGHT"))
+        trackState.getDynamicObject()->setProperty("height", (int)t->state["AFM_TRACK_HEIGHT"]);
     describeFolder(*t,trackState);
     trackState.getDynamicObject()->setProperty("arpeggiator", arpeggiatorSettings(*t));
     if (hasChordPadsPreset(*t))

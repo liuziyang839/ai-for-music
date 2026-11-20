@@ -399,6 +399,7 @@ export interface Cue {
 }
 
 export interface Track {
+  height?: number;
   monitor?: TrackMonitorMode;
   arpeggiator?: ArpeggiatorSettings;
   chordPads?: ChordPadSettings;
@@ -1314,3 +1315,5 @@ export interface Backend {
 /** file.save_text parameters. The native host always asks for the destination. */
 export interface SaveTextParams { suggestedName: string; extension: string; text: string }
 export type SaveTextResult = { path: string } | { cancelled: true };
+
+export type TrackView = ({ trackId: string } | { trackIds: string[] }) & { height: number | null };
