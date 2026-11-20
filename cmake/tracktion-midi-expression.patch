@@ -1,0 +1,339 @@
+--- a/modules/tracktion_engine/midi/tracktion_MidiList.cpp
++++ b/modules/tracktion_engine/midi/tracktion_MidiList.cpp
+@@ -263,7 +263,7 @@
+     }
+ }
+ 
+-inline void addMidiNoteOnExpressionToSequence (juce::MidiMessageSequence& seq, const juce::ValueTree& state, int midiChannel, double noteOnTime) noexcept
++inline void addMidiNoteOnExpressionToSequence (juce::MidiMessageSequence& seq, const juce::ValueTree& state, int midiChannel, double noteOnTime, float bendRange) noexcept
+ {
+     using namespace NoteHelpers;
+     jassert (state.hasType (IDs::NOTE));
+@@ -272,14 +272,14 @@
+     const float pressure  = state.getProperty (IDs::pres, MidiList::defaultInitialPressureValue);
+     const float timbre    = state.getProperty (IDs::timb, MidiList::defaultInitialTimbreValue);
+ 
+-    seq.addEvent (juce::MidiMessage (createPitchbend (midiChannel, pitchbend, 48.0f), noteOnTime));
++    seq.addEvent (juce::MidiMessage (createPitchbend (midiChannel, pitchbend, bendRange), noteOnTime));
+     seq.addEvent (juce::MidiMessage (createPressure (midiChannel, pressure), noteOnTime));
+     seq.addEvent (juce::MidiMessage (createTimbre (midiChannel, timbre), noteOnTime));
+ }
+ 
+ static void addMidiExpressionToSequence (juce::MidiMessageSequence& seq, const juce::ValueTree& state,
+                                          const MidiClip& clip, MidiList::TimeBase tb, int midiChannel,
+-                                         BeatPosition notePlaybackBeat, BeatPosition notePlaybackEndBeat) noexcept
++                                         BeatPosition notePlaybackBeat, BeatPosition notePlaybackEndBeat, float bendRange) noexcept
+ {
+     using namespace NoteHelpers;
+ 
+@@ -289,11 +289,11 @@
+     if (beat > notePlaybackEndBeat)
+         return;
+ 
+-    const auto time = tb == MidiList::TimeBase::beats ? beat.inBeats()
++    const auto time = tb != MidiList::TimeBase::seconds ? beat.inBeats()
+                                                       : ts.toTime (beat).inSeconds();
+ 
+     if (state.hasType (IDs::PITCHBEND))
+-        seq.addEvent (juce::MidiMessage (createPitchbend (midiChannel, state[IDs::v], 48.0f), time));
++        seq.addEvent (juce::MidiMessage (createPitchbend (midiChannel, state[IDs::v], bendRange), time));
+     else if (state.hasType (IDs::PRESSURE))
+         seq.addEvent (juce::MidiMessage (createPressure (midiChannel, state[IDs::v]), time));
+     else if (state.hasType (IDs::TIMBRE))
+@@ -302,36 +302,39 @@
+         jassertfalse;
+ }
+ 
+-static void addExpressiveNoteToSequence (juce::MidiMessageSequence& seq, const MidiClip& clip, MidiList::TimeBase tb, const MidiNote& note, int midiChannel, const GrooveTemplate* grooveTemplate)
++static void addExpressiveNoteToSequence (juce::MidiMessageSequence& seq, const MidiClip& clip, MidiList::TimeBase tb, const MidiNote& note, int midiChannel, const GrooveTemplate* grooveTemplate, float bendRange, int velocity)
+ {
+     if (note.isMute() || note.getLengthBeats() <= BeatDuration::fromBeats (0.00001))
+         return;
+ 
+-    const auto downTime = tb == MidiList::TimeBase::beats ? note.getPlaybackBeats (MidiNote::startEdge, clip, grooveTemplate).inBeats()
++    const auto downTime = tb == MidiList::TimeBase::beatsRaw ? note.getStartBeat().inBeats()
++                        : tb == MidiList::TimeBase::beats ? note.getPlaybackBeats (MidiNote::startEdge, clip, grooveTemplate).inBeats()
+                                                           : note.getPlaybackTime (MidiNote::startEdge, clip, grooveTemplate).inSeconds();
+-    const auto upTime   = tb == MidiList::TimeBase::beats ? note.getPlaybackBeats (MidiNote::endEdge,   clip, grooveTemplate).inBeats()
++    const auto upTime   = tb == MidiList::TimeBase::beatsRaw ? note.getEndBeat().inBeats()
++                        : tb == MidiList::TimeBase::beats ? note.getPlaybackBeats (MidiNote::endEdge,   clip, grooveTemplate).inBeats()
+                                                           : note.getPlaybackTime (MidiNote::endEdge,   clip, grooveTemplate).inSeconds();
+ 
+-    if (upTime < downTime || upTime <= 0.0)
++    if (upTime < downTime || (tb != MidiList::TimeBase::beatsRaw && upTime <= 0.0))
+         return;
+ 
+     auto state = note.state;
+-    const auto noteStartBeat = tb == MidiList::TimeBase::beats ? BeatPosition::fromBeats (downTime)
++    const auto noteStartBeat = tb != MidiList::TimeBase::seconds ? BeatPosition::fromBeats (downTime)
+                                                                : clip.edit.tempoSequence.toBeats (TimePosition::fromSeconds (downTime));
+-    const auto noteEndBeat = tb == MidiList::TimeBase::beats ? BeatPosition::fromBeats (upTime)
++    const auto noteEndBeat = tb != MidiList::TimeBase::seconds ? BeatPosition::fromBeats (upTime)
+                                                              : clip.edit.tempoSequence.toBeats (TimePosition::fromSeconds (upTime));
+ 
+     // First add expression with defaults if not present
+-    addMidiNoteOnExpressionToSequence (seq, state, midiChannel, downTime);
++    addMidiNoteOnExpressionToSequence (seq, state, midiChannel, downTime, bendRange);
+ 
+     // Then note-on
+     using namespace NoteHelpers;
+-    const auto noteOnVelocity = juce::jlimit (0.0f, 1.0f, float (note.getVelocity()) / 127.0f);
++    const auto noteOnVelocity = juce::jlimit (0.0f, 1.0f, float (velocity >= 0 ? velocity : note.getVelocity()) / 127.0f);
+     seq.addEvent (juce::MidiMessage (createNoteOn (midiChannel, note.getNoteNumber(), noteOnVelocity), downTime));
+ 
+     // Then modulating expression
+     for (auto v : state)
+-        addMidiExpressionToSequence (seq, v, clip, tb, midiChannel, noteStartBeat, noteEndBeat);
++        if (MidiExpression::isExpression (v.getType()))
++            addMidiExpressionToSequence (seq, v, clip, tb, midiChannel, noteStartBeat, noteEndBeat, bendRange);
+ 
+     // Finally note-off
+     const auto noteOffVelocity = state.hasProperty (IDs::lift) ? float (int (state[IDs::lift])) / 127.0f : 0.0f;
+@@ -471,9 +474,14 @@
+         midiChannelLastAssigned = midiChannelEnd - 1;
+     }
+ 
+-    void addNote (MidiNote& note)
+-    {
+-        if (timeBase == MidiList::TimeBase::beats)
++    void addNote (MidiNote& note, float bendRange, int velocity)
++    {
++        if (note.isMute())
++            return;
++
++        if (timeBase == MidiList::TimeBase::beatsRaw)
++            clearNotesEndingBefore (note.getStartBeat());
++        else if (timeBase == MidiList::TimeBase::beats)
+             clearNotesEndingBefore (note.getPlaybackBeats (MidiNote::startEdge, clip, groove));
+         else
+             clearNotesEndingBefore (note.getPlaybackTime (MidiNote::startEdge, clip, groove));
+@@ -482,7 +490,7 @@
+         midiChannels[midiChannel].notes.add (&note);
+         midiChannels[midiChannel].lastNoteNumberPlayed = note.getNoteNumber();
+ 
+-        addExpressiveNoteToSequence (seq, clip, timeBase, note, zoneLayout.getLowerZone().getMasterChannel() + midiChannel, groove);
++        addExpressiveNoteToSequence (seq, clip, timeBase, note, zoneLayout.getLowerZone().getMasterChannel() + midiChannel, groove, bendRange, velocity);
+     }
+ 
+ private:
+@@ -518,7 +526,7 @@
+         for (auto& midiChannel : midiChannels)
+             for (int i = midiChannel.notes.size(); --i >= 0;)
+                 if (auto n = midiChannel.notes.getUnchecked (i))
+-                    if (n->getPlaybackTime (MidiNote::endEdge, clip, groove) < time)
++                    if (n->getPlaybackTime (MidiNote::endEdge, clip, groove) <= time)
+                         stopNote (*n);
+     }
+ 
+@@ -528,7 +536,7 @@
+         for (auto& midiChannel : midiChannels)
+             for (int i = midiChannel.notes.size(); --i >= 0;)
+                 if (auto n = midiChannel.notes.getUnchecked (i))
+-                    if (n->getPlaybackBeats (MidiNote::endEdge, clip, groove) < time)
++                    if ((timeBase == MidiList::TimeBase::beatsRaw ? n->getEndBeat() : n->getPlaybackBeats (MidiNote::endEdge, clip, groove)) <= time)
+                         stopNote (*n);
+     }
+ 
+@@ -1978,7 +1986,25 @@
+ 
+     auto& ts = clip.edit.tempoSequence;
+     auto midiStartBeat = clip.getContentStartBeat();
+-    auto channelNumber = list.getMidiChannel().getChannelNumber();
++    const auto* track = clip.getAudioTrack();
++    const bool trackMpe = track != nullptr && bool (track->state["AFM_MPE_ENABLED"]);
++    const auto channelNumber = generateMPE && trackMpe ? 1 : list.getMidiChannel().getChannelNumber();
++    const int bendRange = trackMpe ? (int) track->state.getProperty ("AFM_MPE_RANGE", 48) : 48;
++    if (generateMPE && trackMpe)
++    {
++        const auto time = timeBase == TimeBase::beatsRaw ? clip.getOffsetInBeats().inBeats() : 0.0;
++        const auto addRpn = [&] (int channel, int parameter, int value)
++        {
++            for (const auto event : juce::MidiRPNGenerator::generate (channel, parameter, value, false, false))
++            {
++                destSequence.addEvent (event.getMessage().withTimeStamp (time));
++            }
++        };
++        addRpn (1, 6, 15);
++        addRpn (1, 0, 2);
++        for (int channel = 2; channel <= 16; ++channel)
++            addRpn (channel, 0, bendRange);
++    }
+ 
+     // NB: allow extra space here in case the notes get quantised or nudged around later on..
+     const auto overlapAllowance = 0.5_bd;
+@@ -1999,22 +2025,22 @@
+     auto& controllerEvents = list.getControllerEvents();
+ 
+     {
+-        // Add cumulative controller events that are off the start
++        // Chase the latest event of each type before the playback window.
+         juce::Array<int> doneControllers;
+-
+-        for (auto e : controllerEvents)
+-        {
+-            auto beat = e->getBeatPosition();
+-
+-            if (beat < firstNoteBeat)
+-            {
+-                if (! doneControllers.contains (e->getType()))
+-                {
+-                    addToSequence (destSequence, clip, timeBase, *e, channelNumber);
+-                    doneControllers.add (e->getType());
+-                }
+-            }
+-        }
++        juce::Array<MidiControllerEvent*> chased;
++
++        for (int i = controllerEvents.size(); --i >= 0;)
++        {
++            auto* e = controllerEvents.getUnchecked (i);
++            if (e->getBeatPosition() < firstNoteBeat && ! doneControllers.contains (e->getType()))
++            {
++                chased.add (e);
++                doneControllers.add (e->getType());
++            }
++        }
++
++        for (int i = chased.size(); --i >= 0;)
++            addToSequence (destSequence, clip, timeBase, *chased.getUnchecked (i), channelNumber);
+     }
+ 
+     // Add the real controller events:
+@@ -2104,7 +2130,8 @@
+             if (evaluateProbability && ! notePlays[(size_t) i])
+                 continue;
+ 
+-            assigner.addNote (*notes.getUnchecked (i));
++            assigner.addNote (*notes.getUnchecked (i), (float) bendRange,
++                              evaluateProbability ? sampledVelocities[(size_t) i] : -1);
+         }
+     }
+ 
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -829,13 +829,15 @@
+                                                                const CreateNodeParams& params, ClipRole role)
+ {
+     CRASH_TRACER
+-    const bool generateMPE = clip.getMPEMode();
++    const auto* track = clip.getAudioTrack();
++    const bool generateMPE = track != nullptr && track->state.hasProperty ("AFM_MPE_ENABLED")
++        ? bool (track->state["AFM_MPE_ENABLED"]) : clip.getMPEMode();
+     auto* audition = clip.getTakeSequence (params.midiTakeAuditionIndex);
+     const auto useSeconds = clip.canUseProxy() && ! clip.edit.engine.getEngineBehaviour().requiresBeatBasedMidiPlayback (clip);
+     const auto timeBase = useSeconds ? MidiList::TimeBase::seconds : MidiList::TimeBase::beatsRaw;
+ 
+     const auto channels = bool (clip.state["AFM_MERGED"]) ? juce::Range<int> (1, 17)
+-                         : generateMPE ? juce::Range<int> (2, 15)
++                         : generateMPE ? juce::Range<int> (1, 17)
+                          : juce::Range<int>::withStartAndLength (clip.getMidiChannel().getChannelNumber(), 1);
+ 
+     if (timeBase == MidiList::TimeBase::beatsRaw)
+--- a/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.cpp
++++ b/modules/tracktion_engine/model/tracks/tracktion_AudioTrack.cpp
+@@ -826,6 +826,10 @@
+         {
+             maxInputs.forceUpdateOfCachedValue();
+             edit.getEditInputDevices().clearAllInputs (*this, &edit.getUndoManager());
++        }
++        else if (i == juce::Identifier ("AFM_MPE_ENABLED") || i == juce::Identifier ("AFM_MPE_RANGE"))
++        {
++            edit.restartPlayback();
+         }
+         else if (i == IDs::ghostTracks)
+         {
+--- a/modules/tracktion_engine/playback/graph/tracktion_MidiNodeHelpers.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_MidiNodeHelpers.h
+@@ -34,14 +34,34 @@
+                                        MPESourceID midiSourceID,
+                                        juce::Array<juce::MidiMessage>& controllerMessagesScratchBuffer)
+     {
++        const auto addChannelPressure = [&] (int channel)
++        {
++            for (int i = sourceSequence.getNextIndexAtTime (time) - 1; i >= 0; --i)
++            {
++                const auto& message = sourceSequence.getEventPointer (i)->message;
++                if (message.isForChannel (channel) && message.isChannelPressure())
++                {
++                    controllerMessagesScratchBuffer.add (message);
++                    break;
++                }
++            }
++        };
++
+         if (useMPEChannelMode)
+         {
+             const int indexOfTime = sourceSequence.getNextIndexAtTime (time);
+ 
+             controllerMessagesScratchBuffer.clearQuick();
+ 
++            if (channelNumbers.contains (1))
++                addChannelPressure (1);
++
+             for (int i = channelNumbers.getStart(); i < channelNumbers.getEnd(); ++i)
+-                MPEStartTrimmer::reconstructExpression (controllerMessagesScratchBuffer, sourceSequence, indexOfTime, i);
++            {
++                sourceSequence.createControllerUpdatesForTime (i, time, controllerMessagesScratchBuffer);
++                if (i != 1)
++                    MPEStartTrimmer::reconstructExpression (controllerMessagesScratchBuffer, sourceSequence, indexOfTime, i);
++            }
+ 
+             for (auto& m : controllerMessagesScratchBuffer)
+                 destBuffer.addMidiMessage (m, 0.0001, midiSourceID);
+@@ -52,7 +72,10 @@
+                 controllerMessagesScratchBuffer.clearQuick();
+ 
+                 for (int i = channelNumbers.getStart(); i < channelNumbers.getEnd(); ++i)
++                {
+                     sourceSequence.createControllerUpdatesForTime (i, time, controllerMessagesScratchBuffer);
++                    addChannelPressure (i);
++                }
+ 
+                 for (auto& m : controllerMessagesScratchBuffer)
+                     destBuffer.addMidiMessage (m, 0.0001, midiSourceID);
+--- a/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_LoopingMidiNode.cpp
+@@ -159,6 +159,7 @@
+         ProgramChange programChange;
+         ControllerValues controllerValues;
+         PitchWheel pitchWheel;
++        int channelPressure = -1;
+         ParameterNumberState parameterNumberState;
+ 
+         for (const auto& event : sequence)
+@@ -201,7 +202,14 @@
+             {
+                 pitchWheel.update (mm.getPitchWheelValue());
+             }
+-        }
++            else if ((mm.data()[0] & 0xf0) == 0xd0)
++            {
++                channelPressure = mm.data()[1];
++            }
++        }
++
++        if (channelPressure >= 0)
++            dest.add (juce::MidiMessage::channelPressureChange (channel, channelPressure));
+ 
+         pitchWheel.addToBuffer (channel, dest);
+ 
+@@ -578,13 +586,17 @@
+                                              if (sourceSequence.events[i].timeStamp >= time)
+                                                  return i;
+ 
+-                                         return {};
++                                         return numEvents;
+                                      }();
+ 
+             controllerMessagesScratchBuffer.clearQuick();
+ 
+             for (int i = channelNumbers.getStart(); i < channelNumbers.getEnd(); ++i)
+-                MPEStartTrimmer::reconstructExpression (controllerMessagesScratchBuffer, sourceSequence, indexOfTime, i);
++            {
++                chocMidiHelpers::createControllerUpdatesForTime (sourceSequence, (uint8_t) i, time, controllerMessagesScratchBuffer);
++                if (i != 1)
++                    MPEStartTrimmer::reconstructExpression (controllerMessagesScratchBuffer, sourceSequence, indexOfTime, i);
++            }
+ 
+             for (auto& m : controllerMessagesScratchBuffer)
+                 destBuffer.addMidiMessage (m, 0.0001, midiSourceID);

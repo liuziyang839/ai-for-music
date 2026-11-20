@@ -15,6 +15,7 @@
 #include "MidiMapping.h"
 #include "MidiControllers.h"
 #include "MidiTools.h"
+#include "MidiExpressionEdits.h"
 #include "LogicalEditor.h"
 #include "Arpeggiator.h"
 #include "ChordPads.h"
@@ -59,6 +60,8 @@ var Session::execute(const String& method, const var& p) {
     if (method == "project.key" || method == "midi.quantize" || method == "midi.restore_timing" || method == "midi.groove_extract"
         || method == "midi.scale_quantize" || method == "midi.humanize" || method == "midi.legato" || method == "midi.velocity" || method == "midi.strum")
         return executeMidiTools(*this, method, p);
+    if (method == "midi.cc_set" || method == "midi.cc_clear" || method == "midi.note_expression_set" || method == "track.mpe")
+        return executeMidiExpression(*this, method, p);
     if (method == "midi.note_chance_set") return executeMidiNoteChanceSet(*this, p);
     if (method == "clip.merge") return mergeMidiClips(*this, p);
     if (method.startsWith("midi_controller.")) return midiControllers->command(method, p);

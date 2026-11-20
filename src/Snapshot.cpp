@@ -1,3 +1,4 @@
+#include "MidiExpressionEdits.h"
 #include "Commands.h"
 #include "SmartTempo.h"
 #include "AraEdits.h"
@@ -111,6 +112,7 @@ var describeClip(te::Clip& c) {
         item.getDynamicObject()->setProperty("scale", clipScaleSettings(*mc));
         if (auto player = playerSnapshot(c); player.isObject()) item.getDynamicObject()->setProperty("player", player);
         item.getDynamicObject()->setProperty("notes", visibleNotes(*mc));
+        item.getDynamicObject()->setProperty("controllers", midiControllerSnapshot(*mc));
         item.getDynamicObject()->setProperty("looped", mc->isLooping());
         if (mc->isLooping()) {
             Array<var> sourceNotes;
@@ -181,6 +183,8 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
+    if (track.state.hasProperty("AFM_MPE_ENABLED"))
+        trackState.getDynamicObject()->setProperty("mpe", trackMpeSnapshot(track));
     if (t->state.hasProperty("AFM_TRACK_HEIGHT"))
         trackState.getDynamicObject()->setProperty("height", (int)t->state["AFM_TRACK_HEIGHT"]);
     describeFolder(*t,trackState);
