@@ -1,6 +1,6 @@
 # Sample library
 
-Set source roots with **library.folders_set**, then start **library.scan**. Search can page results by filename, category, package, tempo, key, kind and favorites. Category and metadata come from the relative path, filename and media headers. Audio duration comes from the reader. MIDI duration comes from the standard MIDI file tempo map.
+Set source roots with **library.folders_set**, then start **library.scan**. Search can page results by filename, category, package, tempo, key, kind and favorites. The pack filter matches the complete pack name without regard to case. Category and metadata come from the relative path, filename and media headers. Audio duration comes from the reader. MIDI duration comes from the standard MIDI file tempo map.
 
 The host opens media for reading. Drag audio to an arrangement track with **audio.import** or MIDI with **midi.import**. Use **drum.pad_set** for an empty drum-machine pad and **drum.pad_replace** to replace a populated pad while retaining its controls. Audio imports and drum pad operations copy sources to the current project's Assets. Favorites and tags belong to the library and are available across projects.
 

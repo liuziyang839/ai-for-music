@@ -66,6 +66,10 @@ def contracts(exe, workspace, folders):
         assert host.read("library.search", {"kind": "midi", "key": "Am"})["items"][0]["path"] == str(midi)
         cats = {r["category"]: (r["count"], r["packs"]) for r in host.read("library.categories")["categories"]}
         assert cats["kick"] == (1, ["Cloud Tapes"]), cats
+        by_pack = host.read("library.search", {"pack": "cLoUd tApEs", "limit": 1})
+        assert by_pack["total"] == 2 and by_pack["items"][0]["pack"] == "Cloud Tapes", by_pack
+        assert host.read("library.search", {"pack": "Cloud"}) == {"total": 0, "items": []}
+        assert host.read("library.search", {"pack": "Glass Rooms", "kind": "midi"})["items"][0]["path"] == str(midi)
         assert host.read("library.search", {"limit": 1, "offset": 3, "sort": "pack"})["total"] == 4
         host.read("library.favorite", {"path": str(kick), "favorite": True})
         host.read("library.tag", {"path": str(kick), "tags": ["Warm", "tape", "warm"]})

@@ -1338,6 +1338,7 @@ export interface LibraryItem {
 export interface LibrarySearch {
   query?: string;
   category?: string;
+  pack?: string;
   kind?: LibraryItem["kind"];
   bpmMin?: number;
   bpmMax?: number;

@@ -371,6 +371,9 @@ var Session::executeLibrary(const String& method, const var& p) {
         const auto tokens = words(p["query"].toString());
         const auto category = p["category"].toString(), kind = p["kind"].toString(), key = canonicalKey(p["key"].toString());
         const auto folder = p["folder"].toString(), sort = p["sort"].toString();
+        const bool filterPack = p.hasProperty("pack");
+        require(!filterPack || p["pack"].isString(), "pack must be a string");
+        const auto pack = p["pack"].toString();
         require(kind.isEmpty() || kind == "oneshot" || kind == "loop" || kind == "midi", "Unknown sample kind");
         require(sort.isEmpty() || sort == "name" || sort == "pack" || sort == "bpm" || sort == "duration" || sort == "recent", "Unknown library sort");
         require(!p.hasProperty("key") || key.isNotEmpty(), "Invalid library key");
@@ -381,6 +384,7 @@ var Session::executeLibrary(const String& method, const var& p) {
         std::vector<const LibraryItem*> matches;
         for (const auto& [path, item] : *library.index) {
             if ((category.isNotEmpty() && category != item.category) || (kind.isNotEmpty() && kind != item.kind)
+                || (filterPack && !item.pack.equalsIgnoreCase(pack))
                 || (key.isNotEmpty() && key != item.key)
                 || (filterBpm && (item.bpm <= 0 || item.bpm < lower || item.bpm > upper))
                 || (folder.isNotEmpty() && (!File::isAbsolutePath(folder) || !File(path).isAChildOf(File(folder))))) continue;

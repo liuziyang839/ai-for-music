@@ -66,6 +66,7 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
       "library.search": (p: LibrarySearch) => {
         const tokens = (p.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
         const matches = items.filter(i => (!p.category || i.category === p.category) && (!p.kind || i.kind === p.kind)
+          && (p.pack === undefined || i.pack.toLowerCase() === p.pack.toLowerCase())
           && (!p.favorites || i.favorite) && (!p.key || i.key?.toLowerCase() === p.key.toLowerCase())
           && (!p.folder || i.path.startsWith(p.folder + "/"))
           && (p.bpmMin == null || (i.bpm != null && i.bpm >= p.bpmMin))
