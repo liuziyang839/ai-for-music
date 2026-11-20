@@ -128,6 +128,12 @@ def run(exe):
         assert tail['peak'] > .25 and tail['loudness']['after']['truePeakDb'] >= 20 * log10(tail['peak']) - .001, tail
         print('PASS true peak includes the final partial meter block')
 
+        for name, codec in [('ogg', {'quality': 0}), ('mp3', {'bitrateKbps': 128})]:
+            lossy = render(host, format=name, loudness=dict(targetLufs=-14, truePeakDb=-1, mode='normalize'), **codec)
+            after = lossy['loudness']['after']
+            assert abs(after['integratedLufs'] + 14) <= .1 and after['truePeakDb'] <= -1, after
+            print('PASS true-peak ceiling after decoding', name, after)
+
         options = dict(format='ogg', quality=7, loudness=dict(targetLufs=-14, truePeakDb=-1, mode='normalize'))
         stem = host.edit('render.stems', dict(startBeat=0, endBeat=4, trackIds=[track], **options))['jobId']
         manifest = wait_for_job(host.client, stem)

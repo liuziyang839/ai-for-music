@@ -57,6 +57,15 @@ def run(exe):
         assert clip(host, cid)['notes'] == before
         print('PASS disabled playback retains authored expression')
 
+        host.edit('track.mpe', dict(trackId=track, enabled=True))
+        pitches = range(48, 63)
+        host.edit('midi.set_notes', dict(clipId=cid, notes=[note(pitch, .25, 1) for pitch in pitches]))
+        capture(host, track, lambda events: {
+            status & 15 for status, pitch, velocity in events
+            if status & 0xf0 == 0x90 and velocity > 0 and pitch in pitches
+        } == set(range(1, 16)), end=1.5)
+        print('PASS 15 simultaneous voices use all lower-zone member channels')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
