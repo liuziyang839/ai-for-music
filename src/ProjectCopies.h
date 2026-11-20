@@ -50,8 +50,15 @@ struct Stage {
         require(!target.exists() || (target.getNumberOfChildFiles(File::findFilesAndDirectories) == 0
             && target.deleteFile()), "Destination is no longer empty");
         std::error_code error;
-        std::filesystem::rename(std::filesystem::path(folder.getFullPathName().toWideCharPointer()),
-            std::filesystem::path(target.getFullPathName().toWideCharPointer()), error);
+        const std::filesystem::path from(folder.getFullPathName().toWideCharPointer()), to(target.getFullPathName().toWideCharPointer());
+        // Windows refuses to rename a directory while any file inside is open. Freshly written files
+        // are often held for a moment by antivirus or the search indexer, so retry for up to ~3 s.
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            error.clear();
+            std::filesystem::rename(from, to, error);
+            if (!error) break;
+            Thread::sleep(100);
+        }
         if (error) {
             if (hadEmptyTarget) target.createDirectory();
             throw std::runtime_error("Cannot publish project directory");
