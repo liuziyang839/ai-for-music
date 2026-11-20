@@ -14,6 +14,7 @@ import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
 import { openMixAssistant } from "./MixAssistant";
+import { openSampleLibrary } from "./SampleLibrary";
 import { browseAndOpenProject, closeProject, exportArchive, HomeIcon, importArchive, openHub, openMediaManager, openNewProject, openTemplateSave, openVersions, saveProject } from "./ProjectHub";
 
 export const openProject = browseAndOpenProject;
@@ -266,7 +267,8 @@ function Menus() {
     const st = useStore.getState();
     const mark = (b: boolean) => (b ? "✓ " : "　 ");
     return [
-      { label: mark(st.browserOpen) + "浏览器", kbd: "F5", action: () => set({ browserOpen: !st.browserOpen }) },
+      { label: mark(st.browserOpen) + "浏览器", action: () => set({ browserOpen: !st.browserOpen }) },
+      { label: "　 采样库", kbd: "F5", action: openSampleLibrary },
       { label: mark(st.inspectorOpen) + "检查器", kbd: "F6", action: () => set({ inspectorOpen: !st.inspectorOpen }) },
       { sep: true },
       { label: mark(st.dockOpen && st.dock === "editor") + "钢琴卷帘", kbd: "F7", action: () => set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }) },

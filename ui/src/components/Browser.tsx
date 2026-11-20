@@ -66,12 +66,16 @@ function Folder({ name, count, children, open: initial }: { name: string; count:
   );
 }
 
+import { SampleBrowser, useBrowserPage } from "./SampleLibrary";
+
 export function Browser() {
   const list = usePluginList();
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | "inst" | "fx">("all");
   const grouping = usePreferences((s) => s.pluginGrouping);
   const presets = useStore((s) => s.presetsOpen);
+  const page = useBrowserPage((s) => s.page);
+  const samples = page === "samples" && !presets;
   const scanning = useStore((s) => s.session?.jobs.some((j) => j.kind === "scan" && j.running) ?? false);
 
   const catalog = useMemo(() => pluginCatalog(list), [list]);
@@ -91,14 +95,19 @@ export function Browser() {
       </div>
       <div className="tabs">
         {([["all", "全部"], ["inst", "音源"], ["fx", "效果器"]] as const).map(([k, l]) => (
-          <button key={k} className={"tab" + (!presets && tab === k ? " on" : "")} onClick={() => {
+          <button key={k} className={"tab" + (!presets && !samples && tab === k ? " on" : "")} onClick={() => {
             setTab(k);
+            useBrowserPage.setState({ page: "plugins" });
             useStore.getState().set({ presetsOpen: false, presetTargetId: null });
           }}>{l}</button>
         ))}
         <button className={"tab" + (presets ? " on" : "")} onClick={() => openPresetBrowser()}>预设</button>
+        <button className={"tab" + (samples ? " on" : "")} title="采样库：音色包里的鼓、Loop、MIDI (F5)" onClick={() => {
+          useBrowserPage.setState({ page: "samples" });
+          useStore.getState().set({ presetsOpen: false, presetTargetId: null });
+        }}>采样</button>
       </div>
-      {presets ? <PresetPanel /> : <>
+      {presets ? <PresetPanel /> : samples ? <SampleBrowser /> : <>
       <div className="search">
         <I.Search size={13} />
         <input className="input" placeholder="搜索插件、厂家或功能" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />

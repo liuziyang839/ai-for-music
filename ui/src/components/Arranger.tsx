@@ -43,6 +43,8 @@ import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/s
 import { audioProcessItems } from "./AudioProcess";
 import { Select } from "./Select";
 import { MonitorButton, monitorMenuItems } from "./MonitorButton";
+import { dropSample, SAMPLE_DRAG } from "./SampleLibrary";
+import type { LibraryItem } from "../bridge/types";
 import { create } from "zustand";
 
 const BASE_RULER = 28;
@@ -1096,7 +1098,7 @@ export function Arranger() {
 
   const onDragOver = (e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) { e.preventDefault(); return; }
-    if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files")) return;
+    if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes(SAMPLE_DRAG)) return;
     e.preventDefault();
     const [, y] = local(e);
     setDropTrack(tracks[rowIndexAt(y)]?.id ?? "new");
@@ -1107,6 +1109,16 @@ export function Arranger() {
       e.preventDefault(); const [,y] = local(e);
       const action = folderDropAction(session?.tracks ?? [], draggedTrack, tracks[rowIndexAt(y)] ?? null);
       if (action) await cmd(action.method, action.params);
+      return;
+    }
+    const sample = e.dataTransfer.getData(SAMPLE_DRAG);
+    if (sample) {
+      e.preventDefault(); setDropTrack(null);
+      const [x, y] = local(e);
+      const target = tracks[rowIndexAt(y)];
+      const item = JSON.parse(sample) as LibraryItem;
+      await dropSample(item, { trackId: target && !isMixTrack(target.kind) && !target.frozen ? target.id : null,
+        kind: target?.kind, startBeat: snapBeat(Math.max(0, x2b(x)), snap || 1, session) });
       return;
     }
     const data = e.dataTransfer.getData("application/x-afm-plugin");

@@ -7,6 +7,7 @@ import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./compon
 import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
 import { ChordMidiDialog } from "./components/ChordMidi";
+import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
@@ -310,7 +311,11 @@ function useShortcuts() {
       if (k === "f1") return go(() => st.set({ showHelp: !st.showHelp }));
       if (k === "f4") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "devices"), dock: "devices" }));
       if (k === "f3") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "mixer"), dock: "mixer" }));
-      if (k === "f5") return go(() => st.set({ browserOpen: !st.browserOpen }));
+      // F5 opens the sample library like Cubase's MediaBay; a second press closes the browser.
+      if (k === "f5") return go(() => {
+        const onSamples = st.browserOpen && !st.presetsOpen && useBrowserPage.getState().page === "samples";
+        if (onSamples) st.set({ browserOpen: false }); else openSampleLibrary();
+      });
       if (k === "f6") return go(() => st.set({ inspectorOpen: !st.inspectorOpen }));
       if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
       if (k === "f8") return go(() => {

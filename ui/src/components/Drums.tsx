@@ -8,6 +8,7 @@ import { Group, ValueKnob } from "./device/kit";
 import { auditionDrum, DRUM_NAMES, drumName, laneColor, PatternEditor } from "./DrumSteps";
 import "./drums.css";
 import { Select } from "./Select";
+import { KitFromLibrary, PadCandidates } from "./DrumLibrary";
 
 const PAD_NAMES = DRUM_NAMES;
 const padName = drumName;
@@ -101,13 +102,14 @@ export function Drums() {
       <span className="drum-bar-fill" />
       {tab === "pads" && selected?.type === "midi" && <button className="btn small"
         onClick={() => useStore.setState({ dock: "editor", editClipId: selected.id })}><I.Piano size={12} />编辑 MIDI</button>}
+      {tab === "pads" && <KitFromLibrary trackId={track?.id} disabled={padLocked} />}
       <button className="btn small" disabled={locked} onClick={async () => { await newDrumTrack(); setTab("pads"); }}>
         <I.Plus size={12} />新建鼓轨
       </button>
       <button className="btn small" disabled={locked} onClick={() => addPlugin({ builtin: "afm_drum_machine", instrument: true, name: "鼓机" }, null)}>合成鼓机</button>
     </div>
     {tab === "pads" ? track?.drumRack ? <PadEditor key={track.id} track={track} session={session} locked={padLocked} />
-      : <div className="drum-empty"><strong>这条轨道没有鼓组采样器</strong><span>点右上角「新建鼓轨」，然后在鼓垫上加载采样。也可以从左侧浏览器拖入鼓组采样器。</span></div>
+      : <div className="drum-empty"><strong>这条轨道没有鼓组采样器</strong><span>点上方「从采样库组鼓」自动装一套鼓，或点「新建鼓轨」后在鼓垫上逐个加载采样。</span></div>
       : current ? <PatternEditor key={project + current.value.id} pattern={current.value} revision={current.revision}
         track={track} reference={reference} session={session} locked={!ready} choose={choose} />
         : <div className="drum-empty">{loadError ? <strong>{loadError}</strong> : patternId ? <span>正在读取节奏…</span> : <>
@@ -163,7 +165,8 @@ function PadEditor({ track, session, locked }: { track: Track; session: Session;
         <div className="drum-pad-title"><strong>{padName(note, track)}</strong><span>{noteName(note)} · MIDI {note}</span></div>
         <span className="drum-bar-fill" />
         <button className="btn small" disabled={!selected || selected.missing || selected.muted} onClick={() => auditionDrum(track, note)}><I.Play size={12} />试听</button>
-        <button className="btn primary small" disabled={disabled} onClick={load}>{selected ? "替换采样" : "加载采样"}</button>
+        {selected && <PadCandidates trackId={track.id} note={note} current={selected.libraryPath} disabled={disabled} />}
+        <button className="btn primary small" disabled={disabled} onClick={load}>{selected ? "从文件替换…" : "加载采样"}</button>
         {selected && <button className="btn flat small" disabled={disabled} onClick={() =>
           cmd("drum.pad_remove", { trackId: track.id, note }, session.revision)}>清空鼓垫</button>}
       </div>
