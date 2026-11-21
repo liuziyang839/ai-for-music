@@ -409,10 +409,28 @@ function useShortcuts() {
       const el = e.target as HTMLElement;
       if (el.matches("select, input[type=checkbox], input[type=radio], input[type=range]") && !el.matches(":focus-visible")) releaseFocus(el);
     };
+    // Space always plays / stops the project (Cubase, Logic): it never "clicks" a focused button,
+    // pop-up or tab. Only text fields keep it, and an open pop-up menu or a dialog that types text.
+    const onSpace = (raw: KeyboardEvent) => {
+      if (raw.code !== "Space" && raw.key !== " ") return;
+      if (raw.ctrlKey || raw.metaKey || raw.altKey) return;
+      const t = raw.target as HTMLElement | null;
+      if (t?.closest?.("input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), textarea, [contenteditable=true], .sel-menu, .keys-modal")) return;
+      if (useHub.getState().open) return;
+      const mapped = applyKeymap(raw);
+      if (mapped && mapped.key !== " " && mapped.code !== "Space") return;
+      raw.preventDefault();
+      raw.stopImmediatePropagation();
+      if (t instanceof HTMLElement && t !== document.body) t.blur();
+      if (!raw.repeat && mapped) void togglePlayback();
+    };
+    window.addEventListener("keydown", onSpace, true);
+    window.addEventListener("keyup", (e) => { if ((e.code === "Space" || e.key === " ") && !(e.target as HTMLElement)?.closest?.("input, textarea, [contenteditable=true]")) e.preventDefault(); }, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("click", onClick, true);
     window.addEventListener("change", onChange, true);
     return () => {
+      window.removeEventListener("keydown", onSpace, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("change", onChange, true);

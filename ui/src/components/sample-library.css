@@ -41,7 +41,7 @@
 .lib-empty strong { font-size: 13px; }
 .lib-empty span { font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
 .lib-empty-art { width: 56px; height: 56px; border-radius: 15px; display: grid; place-items: center; color: #fff; margin-bottom: 4px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent)); }
+  background: var(--accent); }
 
 /* ---------- Drum kit from library ---------- */
 .kit-lib { position: relative; display: inline-flex; }
