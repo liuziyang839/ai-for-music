@@ -48,6 +48,9 @@ var Session::startStemExport(const var& p) {
     const auto format = audioExportFormat(p, 32, "stem", exportSampleRate(*edit));
     batch.sampleRate = format.sampleRate;
     batch.bitDepth = format.bitDepth;
+    batch.audioFormat = format.name;
+    batch.floatingPoint = format.floatingPoint();
+    batch.workerOptions = format.workerOptions();
     const bool includeMix = p.hasProperty("includeMix") && boolField(p, "includeMix");
     auto eligible = [&](te::AudioTrack& t) {
         if (isVcaTrack(t)) return false;
@@ -126,7 +129,7 @@ bool Session::startStemWorker(Job& job) {
     StringArray args{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
         "--render", job.snapshotFile.getFullPathName(), batch.stage.getChildFile(target.fileName).getFullPathName(),
         String(batch.seconds, 9), job.resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(),
-        String(batch.startSeconds, 9), batch.mode, target.id, String(batch.sampleRate), String(batch.bitDepth)};
+        String(batch.startSeconds, 9), batch.mode, target.id, String(batch.sampleRate), String(batch.bitDepth), batch.workerOptions};
     return job.process.start(args, 0);
 }
 
@@ -151,8 +154,8 @@ void Session::collectStem(Job& job, const var& result) {
     }
     const auto frames = (int64)result["frames"];
     const bool matching = (int)result["sampleRate"] == batch.sampleRate && (int)result["bitDepth"] == batch.bitDepth
-        && (int)result["channels"] == 2 && (bool)result["floatingPoint"] == (batch.bitDepth == 32)
-        && result["audioFormat"].toString() == (target.fileName.endsWithIgnoreCase(".flac") ? "flac" : "wav")
+        && (int)result["channels"] == 2 && (bool)result["floatingPoint"] == batch.floatingPoint
+        && result["audioFormat"].toString() == batch.audioFormat
         && frames > 0 && (batch.frames == 0 || batch.frames == frames);
     if (!matching || !batch.stage.getChildFile(target.fileName).existsAsFile()) {
         fail("Stem format or length did not match the batch");
@@ -160,16 +163,16 @@ void Session::collectStem(Job& job, const var& result) {
     }
     batch.frames = frames;
     batch.files.add(object({{"trackId", target.id}, {"name", target.name}, {"kind", target.kind}, {"fileName", target.fileName},
-        {"peak", result["peak"]}, {"rms", result["rms"]}, {"peakWorkingSetBytes", result["peakWorkingSetBytes"]}}));
+        {"peak", result["peak"]}, {"rms", result["rms"]}, {"loudness", result["loudness"]}, {"peakWorkingSetBytes", result["peakWorkingSetBytes"]}}));
     if (batch.files.size() < (int)batch.targets.size()) {
         if (!startStemWorker(job)) fail("Could not start the next stem worker");
         return;
     }
     auto manifest = object({{"format", "ai-for-music-stems"}, {"version", 1}, {"mode", batch.mode},
-        {"audioFormat", target.fileName.endsWithIgnoreCase(".flac") ? "flac" : "wav"},
+        {"audioFormat", batch.audioFormat},
         {"startBeat", batch.startBeat}, {"endBeat", batch.endBeat}, {"tailSeconds", batch.tailSeconds},
         {"startSeconds", batch.startSeconds}, {"sampleRate", batch.sampleRate}, {"bitDepth", batch.bitDepth},
-        {"floatingPoint", batch.bitDepth == 32}, {"channels", 2}, {"frames", batch.frames}, {"files", batch.files}});
+        {"floatingPoint", batch.floatingPoint}, {"channels", 2}, {"frames", batch.frames}, {"files", batch.files}});
     if (batch.rangeMarker.isObject()) manifest.getDynamicObject()->setProperty("marker", batch.rangeMarker);
     if (batch.playbackOrder.isObject()) manifest.getDynamicObject()->setProperty("playbackOrder", batch.playbackOrder);
     if (!batch.stage.getChildFile("stems.json").replaceWithText(JSON::toString(manifest, false))) {

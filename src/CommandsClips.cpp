@@ -7,6 +7,7 @@
 #include "Warp.h"
 #include "Articulations.h"
 #include "MidiTools.h"
+#include "MidiExpressionEdits.h"
 #include "FollowActions.h"
 
 namespace afm {
@@ -80,6 +81,9 @@ Array<var> visibleNotes(te::MidiClip& c, const te::MidiList* source) {
                 note.getDynamicObject()->setProperty("chance", std::clamp((double)n->state["AFM_CHANCE"], 0.0, 1.0));
             if (n->state.hasProperty("AFM_VELOCITY_RANGE") && (int)n->state["AFM_VELOCITY_RANGE"] != 0)
                 note.getDynamicObject()->setProperty("velocityRange", std::clamp((int)n->state["AFM_VELOCITY_RANGE"], -127, 127));
+            auto expression = noteExpressionSnapshot(*n, start - onset, end - onset);
+            if (expression.isObject() && !expression.getDynamicObject()->getProperties().isEmpty())
+                note.getDynamicObject()->setProperty("expression", expression);
             result.add(note);
         }
     }

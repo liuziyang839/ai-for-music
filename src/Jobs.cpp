@@ -99,7 +99,11 @@ void Session::updateJob(Job& job) {
         if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}});
     }
     job.result = result;
-    if (job.kind == "render" && !(bool)result["ok"]) job.outputFile.deleteFile();
+    if (job.kind == "render") {
+        floatExportSource(job.outputFile).deleteFile();
+        exportStage(job.outputFile).deleteFile();
+        if (!(bool)result["ok"]) job.outputFile.deleteFile();
+    }
     job.snapshotFile.deleteFile();
     job.collected = true;
 }
@@ -307,7 +311,7 @@ var Session::startJob(const String& method, const var& p) {
                 "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
                 job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
                 cueExport ? "cue" : "mix_stems", cueExport ? cueInfo["id"].toString() : "master",
-                String(format.sampleRate), String(format.bitDepth)};
+                String(format.sampleRate), String(format.bitDepth), format.workerOptions()};
             require(job->process.start(args, 0), "Could not start worker process");
         } catch (...) {
             job->snapshotFile.deleteFile();
