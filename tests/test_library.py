@@ -112,6 +112,74 @@ def contracts(exe, workspace, folders):
     return {"first": first, "cached": cached, "changed": changed}
 
 
+def classification(exe, workspace, root):
+    cases = {
+        "Pack/Drums/KSHMR_Kicks/KSHMR_Kick_Big_01.wav": ("kick", "oneshot", .25),
+        "Pack/Drums/KSHMR_Kicks/Snr01.wav": ("snare", "oneshot", .25),
+        "Pack/Drums/HiHat02.wav": ("hihat_closed", "oneshot", .25),
+        "Pack/Drums/OpenHH09.wav": ("hihat_open", "oneshot", .25),
+        "Pack/Drums/通鼓/Deep01.wav": ("tom", "oneshot", .25),
+        "Pack/Drums/底鼓/Subfolder/X01.wav": ("kick", "oneshot", .25),
+        "Pack/Drums/Kick03.wav": ("loop_drum", "loop", 2.5),
+        "Pack/Drums/Kick04.wav": ("kick", "oneshot", 2.49),
+        "Pack/Drums/Fill01.wav": ("fill", "oneshot", .25),
+        "Pack/Drums/Breaks/Congas/Conga01.wav": ("perc", "oneshot", .25),
+        "Pack/Drums/808s/Short01.wav": ("808", "oneshot", .25),
+        "Pack/Melody Loops/Phrase 128bpm Am.wav": ("loop_melodic", "loop", .25),
+        "Pack/Melody Loops/NoTempo.wav": ("loop_melodic", "loop", .25),
+        "Pack/Melody Loops/One shots/Rhodes02.wav": ("keys", "oneshot", 3.99),
+        "Pack/Construction Kits/Blank.wav": ("construction_kit", "oneshot", .25),
+        "Pack/Other/Sax01.wav": ("brass", "oneshot", .25),
+        "Pack/Other/Violin01.wav": ("strings", "oneshot", .25),
+        "Pack/Other/Rhodes 200bpm.wav": ("loop_melodic", "loop", .25),
+        "Pack/Other/Rhodes01.wav": ("loop_melodic", "loop", 4),
+        "Pack/自然音/Air01.wav": ("fx", "oneshot", .25),
+        "Kick01.wav": ("kick", "oneshot", .25),
+    }
+    for name, (_, _, seconds) in cases.items():
+        audio(root / name, seconds=seconds)
+    for name, category in (("Pack/Melody MIDI/Take01.mid", "melodic"), ("Pack/钢琴/Take02.mid", "keys")):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes.fromhex("4d546864000000060000000101e04d54726b0000000d00903c648360803c0000ff2f00"))
+        cases[name] = (category, "midi", .5)
+    with launch(exe, workspace) as host:
+        assert scan(host, folders=[str(root)])["updated"] == len(cases)
+        rows = host.read("library.search")["items"]
+        by_path = {Path(row["path"]).relative_to(root).as_posix(): row for row in rows}
+        assert set(by_path) == set(cases)
+        for name, (category, kind, _) in cases.items():
+            row = by_path[name]
+            assert (row["category"], row["kind"], row["pack"]) == (
+                category, kind, "Pack" if "/" in name else "LOOP"), row
+        assert by_path["Pack/Melody MIDI/Take01.mid"]["folderCategory"] == "melodic"
+        assert by_path["Pack/钢琴/Take02.mid"]["folderCategory"] == "keys"
+        roots, = host.read("library.tree")["folders"]
+        assert (roots["name"], roots["count"], roots["categories"]["kick"]) == ("LOOP", len(cases), 4), roots
+        pack, = host.read("library.tree", {"folder": str(root)})["folders"]
+        assert (pack["name"], pack["count"]) == ("Pack", len(cases) - 1), pack
+        pack_folder = str(root / "Pack")
+        children = {x["name"]: x for x in host.read("library.tree", {"folder": pack_folder})["folders"]}
+        assert children["Drums"]["categories"]["kick"] == 3, children
+        assert children["Melody MIDI"]["categories"] == {"melodic": 1}, children
+        assert host.read("library.search", {"folder": pack_folder})["total"] == len(cases) - 1
+        assert host.read("library.search", {"folder": pack_folder, "recursive": False})["total"] == 0
+        direct = host.read("library.search", {"folder": str(root), "recursive": False})["items"]
+        assert [row["path"] for row in direct] == [str(root / "Kick01.wav")]
+    # Load a legacy row with the same file metadata and stale root-based classification.
+    cache = workspace / ".runtime/library/index.json"
+    rows = json.loads(cache.read_text(encoding="utf8"))
+    for row in rows:
+        if row["path"] == str(root / "Kick01.wav"):
+            row.pop("classificationVersion")
+            row.update(category="loop_melodic", kind="loop")
+    cache.write_text(json.dumps(rows), encoding="utf8")
+    with launch(exe, workspace) as host:
+        assert host.read("library.search", {"folder": str(root), "recursive": False})["items"][0]["category"] == "kick"
+        assert scan(host, folders=[str(root)])["cached"] == len(cases)
+    return {"samples": len(cases)}
+
+
 def track_view(exe, workspace):
     with launch(exe, workspace) as host:
         project = host.edit("project.create", {"name": "Track heights"})["project"]["path"]
@@ -164,16 +232,16 @@ def benchmark(exe, workspace, folders):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
-    parser.add_argument("--only", choices=("contracts", "track_view", "benchmark"))
+    parser.add_argument("--only", choices=("contracts", "classification", "track_view", "benchmark"))
     args = parser.parse_args()
     report = {}
-    for name in ("contracts", "track_view", "benchmark"):
+    for name in ("contracts", "classification", "track_view", "benchmark"):
         if args.only and args.only != name:
             continue
         print("START", name, flush=True)
         with TemporaryDirectory(dir=ROOT / ".runtime", prefix="library-") as tmp:
             base = Path(tmp)
-            extra = () if name == "track_view" else (base / "Packs",)
+            extra = () if name == "track_view" else (base / ("LOOP" if name == "classification" else "Packs"),)
             report[name] = globals()[name](args.exe, base / "Host", *extra) or "passed"
     (ROOT / ".runtime/sample-library.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     print(json.dumps(report, indent=2))
