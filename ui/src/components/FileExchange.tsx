@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { backend, cmd, transportRef, useStore } from "../store";
 import { Select } from "./Select";
+import { MixExportPanel } from "./MixExport";
+import { useEffect } from "react";
 
 export async function openMidiImport(startBeat = 0) {
   const path = await backend.dialog("import_midi", "导入 MIDI 文件");
@@ -49,7 +51,7 @@ export function AudioFormatOptions({ format, setFormat, rate, setRate, bits, set
 }) {
   return <>
     <label>格式 <Select className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBits(24); }}>
-      <option value="wav">WAV</option><option value="flac">FLAC（无损）</option>
+      <option value="wav">WAV</option><option value="aiff">AIFF</option><option value="flac">FLAC（无损）</option>
     </Select></label>
     <label>采样率 <Select className="input" value={rate} onChange={e => setRate(Number(e.target.value))}>
       <option value={44100}>44.1 kHz</option><option value={48000}>48 kHz</option><option value={96000}>96 kHz</option>
@@ -122,21 +124,18 @@ function MidiExportDialog() {
 
 function MixExportDialog() {
   const bounds = useStore(s => s.mixExport)!;
-  const [format, setFormat] = useState("wav"), [rate, setRate] = useState(48000), [bits, setBits] = useState(24);
-  const [busy, setBusy] = useState(false);
   const cue = useStore(s => s.session?.cues?.find((c) => c.id === bounds.cueId));
-  const close = () => { if (!busy) useStore.getState().set({ mixExport: null }); };
-  const apply = async () => {
-    setBusy(true);
-    const result = await cmd(cue ? "render.cue" : "render.start", { ...bounds, format, sampleRate: rate, bitDepth: bits });
-    setBusy(false);
-    if (result) { useStore.getState().set({ mixExport: null }); useStore.getState().toast(cue ? `正在导出耳返「${cue.name}」…` : "正在导出混音…"); }
-  };
-  return <Shell title={cue ? `导出耳返混音 · ${cue.name}` : "导出混音"} close={close}>
-    <AudioFormatOptions {...{ format, setFormat, rate, setRate, bits, setBits }} />
-    <p>导出到工程 Exports 文件夹。{cue ? "只含这个耳返听到的声音（发送电平、耳返总量和耳返节拍器），主混音不变。" : ""}{bounds.markerId ? "范围：所选段落。" : bounds.chainId ? "范围：所选播放顺序。" : `范围：第 ${Number(bounds.startBeat).toFixed(2)} 至 ${Number(bounds.endBeat).toFixed(2)} 拍。`}</p>
-    <button className="btn primary" disabled={busy} onClick={apply}>导出</button>
-  </Shell>;
+  const close = () => useStore.getState().set({ mixExport: null });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  return <div className="modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <div className="modal mx-modal" role="dialog" aria-modal="true" aria-label="导出混音" onKeyDown={e => e.stopPropagation()}>
+      <MixExportPanel bounds={bounds} cueName={cue?.name} close={close} />
+    </div>
+  </div>;
 }
 
 export function FileExchange() {

@@ -1,0 +1,43 @@
+/* Mix export sheet (shares hub pills / grouped forms) */
+.modal.mx-modal { --hub-hair: color-mix(in srgb, var(--text) 10%, transparent); --hub-fill: color-mix(in srgb, var(--text) 7%, var(--panel)); --hub-fill-2: color-mix(in srgb, var(--text) 11%, var(--panel));
+  --hub-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  width: min(560px, calc(100vw - 32px)); max-height: min(86vh, 780px); border-radius: 14px;
+  background: color-mix(in srgb, var(--panel-2) 95%, transparent); -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5);
+  box-shadow: 0 24px 60px rgba(0,0,0,.5), 0 0 0 0.5px color-mix(in srgb, var(--text) 18%, transparent); }
+.mx { display: flex; flex-direction: column; min-height: 0; }
+.mx-head { display: flex; align-items: center; gap: 11px; padding: 16px 16px 12px 20px; border-bottom: 1px solid var(--hub-hair); }
+.mx-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.mx-head small { font-size: 11.5px; color: var(--text-3); }
+.mx-icon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.mx-body { padding: 6px 20px 14px; overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.mx-label { padding: 10px 4px 2px; font-size: 11.5px; font-weight: 600; color: var(--text-3); }
+.mx-formats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.mx-format { display: grid; gap: 2px; padding: 9px 6px; border-radius: 10px; border: 0; background: var(--panel); color: var(--text); cursor: pointer; text-align: center;
+  box-shadow: 0 0 0 0.5px var(--hub-hair); font-family: var(--font); }
+.mx-format b { font-size: 13px; }
+.mx-format small { font-size: 10px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-format:hover { background: var(--panel-2); }
+.mx-format.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.mx-targets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.mx-target { display: grid; gap: 1px; padding: 8px 4px; border-radius: 10px; border: 0; background: var(--panel); color: var(--text); cursor: pointer; text-align: center;
+  box-shadow: 0 0 0 0.5px var(--hub-hair); font-family: var(--font); }
+.mx-target b { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mx-target small { font-size: 10px; color: var(--text-3); }
+.mx-target.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.mx-hint { margin: 2px 4px 0; font-size: 11.5px; line-height: 1.55; color: var(--text-3); }
+.mx-fixed { font-size: 12.5px; color: var(--text-2); }
+.mx-unit { font-style: normal; font-size: 11.5px; color: var(--text-3); }
+.mx-range { flex: 1; }
+.mx-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--hub-hair); }
+.mx-progress { height: 6px; border-radius: 3px; background: var(--inset); overflow: hidden; margin: 18px 0; }
+.mx-progress i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.mx-error { color: var(--rec); font-size: 12.5px; }
+.mx-path { font-size: 11px; color: var(--text-3); word-break: break-all; margin: 6px 4px 0; }
+.mx-report { margin-top: 12px; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 0.5px var(--hub-hair); padding: 12px 14px; }
+.mx-report-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px 10px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mx-report-grid b { font-size: 11px; color: var(--text-3); font-weight: 600; }
+.mx-report-grid .strong { color: var(--text); font-weight: 600; }
+.mx-report-foot { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--hub-hair); font-size: 12px; color: var(--text-2); }
+.mx-report-foot .ok { color: var(--play); }
+.mx-report-foot .bad { color: var(--rec); }
+@media (max-width: 560px) { .mx-formats, .mx-targets { grid-template-columns: repeat(3, 1fr); } }

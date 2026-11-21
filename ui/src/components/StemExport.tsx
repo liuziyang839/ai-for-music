@@ -78,7 +78,8 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
     if (busy || blocked || trackIds.length === 0) return;
     setSubmitting(true);
     const bounds = rangeChainId ? { chainId: rangeChainId } : rangeMarkerId ? { markerId: rangeMarkerId } : { startBeat, endBeat };
-    const result = await cmd("render.stems", { mode, trackIds, ...bounds, format, sampleRate, bitDepth, tailSeconds: tail, includeMix },
+    const result = await cmd("render.stems", { mode, trackIds, ...bounds, format, sampleRate: format === "mp3" && sampleRate > 48000 ? 48000 : sampleRate,
+      ...(format === "wav" || format === "aiff" ? { bitDepth, ...(bitDepth === 16 ? { dither: "tpdf" } : {}) } : format === "mp3" ? { bitrateKbps: 320 } : format === "ogg" ? { quality: 8 } : { bitDepth: 24 }), tailSeconds: tail, includeMix },
       rangeChainId ? session.revision : undefined);
     setSubmitting(false);
     if (result) close();
@@ -124,7 +125,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
             <div className="stem-field">
               <label className="label" htmlFor="stem-bits">位深</label>
               <Select id="stem-bits" className="input" value={bitDepth} onChange={(e) => setBitDepth(Number(e.target.value))}>
-                {format === "wav" && <option value={32}>32 位浮点</option>}<option value={24}>24 位 PCM</option>
+                {(format === "wav" || format === "aiff") && <option value={32}>32 位浮点</option>}<option value={24}>24 位 PCM</option>{(format === "wav" || format === "aiff") && <option value={16}>16 位 PCM（加抖动）</option>}
               </Select>
             </div>
             <div className="stem-field">
@@ -135,7 +136,7 @@ function ExportDialog({ session, markerId, chainId }: { session: Session; marker
             </div>
             <div className="stem-field"><label className="label" htmlFor="stem-format">格式</label>
               <Select id="stem-format" className="input" value={format} onChange={e => { setFormat(e.target.value); if (e.target.value === "flac") setBitDepth(24); }}>
-                <option value="wav">WAV</option><option value="flac">FLAC（无损）</option>
+                <option value="wav">WAV</option><option value="aiff">AIFF</option><option value="flac">FLAC（无损）</option><option value="mp3">MP3 320 kbps</option><option value="ogg">OGG</option>
               </Select>
             </div>
           </div>
