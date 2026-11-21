@@ -2,6 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Clip, Note, Track } from "../bridge/types";
 import { dragPointer, roundRect, useCanvas } from "../lib/canvas";
+import { CC_LANES, ccLabel, EXPR_KINDS, laneRange, stepPoints, type ExprKind } from "../lib/ccLanes";
+import type { MidiPoint } from "../bridge/types";
 import { barAt, barsBetween, beatsPerBar, hexToRgba, isBlackKey, mix, noteName, snapBeat, snapFloor, snapTo } from "../lib/music";
 import { rgba } from "../lib/color";
 import { T } from "../lib/theme";
@@ -105,6 +107,12 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   const [laneMode, setLaneMode] = useState<LaneMode>("velocity");
   const laneRef = useRef<LaneMode>(laneMode);
   laneRef.current = laneMode;
+  const [ccLane, setCcLane] = useState<string>("cc1");
+  const [exprKind, setExprKind] = useState<ExprKind>("pitchbend");
+  const ccRef = useRef({ lane: ccLane, kind: exprKind });
+  ccRef.current = { lane: ccLane, kind: exprKind };
+  /** Points being drawn in the controller / expression lane before the host stores them. */
+  const ccDraft = useRef<MidiPoint[] | null>(null);
   const gesture = useRef<Gesture>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const notes = clip.notes ?? [];
@@ -497,6 +505,37 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     ctx.fillStyle = T.lane; ctx.fillRect(0, 0, w, h);
     for (const f of [0.25, 0.5, 0.75]) { ctx.fillStyle = T.gridSub; ctx.fillRect(0, Math.round(h * f), w, 1); }
     const yOf = (v: number) => h - 4 - (v / 127) * (h - 8);
+    if (mode === "cc" || mode === "expr") {
+      const lane = ccRef.current.lane, kind = ccRef.current.kind;
+      const sole = mode === "expr" ? soleSelected() : null;
+      const [lo, hi] = mode === "cc" ? laneRange(lane) : EXPR_KINDS.find((k) => k.id === kind)!.range;
+      const yv = (val: number) => h - 4 - ((val - lo) / (hi - lo)) * (h - 8);
+      if (lo < 0) { ctx.fillStyle = hexToRgba(color, 0.35); ctx.fillRect(0, Math.round(yv(0)), w, 1); }
+      const offset = sole ? sole.note.startBeat : 0;
+      if (mode === "expr") {
+        if (!sole) { ctx.fillStyle = T.text3; ctx.font = "500 10.5px 'Segoe UI', sans-serif"; ctx.textBaseline = "middle"; ctx.fillText("选中一个音符，编辑它自己的弯音、压力或音色（MPE）", 10, h / 2); return; }
+        const a = b2x(sole.note.startBeat), b = b2x(sole.note.startBeat + sole.note.lengthBeats);
+        ctx.fillStyle = hexToRgba(color, 0.12); ctx.fillRect(a, 0, b - a, h);
+      }
+      const pts = ccDraft.current ?? (mode === "cc" ? clip.controllers?.[lane as keyof typeof clip.controllers] : sole?.note.expression?.[kind]) ?? [];
+      if (!pts.length) {
+        ctx.fillStyle = T.text3; ctx.font = "500 10.5px 'Segoe UI', sans-serif"; ctx.textBaseline = "middle";
+        ctx.fillText(mode === "cc" ? `${ccLabel(lane)}：用鼠标在这里画 · Alt+点击删除点 · 右键清除` : "在音符范围内画出变化", 10, h / 2);
+        return;
+      }
+      const steps = mode === "cc" ? stepPoints(pts, clip.lengthBeats) : pts.map((p) => ({ ...p }));
+      ctx.beginPath();
+      steps.forEach((p, i) => { const x = b2x(p.beat + offset), y = yv(p.value); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.lineTo(b2x(steps[steps.length - 1].beat + offset), yv(lo < 0 ? 0 : lo)); ctx.lineTo(b2x(steps[0].beat + offset), yv(lo < 0 ? 0 : lo)); ctx.closePath();
+      ctx.fillStyle = hexToRgba(color, 0.14); ctx.fill();
+      if (pts.length < 400) for (const p of pts) {
+        const x = b2x(p.beat + offset);
+        if (x < -4 || x > w + 4) continue;
+        ctx.beginPath(); ctx.arc(x, yv(p.value), 2.5, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+      }
+      return;
+    }
     list.forEach((n, i) => {
       const x = Math.round(b2x(n.startBeat));
       if (x < -4 || x > w) return;
@@ -760,10 +799,64 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     }
   };
 
+  /** The one selected note and its snapshot index (per-note expression needs exactly one). */
+  function soleSelected(): { note: Note; index: number } | null {
+    const sel = v.current.selected;
+    if (sel.size !== 1) return null;
+    const index = notes.findIndex((n) => sel.has(key(n)));
+    return index >= 0 ? { note: notes[index], index } : null;
+  }
+  const onCcDown = (e: React.PointerEvent, r: DOMRect) => {
+    const mode = laneMode as "cc" | "expr";
+    const lane = ccLane, kind = exprKind;
+    const sole = mode === "expr" ? soleSelected() : null;
+    if (mode === "expr" && !sole) { useStore.getState().toast("先在上面选中一个音符"); return; }
+    const [lo, hi] = mode === "cc" ? laneRange(lane) : EXPR_KINDS.find((k) => k.id === kind)!.range;
+    const offset = sole?.note.startBeat ?? 0;
+    const span = sole ? sole.note.lengthBeats : clip.lengthBeats;
+    const existing: MidiPoint[] = [...((mode === "cc" ? clip.controllers?.[lane as keyof typeof clip.controllers] : sole?.note.expression?.[kind]) ?? [])];
+    const valueAt = (cy: number) => {
+      const t = Math.max(0, Math.min(1, 1 - (cy - r.top - 4) / (r.height - 8)));
+      const raw = lo + t * (hi - lo);
+      return mode === "cc" && lane !== "pitchbend" || (mode === "expr" && kind !== "pitchbend") ? Math.round(raw) : Math.round(raw * 100) / 100;
+    };
+    const beatAt = (cx: number, free: boolean) => {
+      const b = x2b(cx - r.left) - offset;
+      const g = free ? 0 : Math.min(0.0625, grid || 0.0625);
+      return Math.max(0, Math.min(span, g ? Math.round(b / g) * g : b));
+    };
+    const save = (points: MidiPoint[]) => {
+      ccDraft.current = points;
+      const done = mode === "cc"
+        ? (points.length ? cmd("midi.cc_set", { clipId: clip.id, lane, points }) : cmd("midi.cc_clear", { clipId: clip.id, lane }))
+        : cmd("midi.note_expression_set", { clipId: clip.id, noteIndex: sole!.index, kind, points });
+      void done.finally(() => { ccDraft.current = null; });
+    };
+    if (e.altKey) {
+      const x = e.clientX - r.left;
+      const near = existing.findIndex((p) => Math.abs(b2x(p.beat + offset) - x) < 6);
+      if (near >= 0) save(existing.filter((_, i) => i !== near));
+      return;
+    }
+    // Pencil: the drag writes a point per grid step and replaces what was there in the dragged span.
+    const drawn = new Map<number, number>();
+    const put = (cx: number, cy: number, free: boolean) => drawn.set(beatAt(cx, free), valueAt(cy));
+    put(e.clientX, e.clientY, e.shiftKey);
+    const merged = () => {
+      const keys = [...drawn.keys()];
+      const a = Math.min(...keys), b = Math.max(...keys);
+      const kept = existing.filter((p) => p.beat < a - 1e-9 || p.beat > b + 1e-9);
+      return [...kept, ...[...drawn].map(([beat, value]) => ({ beat, value }))].sort((x, y) => x.beat - y.beat);
+    };
+    ccDraft.current = merged();
+    dragPointer(e, (_dx, _dy, ev) => { put(ev.clientX, ev.clientY, ev.shiftKey); ccDraft.current = merged(); }, () => save(merged()), () => { ccDraft.current = null; });
+  };
+
   const onVelDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
+    if (laneMode === "cc" || laneMode === "expr") { onCcDown(e, r); return; }
     // Alt-drag in the velocity view edits the range, like Ableton's Cmd-drag.
     const mode = e.altKey && laneMode === "velocity" ? "range" : laneMode;
     const apply = (cx: number, cy: number) => {
@@ -864,8 +957,31 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   };
 
   const randomized = notes.some((n) => (n.chance ?? 1) < 1 || (n.velocityRange ?? 0) !== 0);
+  const ccMenu = (e: { clientX: number; clientY: number; preventDefault?: () => void }) => openMenu(e, [
+    { header: "控制器" },
+    ...CC_LANES.map((l) => ({ label: l.label, note: l.lane.startsWith("cc") ? l.lane.toUpperCase() : undefined, checked: laneMode === "cc" && ccLane === l.lane,
+      color: clip.controllers?.[l.lane as keyof typeof clip.controllers]?.length ? color : undefined,
+      action: () => { setCcLane(l.lane); setLaneMode("cc"); } })),
+    ...Object.keys(clip.controllers ?? {}).filter((l) => !CC_LANES.some((c) => c.lane === l)).map((l) => ({ label: ccLabel(l), checked: ccLane === l, color, action: () => { setCcLane(l); setLaneMode("cc"); } })),
+    { sep: true },
+    { label: "其他 CC 编号…", action: () => {
+      const n = Number(window.prompt("CC 编号（0–127）", "74"));
+      if (Number.isInteger(n) && n >= 0 && n <= 127) { setCcLane(`cc${n}`); setLaneMode("cc"); }
+    } },
+    ...(laneMode === "cc" && clip.controllers?.[ccLane as keyof typeof clip.controllers]?.length
+      ? [{ sep: true } as MenuItem, { label: `清除「${ccLabel(ccLane)}」`, danger: true, action: () => void cmd("midi.cc_clear", { clipId: clip.id, lane: ccLane }) }] : []),
+  ]);
+  const exprMenu = (e: { clientX: number; clientY: number; preventDefault?: () => void }) => openMenu(e, [
+    { header: "逐音表情（MPE）" },
+    ...EXPR_KINDS.map((k) => ({ label: k.label, note: k.note, checked: laneMode === "expr" && exprKind === k.id, action: () => { setExprKind(k.id); setLaneMode("expr"); } })),
+    { sep: true },
+    { label: track.mpe?.enabled ? "这条轨道已启用 MPE · 关闭" : "在这条轨道启用 MPE", note: "每个音符走独立通道（2–16），需要支持 MPE 的音源",
+      action: () => void cmd("track.mpe", { trackId: track.id, enabled: !track.mpe?.enabled }) },
+  ]);
   const velMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (laneMode === "cc") { ccMenu(e); return; }
+    if (laneMode === "expr") { exprMenu(e); return; }
     const sel = v.current.selected;
     const scope = sel.size ? `所选 ${sel.size} 个音符` : "全部音符";
     const each = (fn: (n: Note) => Note) => () => commit(notes.map((n) => (!sel.size || sel.has(key(n)) ? fn(n) : n)));
@@ -960,6 +1076,12 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         <div className="lbl roll-lanes" role="tablist" aria-label="音符参数" onContextMenu={velMenu}>
           {LANES.map((lane) => <button type="button" key={lane.mode} role="tab" aria-selected={laneMode === lane.mode}
             title={lane.title} onClick={() => setLaneMode(lane.mode)}>{lane.label}</button>)}
+          <button type="button" role="tab" aria-selected={laneMode === "expr"} title="逐音表情：选中一个音符，画它自己的弯音、压力或音色（MPE）"
+            onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); exprMenu({ clientX: r.left, clientY: r.bottom + 2 }); }}>
+            {laneMode === "expr" ? EXPR_KINDS.find((k) => k.id === exprKind)!.short : "逐音"}{track.mpe?.enabled ? " MPE" : ""}</button>
+          <button type="button" className="wide" role="tab" aria-selected={laneMode === "cc"} title="控制器：调制轮、表情、延音踏板、弯音、触后、任意 CC（点击选择）"
+            onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); ccMenu({ clientX: r.left, clientY: r.bottom + 2 }); }}>
+            {laneMode === "cc" ? ccLabel(ccLane) : "控制器"}{Object.keys(clip.controllers ?? {}).length ? " •" : ""}</button>
         </div>
         <div className="area" onPointerDown={onVelDown} onWheel={onWheel} onContextMenu={velMenu}><canvas ref={velCanvas} /></div>
       </div>
@@ -967,7 +1089,7 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
   );
 });
 
-type LaneMode = "velocity" | "range" | "chance";
+type LaneMode = "velocity" | "range" | "chance" | "cc" | "expr";
 const LANES: { mode: LaneMode; label: string; title: string }[] = [
   { mode: "velocity", label: "力度", title: "拖动设置力度 · Alt+拖动设置随机范围 · 右键批量设置" },
   { mode: "range", label: "随机", title: "力度随机范围：每次播放在原力度和这里之间随机取值（拖向上或向下）" },
