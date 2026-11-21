@@ -1378,6 +1378,7 @@ export interface LibraryItem {
   pack: string;
   category: string;
   kind: "oneshot" | "loop" | "midi";
+  folderCategory?: string;
   bpm: number | null;
   key: string | null;
   durationSeconds: number;
@@ -1396,6 +1397,7 @@ export interface LibrarySearch {
   bpmMax?: number;
   key?: string;
   folder?: string;
+  recursive?: boolean;
   favorites?: boolean;
   sort?: "name" | "pack" | "bpm" | "duration" | "recent";
   limit?: number;
@@ -1421,5 +1423,21 @@ export interface LibraryPreviewState {
 }
 
 export interface LibraryCategory { category: string; count: number; packs: string[] }
+export interface LibraryTreeNode { path: string; name: string; count: number; categories: Record<string, number> }
+export interface LibraryTreeParams { folder?: string }
+export interface LibraryTreeResult { folders: LibraryTreeNode[] }
+export type LibraryKitPad = "kick" | "snare" | "clap" | "hihat_closed" | "hihat_open"
+  | "tom_low" | "tom_mid" | "tom_high" | "crash" | "ride" | "perc" | "perc_aux";
+export interface LibraryKit {
+  id: string;
+  name: string;
+  pack: string;
+  folder: string;
+  pads: Partial<Record<LibraryKitPad, string>>;
+  candidates: Partial<Record<LibraryKitPad, string[]>>;
+}
+export interface LibraryKitsParams { pack?: string }
+export interface LoadFolderKitParams { trackId: string; kitId: string }
+export interface LoadFolderKitResult { trackId: string; instanceId: string; kitId: string; pack: string; seed: number; pads: LibraryAssignment[] }
 export interface LibraryAssignment { note: number; category: string; path: string | null; pack: string | null; fallback: boolean }
 export type TrackView = ({ trackId: string } | { trackIds: string[] }) & { height: number | null };

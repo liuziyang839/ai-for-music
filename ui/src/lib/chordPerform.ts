@@ -4,12 +4,15 @@ import type { Note } from "../bridge/types";
 import { voicePad } from "./chordPads";
 import { toPad } from "./chordSuggest";
 import type { Chord } from "./chordSuggest";
+import type { AccompPattern } from "./accompPatterns";
 
-export type Voiced = { bass: number | null; upper: number[] };
+export const loadAccompPatterns = () => import("./accompPatterns").then(module => module.ACCOMP_PATTERNS);
+
+export type Voiced = { bass: number | null; upper: number[]; chordTones?: number[] };
 export type PatternId = "block" | "pulse4" | "pulse8" | "ballad" | "arpUp" | "arpUpDown" | "alberti" | "oompah" | "strum" | "bossa" | "offbeat";
-type Part = "bass" | "chord" | "arp" | "fifth";
+type Part = "bass" | "chord" | "arp" | "fifth" | "octave" | "tone";
 /** One hit inside a bar cycle: position and length in beats, which part plays, and (for arps) which tone. */
-type Hit = { at: number; len: number; part: Part; tone?: number; strum?: "down" | "up"; accent?: number };
+type Hit = { at: number; len: number; part: Part; tone?: number; strum?: "down" | "up"; accent?: number; velocity?: number; register?: "bass" };
 
 export const PATTERNS: { id: PatternId; label: string; tip: string }[] = [
   { id: "block", label: "柱式和弦", tip: "每个和弦按一次，一直按住" },
@@ -74,14 +77,17 @@ export function voiceProgression(chords: Chord[], o: { octave?: number; spread?:
   return chords.map(c => {
     const upper = voicePad(toPad(c), { octave: o.octave ?? 4, voiceLeading: true, spread: o.spread ?? "close", bass: false }, previous);
     previous = upper;
-    if (o.bass === false) return { bass: null, upper };
+    const distance = (pitch: number) => ((pitch - c.root) % 12 + 12) % 12;
+    const chordTones = [...new Map(upper.map(pitch => [distance(pitch), pitch])).values()]
+      .sort((a, b) => distance(a) - distance(b));
+    if (o.bass === false) return { bass: null, upper, chordTones };
     const pc = ((c.bass ?? c.root) % 12 + 12) % 12;
-    return { bass: 36 + pc, upper };
+    return { bass: 36 + pc, upper, chordTones };
   });
 }
 
 export type PerformOptions = {
-  pattern: PatternId;
+  pattern: PatternId | AccompPattern;
   /** Beats per chord (e.g. 4 = one 4/4 bar). */
   chordBeats: number;
   /** Beats per bar (time signature numerator scaled to quarter notes). */
@@ -101,13 +107,19 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 /** Performs voiced chords back to back from beat 0. Returns notes sorted by start then pitch. */
 export function performChords(voiced: Voiced[], o: PerformOptions): Note[] {
-  const bar = o.barBeats ?? 4;
+  const registered = typeof o.pattern !== "string" ? o.pattern : null;
+  const bar = registered ? registered.meter[0] * 4 / registered.meter[1] : o.barBeats ?? 4;
   const span = o.chordBeats;
+  if (!Number.isFinite(bar) || !Number.isFinite(span) || bar <= 0 || span <= 0) return [];
   const random = rng(o.seed ?? 1);
   const human = clamp(o.humanize ?? 0.35, 0, 1);
   const base = 62 + clamp(o.dynamics ?? 0.55, 0, 1) * 46;
   const strumGap = ((o.bpm ?? 120) / 60) * 0.012; // ~12 ms between strings, in beats
-  const pattern = hits(o.pattern, bar);
+  const swing = clamp(registered?.swing ?? 0, 0, 1) / 6;
+  const pattern: Hit[] = typeof o.pattern === "string" ? hits(o.pattern, bar) : o.pattern.hits.map(h => {
+    const at = h.at + (Math.abs(h.at % 1 - .5) < 1e-9 ? swing : 0);
+    return { at, len: Math.min(h.len, bar - at), part: h.role, tone: h.tone, velocity: h.velocity, register: h.register };
+  });
   const notes: Note[] = [];
   voiced.forEach((v, ci) => {
     const start = ci * span;
@@ -123,23 +135,32 @@ export function performChords(voiced: Voiced[], o: PerformOptions): Note[] {
         // A chord change landing on a weak position still gets weight.
         const change = Math.abs(at - start) < 1e-9 && inBar > 1e-9 ? 8 : 0;
         const len = Math.max(0.05, Math.min(h.len, end - at) * 0.98);
-        const vel = (extra: number) => clamp(Math.round(base + metric + change + phraseGain + extra + (h.accent !== undefined ? (h.accent - 1) * 30 : 0)
-          + (random() * 2 - 1) * human * 9), 1, 127);
+        const vel = (extra: number) => clamp(Math.round(
+          (base + metric + change + phraseGain + extra + (h.accent !== undefined ? (h.accent - 1) * 30 : 0))
+            * (h.velocity ?? 1) + (random() * 2 - 1) * human * 9), 1, 127);
         const jitter = () => (random() * 2 - 1) * human * 0.012;
         const push = (pitch: number, extra: number, offset = 0) => {
-          if (pitch < 0 || pitch > 127) return;
+          if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) return;
           const s = Math.max(start, at + offset + (at > start + 1e-9 ? jitter() : Math.abs(jitter())));
-          notes.push({ pitch, startBeat: s, lengthBeats: Math.max(0.05, Math.min(len, end - s)), velocity: vel(extra) });
+          if (s < end) notes.push({ pitch, startBeat: s, lengthBeats: Math.min(len, end - s), velocity: vel(extra) });
         };
-        if (h.part === "bass" || h.part === "fifth") {
+        if (h.part === "bass" || h.part === "fifth" || h.part === "octave") {
           if (v.bass === null) continue;
-          push(h.part === "fifth" ? v.bass + 7 : v.bass, 6);
+          push(v.bass + (h.part === "fifth" ? 7 : h.part === "octave" ? 12 : 0), 6);
         } else if (h.part === "chord") {
           const tones = h.strum === "up" ? [...v.upper].reverse() : v.upper;
           tones.forEach((n, i) => {
             const top = h.strum ? 0 : i === v.upper.length - 1 ? 5 : i === 0 ? 0 : -4;
             push(n, top - (h.strum ? i * 2 : 0), h.strum ? i * strumGap : 0);
           });
+        } else if (h.part === "tone") {
+          const tones = v.chordTones ?? v.upper;
+          const t = h.tone ?? 0;
+          if (tones.length) {
+            const pitch = tones[t % tones.length] + Math.floor(t / tones.length) * 12;
+            if (h.register === "bass" && v.bass !== null) push(v.bass + ((pitch - v.bass) % 12 + 12) % 12, 2);
+            else if (h.register !== "bass") push(pitch, -3);
+          }
         } else {
           const t = h.tone ?? 0;
           const pitch = t < 0 ? v.upper[v.upper.length - 1] : arpTones[t % arpTones.length];

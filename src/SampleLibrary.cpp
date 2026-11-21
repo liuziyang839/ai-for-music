@@ -8,46 +8,119 @@ namespace afm {
 using namespace juce;
 
 namespace {
+constexpr int classificationVersion = 1;
+
 var serialize(const LibraryItem& item) {
-    return object({{"path", item.path}, {"filename", item.filename}, {"folder", item.folder},
+    auto row = object({{"path", item.path}, {"filename", item.filename}, {"folder", item.folder},
         {"pack", item.pack}, {"category", item.category}, {"kind", item.kind},
         {"bpm", item.bpm > 0 ? var(item.bpm) : var()}, {"key", item.key.isNotEmpty() ? var(item.key) : var()},
         {"durationSeconds", item.durationSeconds}, {"sampleRate", item.sampleRate}, {"channels", item.channels}});
+    if (item.kind == "midi") row.getDynamicObject()->setProperty("folderCategory", item.folderCategory);
+    return row;
 }
 
 StringArray words(const String& name) {
-    auto tokens = StringArray::fromTokens(name.toLowerCase(), " _-.,/\\()[]+", "");
-    tokens.removeEmptyStrings();
-    return tokens;
+    StringArray result;
+    String token;
+    const auto flush = [&] {
+        if (token.isNotEmpty()) result.add(token.toLowerCase());
+        token.clear();
+    };
+    auto cursor = name.getCharPointer();
+    juce_wchar previous = 0;
+    while (!cursor.isEmpty()) {
+        const auto ch = cursor.getAndAdvance();
+        const auto next = *cursor;
+        const bool digit = CharacterFunctions::isDigit(ch);
+        if (!CharacterFunctions::isLetterOrDigit(ch)) {
+            flush();
+            previous = 0;
+            continue;
+        }
+        if (previous && (digit != CharacterFunctions::isDigit(previous)
+                || (CharacterFunctions::isUpperCase(ch) && (CharacterFunctions::isLowerCase(previous)
+                    || (CharacterFunctions::isUpperCase(previous) && CharacterFunctions::isLowerCase(next))))))
+            flush();
+        token += String::charToString(ch);
+        previous = ch;
+    }
+    flush();
+    return result;
 }
 
-String categoryOf(const StringArray& tokens) {
+String categoryOf(const String& name, const StringArray& tokens) {
     const auto has = [&](std::initializer_list<const char*> names) {
-        return std::any_of(names.begin(), names.end(), [&](const char* name) { return tokens.contains(name); });
+        return std::any_of(names.begin(), names.end(), [&](const char* word) { return tokens.contains(word); });
     };
-    if (has({"fill", "fills"})) return "fill";
-    if (has({"loop", "loops"})) {
-        if (has({"drum", "drums", "percussion", "perc", "top", "tops", "beat", "beats"})) return "loop_drum";
-        return "loop_melodic";
-    }
-    if (has({"kick", "kicks", "bd"})) return "kick";
-    if (has({"snare", "snares", "sd"})) return "snare";
-    if (has({"clap", "claps"})) return "clap";
-    if (has({"oh", "openhat", "openhats"}) || (has({"open"}) && has({"hh", "hi", "hat", "hats", "hihat", "hihats"}))) return "hihat_open";
-    if (has({"hh", "hat", "hats", "hihat", "hihats", "ch", "closedhat", "closedhats"})) return "hihat_closed";
-    if (has({"tom", "toms"})) return "tom";
+    const auto zh = [&](const char8_t* word) { return name.contains(String::fromUTF8(reinterpret_cast<const char*>(word))); };
+    if (has({"kick", "kicks", "kik", "kiks", "bd"}) || zh(u8"底鼓")) return "kick";
+    if (has({"snare", "snares", "snr", "sd"}) || zh(u8"军鼓")) return "snare";
+    if (has({"clap", "claps", "snap", "snaps"}) || zh(u8"拍手")) return "clap";
+    if (has({"oh", "openhat", "openhats", "open"}) || zh(u8"开镲")) return "hihat_open";
+    if (has({"hh", "hat", "hats", "hihat", "hihats", "ch", "closed", "closedhat", "closedhats"}) || zh(u8"踩镲")) return "hihat_closed";
+    if (has({"tom", "toms", "floor"}) || zh(u8"通鼓")) return "tom";
     if (has({"crash", "crashes"})) return "crash";
     if (has({"ride", "rides"})) return "ride";
-    if (has({"cymbal", "cymbals"})) return "cymbal";
-    if (has({"perc", "percs", "percussion", "shaker", "shakers", "rim", "rimshot", "conga", "tambourine"})) return "perc";
-    if (has({"808", "808s"})) return "808";
-    if (has({"bass", "basses"})) return "bass";
-    if (has({"synth", "synths", "lead", "leads", "pad", "pads"})) return "synth";
-    if (has({"keys", "piano", "pianos", "organ"})) return "keys";
-    if (has({"guitar", "guitars"})) return "guitar";
-    if (has({"vocal", "vocals", "vox", "voice"})) return "vocal";
-    if (has({"fx", "sfx", "effects", "riser", "sweep", "impact"})) return "fx";
-    return "other";
+    if (has({"cymbal", "cymbals", "china", "splash"}) || zh(u8"镲")) return "cymbal";
+    if (has({"perc", "percs", "percussion", "shaker", "shakers", "rim", "rimshot", "conga", "congas",
+             "bongo", "bongos", "tamb", "tambourine", "cowbell", "cowbells"}) || zh(u8"打击乐")) return "perc";
+    if (has({"808", "sub", "subs"})) return "808";
+    if (has({"bass", "basses"}) || zh(u8"贝斯")) return "bass";
+    if (has({"synth", "synths", "lead", "leads", "pluck", "plucks", "pad", "pads", "arp", "arps",
+             "chord", "chords", "stab", "stabs"})) return "synth";
+    if (has({"keys", "piano", "pianos", "organ", "rhodes"}) || zh(u8"钢琴")) return "keys";
+    if (has({"guitar", "guitars"}) || zh(u8"吉他")) return "guitar";
+    if (has({"string", "strings", "violin", "violins", "cello", "cellos"})) return "strings";
+    if (has({"brass", "horn", "horns", "sax", "flute", "flutes"})) return "brass";
+    if (has({"vocal", "vocals", "vox", "voice", "chant", "chants", "adlib", "adlibs"}) || zh(u8"人声")) return "vocal";
+    if (has({"fx", "sfx", "effects", "riser", "risers", "uplifter", "downlifter", "sweep", "sweeps",
+             "impact", "impacts", "whoosh", "noise", "texture", "textures", "atmos", "ambience", "foley", "field"})
+             || zh(u8"音效") || zh(u8"氛围") || zh(u8"自然音")) return "fx";
+    return {};
+}
+
+bool drumCategory(const String& category) {
+    return category == "kick" || category == "snare" || category == "clap" || category.startsWith("hihat_")
+        || category == "tom" || category == "crash" || category == "ride" || category == "cymbal"
+        || category == "perc" || category == "808" || category == "fill" || category == "drum";
+}
+
+void classify(LibraryItem& item, const File& path, const File& root) {
+    const auto components = StringArray::fromTokens(path.getRelativePathFrom(root), "/\\", "");
+    item.pack = components.size() > 1 ? components[0] : root.getFileName();
+    const auto filename = path.getFileNameWithoutExtension();
+    auto tokens = words(filename);
+    auto category = categoryOf(filename, tokens);
+    const auto structural = [](const StringArray& level) -> String {
+        if (level.contains("fill") || level.contains("fills")) return "fill";
+        if (level.contains("drum") || level.contains("drums") || level.contains("beat") || level.contains("beats")
+            || level.contains("tops") || level.contains("top")) return "drum";
+        if (level.contains("melody") || level.contains("melodic") || level.contains("melodies")) return "melodic";
+        if (level.contains("construction") && (level.contains("kit") || level.contains("kits"))) return "construction_kit";
+        return {};
+    };
+    const auto isLoop = [](const StringArray& level) { return level.contains("loop") || level.contains("loops"); };
+    bool loop = item.bpm > 0 || isLoop(tokens);
+    auto hint = structural(tokens);
+    String folderInstrument, folderHint;
+    for (int i = components.size() - 2; i >= 0; --i) {
+        tokens = words(components[i]);
+        if (i == components.size() - 2) loop |= isLoop(tokens);
+        if (folderInstrument.isEmpty()) folderInstrument = categoryOf(components[i], tokens);
+        if (folderHint.isEmpty()) folderHint = structural(tokens);
+    }
+    if (category.isEmpty()) category = folderInstrument;
+    if (category.isEmpty()) category = hint.isNotEmpty() ? hint : folderHint.isNotEmpty() ? folderHint : "other";
+    if (item.kind == "midi") {
+        item.category = category;
+        item.folderCategory = folderInstrument.isNotEmpty() ? folderInstrument
+            : folderHint.isNotEmpty() ? folderHint : "other";
+    } else {
+        const bool drum = drumCategory(category);
+        loop |= item.durationSeconds >= (drum ? 2.5 : 4.0);
+        item.kind = loop ? "loop" : "oneshot";
+        item.category = loop ? (drum ? "loop_drum" : "loop_melodic") : category;
+    }
 }
 
 String canonicalKey(const String& value) {
@@ -72,16 +145,7 @@ std::optional<LibraryItem> inspect(const File& path, const File& root, const Dir
     item.folder = root.getFullPathName();
     item.size = entry.getFileSize();
     item.modified = entry.getModificationTime().toMilliseconds();
-    const auto relative = path.getRelativePathFrom(root);
-    const auto components = StringArray::fromTokens(relative, "/\\", "");
-    item.pack = root.getFileName();
-    if (components.size() > 1 && categoryOf(words(components[0])) == "other") item.pack = components[0];
     const auto filename = path.getFileNameWithoutExtension();
-    auto tokens = words(relative);
-    tokens.addArray(words(root.getFileName()));
-    item.category = categoryOf(tokens);
-    const bool loop = item.category.startsWith("loop_") || tokens.contains("loop") || tokens.contains("loops");
-    item.kind = loop ? "loop" : "oneshot";
     static const std::regex bpm(R"((?:^|[^0-9])([0-9]{2,3})[ _-]*bpm($|[^a-z0-9]))", std::regex::icase | std::regex::optimize);
     std::smatch match;
     const auto text = filename.toStdString();
@@ -101,6 +165,7 @@ std::optional<LibraryItem> inspect(const File& path, const File& root, const Dir
         item.channels = (int)reader->numChannels;
         item.durationSeconds = reader->lengthInSamples / reader->sampleRate;
     }
+    classify(item, path, root);
     return item;
 }
 
@@ -128,7 +193,7 @@ StringArray foldersFrom(const var& value) {
 }
 
 std::pair<std::shared_ptr<const LibraryIndex>, var> scanLibrary(LibraryScan& scan,
-        const StringArray& folders, const std::shared_ptr<const LibraryIndex>& previous) {
+        const StringArray& folders, const std::shared_ptr<const LibraryIndex>& previous, bool rewrite) {
     const auto began = Time::getMillisecondCounterHiRes();
     auto next = std::make_shared<LibraryIndex>();
     AudioFormatManager formats;
@@ -170,7 +235,7 @@ std::pair<std::shared_ptr<const LibraryIndex>, var> scanLibrary(LibraryScan& sca
         else next->emplace(path, item);
     }
 
-    if (updated || removed) {
+    if (updated || removed || rewrite) {
         const auto file = scan.stagedIndex->getFile();
         {
             FileOutputStream output(file);
@@ -180,6 +245,7 @@ std::pair<std::shared_ptr<const LibraryIndex>, var> scanLibrary(LibraryScan& sca
             for (const auto& [path, item] : *next) {
                 if (scan.cancelled.load()) return {};
                 auto row = serialize(item);
+                row.getDynamicObject()->setProperty("classificationVersion", classificationVersion);
                 row.getDynamicObject()->setProperty("modified", item.modified);
                 row.getDynamicObject()->setProperty("size", item.size);
                 if (!first) output.writeText(",\n", false, false, nullptr);
@@ -261,9 +327,16 @@ SampleLibrary::SampleLibrary(File location) : directory(std::move(location)) {
     if (const auto* array = rows.getArray()) for (const auto& row : *array) {
         const auto path = row["path"].toString();
         if (!File::isAbsolutePath(path)) continue;
-        loaded->emplace(path, LibraryItem{path, row["filename"].toString(), row["folder"].toString(), row["pack"].toString(),
+        LibraryItem item{path, row["filename"].toString(), row["folder"].toString(), row["pack"].toString(),
             row["category"].toString(), row["kind"].toString(), row["key"].toString(), (int64)row["modified"], (int64)row["size"],
-            (double)row["bpm"], (double)row["durationSeconds"], (double)row["sampleRate"], (int)row["channels"]});
+            (double)row["bpm"], (double)row["durationSeconds"], (double)row["sampleRate"], (int)row["channels"], row["folderCategory"].toString()};
+        const File file(path);
+        if ((int)row["classificationVersion"] != classificationVersion && File::isAbsolutePath(item.folder)
+            && file.isAChildOf(File(item.folder))) {
+            classify(item, file, File(item.folder));
+            hasLegacyClassification = true;
+        }
+        loaded->emplace(path, std::move(item));
     }
     index = std::move(loaded);
     annotations = JSON::parse(directory.getChildFile("annotations.json"));
@@ -303,9 +376,12 @@ void Session::updateLibraryScan(Job& job) {
         auto [index, result] = scan.worker.get();
         if (scan.cancelled.load()) job.result = object({{"ok", false}, {"cancelled", true}});
         else {
-            require(!scan.stagedIndex->getFile().existsAsFile() || scan.stagedIndex->overwriteTargetFileWithTemporary(),
-                "Could not publish the sample library index");
-            sampleLibrary().index = std::move(index);
+            auto& library = sampleLibrary();
+            if (scan.stagedIndex->getFile().existsAsFile()) {
+                require(scan.stagedIndex->overwriteTargetFileWithTemporary(), "Could not publish the sample library index");
+                library.hasLegacyClassification = false;
+            }
+            library.index = std::move(index);
             job.result = std::move(result);
         }
     } catch (const std::exception& error) {
@@ -344,13 +420,44 @@ var Session::executeLibrary(const String& method, const var& p) {
         job->libraryScan = std::make_shared<LibraryScan>();
         auto* scan = job->libraryScan.get();
         scan->stagedIndex = std::make_unique<TemporaryFile>(library.directory.getChildFile("index.json"));
-        scan->worker = std::async(std::launch::async, [scan, folders, previous = library.index] {
-            return scanLibrary(*scan, folders, previous);
+        scan->worker = std::async(std::launch::async, [scan, folders, previous = library.index, rewrite = library.hasLegacyClassification] {
+            return scanLibrary(*scan, folders, previous, rewrite);
         });
         const auto id = job->id;
         jobs.push_back(std::move(job));
         return jobStatus(id);
     }
+    if (method == "library.tree") {
+        const bool hasParent = p.hasProperty("folder");
+        const auto folder = hasParent ? stringField(p, "folder") : String();
+        require(!hasParent || File::isAbsolutePath(folder), "Use an absolute library folder");
+        const File parent = hasParent ? File(folder) : File();
+        struct Node { int count = 0; std::map<String, int> categories; };
+        std::map<String, Node> nodes;
+        if (!hasParent)
+            for (const auto& root : foldersFrom(configured())) nodes.try_emplace(root);
+        for (const auto& [path, item] : *library.index) {
+            auto child = File(item.folder);
+            if (hasParent) {
+                const File file(path);
+                if (!file.isAChildOf(parent) || file.getParentDirectory() == parent) continue;
+                child = file.getParentDirectory();
+                while (child.getParentDirectory() != parent) child = child.getParentDirectory();
+            }
+            auto& node = nodes[child.getFullPathName()];
+            ++node.count;
+            ++node.categories[item.category];
+        }
+        Array<var> rows;
+        for (const auto& [path, node] : nodes) {
+            auto categories = object({});
+            for (const auto& [category, count] : node.categories)
+                categories.getDynamicObject()->setProperty(category, count);
+            rows.add(object({{"path", path}, {"name", File(path).getFileName()}, {"count", node.count}, {"categories", categories}}));
+        }
+        return object({{"folders", rows}});
+    }
+    if (method == "library.kits") return library.kits(p);
     if (method == "library.categories") {
         std::map<String, std::pair<int, StringArray>> categories;
         for (const auto& [path, item] : *library.index) {
@@ -371,6 +478,9 @@ var Session::executeLibrary(const String& method, const var& p) {
         const auto tokens = words(p["query"].toString());
         const auto category = p["category"].toString(), kind = p["kind"].toString(), key = canonicalKey(p["key"].toString());
         const auto folder = p["folder"].toString(), sort = p["sort"].toString();
+        const bool recursive = !p.hasProperty("recursive") || boolField(p, "recursive");
+        const bool validFolder = File::isAbsolutePath(folder);
+        const File parent = validFolder ? File(folder) : File();
         const bool filterPack = p.hasProperty("pack");
         require(!filterPack || p["pack"].isString(), "pack must be a string");
         const auto pack = p["pack"].toString();
@@ -387,7 +497,7 @@ var Session::executeLibrary(const String& method, const var& p) {
                 || (filterPack && !item.pack.equalsIgnoreCase(pack))
                 || (key.isNotEmpty() && key != item.key)
                 || (filterBpm && (item.bpm <= 0 || item.bpm < lower || item.bpm > upper))
-                || (folder.isNotEmpty() && (!File::isAbsolutePath(folder) || !File(path).isAChildOf(File(folder))))) continue;
+                || (folder.isNotEmpty() && (!validFolder || (recursive ? !File(path).isAChildOf(parent) : File(path).getParentDirectory() != parent)))) continue;
             const auto flags = library.annotations.getDynamicObject()->getProperty(Identifier(path));
             if (favorites && !(bool)flags["favorite"]) continue;
             if (!tokens.isEmpty()) {

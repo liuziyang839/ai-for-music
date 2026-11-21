@@ -9,6 +9,7 @@ struct LibraryItem {
     juce::int64 modified = 0, size = 0;
     double bpm = 0, durationSeconds = 0, sampleRate = 0;
     int channels = 0;
+    String folderCategory;
 };
 
 using LibraryIndex = std::map<String, LibraryItem>;
@@ -26,6 +27,8 @@ struct SampleLibrary {
     juce::File directory;
     std::shared_ptr<const LibraryIndex> index;
     var annotations;
+    bool hasLegacyClassification = false;
     var item(const LibraryItem&) const;
+    var kits(const var&) const;
 };
 }

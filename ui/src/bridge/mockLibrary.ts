@@ -1,4 +1,4 @@
-import type { DrumPad, LibraryAssignment, LibraryCategory, LibraryItem, LibrarySearch, Track } from "./types";
+import type { DrumPad, LibraryAssignment, LibraryCategory, LibraryItem, LibrarySearch, LibraryKit, LibraryKitPad, LibraryTreeNode, Track } from "./types";
 
 const folder = "C:/Sample Library";
 const gm: [number, string][] = [[36, "kick"], [38, "snare"], [39, "clap"], [42, "hihat_closed"],
@@ -10,7 +10,7 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
   const add = (pack: string, category: string, filename: string, kind: LibraryItem["kind"] = "oneshot",
     sourceBpm: number | null = null, key: string | null = null) => {
     items.push({ folder, pack, category, filename, path: [folder, pack, category, filename].join("/"), kind, bpm: sourceBpm, key,
-      durationSeconds: kind === "oneshot" ? .45 : 2, sampleRate: kind === "midi" ? 0 : 48000,
+      ...(kind === "midi" && { folderCategory: category }), durationSeconds: kind === "oneshot" ? .45 : 2, sampleRate: kind === "midi" ? 0 : 48000,
       channels: kind === "midi" ? 0 : 2, favorite: false, tags: [] });
   };
   for (const category of new Set(gm.map(([, category]) => category))) {
@@ -47,6 +47,51 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
     .sort((a, b) => Number(b.pack === pack) - Number(a.pack === pack) || a.path.localeCompare(b.path));
   const findPad = (track: Track, note: number) => track.drumRack?.pads.find(pad => pad.note === note);
 
+  const padKeys: LibraryKitPad[] = ["kick", "snare", "clap", "hihat_closed", "hihat_open",
+    "tom_low", "tom_mid", "tom_high", "crash", "ride", "perc", "perc_aux"];
+  const kits: LibraryKit[] = ["Sea Glass Drums", "Tape Machine"].map(pack => {
+    const id = folder + "/" + pack;
+    const kit: LibraryKit = { id, name: pack, pack, folder: id, pads: {}, candidates: {} };
+    const used = new Set<string>();
+    gm.forEach(([, category], i) => {
+      const paths = candidates(category, pack).filter(item => item.pack === pack).map(item => item.path);
+      const path = paths.find(value => !used.has(value));
+      if (path) {
+        kit.pads[padKeys[i]] = path;
+        kit.candidates[padKeys[i]] = paths.filter(value => value !== path);
+        used.add(path);
+      }
+    });
+    return kit;
+  });
+  const loadedKits = new Map<string, LibraryKit>();
+  const loadKit = (p: { trackId: string; pack?: string; style?: string; seed?: number }, kit?: LibraryKit) => {
+    const track = findTrack(p.trackId), seed = p.seed ?? 0;
+    const pack = kit?.pack ?? p.pack ?? (p.style && "Tape Machine".toLowerCase().includes(p.style.toLowerCase()) ? "Tape Machine" : "Sea Glass Drums");
+    const instanceId = track.drumRack?.instanceId ?? "mock-drum-" + ++sequence;
+    if (!track.plugins.some(plugin => plugin.id === instanceId))
+      track.plugins.unshift({ id: instanceId, name: "Drum Machine", type: "instrument", manufacturer: "AI for Music",
+        builtin: true, enabled: true, ready: true, error: "", hasEditor: true, drumRack: true, presetKey: "builtin:afm_drum_machine" });
+    const pads: DrumPad[] = [];
+    const assignments: LibraryAssignment[] = gm.map(([note, category], i) => {
+      const choices = candidates(category, pack);
+      const primary = choices.filter(item => item.pack === pack);
+      const pool = primary.length ? primary : choices;
+      const selected = kit?.pads[padKeys[i]];
+      const item = kit ? (selected ? sample(selected) : undefined) : pool[(note + seed) % pool.length];
+      if (item) pads.push({ note, name: item.filename, file: item.path, missing: false, seconds: item.durationSeconds,
+        gainDb: 0, pan: 0, tune: 0, choke: category.startsWith("hihat_") ? 1 : 0,
+        startSeconds: 0, endSeconds: item.durationSeconds, muted: false, gated: false,
+        libraryPath: item.path, libraryPack: item.pack, libraryCategory: category });
+      return { note, category, path: item?.path ?? null, pack: item?.pack ?? null, fallback: !!item && item.pack !== pack };
+    });
+    track.kind = "instrument";
+    track.drumRack = { instanceId, type: "afm_drum_machine", version: 2, pads };
+    if (kit) loadedKits.set(track.id, kit);
+    else loadedKits.delete(track.id);
+    return { trackId: track.id, instanceId, pack, seed, pads: assignments, ...(kit && { kitId: kit.id }) };
+  };
+
   return {
     job,
     cancel(jobId: string) {
@@ -68,7 +113,8 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
         const matches = items.filter(i => (!p.category || i.category === p.category) && (!p.kind || i.kind === p.kind)
           && (p.pack === undefined || i.pack.toLowerCase() === p.pack.toLowerCase())
           && (!p.favorites || i.favorite) && (!p.key || i.key?.toLowerCase() === p.key.toLowerCase())
-          && (!p.folder || i.path.startsWith(p.folder + "/"))
+          && (!p.folder || (p.recursive === false
+            ? i.path.slice(0, i.path.lastIndexOf("/")) === p.folder : i.path.startsWith(p.folder + "/")))
           && (p.bpmMin == null || (i.bpm != null && i.bpm >= p.bpmMin))
           && (p.bpmMax == null || (i.bpm != null && i.bpm <= p.bpmMax))
           && tokens.every(t => (i.filename + " " + i.pack + " " + i.category + " " + i.tags.join(" ")).toLowerCase().includes(t)));
@@ -78,6 +124,31 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
         const start = p.offset ?? 0;
         return { total: matches.length, items: matches.slice(start, start + (p.limit ?? 100)) };
       },
+      "library.tree": (p: { folder?: string } = {}) => {
+        const nodes = new Map<string, LibraryTreeNode>();
+        const node = (path: string) => {
+          const row = nodes.get(path) ?? { path, name: path.split("/").at(-1) ?? "", count: 0, categories: {} };
+          nodes.set(path, row);
+          return row;
+        };
+        if (!p.folder) folders.forEach(node);
+        for (const item of items) {
+          let path = item.folder;
+          if (p.folder) {
+            const prefix = p.folder + "/";
+            if (!item.path.startsWith(prefix)) continue;
+            const slash = item.path.indexOf("/", prefix.length);
+            if (slash < 0) continue;
+            path = item.path.slice(0, slash);
+          }
+          const row = node(path);
+          row.count++;
+          row.categories[item.category] = (row.categories[item.category] ?? 0) + 1;
+        }
+        return { folders: [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)) };
+      },
+      "library.kits": (p: { pack?: string } = {}) =>
+        kits.filter(kit => p.pack === undefined || kit.pack.toLowerCase() === p.pack.toLowerCase()),
       "library.categories": () => {
         const result = new Map<string, LibraryCategory>();
         for (const { category, pack } of items) {
@@ -105,33 +176,19 @@ export function mockLibraryHandlers(findTrack: (id: string) => Track, bpm: () =>
         const pad = findPad(findTrack(p.trackId), p.note);
         const category = pad?.libraryCategory ?? gm.find(([note]) => note === p.note)?.[1];
         if (!category) throw new Error("This pad has no library category");
-        return { trackId: p.trackId, note: p.note, category,
-          items: candidates(category, p.pack ?? pad?.libraryPack).slice(0, p.limit ?? 50) };
+        const kit = p.pack === undefined ? loadedKits.get(p.trackId) : undefined;
+        const key = padKeys[gm.findIndex(([note]) => note === p.note)];
+        const first = kit?.pads[key];
+        const choices = first ? [first, ...(kit.candidates[key] ?? [])].map(sample) : candidates(category, p.pack ?? pad?.libraryPack);
+        return { trackId: p.trackId, note: p.note, category, items: choices.slice(0, p.limit ?? 50) };
       },
     },
     write: {
-      "drum.kit_from_library": (p: { trackId: string; pack?: string; style?: string; seed?: number }) => {
-        const track = findTrack(p.trackId), seed = p.seed ?? 0;
-        const pack = p.pack ?? (p.style && "Tape Machine".toLowerCase().includes(p.style.toLowerCase()) ? "Tape Machine" : "Sea Glass Drums");
-        const instanceId = track.drumRack?.instanceId ?? "mock-drum-" + ++sequence;
-        if (!track.plugins.some(plugin => plugin.id === instanceId))
-          track.plugins.unshift({ id: instanceId, name: "Drum Machine", type: "instrument", manufacturer: "AI for Music",
-            builtin: true, enabled: true, ready: true, error: "", hasEditor: true, drumRack: true, presetKey: "builtin:afm_drum_machine" });
-        const pads: DrumPad[] = [];
-        const assignments: LibraryAssignment[] = gm.map(([note, category]) => {
-          const choices = candidates(category, pack);
-          const primary = choices.filter(item => item.pack === pack);
-          const pool = primary.length ? primary : choices;
-          const item = pool[(note + seed) % pool.length];
-          if (item) pads.push({ note, name: item.filename, file: item.path, missing: false, seconds: item.durationSeconds,
-            gainDb: 0, pan: 0, tune: 0, choke: category.startsWith("hihat_") ? 1 : 0,
-            startSeconds: 0, endSeconds: item.durationSeconds, muted: false, gated: false,
-            libraryPath: item.path, libraryPack: item.pack, libraryCategory: category });
-          return { note, category, path: item?.path ?? null, pack: item?.pack ?? null, fallback: !!item && item.pack !== pack };
-        });
-        track.kind = "instrument";
-        track.drumRack = { instanceId, type: "afm_drum_machine", version: 2, pads };
-        return { trackId: track.id, instanceId, pack, seed, pads: assignments };
+      "drum.kit_from_library": (p: { trackId: string; pack?: string; style?: string; seed?: number }) => loadKit(p),
+      "drum.kit_load_folder": (p: { trackId: string; kitId: string }) => {
+        const kit = kits.find(row => row.id === p.kitId);
+        if (!kit) throw new Error("Drum kit is not in the sample library");
+        return loadKit(p, kit);
       },
       "drum.pad_replace": (p: { trackId: string; path: string; note: number }) => {
         const track = findTrack(p.trackId), pad = findPad(track, p.note), item = sample(p.path);
