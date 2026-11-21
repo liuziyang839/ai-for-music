@@ -794,6 +794,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - ★`clip.split` {clipId, beat} → {clipIds: [left, right]}. Splits inside a gain fade preserve the original curve across both pieces.
 - ★`clip.rename` {clipId, name}
 - ★`clip.mute` {clipId, enabled}
+- `clip.gain_envelope_set {clipId, points: [{beatInClip, gainDb}]}` returns true. Use at most 10000 unique beat positions within the audio clip and gains from -120 to +48 dB. The host sorts the points and interpolates linearly in dB between them, holding the first and last gains outside their points. `points: []` clears the envelope. Audio clip snapshots include optional `gainEnvelope` of the same shape. Clip moves and copies carry these clip-relative points. Splits interpolate and add an edge point to both pieces. Clip gain and envelope gain multiply before the fades in playback and rendering.
 - `clip.audio_set` {clipId, gainDb?, fadeInMs?, fadeOutMs?, fadeInEndBeat?, fadeOutStartBeat?, fadeInCurve?, fadeOutCurve?} updates clip gain and fades in one transaction. `FadeCurve` is `linear`, `equal_power`, `smooth` or `slow`. Choose a millisecond duration or an absolute timeline handle beat for each edge. Pass 0 milliseconds to clear that edge's fade.
 - `clip.crossfade_preview` {leftClipId, rightClipId, lengthMs?, curve?} previews two adjoining or overlapping audio clips on one arrangement track. The default uses the existing overlap or tries 20 ms at a cut. `curve` is `equal_power` by default or `linear` for equal gain. The plan reports the sorted IDs, `startBeat`, `endBeat`, `startSeconds`, `endSeconds`, `lengthMs`, `requestedMs`, `curve` and `clamped`. Request `lengthMs: 0` to preview collapsing the overlap at its midpoint.
 - `clip.crossfade` uses the same parameters as the preview. Apply against the preview's `expectedRevision` to update both edges and gain fades in one undo step. The two source positions remain aligned in the timeline. A preview can cap extension to the available source audio and adjacent fades or clips.
@@ -808,6 +809,49 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - For `pads`, choose 1–31 cut points in a mono or stereo clip. `firstNote` defaults to 36 and `muteSource` defaults to true. The plan adds `sampleRate` and `pads` with the consecutive MIDI `note`, absolute `startBeat` and `endBeat`, and 48 kHz WAV frame count for each slice.
 - `audio.transient_apply` uses the preview parameters, the returned `sourceVersion` and the preview's `expectedRevision`. A timeline slice result includes `clipIds` in timeline order. Quantizing creates or extends the pitch-preserving Warp map. Pads mode requires stopped playback and returns the plan and a `jobId` without changing the revision. Each mode commits in one undo transaction.
 - In `groove` mode, pass `grooveId` and the optional timing, capture and phase settings below. The plan reports moved or protected onsets and the resulting Warp anchors. The selected internal anchors may move while unselected existing anchors and visible edges stay fixed.
+
+### Timeline range edits
+
+All seven commands return true, reject during recording and use one undo
+transaction per successful edit. The range object is
+`{startBeat, endBeat, trackIds?}`, with a positive half-open interval
+`[startBeat, endBeat)`. Omit `trackIds`, use `"*"`, or pass `[]` to select all
+arrangement tracks. Otherwise use a unique array of track IDs. Track order
+follows the session and preserves gaps between selected tracks.
+
+| Method | Parameters | Effect |
+| --- | --- | --- |
+| `range.delete` | `{range, close?}` | Removes content in the interval. With `close: true`, shifts subsequent content left by the interval length. |
+| `range.cut` | `{range}` | Copies the interval to the clipboard and removes the selected content. |
+| `range.copy` | `{range}` | Copies the interval and its relative clip, lane and track positions. Undo and redo restore the corresponding clipboard contents. |
+| `range.paste` | `{atBeat, trackId?, insert?}` | Places copied clips at the destination and replaces the corresponding automation interval. Omit `trackId` to use the original track IDs. A supplied ID anchors the first copied track. With `insert: true`, opens an interval of the copied length before placing the contents. |
+| `range.insert_silence` | `{range}` | Opens an interval at `startBeat` and shifts the remainder right by the interval length. |
+| `range.split` | `{range}` | Splits audio and MIDI clips at interior edges of the interval. |
+| `range.duplicate` | `{range}` | Places a copy immediately at `endBeat` using the same tracks. |
+
+Clipboard contents belong to the open project. Paste rejects if a source track
+used for default mapping has been deleted, if the relative destination tracks
+do not exist, or if a destination lacks the source automation target ID.
+Clip copies have new IDs. Ordinary paste and duplicate may overlap existing
+clips. Grouped clips and linked pattern instances must be ungrouped or detached
+before a range edit can affect them. Audio splits use the normal clip split path
+to preserve source offsets, Warp and gain fade anchors. Fixed-speed audio keeps
+its sample duration when relocated. A clipboard excerpt keeps its original
+audio source window across tempo edits.
+
+A MIDI note intersected by an edge ends at the edge and its continuation begins
+at the edge of the right piece with the same pitch and velocity. A piece removed
+by the operation drops the corresponding fragment. This follows Cubase's
+[Split MIDI Events](https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/preferences/preferences_editing_midi_r.html)
+setting when enabled. Looped MIDI clips keep the source phrase and clip the
+events at the new visible edges.
+
+Automation on the selected tracks follows the same delete, copy and shift
+intervals. Boundary points preserve the one-sided values and curved subsegments.
+A gap holds the automation value at its beginning. Coincident points represent
+a jump and are evaluated in order, with the right-hand value at the jump.
+Marker, chord, tempo, meter and other global timeline positions stay fixed.
+
 
 ### Project groove templates
 
@@ -903,7 +947,11 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - `midi.import {path | dataBase64+name?, startBeat?, adoptTempo?, adoptTimeSignatures?}` imports PPQ SMF type 0/1, at most 1 MiB, 128 source tracks and 200000 events. Default start is 0; map adoption defaults false. Each non-conductor source track creates one instrument track with the default instrument, and each MIDI channel creates its own clip. Returns `{trackIds, clipIds, notes, adoptedTempo, adoptedTimeSignatures}`. Files, events, track limits and maps are validated before editing. Tracks, clips and adopted maps form one undo transaction and one revision. Recording blocks import. Browser drops use Base64 bytes from the actual File object, with the same limits and command path as menu/MCP import.
 - Adopted maps replace the corresponding project map at and after startBeat, offsetting file positions by startBeat. Earlier map points remain. Tempo is 20–300 BPM, meters 1–32 over 1/2/4/8/16; each map supports at most 512 points. Existing material is remapped to retain musical positions. Frozen tracks must be thawed before adopting maps. SMPTE and asynchronous type-2 files are rejected without changing the project.
 - `midi.export {scope?: "project"|"track"|"clips", trackId?, clipIds?, path?}` writes SMF type 1 at 9600 PPQ. Track scope requires trackId; clips scope requires 1–128 arrangement MIDI clip IDs. Default destination is a new UUID-named file in Exports. Supplied paths must end in `.mid`/`.midi` and must not exist. Publication uses a temporary file. The result is `{path, tracks, clips, ticksPerQuarterNote}`. Export requires the current revision and deduplicates request IDs, emits activity, and leaves project revision and undo unchanged. Files retain absolute project beats and full tempo/meter maps. Loops/trim are flattened to visible raw notes; note/release velocities and stored channel controls are retained. Tempo ramps become discrete 1/16-beat samples. This is editor MIDI exchange, not a promise of full MPE expression or plugin-generated MIDI capture.
-- `render.start` and `render.stems` additionally accept `{format?: "wav"|"flac", sampleRate?: 44100|48000|96000, bitDepth?: 24|32}`. WAV 24 is integer PCM, WAV 32 is floating point. FLAC supports 24-bit PCM, defaults to 24 and rejects 32. Existing WAV defaults remain 24 for mix and 32 for stems. Mix results and stem manifests/results include `audioFormat`; stem manifest `format: "ai-for-music-stems"` retains its existing meaning. Every file, including the reference mix, uses the selected extension. MP3 encoding is not bundled: JUCE's LAME adapter needs an external encoder executable.
+- `render.start`, `render.cue` and `render.stems` accept `format?: "wav"|"aiff"|"flac"|"ogg"|"mp3"` and `sampleRate?: 44100|48000|96000`. The default is WAV at the project sample rate. Every stem, including the optional reference mix, uses the selected format.
+- WAV and AIFF accept `bitDepth: 16|24|32`. 16 and 24 are integer PCM and 32 is floating point (AIFF-C for AIFF). The default is 24 for a mix or cue and 32 for stems. FLAC is always 24-bit PCM. For 16-bit WAV or AIFF, `dither?: "tpdf"|"shaped"|"none"` defaults to `"tpdf"`. Shaped dither adds first-order noise shaping. Undithered conversion truncates toward zero and saturates to the signed 16-bit range.
+- Ogg Vorbis accepts integer `quality: 0..10` and defaults to 5. MP3 uses the bundled, in-process LAME encoder at 44100 or 48000 Hz. It accepts `bitrateKbps: 128|160|192|224|256|320` CBR and defaults to 192. Omit `bitDepth` for Ogg and MP3. Their result fields `bitDepth` and `floatingPoint` describe the JUCE decoder's nominal sample representation. MP3 results expose decoded frames including codec delay and padding. The LAME tag carries trim information for players that support gapless decoding.
+- `render.start` and `render.cue` accept `loudness?: {mode: "normalize", targetLufs: number, truePeakDb: number}`. Typical loudness targets are -14, -16 and -23 LUFS with a -1 dBTP ceiling. The allowed intervals are -70..0 LUFS and -20..0 dBTP. The export measures the float render, applies broadband gain and true-peak limiting, and measures the decoded result. The job fails if the decoded file cannot meet a tolerance of 0.1 LU and the specified ceiling, or the source has no measurable gated loudness. Measuring integrated loudness requires at least 400 ms of programme.
+- A render result includes `loudness: {before, after, appliedGainDb, targetLufs?, truePeakLimitDb?, errorLu?}`, with `before` and `after` each reporting `{integratedLufs, lra, truePeakDb}`. An unmeasurable level is represented by -120. Stems report loudness per file in the manifest and job result, with `appliedGainDb: 0`. A stem batch validates any supplied loudness options and exports the original mix levels. The stem manifest retains `format: "ai-for-music-stems"` and uses `audioFormat` for the codec name.
 - MCP exposes `import_midi`, `export_midi` and adds format, sample_rate and bit_depth to `render_and_analyze` / `export_stems`. Repeatable verification is `python tests/test_file_exchange.py` (dependencies in `tests/requirements-exchange.txt`); report `.runtime/file-exchange-verification.json` compares every note including release velocity, tempo/meter, undo/reopen, browser-drop bytes and decoded lossless audio samples at all three sample rates.
 
 - `edit.undo` · `edit.redo`
@@ -914,7 +962,7 @@ Stop transport before making a harmony edit or auditioning. `session.get` includ
 - Freeze and bounce produce stereo 32-bit float WAVs in project `Assets` at the current device rate (48 kHz when headless). Tails accept 0–30 seconds. The render must end within 30 minutes of project start. The worker plays preroll before an in-song range so the audio retains note, automation and detector history. The `track_render` job reports `operation`, `trackName`, and on success the target track and clip IDs, WAV path, sample rate, frame count and start seconds.
 - Queueing a track render leaves the revision and undo history unchanged. The finished file and track update publish as one edit if the project path and revision still match. If the project changed, the job fails without applying the edit. Undo retains the managed file for redo.
 - The `track_render` job for pads uses `operation: "slice_pads"`. It renders the selected clip with its visible trim, Warp, gain and fades, then creates a drum rack, one MIDI clip and optional source clip mute. Completion adds `trackId`, `clipId`, `sourceClipId`, `padCount`, `sampleRate`, `sourceMuted` and the managed sample folder `path`. Publication also requires that the source version still matches.
-- `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be at least 0.1 seconds within the project timeline, including a tail of 0 to 30 seconds. Output is streamed in blocks after a disk space check. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, the project sample rate (48000 Hz for older projects), 32-bit floating point, zero tail, and no separate reference. Supported sample rates are 44100, 48000 and 96000. Bit depth 24 selects integer PCM. All files are stereo.
+- `render.stems` {startBeat, endBeat, mode?, trackIds?, sampleRate?, bitDepth?, tailSeconds?, includeMix?} → {jobId, total}. The range must be at least 0.1 seconds within the project timeline, including a tail of 0 to 30 seconds. Output is streamed in blocks after a disk space check. A positive tail requires the range to reach the last clip. The defaults are `mix_stems`, all eligible tracks, the project sample rate (48000 Hz for older projects), 32-bit floating-point WAV, zero tail, and no separate reference. All files are stereo.
 - `render.stems` also accepts a range `markerId` in place of both explicit bounds. The destination folder carries the marker name. The job result and `stems.json` carry the original marker as it was when the job was queued.
 - `mix_stems` renders each selected top-level channel before master processing. Groups include their sources, returns include their sends, and track mute and solo are respected. `tracks` renders individual material tracks with inserts, gain, pan and automation, independent of downstream groups and returns. This mode bypasses track mute and solo and preserves clip mute. `includeMix` adds the entire original master mix with master processing in either mode.
 - While a stem job runs, `jobs.get` reports `{completed, total, trackName}` in its result. On success, the result contains the export folder `path`, start/end beats, absolute start seconds, format, common frame count, and file entries with absolute paths, relative names, track IDs, peak and RMS. The on-disk `stems.json` has relative file names and no machine-specific paths.
@@ -948,7 +996,22 @@ Normalisation: volume uses Tracktion's fader position (0..1, ~0.77 = 0 dB); pan 
 
 Commands (each mutating one is a single undo transaction):
 - `automation.params {trackId}` → read-only list of automatable params on the track: `[{param, name, value, valueText}]` (volume, pan, then every automatable parameter of every user plugin; cap 400).
-- `automation.set {trackId, param, points: [{beat, value}]}` — replaces the whole curve. `points: []` removes the curve and leaves the parameter at its current value. Validate beat ≥ 0, 0 ≤ value ≤ 1, ≤ 10000 points.
+- `automation.set {trackId, param, points: [{beat, value, curve?}]}` — replaces the whole curve. `points: []` removes the curve and leaves the parameter at its current value. Validate beat ≥ 0, 0 ≤ value ≤ 1, ≤ 10000 points.
+- `automation.point_curve {trackId, param, index, curve}` and
+  `automation.point_curve_batch {trackId, param, points: [{index, curve}]}` return true.
+  Each zero-based index addresses the starting point of an existing segment.
+  Batch updates affect one lane and use one undo step. Use distinct indices and
+  at most 10000 updates. The last point has no outgoing segment.
+- Curvature ranges from -1 to +1. Zero gives linear interpolation and is the
+  default for saved points without a curve. Positive values delay the change
+  and negative values bring it forward, approaching a step at either extreme.
+  Snapshots include the point's `curve`. After a range edit, a point can also
+  include `curveWindow: {start, end, from, to}`, describing the fraction of the
+  original segment traversed by the new segment and the original normalized
+  endpoint values. Setting the point's curvature replaces that slice.
+- Playback, snapshots and export evaluate the same curve. The native track
+  fader and pan evaluate curved automation at audio sample positions.
+  Plugin automation uses the plugin's supported control update rate.
 - Playback must follow the curves (Tracktion does this once the curve exists). The track's static `gainDb`/`pan` stay as the value when no curve exists.
 
 ### Recording
@@ -956,7 +1019,7 @@ Commands (each mutating one is a single undo transaction):
 - Track gains `input: string | null` (assigned input device id).
 - `track.input {trackId, inputId | null}` — assign an input device to the track (audio inputs only on audio tracks, MIDI on instrument tracks).
 - Audio entries in `session.get.inputs` include one-based `channels`. A stereo group and its mono inputs have distinct input IDs and can be assigned to different tracks at the same time.
-- `track.arm {trackId, enabled}` now also enables recording on the assigned input (auto-assign the first suitable input when none set). In auto monitor mode, arming an instrument track also enables MIDI monitoring through its instrument.
+- `track.arm {trackId, enabled}` enables recording on the assigned input. On a track that has never had an input assigned, arming uses All MIDI Ins for instruments or the first available audio input for audio tracks. In auto monitor mode, arming an instrument track also enables MIDI monitoring through its instrument.
 - `transport.record {}` toggles recording. Loop recording starts at the left marker. With an armed audio input, the loop must be at least two seconds and captures separate audio passes. A subsequent audio recording can add takes to an existing untrimmed stack at the same range. Stopping commits available recordings in the "Record" undo transaction.
 - `transport.midi_cycle {mode: "takes"|"overdub"}` saves the project's mode, exposed as `session.get.midiCycleMode`. The default is `overdub`. MIDI-only cycles can be as short as 100 ms or two audio buffers, whichever is greater. `takes` keeps each nonempty pass and selects the latest complete take if available. `overdub` replays previous passes as the loop wraps and merges their notes into one independent clip. An existing untrimmed, unlinked MIDI clip can be reused when its range and channel match.
 - `transport.punch {enabled?, startBeat?, endBeat?, preRollBars?, postRollBars?, countIn?, midiMode?}` sets the project’s audio and MIDI punch settings. Bounds are absolute quarter-note beats and at least 20 ms apart. Roll lengths are whole bars from 0 to 8, defaulting to 1 before and 0 after. Pre-roll clamps to the start of the project. `countIn` adds pre-roll clicks while retaining the metronome setting. Punch and loop modes exclude each other and retain their own markers.
@@ -1504,7 +1567,7 @@ Projects support up to 4 independent headphone cue mixes (`Session.cues: Cue[]`)
   - `cue.copy_main {cueId}` → `Cue` (copies every direct material track's static `gainDb`, `pan`, and main audibility into pre-fader cue sends and clears mixer-bus sends for that cue in one undo transaction; rejects while recording).
   - `cue.listen {cueId: string | null}` → `{cueListen}` (5 ms clickless crossfade on `1/2` without rebuilding the audio graph, stopping playback, incrementing `revision`, or entering undo history).
   - `transport.metronome_target {target: "main" | "cues" | "both"}` → `{metronomeTarget}` (also accepted as optional `target` in `transport.metronome`).
-  - `render.cue {cueId, ...}` → `{jobId}` (offline stereo render of one cue mix with full PDC and cue click, accepting the same range/marker/scene/chain and WAV/FLAC format parameters as `render.start`).
+  - `render.cue {cueId, ...}` → `{jobId}` (offline stereo render of one cue mix with full PDC and cue click, accepting the same range/marker/scene/chain and export parameters as `render.start`).
 - **MCP tools**: `cue.get`, `cue.add`, `cue.set`, `cue.remove`, `cue.send_set`, `cue.copy_main`, `cue.listen`, `transport.metronome_target`, `track.enable`, and `render.cue`.
 
 ## MIDI Logical Editor (Transform, P2)
@@ -1637,3 +1700,49 @@ and deterministic illustrative waveforms; it does not decode/render audio assets
 
 ### `file.save_text`
 `{ suggestedName: string, extension: string, text: string }` opens an asynchronous desktop save dialog and returns `{ path }` or `{ cancelled: true }` in the normal response envelope. Export does not modify session revision/history. Extension is 1–16 alphanumeric characters (optional leading dot); UTF-8 text is limited to 16 MiB. The suffix is enforced. Existing project files may be replaced after dialog confirmation; outside the project, only new files in Documents/Desktop/Music are allowed. Canonical paths are checked to prevent junction traversal to system locations. Browser mock downloads a Blob. Headless `--test-inputs` supports an absolute `testPath` (empty/omitted means cancel); ordinary API callers cannot bypass the dialog.
+
+## Sample library and drum kits
+
+Library commands operate on the workspace catalog. They leave the project revision, dirty state and undo history unchanged.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `library.folders_get` | `{}` | `{folders: string[]}` |
+| `library.folders_set` | `{folders: string[]}` with absolute directories | `{folders: string[]}` |
+| `library.scan` | `{folders?: string[]}`. Defaults to configured folders | Job status with `jobId`, `kind: "library.scan"`, `running`, `progress`, `scanned` and `result` |
+| `library.search` | `{query?, category?, pack?, kind?, bpmMin?, bpmMax?, key?, folder?, favorites?, sort?, limit?, offset?}` | `{total, items: LibraryItem[]}` with total before pagination |
+| `library.categories` | `{}` | `{categories: [{category, count, packs: string[]}]}` |
+| `library.preview` | `{path, on, syncToTempo?, gainDb?}`. Stop with `{on: false}` | `{active, durationSeconds, path?, synced?}` |
+| `library.preview_status` | `{}` | `{active, path, durationSeconds}`. Inactive preview can return null path and duration |
+| `library.favorite` | `{path, favorite: boolean}` | Updated `LibraryItem` |
+| `library.tag` | `{path, tags: string[]}` | Updated `LibraryItem` |
+| `drum.kit_from_library` | `{trackId, pack?, style?, seed?}` | `{trackId, instanceId, pack, seed, pads: [{note, category, path, pack, fallback}]}` |
+| `drum.pad_candidates` | `{trackId, note, limit?, pack?}` | `{trackId, note, category, items: LibraryItem[]}` |
+| `drum.pad_replace` | `{trackId, note, path}` | Updated drum rack snapshot |
+
+Poll `jobs.get {jobId}` for library scan progress or call `jobs.cancel {jobId}`. A successful result contains `{ok, scanned, cached, updated, removed, skipped, total, unavailableFolders, elapsedSeconds}`. Cancelled jobs return `{ok: false, cancelled: true}` after the worker stops. A failed scan retains the previous index and returns `{ok: false, error}`.
+
+A `LibraryItem` has `path` (absolute), `filename`, `pack`, `folder` (scan root), `category`, `kind` (`oneshot`, `loop` or `midi`), nullable `bpm` and `key`, `durationSeconds`, `sampleRate`, `channels`, `favorite` and `tags`. MIDI rows use zero for sample rate and channels. Categories are inferred from names and paths. Examples include `kick`, `snare`, `clap`, `hihat_closed`, `hihat_open`, `tom`, `crash`, `ride`, `cymbal`, `perc`, `808`, `bass`, `synth`, `keys`, `guitar`, `vocal`, `fx`, `fill`, `loop_drum`, `loop_melodic` and `other`. Minor keys use the suffix `m`. Major keys use the pitch name alone. Search uses case-insensitive text tokens, optional inclusive BPM bounds and the containing folder. `pack` matches the complete pack name without regard to case. `favorites: true` filters to favorites. Sort accepts `name` (default), `pack`, `bpm`, `duration` or `recent`. Omit `limit` for 100 results or specify 1–1000. `offset` defaults to zero.
+
+Library preview shares the host preview output and can run while the project plays. MIDI files use a built-in tone and their tempo map. Starting a preview replaces the previous one. `gainDb` accepts −100 to +12 with a default of −12. With `syncToTempo` and a loop with a known BPM, the host time-stretches it at fixed pitch using the tempo at the playhead and reports the resulting duration. Use `library.preview_status` to detect EOF.
+
+Drag audio onto an arrangement track with `audio.import {trackId, path, startBeat}`. The import copies the file to project Assets. Use `midi.import` with the indexed MIDI path and its existing import options. Use `drum.pad_set {trackId, note, path}` for an empty drum pad.
+
+The kit command fills GM pads using indexed one-shots, selects a main pack when omitted and falls back across packs per category. `style` matches pack, filename or tag text. `seed` is a nonnegative integer. When a drum machine is absent the host installs it, replacing any existing instrument on that track. The complete operation is one project undo action. An unfilled slot reports `path: null, pack: null`. `fallback` marks a sample from outside the preferred pack. Candidates are the same category and list the current pad's pack or explicit preferred pack first. `limit` defaults to 50. Pad replacement preserves pad controls and is undoable. Rack pad snapshots can include `libraryPath`, `libraryPack` and `libraryCategory`.
+
+## Per-track view height
+
+`track.view {trackId, height}` or `track.view {trackIds, height}` returns `{height, updated}`. Set an integer pixel height from 24 through 400. Set `height: null` to clear the override and use the global track height. A track snapshot includes `height` only when set. The value persists with a project save, and the change leaves the dirty flag and undo history unchanged.
+
+## MIDI recording input
+
+New instrument tracks use `all_midi_in` (All MIDI Ins) by default. An explicitly disconnected input, or a missing assigned MIDI input on an armed track, makes `transport.record` return `errorCode: "no_midi_input"`. With All MIDI Ins, built-in chord sources can record even when an external keyboard is absent. `chordpads.trigger` and `chordpads.audition` capture notes emitted on the armed target track during a recording pass. The resulting notes are part of the recording undo action.
+
+
+## MIDI clip controller lanes and note expression
+
+- MIDI clips expose `controllers: Partial<Record<Lane, {beat, value}[]>>`. Lanes are `cc0` through `cc127`, `pitchbend`, `chanpressure` and `program`. Controller, pressure and program values are integers 0..127. Pitch bend is normalized to -1..1, with zero at the 14-bit centre value of 8192. Beats are relative to the clip start. Only lanes with points in view or held values at the start appear. Points use MIDI's held-value semantics, and snapshot generation keeps the original events. For a dense lane, the UI can select the visible beat interval by binary search and draw its per-pixel min/max in overview mode while retaining the full array for editing. The HTTP command body limit is 2 MiB. Dense captured events remain in project state regardless of the size of an edit request.
+- `midi.cc_set {clipId, lane, points}` replaces a lane in one undo transaction. `midi.cc_clear {clipId, lane}` clears it. Points must lie in the closed interval from 0 to `lengthBeats`. Replacing a populated lane in a looping clip materializes the repetitions to honor the clip-relative edit. Moving and duplicating keep local positions, splitting carries a held value into the right side, and note quantization leaves controller lanes independent.
+- `midi.note_expression_set {clipId, noteIndex, kind, points}` replaces one dimension on the note at the zero-based snapshot index. An empty array clears the dimension. The note's optional `expression` object has arrays keyed by `pitchbend`, `pressure`, or `timbre`. Beats are relative to the visible note start, bend values are signed semitones within the track range, and pressure and CC74 timbre use 0..127.
+- `track.mpe {trackId, enabled, zone?: "lower", pitchBendRange?: number}` returns the track's `mpe` configuration. Lower-zone member channels are 2 through 16 and global clip controllers are on channel 1. The member bend range defaults to 48 semitones and accepts integer values from 1 to 96. An update without a range keeps the current value. Playback and offline renders share the same MIDI graph. This command controls playback configuration. Real-time MPE input and recording depend on the input device's existing Tracktion configuration.
+- Tracktion allocates member channels per clip sequence and reuses a channel when all 15 members are occupied. Overlapping clip sequences can reuse member numbers at the raw MIDI output. The external plug-in path passes the source identifiers to Tracktion's MPE remapper.

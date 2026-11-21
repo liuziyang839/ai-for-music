@@ -26,6 +26,8 @@ class BuiltinContinuity;
 class AiPlayers;
 struct PitchPublication;
 struct MixAssistantState;
+struct LibraryScan;
+struct SampleLibrary;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -75,6 +77,8 @@ public:
     te::Clip* sceneClip(const String&) const;
     te::Plugin* plugin(const String& id) const;
     var jobStatus(const String& id);
+    var executeLibrary(const String&, const var&);
+    SampleLibrary& sampleLibrary();
     var executePattern(const String&, const var&);
     var executeScenes(const String&, const var&, bool liveDrumPlacement = false);
     te::Engine engine;
@@ -159,6 +163,8 @@ private:
     bool audioDevicesInitialised = false;
     std::unique_ptr<AudioTestTone> audioTestTone;
     var executeClips(const String&, const var&);
+    var executeRange(const String&, const var&);
+    std::shared_ptr<const struct RangeClipboard> rangeClipboard;
     var executePlugins(const String&, const var&);
     var executeAutomation(const String&, const var&);
     var executeFolders(const String&, const var&);
@@ -342,6 +348,8 @@ private:
         var rangeMarker, playbackOrder;
         double startBeat = 0, endBeat = 0, tailSeconds = 0, startSeconds = 0, seconds = 0;
         int sampleRate = 48000, bitDepth = 32;
+        String audioFormat, workerOptions;
+        bool floatingPoint = true;
         juce::int64 frames = 0;
         std::vector<StemTarget> targets;
         juce::Array<var> files;
@@ -388,9 +396,14 @@ private:
         std::unique_ptr<SeparationJob> separation;
         std::unique_ptr<PitchJob> pitch;
         std::unique_ptr<MixJob> mix;
+        std::shared_ptr<LibraryScan> libraryScan;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;
+    std::unique_ptr<SampleLibrary> library;
+    void updateLibraryScan(Job&);
+    bool libraryJob(const String&) const;
+    var cancelLibraryScan(const String&);
     struct PeakFile {
         juce::int64 size = 0, modified = 0;
         double sampleRate = 0;

@@ -222,7 +222,7 @@ def audio_checks(host, report):
         manifest = json.loads((Path(batch["path"]) / "stems.json").read_text(encoding="utf-8-sig"))
         assert manifest["audioFormat"] == format and all(f["fileName"].endswith("." + format) for f in manifest["files"])
     assert all(np.array_equal(batches["wav"][key], batches["flac"][key]) for key in batches["wav"])
-    for params in ({"format": "mp3"}, {"format": "flac", "bitDepth": 32}, {"sampleRate": 88200}):
+    for params in ({"format": "opus"}, {"format": "flac", "bitDepth": 32}, {"sampleRate": 88200}):
         before = musical_state(host)
         for method in ("render.start", "render.stems"):
             response = host.client.request(method, {"startBeat": 0, "endBeat": 4, **params}, expected_revision=host.read()["revision"])

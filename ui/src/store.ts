@@ -23,7 +23,7 @@ let togglingPlayback = false;
 
 export type DockTab = "editor" | "steps" | "score" | "mixer" | "devices" | "takes" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players" | "chordpads";
 export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
-export type Tool = "pointer" | "draw" | "split" | "erase" | "mute";
+export type Tool = "pointer" | "draw" | "split" | "erase" | "mute" | "range";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
 export type PresetAction = { kind: "device"; instanceId: string; name: string }
   | { kind: "track" | "effects"; trackId: string; name: string }
@@ -68,6 +68,8 @@ interface State {
   trackHeight: number;
   follow: boolean;
   tool: Tool;
+  /** Range tool selection: a time range across tracks (Cubase Range Selection). */
+  timeRange: { startBeat: number; endBeat: number; trackIds: string[] } | null;
   showHelp: boolean;
   showSettings: boolean;
   addTrackKind: "instrument" | "audio" | "group" | "return" | null;
@@ -144,6 +146,7 @@ export const useStore = create<State>((set, get) => ({
   trackHeight: 58,
   follow: true,
   tool: "pointer",
+  timeRange: null,
   showHelp: false,
   showSettings: false,
   addTrackKind: null,
@@ -296,7 +299,14 @@ export async function togglePlayback() {
 }
 
 export function translateError(e: string): string {
+  if (e === "no_midi_input") return "???????????? MIDI ???????? MIDI ????????";
   const map: [RegExp, string][] = [
+    [/^Stop recording before range editing$/i, "请停止录音后再编辑范围"],
+    [/^Range must have positive length$/i, "范围结束位置必须晚于开始位置"],
+    [/^Range clipboard is empty$/i, "范围剪贴板为空"],
+    [/^Not enough destination tracks for the range$/i, "目标轨道数量不足"],
+    [/^Destination track has no matching automation parameter/i, "目标轨道上没有对应的自动化参数"],
+    [/^Clip gain point beats must be unique$/i, "片段增益点的拍位不能重复"],
     [/^unsaved_changes$/, "工程有未保存的改动"],
     [/^Project manifest is missing$/i, "找不到工程清单"],
     [/^Cannot move an open or trashed project$/i, "请先关闭工程，再移动或删除"],
@@ -347,6 +357,14 @@ export function translateError(e: string): string {
     [/Choose 1\.\.128 MIDI clips/i, "一次最多处理 128 个 MIDI 片段"],
     [/MIDI clip exceeds 200000 events/i, "片段事件超过 200000 个，请减少叠加副本"],
     [/Stop recording before editing MIDI tools/i, "录音中不能用 MIDI 工具改写音符"],
+    [/^Stop recording before editing MIDI expression/i, "请停止录音后再编辑 MIDI 控制器或逐音表情"],
+    [/^Invalid MIDI controller lane/i, "MIDI 控制器类型无效"],
+    [/^MIDI note index is outside the clip/i, "这个音符已不在片段中，请刷新后再试"],
+    [/^Only the lower MPE zone is supported/i, "当前支持 MPE 下区"],
+    [/^Dither requires 16-bit WAV or AIFF/i, "抖动设置适用于 16 位 WAV 或 AIFF"],
+    [/^MP3 supports 44100 or 48000 Hz/i, "MP3 导出采样率可选 44.1 或 48 kHz"],
+    [/^Cannot normalize audio below the loudness gate/i, "音频低于响度门限或短于 400 毫秒，无法标准化"],
+    [/^Could not meet both the loudness target and the true-peak ceiling/i, "本次导出无法同时达到目标响度和真峰值上限"],
     [/^MIDI clip required/i, "这里只能处理 MIDI 片段"],
     [/Stop recording before adding or removing cues/i, "录音中不能新建或删除耳返"],
     [/Project cue limit reached/i, "最多 4 个耳返"],

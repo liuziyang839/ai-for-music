@@ -150,3 +150,12 @@ The score editor draws notation with VexFlow 5.2.0 (`vexflow` on npm, pinned exa
 The `vexflow/bravura` entry embeds two fonts as data URIs: Bravura (Steinberg Media
 Technologies GmbH) and Academico (VexFlow's text font), both under the SIL Open Font
 License 1.1. The fonts are used unmodified and are only loaded when the score tab opens.
+
+## LAME 3.100
+
+The host links the LAME C MP3 encoder under the GNU Lesser General Public
+License, version 2 or later. The pinned upstream release archive is available
+from the Debian source mirror at
+https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
+(SHA-256 `ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e`).
+See `third_party/lame/LAME-LICENSE.txt` and `third_party/lame/LAME-LGPL.txt`.

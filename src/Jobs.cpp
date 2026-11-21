@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "SampleLibrary.h"
 #include "ExportFormat.h"
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
@@ -50,6 +51,7 @@ void Session::collectScan(Job& job, const var& result) {
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
+    if (job.libraryScan) { updateLibraryScan(job); return; }
     if (job.separation) { updateSeparation(job); return; }
     if (job.pitch) { updatePitch(job); return; }
     if (job.analysis) { updateAnalysis(job); return; }
@@ -97,7 +99,11 @@ void Session::updateJob(Job& job) {
         if (job.folderScan) result = object({{"ok", true}, {"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}});
     }
     job.result = result;
-    if (job.kind == "render" && !(bool)result["ok"]) job.outputFile.deleteFile();
+    if (job.kind == "render") {
+        floatExportSource(job.outputFile).deleteFile();
+        exportStage(job.outputFile).deleteFile();
+        if (!(bool)result["ok"]) job.outputFile.deleteFile();
+    }
     job.snapshotFile.deleteFile();
     job.collected = true;
 }
@@ -154,6 +160,11 @@ var Session::jobStatus(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
         updateJob(*job);
         auto status = object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+        if (job->libraryScan) {
+            auto* fields = status.getDynamicObject();
+            fields->setProperty("progress", job->collected ? 1.0 : std::min(.99, job->libraryScan->progress.load()));
+            fields->setProperty("scanned", job->libraryScan->scanned.load());
+        }
         if (job->separation) {
             auto& data=*job->separation;
             const auto latest=JSON::parse(data.directory.getChildFile("progress.json"));
@@ -300,7 +311,7 @@ var Session::startJob(const String& method, const var& p) {
                 "--render", job->snapshotFile.getFullPathName(), output.getFullPathName(), String(seconds, 9),
                 job->resultFile.getFullPathName(), root.getChildFile(".runtime/plugins.xml").getFullPathName(), String(start, 9),
                 cueExport ? "cue" : "mix_stems", cueExport ? cueInfo["id"].toString() : "master",
-                String(format.sampleRate), String(format.bitDepth)};
+                String(format.sampleRate), String(format.bitDepth), format.workerOptions()};
             require(job->process.start(args, 0), "Could not start worker process");
         } catch (...) {
             job->snapshotFile.deleteFile();

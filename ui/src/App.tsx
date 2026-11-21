@@ -5,6 +5,12 @@ import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
 import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
+import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
+import { ChordMidiDialog } from "./components/ChordMidi";
+import { openShortcuts, ShortcutsDialog } from "./components/Shortcuts";
+import { rangeKey } from "./components/RangeTool";
+import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
+import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
@@ -213,11 +219,18 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["编辑", [["Ctrl+Z / Ctrl+Y", "撤销 / 重做"], ["Ctrl+D", "复制所选"], ["Delete", "删除所选"], ["S", "在播放头处拆分"], ["Ctrl+A", "全选"], ["M", "当前轨道静音"]]],
   ["钢琴卷帘", [["↑ ↓", "移调半音（Shift 一个八度）"], ["← →", "按网格移动"], ["Q", "量化"], ["右键", "删除音符"], ["Alt+拖动", "复制"], ["Shift+拖动", "关闭吸附"]]],
   ["MIDI 工具", [["Ctrl+Alt+Q / R", "量化设置 / 恢复原始时值"], ["Ctrl+Alt+K / G", "调式与参考轨道"], ["Ctrl+Alt+F / N", "音阶折叠 / 音阶吸附"], ["Ctrl+Alt+J / X", "合并 / 按范围切分"], ["Ctrl+Alt+A / H", "琶音器 / 人性化"], ["Ctrl+Alt+L / V / U", "长度 / 力度 / 扫弦"]]],
-  ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["Ctrl+Shift+F", "底部编辑器全屏 / 还原（Esc 退出）"], ["F5 / F6", "浏览器 / 检查器"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
+  ["视图", [["F3 / F4 / F7", "混音台 / 设备 / 钢琴卷帘"], ["Ctrl+Shift+F", "底部编辑器全屏 / 还原（Esc 退出）"], ["F5 / F6", "采样库 / 检查器"], ["拖动轨道下边缘", "调整这条轨道的高度（Ctrl 调整全部，双击恢复）"], ["中键拖动", "平移视图"], ["G / H", "水平缩小 / 放大"], ["Shift+G / H", "垂直缩小 / 放大"], ["Z", "缩放到所选/全部"], ["Ctrl+滚轮", "水平缩放"], ["Alt+滚轮", "垂直缩放"], ["标尺上下拖", "缩放（Ableton 式）"], ["A", "显示自动化"]]],
   ["插件", [["F8", "打开当前轨道的音源窗口"], ["点击轨道上的插件名", "打开原厂界面，换音色请使用插件内的预设浏览器"]]],
   ["片段", [["F9", "用步进格编辑选中的 MIDI 片段"], ["拖动波形上方方块", "编辑淡入或淡出，Shift 吸附到网格"], ["X", "为同轨选中的两段音频设置交叉淡变"]]],
   ["文件", [["Ctrl+N", "新建"], ["Ctrl+O", "打开"], ["Ctrl+S", "保存"], ["Ctrl+I", "导入音频"], ["Ctrl+E", "导出混音"], ["Ctrl+Shift+E", "分轨导出"], ["Ctrl+T", "新建乐器轨"]]],
 ];
+
+/** Shows a user's own key where the help table lists a rebindable command's built-in key. */
+function custom(key: string) {
+  const b = loadBindings();
+  const c = COMMANDS.find((x) => x.key === key);
+  return c && b[c.id] !== undefined ? (effectiveKey(c, b) || "无") : key;
+}
 
 function Help() {
   const show = useStore((s) => s.showHelp);
@@ -226,12 +239,14 @@ function Help() {
   return (
     <div className="modal-back" onPointerDown={() => set({ showHelp: false })}>
       <div className="modal" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="phead"><span className="title">快捷键</span><button className="btn flat icon small" onClick={() => set({ showHelp: false })}><I.X size={13} /></button></div>
+        <div className="phead"><span className="title">快捷键</span><span style={{ flex: 1 }} />
+          <button className="btn small" onClick={openShortcuts}><I.Keyboard size={12} />自定义…</button>
+          <button className="btn flat icon small" onClick={() => set({ showHelp: false })}><I.X size={13} /></button></div>
         <div className="body">
           {SHORTCUTS.map(([group, rows]) => (
             <div key={group}>
               <h4>{group}</h4>
-              {rows.map(([k, d]) => <div key={k} className="krow"><span>{d}</span><kbd>{k}</kbd></div>)}
+              {rows.map(([k, d]) => <div key={k} className="krow"><span>{d}</span><kbd>{custom(k)}</kbd></div>)}
             </div>
           ))}
         </div>
@@ -247,12 +262,17 @@ function Toasts() {
 
 function useShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (raw: KeyboardEvent) => {
+      // User key bindings: translate to the built-in key (or swallow a key that was moved elsewhere).
+      const mapped = applyKeymap(raw);
+      if (!mapped) return;
+      const e = mapped as KeyboardEvent;
       const st = useStore.getState();
       if (st.showSettings) {
         if (e.key === "Escape") st.set({ showSettings: false });
         return;
       }
+      if (useHub.getState().open) return;
       if (st.presetAction) {
         if (e.key === "Escape") st.set({ presetAction: null });
         return;
@@ -307,7 +327,11 @@ function useShortcuts() {
       if (k === "f1") return go(() => st.set({ showHelp: !st.showHelp }));
       if (k === "f4") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "devices"), dock: "devices" }));
       if (k === "f3") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "mixer"), dock: "mixer" }));
-      if (k === "f5") return go(() => st.set({ browserOpen: !st.browserOpen }));
+      // F5 opens the sample library like Cubase's MediaBay; a second press closes the browser.
+      if (k === "f5") return go(() => {
+        const onSamples = st.browserOpen && !st.presetsOpen && useBrowserPage.getState().page === "samples";
+        if (onSamples) st.set({ browserOpen: false }); else openSampleLibrary();
+      });
       if (k === "f6") return go(() => st.set({ inspectorOpen: !st.inspectorOpen }));
       if (k === "f7") return go(() => st.set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }));
       if (k === "f8") return go(() => {
@@ -326,8 +350,11 @@ function useShortcuts() {
       if (ctrl && k === "z") return go(() => cmd(e.shiftKey ? "edit.redo" : "edit.undo"));
       if (ctrl && k === "y") return go(() => cmd("edit.redo"));
       if (ctrl && k === "s") return go(save);
+      const onRange = rangeKey(e);
+      if (onRange) return go(onRange);
+      if (ctrl && e.shiftKey && k === "o") return go(() => openHub());
       if (ctrl && k === "o") return go(openProject);
-      if (ctrl && k === "n") return go(() => cmd("project.new"));
+      if (ctrl && k === "n") return go(() => openNewProject());
       if (ctrl && k === "e") return go(e.shiftKey ? openStemExport : exportMix);
       if (ctrl && k === "m") return go(e.shiftKey ? toggleMidiMapping : addMarkerAtPlayhead);
       if (ctrl && k === "i") return go(() => importAudio(st.selectedTrackId ?? undefined));
@@ -425,6 +452,9 @@ export function App() {
       <Help />
       <Settings />
       <Recovery />
+      <ProjectDialogs />
+      <ChordMidiDialog />
+      <ShortcutsDialog />
       <PluginIsolationSuggestion />
       <PluginProcesses />
       <FileExchange />

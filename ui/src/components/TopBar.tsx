@@ -14,11 +14,12 @@ import { openMenu, type MenuItem } from "./Menu";
 import { openStemExport } from "./StemExport";
 import { openSongMap, tempoAtPlayhead } from "./SongMap";
 import { openMixAssistant } from "./MixAssistant";
+import { openSampleLibrary } from "./SampleLibrary";
+import { openShortcuts } from "./Shortcuts";
+import { WorkspaceButton, workspaceMenu } from "./Workspaces";
+import { browseAndOpenProject, closeProject, exportArchive, HomeIcon, importArchive, openHub, openMediaManager, openNewProject, openTemplateSave, openVersions, saveProject } from "./ProjectHub";
 
-export async function openProject() {
-  const path = await backend.dialog("open_project", "打开工程");
-  if (path) cmd("project.open", { path });
-}
+export const openProject = browseAndOpenProject;
 export async function saveAs() {
   const path = await backend.dialog("save_project_as", "工程另存为（选择一个空文件夹）");
   if (path) cmd("project.save_as", { path });
@@ -26,7 +27,9 @@ export async function saveAs() {
 export async function exportMix() {
   openMixExport();
 }
-export const save = () => cmd("project.save").then((r) => r && useStore.getState().toast("工程已保存"));
+export const save = saveProject;
+
+const RangeIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 2.5v11M13 2.5v11" /><rect x="5" y="5" width="6" height="6" rx="1" fill="currentColor" stroke="none" opacity=".45" /></svg>;
 
 export const TOOLS: { id: Tool; icon: JSX.Element; name: string; key: string; hint: string }[] = [
   { id: "pointer", icon: <I.Pointer size={14} />, name: "选择", key: "1", hint: "选择工具：点选/框选片段，拖动移动，拖边缘改长度，Alt+拖动复制" },
@@ -34,6 +37,7 @@ export const TOOLS: { id: Tool; icon: JSX.Element; name: string; key: string; hi
   { id: "split", icon: <I.Scissors size={14} />, name: "剪刀", key: "3", hint: "剪刀工具：点击片段在该位置（按网格吸附）拆分" },
   { id: "erase", icon: <I.Eraser size={14} />, name: "橡皮", key: "4", hint: "橡皮工具：点击或划过片段/音符将其删除" },
   { id: "mute", icon: <I.MuteTool size={14} />, name: "静音", key: "5", hint: "静音工具：点击片段切换静音" },
+  { id: "range", icon: <RangeIcon />, name: "范围", key: "6", hint: "范围工具：跨轨拖出一段时间，Delete 删除、Shift+Delete 删除并合拢、Ctrl+X/C/V 剪切复制粘贴、Ctrl+D 复制到后面，右键看全部操作" },
 ];
 
 function Position() {
@@ -216,15 +220,31 @@ function OutMeter() {
   return <div className="outmeter" title="主输出电平"><canvas ref={ref} /></div>;
 }
 
+function ProjectName() {
+  const name = useStore((st) => st.session?.project?.scratch ? "未命名草稿" : st.session?.projectName ?? "");
+  const dirty = useStore((st) => !!st.session?.project?.dirty);
+  const path = useStore((st) => st.session?.projectPath ?? "");
+  return <button type="button" className="project-name" title={(path || "还没有保存") + (dirty ? " · 有未保存的改动" : "") + " · 点击打开工程中心"} onClick={() => openHub()}>
+    {dirty && <span className="hub-dirty on" />}<span>{name}</span></button>;
+}
+
 function Menus() {
   const set = useStore((s) => s.set);
   const at = (e: React.MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return { clientX: r.left, clientY: r.bottom + 2 }; };
   const file: MenuItem[] = [
-    { label: "新建工程", icon: <I.FileNew />, kbd: "Ctrl+N", action: () => cmd("project.new") },
+    { label: "工程中心", icon: <HomeIcon size={14} />, kbd: "Ctrl+Shift+O", action: () => openHub() },
+    { label: "新建工程…", icon: <I.FileNew />, kbd: "Ctrl+N", action: () => openNewProject() },
     { label: "打开工程…", icon: <I.Folder />, kbd: "Ctrl+O", action: openProject },
+    { label: "关闭工程", action: () => void closeProject() },
     { sep: true },
     { label: "保存", icon: <I.Save />, kbd: "Ctrl+S", action: save },
     { label: "另存为…", action: saveAs },
+    { label: "历史版本…", action: () => openVersions() },
+    { label: "存为模板…", action: openTemplateSave },
+    { sep: true },
+    { label: "工程素材（收集 / 重新链接）…", action: openMediaManager },
+    { label: "导出带素材的归档 (.zip)…", action: () => void exportArchive() },
+    { label: "导入工程归档 (.zip)…", action: () => void importArchive() },
     { sep: true },
     { label: "导入音频…", icon: <I.Wave />, kbd: "Ctrl+I", action: () => importAudio(useStore.getState().selectedTrackId ?? undefined) },
     { label: "导入 MIDI…", action: () => openMidiImport(transportRef.current.positionBeats) },
@@ -252,7 +272,11 @@ function Menus() {
     const st = useStore.getState();
     const mark = (b: boolean) => (b ? "✓ " : "　 ");
     return [
-      { label: mark(st.browserOpen) + "浏览器", kbd: "F5", action: () => set({ browserOpen: !st.browserOpen }) },
+      { label: mark(st.browserOpen) + "浏览器", action: () => set({ browserOpen: !st.browserOpen }) },
+      { label: "　 采样库", kbd: "F5", action: openSampleLibrary },
+      { label: "　 自定义快捷键…", action: openShortcuts },
+      { sep: true },
+      ...workspaceMenu(),
       { label: mark(st.inspectorOpen) + "检查器", kbd: "F6", action: () => set({ inspectorOpen: !st.inspectorOpen }) },
       { sep: true },
       { label: mark(st.dockOpen && st.dock === "editor") + "钢琴卷帘", kbd: "F7", action: () => set({ dockOpen: !(st.dockOpen && st.dock === "editor"), dock: "editor" }) },
@@ -288,7 +312,9 @@ export function TopBar() {
       <div className="logo" title={s?.projectPath}>
         <div className="mark"><I.Wave size={13} /></div>
       </div>
+      <button type="button" className="home-btn" title="工程中心 (Ctrl+Shift+O)" onClick={() => openHub()}><HomeIcon /></button>
       <Menus />
+      <ProjectName />
       <span className="vsep" />
       <div className="tools">
         {TOOLS.map((t) => (
@@ -337,7 +363,8 @@ export function TopBar() {
           <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP
         </span>
         <span className="vsep" />
-        <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器 (F5)" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
+        <WorkspaceButton />
+        <button className={"btn icon" + (ui.browser ? " on" : "")} title="浏览器（F5 打开采样库）" onClick={() => set({ browserOpen: !ui.browser })}><I.Sidebar size={15} /></button>
         <button className={"btn icon" + (ui.editor ? " on" : "")} title="钢琴卷帘 (F7)" onClick={() => set({ dockOpen: !ui.editor, dock: "editor" })}><I.Piano size={15} /></button>
         <button className={"btn icon" + (ui.mixer ? " on" : "")} title="混音台 (F3)" onClick={() => set({ dockOpen: !ui.mixer, dock: "mixer" })}><I.Sliders size={15} /></button>
         <button className={"btn icon" + (ui.inspector ? " on" : "")} title="检查器 (F6)" onClick={() => set({ inspectorOpen: !ui.inspector })}><I.SidebarRight size={15} /></button>

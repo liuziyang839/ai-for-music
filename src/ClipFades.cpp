@@ -142,7 +142,70 @@ void setClipFadeSpans(Audio& audio, SourceFade fadeIn, SourceFade fadeOut, doubl
     set(fadeOut, out, false);
 }
 
+namespace {
+const Identifier gainEnvelopeType{"AFM_CLIP_GAIN_ENVELOPE"};
+const Identifier gainPointType{"AFM_CLIP_GAIN_POINT"};
+}
+
+std::vector<ClipGainPoint> readClipGain(const Audio& audio) {
+    std::vector<ClipGainPoint> points;
+    for (auto point : audio.state.getChildWithName(gainEnvelopeType))
+        points.push_back({(double)point["beatInClip"], (double)point["gainDb"]});
+    return points;
+}
+
+void replaceClipGain(Audio& audio, const std::vector<ClipGainPoint>& points) {
+    auto* undo = audio.getUndoManager();
+    auto envelope = audio.state.getChildWithName(gainEnvelopeType);
+    if (envelope.isValid()) audio.state.removeChild(envelope, undo);
+    if (points.empty()) return;
+    ValueTree next(gainEnvelopeType);
+    for (const auto& point : points)
+        next.appendChild(te::createValueTree(gainPointType, "beatInClip", point.beat, "gainDb", point.db), nullptr);
+    audio.state.appendChild(next, undo);
+}
+
+std::vector<ClipGainPoint> sliceClipGain(const std::vector<ClipGainPoint>& points, double first, double last) {
+    if (points.empty()) return {};
+    auto dbAt = [&](double beat) {
+        const auto right = std::lower_bound(points.begin(), points.end(), beat,
+            [](auto point, double value) { return point.beat < value; });
+        if (right == points.begin()) return right->db;
+        if (right == points.end()) return points.back().db;
+        const auto& left = *std::prev(right);
+        return std::lerp(left.db, right->db, (beat - left.beat) / (right->beat - left.beat));
+    };
+    std::vector<ClipGainPoint> result{{0, dbAt(first)}};
+    for (const auto& point : points)
+        if (point.beat > first && point.beat < last)
+            result.push_back({point.beat - first, point.db});
+    result.push_back({last - first, dbAt(last)});
+    return result;
+}
+
+void setClipGainEnvelope(Audio& audio, const var& p) {
+    auto* entries = p["points"].getArray();
+    require(entries && entries->size() <= 10000, "Clip gain points must be an array of at most 10000 points");
+    std::vector<ClipGainPoint> points;
+    for (const auto& entry : *entries) {
+        const auto beat = numberField(entry, "beatInClip", 0, clipLength(audio));
+        const auto db = numberField(entry, "gainDb", -120, 48);
+        points.push_back({beat, db});
+    }
+    std::sort(points.begin(), points.end(), [](auto a, auto b) { return a.beat < b.beat; });
+    require(std::adjacent_find(points.begin(), points.end(), [](auto a, auto b) { return a.beat == b.beat; }) == points.end(),
+        "Clip gain point beats must be unique");
+    replaceClipGain(audio, points);
+}
+
 void describeAudioFades(Audio& audio, DynamicObject& item) {
+    const auto envelope = readClipGain(audio);
+    if (!envelope.empty()) {
+        Array<var> points;
+        for (const auto& point : envelope)
+            points.add(object({{"beatInClip", point.beat}, {"gainDb", point.db}}));
+        item.setProperty("gainEnvelope", points);
+    }
     const auto pos = audio.getPosition();
     const auto describe = [&](const FadeEdge& edge, bool incoming) {
         const auto range = fadeRange(audio, incoming);

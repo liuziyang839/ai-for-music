@@ -1,6 +1,32 @@
 // Mirrors docs/bridge-protocol.md §3. All positions are quarter-note beats.
 
+export interface MidiPoint { beat: number; value: number }
+export type MidiControllerLane = `cc${number}` | "pitchbend" | "chanpressure" | "program";
+export type MidiNoteExpression = Partial<Record<"pitchbend" | "pressure" | "timbre", MidiPoint[]>>;
+export interface TrackMpe { enabled: boolean; zone: "lower"; pitchBendRange: number }
+
+export interface ExportLoudness { mode: "normalize"; targetLufs: number; truePeakDb: number }
+export interface AudioExportOptions {
+  format?: "wav" | "aiff" | "flac" | "ogg" | "mp3";
+  sampleRate?: 44100 | 48000 | 96000;
+  bitDepth?: 16 | 24 | 32;
+  dither?: "none" | "tpdf" | "shaped";
+  quality?: number;
+  bitrateKbps?: 128 | 160 | 192 | 224 | 256 | 320;
+  loudness?: ExportLoudness;
+}
+export interface LoudnessLevels { integratedLufs: number; lra: number; truePeakDb: number }
+export interface ExportLoudnessReport {
+  before: LoudnessLevels;
+  after: LoudnessLevels;
+  appliedGainDb: number;
+  targetLufs?: number;
+  truePeakLimitDb?: number;
+  errorLu?: number;
+}
+
 export interface Note {
+  expression?: MidiNoteExpression;
   noteId?: string;
   originalTiming?: { startBeat: number; lengthBeats: number };
   muted?: boolean;
@@ -24,6 +50,7 @@ export interface ArticulationSlot {
 }
 
 export interface Clip {
+  controllers?: Partial<Record<MidiControllerLane, MidiPoint[]>>;
   seed?: number;
   player?: PlayerSettings;
   scale?: MidiScale & { inherited: boolean };
@@ -56,6 +83,7 @@ export interface Clip {
   pan?: number;
   sourceChannels?: 1 | 2;
   gainDb?: number;
+  gainEnvelope?: ClipGainPoint[];
   fadeInMs?: number;
   fadeOutMs?: number;
   fadeInEndBeat?: number;
@@ -399,6 +427,8 @@ export interface Cue {
 }
 
 export interface Track {
+  mpe?: TrackMpe;
+  height?: number;
   monitor?: TrackMonitorMode;
   arpeggiator?: ArpeggiatorSettings;
   chordPads?: ChordPadSettings;
@@ -485,10 +515,33 @@ export interface ChordPadActivity {
   notes: number[];
 }
 
+export interface EditRange {
+  startBeat: number;
+  endBeat: number;
+  trackIds?: string[] | "*";
+}
+
+export interface ClipGainPoint {
+  beatInClip: number;
+  gainDb: number;
+}
+
+export interface AutomationCurveChange {
+  index: number;
+  curve: number;
+}
+
+export interface AutomationPoint {
+  beat: number;
+  value: number;
+  curve?: number;
+  curveWindow?: { start: number; end: number; from: number; to: number };
+}
+
 export interface AutomationLane {
   param: string;
   name: string;
-  points: { beat: number; value: number }[];
+  points: AutomationPoint[];
   valueText?: string;
 }
 
@@ -1092,6 +1145,9 @@ export interface ChordVoicing {
 }
 
 export interface DrumPad {
+  libraryPath?: string;
+  libraryPack?: string;
+  libraryCategory?: string;
   slot?: number;
   zone?: RackZone;
   detectedRoot?: number;
@@ -1275,7 +1331,7 @@ export interface AvailablePlugin {
 }
 
 export interface Response<T = any> {
-  errorCode?: "unsaved_changes";
+  errorCode?: "unsaved_changes" | "no_midi_input";
   projectName?: string;
   id: string;
   ok: boolean;
@@ -1291,7 +1347,10 @@ export type DialogKind =
   | "import_midi"
   | "export_midi"
   | "choose_plugin"
-  | "choose_plugin_folder";
+  | "choose_plugin_folder"
+  | "choose_folder"
+  | "open_archive"
+  | "save_archive";
 
 export interface Backend {
   readonly native: boolean;
@@ -1311,3 +1370,56 @@ export interface Backend {
 /** file.save_text parameters. The native host always asks for the destination. */
 export interface SaveTextParams { suggestedName: string; extension: string; text: string }
 export type SaveTextResult = { path: string } | { cancelled: true };
+
+export interface LibraryItem {
+  path: string;
+  filename: string;
+  folder: string;
+  pack: string;
+  category: string;
+  kind: "oneshot" | "loop" | "midi";
+  bpm: number | null;
+  key: string | null;
+  durationSeconds: number;
+  sampleRate: number;
+  channels: number;
+  favorite: boolean;
+  tags: string[];
+}
+
+export interface LibrarySearch {
+  query?: string;
+  category?: string;
+  pack?: string;
+  kind?: LibraryItem["kind"];
+  bpmMin?: number;
+  bpmMax?: number;
+  key?: string;
+  folder?: string;
+  favorites?: boolean;
+  sort?: "name" | "pack" | "bpm" | "duration" | "recent";
+  limit?: number;
+  offset?: number;
+}
+
+export interface LibraryScanStatus {
+  jobId: string;
+  kind: "library.scan";
+  running: boolean;
+  progress: number;
+  scanned: number;
+  result: null | { ok: true; scanned: number; cached: number; updated: number; removed: number; skipped: number;
+    total: number; unavailableFolders: string[]; elapsedSeconds: number }
+    | { ok: false; cancelled?: boolean; error?: string };
+}
+
+export interface LibraryPreviewState {
+  active: boolean;
+  path?: string | null;
+  durationSeconds: number | null;
+  synced?: boolean;
+}
+
+export interface LibraryCategory { category: string; count: number; packs: string[] }
+export interface LibraryAssignment { note: number; category: string; path: string | null; pack: string | null; fallback: boolean }
+export type TrackView = ({ trackId: string } | { trackIds: string[] }) & { height: number | null };

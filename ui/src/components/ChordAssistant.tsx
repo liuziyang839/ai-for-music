@@ -14,6 +14,8 @@ import { isChordStatsLoaded } from "../lib/chordModel";
 import { backend, cmd, transportRef, translateError, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
+import { noteEvents, PATTERNS, performChords, voiceProgression, type PatternId } from "../lib/chordPerform";
+import { openChordMidi } from "./ChordMidi";
 
 export type SketchItem = { chord: Chord; key: Key };
 export const MAX_SKETCH = 16;
@@ -43,13 +45,16 @@ export type AssistPrefs = {
   /** Audition tempo; null follows the project. */ bpm: number | null;
   /** How long each auditioned chord lasts, in bars. */ chordBars: 0.5 | 1 | 2;
   /** Sustain pedal while auditioning: released chords ring until the next one. */ sustain: boolean;
+  /** Accompaniment pattern for sequence audition and auto-play. */ pattern: PatternId;
+  /** Sequence audition starts over at the end until stopped. */ loop: boolean;
+  /** Pads: a click starts the chord in the accompaniment pattern, looping until another pad or a second click. */ autoPlay: boolean;
 };
 export const AUDITION_BARS: { bars: AssistPrefs["chordBars"]; label: string }[] = [
   { bars: 0.5, label: "半小节" }, { bars: 1, label: "1 小节" }, { bars: 2, label: "2 小节" },
 ];
 const PREFS = "afm.chordassist.prefs";
 export function useAssistPrefs() {
-  const [prefs, setPrefs] = useState<AssistPrefs>(() => ({ style: "pop", adventure: .35, length: 4, bpm: null, chordBars: 1, sustain: false,
+  const [prefs, setPrefs] = useState<AssistPrefs>(() => ({ style: "pop", adventure: .35, length: 4, bpm: null, chordBars: 1, sustain: false, pattern: "block", loop: false, autoPlay: false,
     ...store.get<Partial<AssistPrefs>>(PREFS, {}) }));
   const update = (patch: Partial<AssistPrefs>) => setPrefs((p) => { const next = { ...p, ...patch }; store.set(PREFS, next); return next; });
   return [prefs, update] as const;
@@ -135,17 +140,50 @@ export function useAudition(trackId: string | undefined, state: ChordPadState | 
   const hold = (chord: Chord, id = "key") => { void on(id, chord); };
   const release = (id = "key") => { void off(id); };
 
-  /** A sequence at the audition tempo, one chord per chosen length; each chord is held for its whole length. */
-  const playSequence = (id: string, chords: Chord[], from = 0) => {
-    if (transportRef.current.playing) { useStore.getState().toast("先停止播放，再试听整段", "info"); return; }
+  /** Keeps audition pitches out of the pads' trigger keys, or the pads would turn them into chords. */
+  const clearOfTriggers = (n: number) => {
+    if (!state?.enabled) return n;
+    const lo = state.triggerNote, hi = state.triggerNote + state.pads.length - 1;
+    let v = n; while (v >= lo && v <= hi && v + 12 <= 127) v += 12; return v;
+  };
+  /**
+   * A sequence at the audition tempo in the chosen accompaniment pattern, one chord per chosen length.
+   * With loop on it starts over until stopped. Block chords keep the sustain pedal behaviour.
+   */
+  const playSequence = (id: string, chords: Chord[], from = 0, pattern?: PatternId, loop?: boolean) => {
+    // Auto-play on pads must also work while playing or recording; other auditions wait for stop.
+    if (transportRef.current.playing && id !== "auto") { useStore.getState().toast("先停止播放，再试听整段", "info"); return; }
+    if (!chords.length) return;
     clear();
+    void send({ stopAll: true });
     last.current.at = 0;
-    const step = chordMs();
-    chords.forEach((c, i) => timers.current.push(window.setTimeout(() => {
-      setPlaying({ id, index: from + i });
-      void on("seq", c);
-    }, i * step)));
-    timers.current.push(window.setTimeout(() => { setPlaying(null); void off("seq"); if (opts.current.sustain) void send({ stopAll: true }); }, chords.length * step));
+    const p = opts.current;
+    const bar = (session?.timeSig.numerator ?? 4) * 4 / (session?.timeSig.denominator ?? 4);
+    const bpm = Math.max(20, p.bpm ?? session?.bpm ?? 120);
+    const msPerBeat = 60000 / bpm;
+    const chordBeats = Math.max(0.25, Math.min(8000 / msPerBeat, bar * p.chordBars));
+    const kind = pattern ?? p.pattern;
+    const voiced = voiceProgression(chords, { octave: state?.octave ?? 4, spread: state?.spread ?? "close", bass: state?.bass ?? true });
+    const notes = performChords(voiced, { pattern: kind, chordBeats, barBeats: bar, bpm, dynamics: 0.5, humanize: 0.25, seed: 7 });
+    const block = kind === "block";
+    const total = chords.length * chordBeats * msPerBeat;
+    const run = () => {
+      chords.forEach((_, i) => timers.current.push(window.setTimeout(() => setPlaying({ id, index: from + i }), i * chordBeats * msPerBeat)));
+      noteEvents(notes).forEach((ev, k) => {
+        const voice = `${id}-${k % 24}`;
+        const pitches = [...new Set(ev.notes.map((n) => clearOfTriggers(n.pitch)))].sort((a, b) => a - b);
+        const velocity = Math.round(ev.notes.reduce((s, n) => s + n.velocity, 0) / ev.notes.length);
+        const len = Math.max(...ev.notes.map((n) => n.lengthBeats));
+        timers.current.push(window.setTimeout(() => void send({ voice, on: true, pitches, velocity, ...(block ? { sustain: p.sustain } : {}) }), ev.at * msPerBeat));
+        timers.current.push(window.setTimeout(() => void send({ voice, on: false }), (ev.at + len) * msPerBeat - 4));
+      });
+      timers.current.push(window.setTimeout(() => {
+        if (loop ?? opts.current.loop) { timers.current = []; run(); return; }
+        setPlaying(null);
+        if (p.sustain) void send({ stopAll: true });
+      }, total));
+    };
+    run();
   };
   useEffect(() => () => { clear(); if (trackId) void backend.request("chordpads.audition", { trackId, stopAll: true }); }, [trackId]);
   return { play, playSequence, stop, playing, hold, release };
@@ -258,6 +296,8 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
   const sketchMenu = (e: React.MouseEvent) => openMenu(e, [
     { label: "放到和弦板", tip: "用草稿替换全部格子", disabled: !editable || !sketch.items.length, action: () => onUsePads(sketch.items.map((s) => s.chord)) },
     { label: "写入和弦轨", tip: "从播放头所在小节起，每小节一个", disabled: !sketch.items.length || !!session.recording, action: () => void writeChordTrack() },
+    { label: "生成 MIDI 片段…", tip: "按伴奏型把草稿演奏成 MIDI，放进工程", disabled: !sketch.items.length || !!session.recording,
+      action: () => openChordMidi(sketch.items.map((s) => s.chord), prefs) },
     { sep: true },
     { label: "清空草稿", disabled: !sketch.items.length, action: () => sketch.clear() },
   ]);
@@ -288,6 +328,8 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
         {audition.playing?.id === "sketch"
           ? <button type="button" className="btn small on" onClick={audition.stop}><I.Stop size={11} />停止</button>
           : <button type="button" className="btn small" disabled={!sketch.items.length} onClick={() => audition.playSequence("sketch", sketch.items.map((s) => s.chord))}><I.Play size={11} />试听整段</button>}
+        <button type="button" className="btn small" disabled={!sketch.items.length || !!session.recording} title="按伴奏型把草稿演奏成 MIDI 片段，放进工程"
+          onClick={() => openChordMidi(sketch.items.map((s) => s.chord), prefs)}><I.Midi size={11} />生成 MIDI</button>
         <button type="button" className="btn small icon" aria-label="草稿操作" title="放到和弦板 / 写入和弦轨 / 清空" onClick={sketchMenu}>⋯</button>
       </div>
     </div>
@@ -478,17 +520,27 @@ function AuditionSettings({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p:
   const place = (): React.CSSProperties => {
     const r = button.current?.getBoundingClientRect();
     if (!r) return {};
-    const left = Math.max(8, Math.min(window.innerWidth - 308, r.right - 300));
+    const left = Math.max(8, Math.min(window.innerWidth - 348, r.right - 340));
     return r.bottom + 200 < window.innerHeight ? { left, top: r.bottom + 6 } : { left, bottom: window.innerHeight - r.top + 6 };
   };
   return <span className="ca-aud">
     <button type="button" className={"btn small ca-pedal" + (prefs.sustain ? " on" : "")} aria-pressed={prefs.sustain}
       title="延音踏板：试听时松开的和弦会一直响到下一个和弦（每换一个和弦自动换踏板）" onClick={() => setPrefs({ sustain: !prefs.sustain })}>
       <I.Pedal size={13} />踏板</button>
+    <button type="button" className={"btn small" + (prefs.loop ? " on" : "")} aria-pressed={prefs.loop}
+      title="循环试听：试听整段和续写时，放完自动从头再来，直到点停止" onClick={() => setPrefs({ loop: !prefs.loop })}>
+      <I.Loop size={13} />循环</button>
     <button type="button" ref={button} className={"btn small" + (open ? " on" : "")} aria-expanded={open}
-      title="试听速度和每个和弦的时长" onClick={() => setOpen((v) => !v)}>
-      {prefs.bpm ?? Math.round(bpmNow)} BPM · {bars}</button>
+      title="试听的伴奏型、速度和每个和弦的时长" onClick={() => setOpen((v) => !v)}>
+      {PATTERNS.find((x) => x.id === prefs.pattern)?.label ?? "柱式和弦"} · {prefs.bpm ?? Math.round(bpmNow)} BPM · {bars}</button>
     {open && <div className="ca-aud-pop" ref={pop} role="dialog" aria-label="试听设置" style={place()}>
+      <div className="ca-aud-row top">
+        <span className="ca-aud-label">伴奏型</span>
+        <div className="ca-aud-patterns" role="radiogroup" aria-label="伴奏型">
+          {PATTERNS.map((x) => <button key={x.id} type="button" role="radio" aria-checked={prefs.pattern === x.id} title={x.tip}
+            className={"btn small" + (prefs.pattern === x.id ? " on" : "")} onClick={() => setPrefs({ pattern: x.id })}>{x.label}</button>)}
+        </div>
+      </div>
       <div className="ca-aud-row">
         <span className="ca-aud-label">速度</span>
         <label className="addtrack-check"><input type="checkbox" checked={prefs.bpm === null}
@@ -513,7 +565,7 @@ function AuditionSettings({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p:
         <label className="addtrack-check"><input type="checkbox" checked={prefs.sustain} onChange={(e) => setPrefs({ sustain: e.target.checked })} />
           松开后继续响，到下一个和弦再换踏板</label>
       </div>
-      <p className="ca-aud-note">只影响试听，不改工程速度。单击和试听整段都按这里的时长播放；按住键盘时按住多久响多久。</p>
+      <p className="ca-aud-note">只影响试听，不改工程速度。试听整段和续写按伴奏型演奏；单击推荐只响一个柱式和弦。踏板只用于柱式和弦。</p>
     </div>}
   </span>;
 }

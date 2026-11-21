@@ -42,6 +42,13 @@ import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
 import { audioProcessItems } from "./AudioProcess";
 import { Select } from "./Select";
+import { MonitorButton, monitorMenuItems } from "./MonitorButton";
+import { dropSample, SAMPLE_DRAG } from "./SampleLibrary";
+import { rangeMenuItems } from "./RangeTool";
+import { curveValue, dragCurve, segmentValue, type CurveWindow } from "../lib/autoCurve";
+import { dbToY, gainAt, placePoint, yToDb, type GainPoint } from "../lib/clipGain";
+import type { LibraryItem } from "../bridge/types";
+import { create } from "zustand";
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -54,13 +61,14 @@ type Drag =
   | { kind: "resize"; id: string; start: number; length: number }
   | { kind: "fade"; id: string; side: FadeSide; beat: number }
   | { kind: "gain"; id: string; db: number }
+  | { kind: "genv"; id: string; points: GainPoint[] }
   | { kind: "range"; start: number; end: number }
   | { kind: "rubber"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "draw"; trackIndex: number; start: number; length: number }
-  | { kind: "auto"; trackId: string; points: { beat: number; value: number }[] }
+  | { kind: "auto"; trackId: string; points: { beat: number; value: number; curve?: number }[] }
   | null;
 
-interface Row { t: Track; i: number; y: number; h: number; lane: string | null }
+interface Row { t: Track; i: number; y: number; h: number; th: number; lane: string | null }
 
 /** Automatable parameter lists per track, fetched on demand. */
 const paramCache = new Map<string, AutomationParam[]>();
@@ -72,12 +80,16 @@ export async function loadParams(trackId: string, force = false) {
   return list;
 }
 
-function layout(tracks: Track[], th: number, lanes: Record<string, string>): Row[] {
+/** Live track-height drag (Cubase: drag a track's lower edge), shown before the host stores it. */
+export const useTrackResize = create<Record<string, number>>(() => ({}));
+
+function layout(tracks: Track[], th: number, lanes: Record<string, string>, live: Record<string, number> = {}): Row[] {
   let y = 0;
   return tracks.map((t, i) => {
     const lane = lanes[t.id] ?? null;
-    const h = th + (lane ? LANE_H : 0);
-    const r = { t, i, y, h, lane };
+    const own = live[t.id] ?? (t.height ? Math.max(28, Math.min(400, t.height)) : th);
+    const h = own + (lane ? LANE_H : 0);
+    const r = { t, i, y, h, th: own, lane };
     y += h;
     return r;
   });
@@ -105,7 +117,8 @@ export function Arranger() {
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   const tracks = useMemo(() => visibleFolderTracks(session?.tracks ?? []).filter((t) => t.kind !== "vca"), [session?.tracks]);
-  const rows = useMemo(() => layout(tracks, th, lanes), [tracks, th, lanes]);
+  const liveHeights = useTrackResize();
+  const rows = useMemo(() => layout(tracks, th, lanes, liveHeights), [tracks, th, lanes, liveHeights]);
   const totalH = rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
   const view = useRef({ scrollX, scrollY, ppb, th, rows });
   view.current = { scrollX, scrollY, ppb, th, rows };
@@ -154,7 +167,7 @@ export function Arranger() {
   };
   const rowAt = (y: number): { row: Row; inLane: boolean } | null => {
     const cy = y - rulerHeight + view.current.scrollY;
-    for (const r of view.current.rows) if (cy >= r.y && cy < r.y + r.h) return { row: r, inLane: cy - r.y >= view.current.th };
+    for (const r of view.current.rows) if (cy >= r.y && cy < r.y + r.h) return { row: r, inLane: cy - r.y >= r.th };
     return null;
   };
   const rowIndexAt = (y: number) => {
@@ -240,7 +253,7 @@ export function Arranger() {
   const canvas = useCanvas((ctx, w, h) => {
     const s = useStore.getState().session;
     const st = useStore.getState();
-    const { scrollX: sx, scrollY: sy, ppb: p, th: TH, rows: R } = view.current;
+    const { scrollX: sx, scrollY: sy, ppb: p, rows: R } = view.current;
     const sel = new Set(st.selectedClipIds);
     const d = drag.current;
     const punch = !!s?.punch?.enabled;
@@ -265,13 +278,13 @@ export function Arranger() {
     for (const r of R) {
       const y = rulerHeight + r.y - sy;
       if (y > h || y + r.h < rulerHeight) continue;
-      if (r.t.id === st.selectedTrackId) { ctx.fillStyle = rgba(T.text, 0.03); ctx.fillRect(0, y, w, TH); }
-      if (r.t.id === dropTrack) { ctx.fillStyle = rgba(T.accent, 0.12); ctx.fillRect(0, y, w, TH); }
+      if (r.t.id === st.selectedTrackId) { ctx.fillStyle = rgba(T.text, 0.03); ctx.fillRect(0, y, w, r.th); }
+      if (r.t.id === dropTrack) { ctx.fillStyle = rgba(T.accent, 0.12); ctx.fillRect(0, y, w, r.th); }
       if (r.t.kind === "folder" && r.t.folderCollapsed) {
         ctx.fillStyle = rgba(r.t.color, .35);
-        for (const clip of r.t.folderOverview ?? []) ctx.fillRect(b2x(clip.startBeat), y + 10, Math.max(2, clip.lengthBeats * p), Math.max(4, TH - 20));
+        for (const clip of r.t.folderOverview ?? []) ctx.fillRect(b2x(clip.startBeat), y + 10, Math.max(2, clip.lengthBeats * p), Math.max(4, r.th - 20));
       }
-      if (r.lane) { ctx.fillStyle = rgba(T.panel, 0.55); ctx.fillRect(0, y + TH, w, LANE_H); ctx.fillStyle = T.seam; ctx.fillRect(0, y + TH, w, 1); }
+      if (r.lane) { ctx.fillStyle = rgba(T.panel, 0.55); ctx.fillRect(0, y + r.th, w, LANE_H); ctx.fillStyle = T.seam; ctx.fillRect(0, y + r.th, w, 1); }
       ctx.fillStyle = T.seam;
       ctx.fillRect(0, y + r.h - 1, w, 1);
     }
@@ -300,7 +313,7 @@ export function Arranger() {
     // regions
     for (const r of R) {
       const top = rulerHeight + r.y - sy;
-      if (d?.kind !== "move" && (top > h || top + TH < rulerHeight)) continue;
+      if (d?.kind !== "move" && (top > h || top + r.th < rulerHeight)) continue;
       for (const c of r.t.clips) {
         let start = c.startBeat, len = c.lengthBeats, row = r.i;
         if (d?.kind === "move" && d.ids.includes(c.id)) {
@@ -318,7 +331,7 @@ export function Arranger() {
     }
     if (!d || d.kind === "fade" || d.kind === "gain") for (const r of R) {
       const top = rulerHeight + r.y - sy;
-      if (top > h || top + TH < rulerHeight) continue;
+      if (top > h || top + r.th < rulerHeight) continue;
       let left: Clip | undefined;
       for (const clip of r.t.clips) {
         if (clip.type !== "audio") continue;
@@ -329,9 +342,9 @@ export function Arranger() {
           && Math.abs(fadeBeat(left, "out") - clip.startBeat) < 1e-6 && Math.abs(fadeBeat(clip, "in") - end) < 1e-6) {
           const a = b2x(clip.startBeat), b = b2x(end);
           if (b > 0 && a < w && b - a >= 1) {
-            ctx.fillStyle = rgba(T.inset, .24); ctx.fillRect(a, top + 17, b - a, TH - 20);
-            drawEnvelope(a, b, top + 19, top + TH - 3, "out", left.fadeOutCurve, T.text);
-            drawEnvelope(a, b, top + 19, top + TH - 3, "in", clip.fadeInCurve, T.accent);
+            ctx.fillStyle = rgba(T.inset, .24); ctx.fillRect(a, top + 17, b - a, r.th - 20);
+            drawEnvelope(a, b, top + 19, top + r.th - 3, "out", left.fadeOutCurve, T.text);
+            drawEnvelope(a, b, top + 19, top + r.th - 3, "in", clip.fadeInCurve, T.accent);
           }
         }
         left = clip;
@@ -366,13 +379,26 @@ export function Arranger() {
     }
     // automation lanes
     for (const r of R) if (r.lane) drawLane(r);
+    // range tool selection
+    const tr = st.timeRange;
+    if (tr) {
+      const xa = b2x(tr.startBeat), xb = b2x(tr.endBeat);
+      for (const r of R) {
+        if (!tr.trackIds.includes(r.t.id)) continue;
+        const top = rulerHeight + r.y - sy;
+        if (top > h || top + r.h < rulerHeight) continue;
+        ctx.fillStyle = rgba(T.accent, 0.2); ctx.fillRect(xa, top, xb - xa, r.th);
+        ctx.fillStyle = rgba(T.accent, 0.9); ctx.fillRect(Math.round(xa), top, 1, r.th); ctx.fillRect(Math.round(xb) - 1, top, 1, r.th);
+      }
+      ctx.fillStyle = rgba(T.accent, 0.35); ctx.fillRect(xa, rulerHeight - 3, xb - xa, 3);
+    }
     ctx.restore();
 
     function drawRegion(c: Clip, t: Track, start: number, len: number, rowIndex: number, selected: boolean, alpha: number) {
       const row = R[rowIndex];
       if (!row) return;
       const x = Math.round(b2x(start)) + 0.5, cw = Math.max(3, Math.round(len * p) - 1);
-      const y = rulerHeight + row.y - sy + 1.5, ch = TH - 3;
+      const y = rulerHeight + row.y - sy + 1.5, ch = row.th - 3;
       if (x > w || x + cw < 0 || y > h || y + ch < rulerHeight) return;
       const base = c.muted ? T.text3 : t.color;
       ctx.globalAlpha = alpha;
@@ -451,6 +477,22 @@ export function Arranger() {
           drawEnvelope(fadeX(first), fadeX(last), cy, y + ch, side, incoming ? c.fadeInCurve : c.fadeOutCurve, T.regionInk, x, x + cw);
         }
       }
+      if (c.type === "audio") {
+        const env: GainPoint[] = d?.kind === "genv" && d.id === c.id ? d.points : ((c as { gainEnvelope?: GainPoint[] }).gainEnvelope ?? []);
+        if (env.length || (st.tool === "draw" && ch >= 30)) {
+          const et = y + 17, eh = ch - 20;
+          const ex = (beat: number) => x + (beat / Math.max(c.lengthBeats, 1e-6)) * cw;
+          ctx.strokeStyle = "rgba(255,214,90,.95)"; ctx.lineWidth = 1.4;
+          if (!env.length) ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(x, dbToY(gainAt(env, 0), et, eh));
+          for (const pt of env) ctx.lineTo(ex(pt.beatInClip), dbToY(pt.gainDb, et, eh));
+          ctx.lineTo(x + cw, dbToY(gainAt(env, c.lengthBeats), et, eh)); ctx.stroke(); ctx.setLineDash([]);
+          for (const pt of env) {
+            ctx.beginPath(); ctx.arc(ex(pt.beatInClip), dbToY(pt.gainDb, et, eh), 3, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255,214,90,1)"; ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 1; ctx.stroke();
+          }
+        }
+      }
       ctx.restore();
       if (selected) {
         roundRect(ctx, x, y, cw, ch, 4);
@@ -475,7 +517,7 @@ export function Arranger() {
     }
 
     function drawLane(r: Row) {
-      const top = rulerHeight + r.y - sy + TH + 4, hh = LANE_H - 9;
+      const top = rulerHeight + r.y - sy + r.th + 4, hh = LANE_H - 9;
       if (top > h || top + hh < rulerHeight) return;
       const pts = d?.kind === "auto" && d.trackId === r.t.id ? d.points : r.t.automation?.find((a) => a.param === r.lane)?.points ?? [];
       const vy = (v: number) => top + (1 - v) * hh;
@@ -490,14 +532,33 @@ export function Arranger() {
         ctx.fillText("点击添加自动化点 · 画笔工具拖动可连续绘制", 10, top + hh / 2);
         return;
       }
-      // fill + line
+      // fill + line (curved segments are sampled with the engine's curve shape)
       ctx.beginPath();
       ctx.moveTo(-1, vy(pts[0].value));
-      for (const pt of pts) ctx.lineTo(b2x(pt.beat), vy(pt.value));
+      pts.forEach((pt, i) => {
+        const prev = pts[i - 1] as typeof pt & { curve?: number; curveWindow?: CurveWindow } | undefined;
+        const c = prev?.curve ?? 0;
+        if (prev && c) {
+          const xa = b2x(prev.beat), xb = b2x(pt.beat);
+          const steps = Math.max(4, Math.min(48, Math.round((xb - xa) / 4)));
+          for (let k = 1; k < steps; k++) ctx.lineTo(xa + (xb - xa) * k / steps, vy(segmentValue(k / steps, prev.value, pt.value, c, prev.curveWindow)));
+        }
+        ctx.lineTo(b2x(pt.beat), vy(pt.value));
+      });
       ctx.lineTo(w + 1, vy(pts[pts.length - 1].value));
       ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.lineTo(w + 1, top + hh); ctx.lineTo(-1, top + hh); ctx.closePath();
       ctx.fillStyle = rgba(col, 0.12); ctx.fill();
+      // curve handles at segment midpoints (drag up/down to bend, double-click to straighten)
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i] as { beat: number; value: number; curve?: number; curveWindow?: CurveWindow }, b = pts[i + 1];
+        if (a.value === b.value) continue;
+        const xa = b2x(a.beat), xb = b2x(b.beat);
+        if (xb - xa < 18 || xb < 0 || xa > w) continue;
+        const mx = (xa + xb) / 2, my = vy(segmentValue(0.5, a.value, b.value, a.curve ?? 0, a.curveWindow));
+        ctx.beginPath(); ctx.moveTo(mx, my - 3.5); ctx.lineTo(mx + 3.5, my); ctx.lineTo(mx, my + 3.5); ctx.lineTo(mx - 3.5, my); ctx.closePath();
+        ctx.fillStyle = a.curve ? col : rgba(col, 0.45); ctx.fill();
+      }
       for (const pt of pts) {
         const x = b2x(pt.beat);
         if (x < -6 || x > w + 6) continue;
@@ -557,7 +618,7 @@ export function Arranger() {
     signature: () => {
       if (drag.current) return null;
       const st = useStore.getState();
-      return [st.session, st.selectedTrackId, st.selectedClipIds, st.tool, st.snap,
+      return [st.session, st.selectedTrackId, st.selectedClipIds, st.tool, st.snap, st.timeRange,
         st.tool === "split" ? hoverX.current : null, T, waveformVersion];
     },
   });
@@ -614,13 +675,44 @@ export function Arranger() {
     }, () => setCursor("default"));
   };
 
+  const lastCurveClick = useRef({ key: "", at: 0 });
   const laneEdit = (e: React.PointerEvent, row: Row, x: number, y: number) => {
     const param = row.lane!;
-    const top = rulerHeight + row.y - view.current.scrollY + th + 4, hh = LANE_H - 9;
+    const top = rulerHeight + row.y - view.current.scrollY + row.th + 4, hh = LANE_H - 9;
     const val = (yy: number) => Math.max(0, Math.min(1, 1 - (yy - top) / hh));
     const existing = [...(row.t.automation?.find((a) => a.param === param)?.points ?? [])].sort((a, b) => a.beat - b.beat);
     const g = snap || 0.25;
     const nearest = existing.findIndex((pt) => Math.abs(b2x(pt.beat) - x) < 7 && Math.abs(top + (1 - pt.value) * hh - y) < 7);
+    // Segment curve handle: drag vertically to bend, double-click to straighten (Cubase / Logic curved automation).
+    const handle = nearest < 0 && tool !== "draw" && e.button === 0 ? existing.findIndex((a, i) => {
+      const b = existing[i + 1];
+      if (!b || a.value === b.value) return false;
+      const xa = b2x(a.beat), xb = b2x(b.beat);
+      if (xb - xa < 18) return false;
+      const c = (a as { curve?: number }).curve ?? 0;
+      return Math.abs((xa + xb) / 2 - x) < 7 && Math.abs(top + (1 - curveValue(0.5, a.value, b.value, c)) * hh - y) < 7;
+    }) : -1;
+    if (handle >= 0) {
+      const a = existing[handle] as { beat: number; value: number; curve?: number }, b = existing[handle + 1];
+      const c0 = a.curve ?? 0;
+      const now = performance.now();
+      if (lastCurveClick.current.key === `${row.t.id}:${handle}` && now - lastCurveClick.current.at < 350) {
+        lastCurveClick.current = { key: "", at: 0 };
+        if (c0) void cmd("automation.point_curve", { trackId: row.t.id, param, index: handle, curve: 0 });
+        return;
+      }
+      lastCurveClick.current = { key: `${row.t.id}:${handle}`, at: now };
+      e.preventDefault();
+      let c = c0;
+      dragPointer(e, (_dx, dy) => {
+        c = dragCurve(c0, a.value, b.value, dy);
+        drag.current = { kind: "auto", trackId: row.t.id, points: existing.map((p, i) => (i === handle ? { ...p, curve: c } : p)) };
+      }, () => {
+        drag.current = null;
+        if (c !== c0) void cmd("automation.point_curve", { trackId: row.t.id, param, index: handle, curve: c });
+      }, () => { drag.current = null; });
+      return;
+    }
     const commit = (pts: { beat: number; value: number }[]) => {
       const sorted = [...pts].sort((a, b) => a.beat - b.beat);
       drag.current = { kind: "auto", trackId: row.t.id, points: sorted };
@@ -778,10 +870,68 @@ export function Arranger() {
       return;
     }
     if (tool === "mute" && h) { cmd("clip.mute", { clipId: h.clip.id, enabled: !h.clip.muted }); return; }
+    if (h && h.clip.type === "audio" && (tool === "draw" || tool === "erase")) {
+      // Clip gain envelope: pencil adds / drags points (Shift: no snap), right-click or eraser removes a point.
+      const clip = h.clip;
+      const row = rows.find((r) => r.t.id === h.track.id);
+      if (row) {
+        const top = rulerHeight + row.y - view.current.scrollY + 1.5 + 17, eh = row.th - 3 - 20;
+        const env = [...((clip as { gainEnvelope?: GainPoint[] }).gainEnvelope ?? [])];
+        const cx = (b: number) => b2x(clip.startBeat + b);
+        const near = env.findIndex((pt) => Math.abs(cx(pt.beatInClip) - x) < 7 && Math.abs(dbToY(pt.gainDb, top, eh) - y) < 7);
+        const save = (points: GainPoint[]) => cmd("clip.gain_envelope_set", { clipId: clip.id, points }).finally(() => { drag.current = null; });
+        if (tool === "erase" || e.button === 2) {
+          if (near >= 0) { e.preventDefault(); void save(env.filter((_, i) => i !== near)); return; }
+          if (tool === "draw") return;
+        } else {
+          e.preventDefault();
+          st.selectClips([clip.id]);
+          const g = snap || 0.25;
+          const beatAt = (px: number, free: boolean) => {
+            const b = x2b(px) - clip.startBeat;
+            return free ? b : snapBeat(clip.startBeat + b, g, session) - clip.startBeat;
+          };
+          let state = near >= 0 ? { points: env, index: near } : placePoint(env, -1, beatAt(x, e.shiftKey), yToDb(y, top, eh), clip.lengthBeats);
+          drag.current = { kind: "genv", id: clip.id, points: state.points };
+          dragPointer(e, (dx, dy, ev) => {
+            state = placePoint(state.points, state.index, beatAt(x + dx, ev.shiftKey), yToDb(y + dy, top, eh), clip.lengthBeats);
+            drag.current = { kind: "genv", id: clip.id, points: state.points };
+          }, () => void save(state.points), () => { drag.current = null; });
+          return;
+        }
+      }
+    }
     if (tool === "erase") {
       const doomed = new Set<string>();
       if (h) doomed.add(h.clip.id);
       dragPointer(e, (dx, dy) => { const hh = hit(x + dx, y + dy); if (hh && !hh.track.frozen) doomed.add(hh.clip.id); }, () => { if (doomed.size) cmd("clip.delete", { clipIds: [...doomed] }); });
+      return;
+    }
+    if (tool === "range" && tracks[ti]) {
+      // Range tool: drag across time and tracks; a click without dragging clears the range.
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const g = e.altKey ? 0 : snap;
+      const anchor = Math.max(0, snapBeat(x2b(x), g, session));
+      const order = tracks.map((t) => t.id);
+      const pick = (yy: number) => Math.max(0, Math.min(tracks.length - 1, rowIndexAt(yy)));
+      const extend = e.shiftKey && st.timeRange;
+      let moved = false;
+      dragPointer(e, (dx, dy, ev) => {
+        if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+        moved = true;
+        const b = Math.max(0, snapBeat(x2b(x + dx), ev.altKey ? 0 : snap, session));
+        const a0 = ti, a1 = pick(y + dy);
+        const ids = order.slice(Math.min(a0, a1), Math.max(a0, a1) + 1);
+        if (Math.abs(b - anchor) > 1e-9) st.set({ timeRange: { startBeat: Math.min(anchor, b), endBeat: Math.max(anchor, b), trackIds: ids } });
+      }, () => {
+        if (moved) return;
+        if (extend && st.timeRange) {
+          const r = st.timeRange;
+          const ids = new Set([...r.trackIds, order[ti]]);
+          st.set({ timeRange: { startBeat: Math.min(r.startBeat, anchor), endBeat: Math.max(r.endBeat, anchor), trackIds: order.filter((id) => ids.has(id)) } });
+        } else st.set({ timeRange: null });
+      });
       return;
     }
     if (tool === "draw" && !h && tracks[ti]) {
@@ -942,6 +1092,9 @@ export function Arranger() {
     const h = hit(x, y);
     const st = useStore.getState();
     const beat = x2b(x);
+    const rangeHere = st.timeRange && beat >= st.timeRange.startBeat && beat <= st.timeRange.endBeat
+      && st.timeRange.trackIds.includes(tracks[rowIndexAt(y)]?.id ?? "");
+    if (rangeHere) { openMenu(e, rangeMenuItems()); return; }
     if (h) {
       st.selectTrack(h.track.id);
       const ids = st.selectedClipIds.includes(h.clip.id) ? st.selectedClipIds : [h.clip.id];
@@ -1089,7 +1242,7 @@ export function Arranger() {
 
   const onDragOver = (e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) { e.preventDefault(); return; }
-    if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files")) return;
+    if (!e.dataTransfer.types.includes("application/x-afm-plugin") && !e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes(SAMPLE_DRAG)) return;
     e.preventDefault();
     const [, y] = local(e);
     setDropTrack(tracks[rowIndexAt(y)]?.id ?? "new");
@@ -1100,6 +1253,16 @@ export function Arranger() {
       e.preventDefault(); const [,y] = local(e);
       const action = folderDropAction(session?.tracks ?? [], draggedTrack, tracks[rowIndexAt(y)] ?? null);
       if (action) await cmd(action.method, action.params);
+      return;
+    }
+    const sample = e.dataTransfer.getData(SAMPLE_DRAG);
+    if (sample) {
+      e.preventDefault(); setDropTrack(null);
+      const [x, y] = local(e);
+      const target = tracks[rowIndexAt(y)];
+      const item = JSON.parse(sample) as LibraryItem;
+      await dropSample(item, { trackId: target && !isMixTrack(target.kind) && !target.frozen ? target.id : null,
+        kind: target?.kind, startBeat: snapBeat(Math.max(0, x2b(x)), snap || 1, session) });
       return;
     }
     const data = e.dataTransfer.getData("application/x-afm-plugin");
@@ -1195,7 +1358,7 @@ export function Arranger() {
             {headerDrag?.line !== undefined && <div className="track-drop-line" style={{ top: headerDrag.line - scrollY }} />}
             {marquee && <div className="track-marquee" style={{ top: Math.min(marquee.y0, marquee.y1) - scrollY, height: Math.abs(marquee.y1 - marquee.y0) }} />}
             {rows.map((r) => (
-              <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={th} lane={r.lane} selected={selectedTrackIds.includes(r.t.id)} count={tracks.length} dropInto={headerDrag?.into === r.t.id} />
+              <TrackHeader key={r.t.id} track={r.t} index={r.i} top={r.y - scrollY} height={r.th} lane={r.lane} selected={selectedTrackIds.includes(r.t.id)} count={tracks.length} dropInto={headerDrag?.into === r.t.id} />
             ))}
             <div className="add-track-row" style={{ top: totalH - scrollY }}>
               <button className="btn small" style={{ flex: 1 }} onClick={(e) => openMenu(e, trackCreationItems)}><I.Plus size={13} />添加轨道</button>
@@ -1210,7 +1373,7 @@ export function Arranger() {
           title={tool === "pointer" ? "中键拖动平移视图 · Ctrl+滚轮水平缩放 · Alt+滚轮垂直缩放 · 双击空白处新建片段" : undefined}>
           <canvas ref={canvas} />
           {session && rows.flatMap((row) => row.t.clips.filter((clip) => selClips.includes(clip.id)).map((clip) =>
-            <SmartTempoClipBeats key={clip.id} clip={clip} session={session} top={row.y + rulerHeight - scrollY + th - 18} ppb={ppb} scroll={scrollX} />))}
+            <SmartTempoClipBeats key={clip.id} clip={clip} session={session} top={row.y + rulerHeight - scrollY + row.th - 18} ppb={ppb} scroll={scrollX} />))}
           <div ref={playheadRef} className="arr-playhead" style={{ top: barTop }} aria-hidden="true" />
           {session && <SongMapBands session={session} scroll={scrollX} ppb={ppb} top={LOOP_BAND} />}
           {tracks.length === 0 && (
@@ -1275,6 +1438,31 @@ const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
   );
 });
 
+/** Lower-edge handle: drag to resize this track (and the other selected ones); Ctrl+drag resizes all tracks; double-click resets. */
+function TrackResizeHandle({ track, height }: { track: Track; height: number }) {
+  const ids = (all: boolean) => all ? (useStore.getState().session?.tracks.map((x) => x.id) ?? []) : selectionFor(track.id);
+  return <div className="track-resize" title="拖动调整轨道高度 · Ctrl+拖动调整全部轨道 · 双击恢复默认"
+    onPointerDown={(e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation(); e.preventDefault();
+      const all = e.ctrlKey || e.metaKey;
+      const targets = ids(all);
+      const h0 = height;
+      let last = h0;
+      document.body.classList.add("resizing-rows");
+      dragPointer(e, (_dx, dy) => {
+        last = Math.round(Math.max(28, Math.min(400, h0 + dy)));
+        useTrackResize.setState(Object.fromEntries(targets.map((id) => [id, last])), true);
+      }, async () => {
+        document.body.classList.remove("resizing-rows");
+        if (last !== h0) await cmd("track.view", { trackIds: targets, height: last });
+        useTrackResize.setState({}, true);
+      });
+    }}
+    onDoubleClick={(e) => { e.stopPropagation(); void cmd("track.view", { trackIds: ids(e.ctrlKey || e.metaKey), height: null }); }}
+    onClick={(e) => e.stopPropagation()} />;
+}
+
 const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count, dropInto }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number; dropInto?: boolean }) {
   const meterRef = useCanvas((ctx, w, h) => {
     const v = getMeters().tracks[t.id] ?? [0, 0];
@@ -1315,6 +1503,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     ...(t.kind !== "vca" ? [{ label: t.enabled === false ? "启用轨道" : "禁用轨道", icon: <I.Power />,
       note: t.enabled === false ? undefined : "停止处理这条轨，主输出和耳返里都没有它", action: () => cmd("track.enable", { trackId: t.id, enabled: t.enabled === false }) }] : []),
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
+    ...(!isMixTrack(t.kind) && !t.frozen ? [{ sep: true } as const, ...monitorMenuItems(t, () => selectionFor(t.id))] : []),
     { sep: true },
     { label: "上移", disabled: index === 0, action: () => cmd("track.move", { trackId: t.id, index: index - 1 }) },
     { label: "下移", disabled: index === count - 1, action: () => cmd("track.move", { trackId: t.id, index: index + 1 }) },
@@ -1329,6 +1518,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     <div data-track-id={t.id} className={"track-head" + (selected ? " selected" : "") + (dropInto ? " drop-into" : "") + (t.automationWriting ? " automation-writing" : "") + (t.enabled === false ? " track-disabled" : "")} style={{ top, height: height + (lane ? LANE_H : 0), paddingLeft: (t.folderDepth ?? 0) * 8 }}
       onPointerDown={(e) => { if (e.button === 0 || e.button === 2) pointerSelect(t, e, useStore.getState().session?.tracks.map((x) => x.id) ?? []); }} onContextMenu={menu}>
       <div className="main" style={{ height, flex: "none" }}>
+        <TrackResizeHandle track={t} height={height} />
         <div className="num">{index + 1}</div>
           <FolderToggle track={t} />
         <div className="color" style={{ background: t.color }} />
@@ -1344,6 +1534,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>
             {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>}
             {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
+            {!isMixTrack(t.kind) && !t.frozen && (t.armed || (t.monitor ?? "auto") !== "auto") && <MonitorButton track={t} ids={() => selectionFor(t.id)} />}
             {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
             <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
               style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>
