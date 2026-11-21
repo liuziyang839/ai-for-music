@@ -6,6 +6,32 @@ import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
 import { categoryLabel, previewSample, stopPreview, useCategories, usePreviewing } from "./SampleLibrary";
 import { Select } from "./Select";
+import { wheelStepper } from "../lib/sampleStep";
+
+/** A button that turns mouse-wheel notches into ±1 steps (non-passive listener). */
+export function WheelButton({ onStep, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { onStep: (dir: 1 | -1) => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const latest = useRef(onStep);
+  latest.current = onStep;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fn = wheelStepper((dir) => latest.current(dir));
+    el.addEventListener("wheel", fn, { passive: false });
+    return () => el.removeEventListener("wheel", fn);
+  }, []);
+  return <button ref={ref} {...rest}>{children}</button>;
+}
+
+/** Swap a drum pad to the previous / next sample of its category (wheel over the pad). */
+export async function stepPad(trackId: string, note: number, current: string | undefined, dir: 1 | -1) {
+  const r = await backend.request<{ items: LibraryItem[] }>("drum.pad_candidates", { trackId, note, limit: 200 });
+  const list = r.ok && r.result ? r.result.items : [];
+  if (!list.length) { useStore.getState().toast("采样库里没有这个鼓垫的同类采样。先在浏览器的“采样”页添加音色包文件夹（F5）。"); return; }
+  const at = list.findIndex((i) => i.path === current);
+  const next = list[((at < 0 ? -1 : at) + dir + list.length) % list.length];
+  if (await cmd("drum.pad_replace", { trackId, note, path: next.path })) void backend.request("drum.pad_audition", { trackId, note });
+}
 
 const DRUM_CATS = new Set(["kick", "snare", "clap", "hihat_closed", "hihat_open", "tom", "crash", "ride", "cymbal", "perc", "808"]);
 type KitResult = { pack: string; seed: number; pads: { note: number; category: string; path: string | null; pack: string | null; fallback: boolean }[] };

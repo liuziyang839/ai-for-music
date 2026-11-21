@@ -8,9 +8,26 @@ import { backend, cmd, refreshSession, useStore } from "../store";
 import { normalizedParameter } from "./BuiltinAnalysis";
 import type { Param } from "./Devices";
 import { Knob } from "./Knob";
-import { DeviceKnob, Group, Segmented, Toggle, valueOf, type DeviceContext } from "./device/kit";
+import { DeviceKnob, Group, Segmented, Toggle, type DeviceContext } from "./device/kit";
 import { bandVar, token } from "./device/theme";
 import { Select } from "./Select";
+import { neighbourSample, wheelStepper } from "../lib/sampleStep";
+import type { LibraryItem } from "../bridge/types";
+
+/** Non-passive wheel listener (React's onWheel cannot preventDefault). */
+function useWheel<T extends HTMLElement>(handler: (e: WheelEvent) => void) {
+  const ref = useRef<T>(null);
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fn = (e: WheelEvent) => latest.current(e);
+    el.addEventListener("wheel", fn, { passive: false });
+    return () => el.removeEventListener("wheel", fn);
+  }, []);
+  return ref;
+}
 
 export const isSamplerType = (type?: string) => type === "afm_sampler" || type === "afm_drum_machine";
 const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error), "error");
@@ -62,6 +79,29 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
     select(destination);
     void work(() => dropSamplerFile(file, { instanceId: plugin.id, note, slot: destination }));
   };
+  /** Swap a pad / zone to the previous or next sample in its folder (mouse wheel or ‹ ›). */
+  const step = async (target: DrumPad | undefined, targetSlot: number, dir: 1 | -1) => {
+    if (!target || playing || busy) return;
+    const key = `${plugin.id}:${target.note}`;
+    let next: LibraryItem | null = null;
+    if (machine) {
+      const r = await backend.request<{ items: LibraryItem[] }>("drum.pad_candidates", { trackId, note: target.note, limit: 200 });
+      const list = r.ok && r.result ? r.result.items : [];
+      if (list.length) {
+        const at = list.findIndex((i) => i.path === target.libraryPath);
+        next = list[((at < 0 ? -1 : at) + dir + list.length) % list.length];
+      }
+    }
+    next ??= await neighbourSample(key, target.file, dir, target.libraryPath);
+    if (!next) { useStore.getState().toast("采样库里找不到同类的采样。先在浏览器的“采样”页添加你的音色包文件夹（F5）。"); return; }
+    const chosen = next;
+    await work(async () => {
+      if (machine) await cmd("drum.pad_replace", { trackId, note: target.note, path: chosen.path });
+      else await loadSamplerSource({ instanceId: plugin.id, path: chosen.path, note: target.note, slot: targetSlot });
+    });
+    if (machine) void cmd("drum.pad_audition", { trackId, note: target.note });
+  };
+  const nameWheel = useWheel<HTMLDivElement>(wheelStepper((dir) => step(pad, slot, dir)));
   const duration = Math.max(.001, pad?.seconds ?? 1);
   const canvas = useCanvas((ctx, width, height) => {
     ctx.strokeStyle = token("--dev-grid"); ctx.lineWidth = 1;
@@ -166,12 +206,12 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
         {machine ? <>
           <div className="sampler-pads">{Array.from({ length: 16 }, (_, index) => bank * 16 + index).map((index) => {
             const loaded = pads.find((entry) => entry.slot === index);
-            return <button key={index} data-sampler-slot={index} style={{ ["--band" as string]: bandVar(index % 8) }}
+            return <PadButton key={index} onStep={(dir) => step(loaded, index, dir)} data-sampler-slot={index} style={{ ["--band" as string]: bandVar(index % 8) }}
               className={"sampler-pad" + (index === slot ? " selected" : "") + (loaded ? " loaded" : "")}
               onDragOver={(event) => event.preventDefault()} onDrop={(event) => drop(event, index)}
               onClick={() => { select(index); if (loaded && !playing && !busy) void cmd("drum.pad_audition", { trackId, note: loaded.note }); }}>
               <span>{loaded?.name ?? "空"}</span><small>{loaded ? noteName(loaded.note) : index + 1}</small>
-            </button>;
+            </PadButton>;
           })}</div>
           <div className="sampler-toolbar"><div className="dev-seg" role="group" aria-label="鼓垫组">
             <button type="button" aria-pressed={bank === 0} onClick={() => { setBank(0); select(0); }}>1–16</button>
@@ -190,11 +230,18 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
             save={(zone) => work(() => cmd("drum.pad_set", { trackId, note: pad.note, zone }))} />}
         </div>}
       </div>
+      <div className="sampler-wave-col">
+      {pad && <div className="sampler-namebar" ref={nameWheel} title="滚动鼠标滚轮，或点 ‹ ›，换成同一文件夹里的上一个 / 下一个采样">
+        <button type="button" className="sampler-step" disabled={busy || playing} onClick={() => void step(pad, slot, -1)} aria-label="上一个采样">‹</button>
+        <span className="sampler-name">{pad.name}</span>
+        <small>{duration.toFixed(2)} s · 根音 {noteName(Math.round(physical("root", 60)))}</small>
+        <button type="button" className="sampler-step" disabled={busy || playing} onClick={() => void step(pad, slot, 1)} aria-label="下一个采样">›</button>
+      </div>}
       <div className="dev-display sampler-wave" onDoubleClick={() => { if (!playing && !busy) void load(); }}>
         <canvas ref={canvas} onPointerDown={trim} aria-label="采样波形与起止点" />
         {!pad && <span className="sampler-empty">拖入音频或双击载入采样</span>}
-        {pad && <span className="dev-tag">{pad.name} · {duration.toFixed(2)} s · 根音 {noteName(Math.round(physical("root", 60)))}</span>}
-        {pad && <span className="dev-hint">拖动起止点 · Alt 循环点 · Shift 交叉淡化</span>}
+        {pad && <span className="dev-hint">拖动起止点 · Alt 循环点 · Shift 交叉淡化 · 滚轮换采样</span>}
+      </div>
       </div>
     </div>
     {pad && <div className="dev-controls sampler-controls">
@@ -210,7 +257,7 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
       <Group title="音高"><div className="dev-row"><DeviceKnob ctx={ctx} param={parameter("tune")} label="音高" bipolar size="s" />
         <DeviceKnob ctx={ctx} param={parameter("velocity")} label="力度" size="s" /></div></Group>
       <Group title="音量包络"><div className="dev-row">
-        <Envelope a={valueOf(parameter("attack"))} d={valueOf(parameter("decay"))} s={valueOf(parameter("sustain"), 1)} r={valueOf(parameter("release"), 50)} />
+        <Envelope params={{ attack: parameter("attack"), decay: parameter("decay"), sustain: parameter("sustain"), release: parameter("release") }} set={setParameter} />
         <DeviceKnob ctx={ctx} param={parameter("attack")} label="A" scale="log" size="s" />
         <DeviceKnob ctx={ctx} param={parameter("decay")} label="D" scale="log" size="s" />
         <DeviceKnob ctx={ctx} param={parameter("sustain")} label="S" size="s" />
@@ -236,19 +283,78 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
   </section>;
 }
 
-/** Compact amplitude envelope preview; time segments are log-scaled so short and long values both read. */
-function Envelope({ a, d, s, r }: { a: number; d: number; s: number; r: number }) {
+type EnvParams = { attack?: Param; decay?: Param; sustain?: Param; release?: Param };
+/**
+ * Amplitude envelope you can drag (Logic / Simpler style): the attack peak and the decay / release corners
+ * move in time (log-scaled lanes), the sustain level moves up and down. Commits on release.
+ */
+function Envelope({ params, set }: { params: EnvParams; set: (p: Param, normalized: number) => Promise<unknown> }) {
+  const [draft, setDraft] = useState<Partial<Record<keyof EnvParams, number>>>({});
+  const val = (k: keyof EnvParams, fallback: number) => {
+    const p = params[k];
+    if (!p) return fallback;
+    const n = draft[k] ?? p.normalized;
+    return (p.minimum ?? 0) + n * ((p.maximum ?? 1) - (p.minimum ?? 0));
+  };
+  const a = val("attack", 0), d = val("decay", 0), s = val("sustain", 1), r = val("release", 50);
+  const lane = (ms: number, p?: Param) => {
+    const max = Math.max(1, p?.maximum ?? 10000);
+    return Math.log10(1 + ms) / Math.log10(1 + max);
+  };
+  const LANES = { attack: [0.02, 0.3], decay: [0.3, 0.6], release: [0.72, 0.98] } as const;
+  const xs = (w: number) => ({
+    ta: w * (LANES.attack[0] + lane(a, params.attack) * (LANES.attack[1] - LANES.attack[0])),
+    td: w * (LANES.decay[0] + lane(d, params.decay) * (LANES.decay[1] - LANES.decay[0])),
+    ts: w * 0.72,
+    tr: w * (LANES.release[0] + lane(r, params.release) * (LANES.release[1] - LANES.release[0])),
+  });
   const canvas = useCanvas((ctx, width, height) => {
-    const scale = (ms: number) => Math.log10(1 + ms) / Math.log10(1 + 10000);
-    const total = Math.max(.001, scale(a) + scale(d) + .3 + scale(r));
-    const x = (value: number) => value / total * (width - 4) + 2;
-    const y = (level: number) => height - 3 - level * (height - 6);
-    const ta = x(scale(a)), td = x(scale(a) + scale(d)), ts = x(scale(a) + scale(d) + .3), tr = x(total);
+    const y = (level: number) => height - 4 - level * (height - 10);
+    const { ta, td, ts, tr } = xs(width);
+    const start = width * 0.02;
     ctx.fillStyle = token("--dev-curve-fill"); ctx.strokeStyle = token("--dev-curve"); ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(2, y(0)); ctx.lineTo(ta, y(1)); ctx.lineTo(td, y(s)); ctx.lineTo(ts, y(s)); ctx.lineTo(tr, y(0));
+    ctx.beginPath(); ctx.moveTo(start, y(0)); ctx.lineTo(ta, y(1)); ctx.lineTo(td, y(s)); ctx.lineTo(ts, y(s)); ctx.lineTo(tr, y(0)); ctx.lineTo(start, y(0));
     ctx.fill(); ctx.stroke();
+    ctx.fillStyle = token("--dev-curve");
+    for (const [hx, hy] of [[ta, y(1)], [td, y(s)], [tr, y(0)]] as const) { ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill(); }
   }, { signature: () => [a, d, s, r] });
-  return <div className="dev-display sampler-envelope" aria-label="音量包络"><canvas ref={canvas} /></div>;
+  const fromLane = (pos: number, k: "attack" | "decay" | "release") => {
+    const p = params[k]!;
+    const [l0, l1] = LANES[k];
+    const t = Math.max(0, Math.min(1, (pos - l0) / (l1 - l0)));
+    const max = Math.max(1, p.maximum ?? 10000), min = p.minimum ?? 0;
+    const ms = Math.pow(10, t * Math.log10(1 + max)) - 1;
+    return Math.max(0, Math.min(1, (Math.max(min, ms) - min) / (max - min || 1)));
+  };
+  const down = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const el = e.currentTarget, rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const { ta, td, tr } = xs(rect.width);
+    const near = [["attack", ta], ["decay", td], ["release", tr]] as const;
+    const pick = near.reduce((best, cur) => Math.abs(cur[1] / rect.width - px) < Math.abs(best[1] / rect.width - px) ? cur : best)[0];
+    if (!params[pick]) return;
+    e.preventDefault();
+    const moves: Partial<Record<keyof EnvParams, number>> = {};
+    dragPointer(e, (dx, dy) => {
+      moves[pick] = fromLane(px + dx / rect.width, pick);
+      if (pick === "decay" && params.sustain) {
+        const s0 = params.sustain.normalized;
+        moves.sustain = Math.max(0, Math.min(1, s0 - dy / (rect.height - 10)));
+      }
+      setDraft({ ...moves });
+    }, async () => {
+      for (const [k, n] of Object.entries(moves) as [keyof EnvParams, number][]) if (params[k]) await set(params[k]!, n);
+      setDraft({});
+    }, () => setDraft({}));
+  };
+  return <div className="dev-display sampler-envelope" aria-label="音量包络" title="拖动圆点调整起音、衰减（上下调延音电平）和释放">
+    <canvas ref={canvas} onPointerDown={down} /></div>;
+}
+
+/** A pad that swaps its sample with the mouse wheel. */
+function PadButton({ onStep, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { onStep: (dir: 1 | -1) => void; [k: `data-${string}`]: unknown }) {
+  const ref = useWheel<HTMLButtonElement>(wheelStepper(onStep));
+  return <button ref={ref} {...rest} title="点击试听 · 滚轮换同类采样 · 拖入音频替换">{children}</button>;
 }
 
 function ZoneFields({ pad, disabled, save }: { pad: DrumPad; disabled: boolean; save: (zone: RackZone) => Promise<unknown> }) {

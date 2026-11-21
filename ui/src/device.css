@@ -240,3 +240,18 @@
 .pitch-axis > div:nth-child(12n+1) { color: var(--text); }
 .pitch-blob { box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
 .pitch-blob.selected { outline-color: var(--accent); }
+
+/* sampler: compact groups, name bar with wheel stepping, draggable envelope */
+.device.builtin .sampler-controls { gap: 10px 14px; align-items: flex-start; }
+.device.builtin .sampler-controls .dev-group { flex: none; }
+.sampler-wave-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.device.builtin .sampler-wave-col .sampler-wave { min-height: 124px; }
+.sampler-namebar { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 4px; border-radius: 6px; background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--dev-display-edge); cursor: ns-resize; }
+.sampler-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sampler-namebar small { font: 10px var(--mono); color: var(--text-3); white-space: nowrap; }
+.sampler-step { width: 22px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); font-size: 15px; line-height: 1; cursor: pointer; }
+.sampler-step:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.sampler-envelope { width: 168px; height: 64px; }
+.sampler-envelope canvas { cursor: grab; touch-action: none; }
+.sampler-source { width: 280px; }
