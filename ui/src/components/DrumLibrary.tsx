@@ -1,7 +1,7 @@
 // Drum kits from the sample library: build a whole kit from one pack, then step through or pick
 // same-category samples per pad, auditioning each (Cubase Groove Agent / Logic Drum Machine Designer feel).
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LibraryItem } from "../bridge/types";
+import type { LibraryItem, LibraryKit } from "../bridge/types";
 import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
 import { categoryLabel, previewSample, stopPreview, useCategories, usePreviewing } from "./SampleLibrary";
@@ -43,6 +43,24 @@ export function KitFromLibrary({ trackId, disabled }: { trackId: string | undefi
   const [seed, setSeed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<KitResult | null>(null);
+  const [tab, setTab] = useState<"kits" | "auto">("kits");
+  const [kits, setKits] = useState<LibraryKit[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    void backend.request<LibraryKit[] | { kits: LibraryKit[] }>("library.kits", {}).then((r) => {
+      const v = r.ok ? r.result : [];
+      setKits(Array.isArray(v) ? v : v?.kits ?? []);
+    });
+  }, [open]);
+  const loadKit = async (kit: LibraryKit) => {
+    if (!trackId || busy) return;
+    setBusy(true);
+    const r = await cmd<{ pads: KitResult["pads"]; pack: string }>("drum.kit_load_folder", { trackId, kitId: kit.id });
+    setBusy(false);
+    if (!r) return;
+    setLast({ pack: r.pack, seed: 0, pads: r.pads });
+    useStore.getState().toast(`已装好整套「${kit.name}」：${r.pads.filter((p) => p.path).length} 个鼓垫 · Ctrl+Z 撤销`);
+  };
   const categories = useCategories(open ? 1 : 0);
   const packs = useMemo(() => [...new Set(categories.filter((c) => DRUM_CATS.has(c.category)).flatMap((c) => c.packs))].sort((a, b) => a.localeCompare(b)), [categories]);
   const button = useRef<HTMLButtonElement>(null);
@@ -72,16 +90,29 @@ export function KitFromLibrary({ trackId, disabled }: { trackId: string | undefi
       onClick={() => setOpen(!open)}><I.Pads size={12} />从采样库组鼓</button>
     {open && r && <div className="kit-pop" role="dialog" aria-label="从采样库组鼓"
       style={{ top: r.bottom + 6, left: Math.max(8, Math.min(window.innerWidth - 348, r.right - 340)) }}>
+      <div className="hub-seg kit-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === "kits"} className={tab === "kits" ? "on" : ""} onClick={() => setTab("kits")}>成套鼓{kits?.length ? ` ${kits.length}` : ""}</button>
+        <button type="button" role="tab" aria-selected={tab === "auto"} className={tab === "auto" ? "on" : ""} onClick={() => setTab("auto")}>按类别自动组</button>
+      </div>
+      {tab === "kits" && <div className="kit-list">
+        {!kits ? <p className="kit-pop-note">正在读取…</p> : !kits.length ? <p className="kit-pop-note">采样库里没有识别出成套的鼓。可以改用“按类别自动组”，或先在“采样”页点“更新”重新扫描。</p>
+          : kits.map((k) => <button key={k.id} type="button" className="kit-item" disabled={busy} title={k.folder} onClick={() => void loadKit(k)}>
+            <b>{k.name}</b><small>{k.pack} · {Object.keys(k.pads).length} 个鼓件</small>
+            <span className="kit-item-pads">{Object.keys(k.pads).slice(0, 6).map((p) => <i key={p}>{categoryLabel(p.replace(/_(low|mid|high|aux)$/, ""))}</i>)}</span>
+          </button>)}
+      </div>}
+      {tab === "auto" && <>
       <div className="kit-pop-row"><span>音色包</span>
         <Select className="input" aria-label="音色包" value={pack} onChange={(e) => setPack(e.target.value)}>
           <option value="">自动挑选（覆盖最全的包）</option>
           {packs.map((p) => <option key={p} value={p}>{p}</option>)}
         </Select></div>
       {!packs.length && <p className="kit-pop-note">采样库里还没有鼓的单发采样。先在浏览器的“采样”页添加音色包文件夹（F5）。</p>}
-      <div className="kit-pop-actions">
+      </>}
+      {tab === "auto" && <div className="kit-pop-actions">
         <button type="button" className="btn primary small" disabled={busy || !packs.length} onClick={() => void build(seed)}>{busy ? "正在装载…" : last ? "重新组这一套" : "组一套鼓"}</button>
         <button type="button" className="btn small" disabled={busy || !last} title="同一个包里换一组音色" onClick={() => void build(seed + 1)}>换一套</button>
-      </div>
+      </div>}
       {last && <div className="kit-pop-list">
         {last.pads.map((p) => <div key={p.note} className={"kit-pop-pad" + (p.path ? "" : " empty")}>
           <b>{categoryLabel(p.category)}</b>

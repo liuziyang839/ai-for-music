@@ -328,3 +328,14 @@
 .cm-foot .btn { height: 30px; padding: 0 14px; border-radius: 6px; }
 .cm-stat { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .cm-grid { grid-template-columns: 1fr; } }
+
+/* pattern style families */
+.cm-families, .ca-aud-fams { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.cm-families button, .ca-aud-fams button { height: 24px; padding: 0 10px; border-radius: 12px; border: 0; font: 11.5px var(--font); cursor: pointer;
+  background: color-mix(in srgb, var(--text) 7%, var(--panel)); color: var(--text-2); }
+.cm-families button.on, .ca-aud-fams button.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.cm-style { margin-bottom: 8px; }
+.cm-style-label { font-size: 11px; font-weight: 600; color: var(--text-3); margin: 4px 2px 5px; }
+.ca-aud-patterns-wrap { grid-column: 2 / 4; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+.ca-aud-style span { font-size: 10.5px; color: var(--text-3); }
+.ca-aud-pop { width: 380px; }

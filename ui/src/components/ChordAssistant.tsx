@@ -14,7 +14,8 @@ import { isChordStatsLoaded } from "../lib/chordModel";
 import { backend, cmd, transportRef, translateError, useStore } from "../store";
 import * as I from "./Icons";
 import { openMenu } from "./Menu";
-import { noteEvents, PATTERNS, performChords, voiceProgression, type PatternId } from "../lib/chordPerform";
+import { noteEvents, PATTERNS, performChords, voiceProgression } from "../lib/chordPerform";
+import { BASIC_FAMILY, patternInfo, resolvePattern, usePatternCatalog } from "../lib/patternCatalog";
 import { openChordMidi } from "./ChordMidi";
 
 export type SketchItem = { chord: Chord; key: Key };
@@ -45,7 +46,7 @@ export type AssistPrefs = {
   /** Audition tempo; null follows the project. */ bpm: number | null;
   /** How long each auditioned chord lasts, in bars. */ chordBars: 0.5 | 1 | 2;
   /** Sustain pedal while auditioning: released chords ring until the next one. */ sustain: boolean;
-  /** Accompaniment pattern for sequence audition and auto-play. */ pattern: PatternId;
+  /** Accompaniment pattern for sequence audition and auto-play (built-in or style-library id). */ pattern: string;
   /** Sequence audition starts over at the end until stopped. */ loop: boolean;
   /** Pads: a click starts the chord in the accompaniment pattern, looping until another pad or a second click. */ autoPlay: boolean;
 };
@@ -150,7 +151,7 @@ export function useAudition(trackId: string | undefined, state: ChordPadState | 
    * A sequence at the audition tempo in the chosen accompaniment pattern, one chord per chosen length.
    * With loop on it starts over until stopped. Block chords keep the sustain pedal behaviour.
    */
-  const playSequence = (id: string, chords: Chord[], from = 0, pattern?: PatternId, loop?: boolean) => {
+  const playSequence = (id: string, chords: Chord[], from = 0, pattern?: string, loop?: boolean) => {
     // Auto-play on pads must also work while playing or recording; other auditions wait for stop.
     if (transportRef.current.playing && id !== "auto") { useStore.getState().toast("先停止播放，再试听整段", "info"); return; }
     if (!chords.length) return;
@@ -162,7 +163,7 @@ export function useAudition(trackId: string | undefined, state: ChordPadState | 
     const bpm = Math.max(20, p.bpm ?? session?.bpm ?? 120);
     const msPerBeat = 60000 / bpm;
     const chordBeats = Math.max(0.25, Math.min(8000 / msPerBeat, bar * p.chordBars));
-    const kind = pattern ?? p.pattern;
+    const kind = resolvePattern(pattern ?? p.pattern);
     const voiced = voiceProgression(chords, { octave: state?.octave ?? 4, spread: state?.spread ?? "close", bass: state?.bass ?? true });
     const notes = performChords(voiced, { pattern: kind, chordBeats, barBeats: bar, bpm, dynamics: 0.5, humanize: 0.25, seed: 7 });
     const block = kind === "block";
@@ -532,14 +533,11 @@ function AuditionSettings({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p:
       <I.Loop size={13} />循环</button>
     <button type="button" ref={button} className={"btn small" + (open ? " on" : "")} aria-expanded={open}
       title="试听的伴奏型、速度和每个和弦的时长" onClick={() => setOpen((v) => !v)}>
-      {PATTERNS.find((x) => x.id === prefs.pattern)?.label ?? "柱式和弦"} · {prefs.bpm ?? Math.round(bpmNow)} BPM · {bars}</button>
+      {patternInfo(prefs.pattern).label} · {prefs.bpm ?? Math.round(bpmNow)} BPM · {bars}</button>
     {open && <div className="ca-aud-pop" ref={pop} role="dialog" aria-label="试听设置" style={place()}>
       <div className="ca-aud-row top">
         <span className="ca-aud-label">伴奏型</span>
-        <div className="ca-aud-patterns" role="radiogroup" aria-label="伴奏型">
-          {PATTERNS.map((x) => <button key={x.id} type="button" role="radio" aria-checked={prefs.pattern === x.id} title={x.tip}
-            className={"btn small" + (prefs.pattern === x.id ? " on" : "")} onClick={() => setPrefs({ pattern: x.id })}>{x.label}</button>)}
-        </div>
+        <PatternPicker value={prefs.pattern} onChange={(id) => setPrefs({ pattern: id })} />
       </div>
       <div className="ca-aud-row">
         <span className="ca-aud-label">速度</span>
@@ -568,4 +566,24 @@ function AuditionSettings({ prefs, setPrefs }: { prefs: AssistPrefs; setPrefs(p:
       <p className="ca-aud-note">只影响试听，不改工程速度。试听整段和续写按伴奏型演奏；单击推荐只响一个柱式和弦。踏板只用于柱式和弦。</p>
     </div>}
   </span>;
+}
+
+/** Style family tabs + patterns of that family (basic shapes or the style library). */
+function PatternPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const catalog = usePatternCatalog();
+  const [family, setFamily] = useState(() => patternInfo(value).family);
+  const fam = catalog.families.find((f) => f.family === family);
+  return <div className="ca-aud-patterns-wrap">
+    <div className="ca-aud-fams">
+      {[BASIC_FAMILY, ...catalog.families.map((f) => f.family)].map((f) => <button key={f} type="button" className={family === f ? "on" : ""} onClick={() => setFamily(f)}>{f}</button>)}
+    </div>
+    {family === BASIC_FAMILY ? <div className="ca-aud-patterns" role="radiogroup" aria-label="伴奏型">
+      {PATTERNS.map((x) => <button key={x.id} type="button" role="radio" aria-checked={value === x.id} title={x.tip}
+        className={"btn small" + (value === x.id ? " on" : "")} onClick={() => onChange(x.id)}>{x.label}</button>)}
+    </div> : fam?.styles.map((st) => <div key={st.style} className="ca-aud-style">
+      <span>{st.label}</span>
+      <div className="ca-aud-patterns">{st.patterns.map((x) => <button key={x.id} type="button" role="radio" aria-checked={value === x.id} title={x.tip}
+        className={"btn small" + (value === x.id ? " on" : "")} onClick={() => onChange(x.id)}>{x.name}</button>)}</div>
+    </div>)}
+  </div>;
 }
