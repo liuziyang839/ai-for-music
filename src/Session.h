@@ -29,6 +29,8 @@ struct MixAssistantState;
 struct LibraryScan;
 struct SampleLibrary;
 namespace sampleEditor { struct RenderJob; }
+struct TempoPoint;
+struct MeterPoint;
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -275,6 +277,9 @@ private:
     void queueNativeParameterRestore(te::Plugin&);
     var startJob(const String&, const var&);
     var executeAnalysis(const String&, const var&);
+    var executeSongEdit(const String&, const var&);
+    void previewSong(Job&);
+    void applyPerformanceTempo(te::Clip&, const String&, const std::vector<TempoPoint>&, const std::vector<MeterPoint>&);
     var executeSeparation(const String&, const var&);
     void updateSeparation(Job&);
     void stopSeparation(Job&);
@@ -314,7 +319,7 @@ private:
         std::unique_ptr<juce::ChildProcess> worker;
         juce::File configFile, progressFile, cancelFile, source;
         juce::ValueTree projectState;
-        var sourceInfo;
+        var sourceInfo, progress;
         String clipId, method, mode;
         juce::int64 size = 0, modified = 0;
         double first = 0, end = 0, start = 0;

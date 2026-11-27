@@ -8,7 +8,7 @@ struct BeatOnset {
     double bass = 0;
 };
 
-var tempoCurve(const Audio&, int beatsPerBar, double beatUnit, const Progress&);
+var tempoCurve(const Audio&, int beatsPerBar, double beatUnit, const Progress&, bool alignDownbeats = false);
 var tempoCurve(const std::vector<BeatOnset>&, double duration, int beatsPerBar,
                double beatUnit, const Progress&);
 }

@@ -424,7 +424,6 @@ var Session::executeSmartTempo(const String& method, const var& p) {
 
     const auto policy = p.hasProperty("otherContent") ? stringField(p, "otherContent") : String("time");
     require(policy == "time" || policy == "bars", "Choose time or bars for other content");
-    for (auto* track : te::getAudioTracks(*edit)) require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
     const double firstBeat = before.toBeats(te::TimePosition::fromSeconds(start + firstSeconds)).inBeats();
     std::vector<TempoPoint> points;
     for (const auto& point : previousPoints) if (point.beat < firstBeat - timelineEpsilon) points.push_back(point);
@@ -449,9 +448,20 @@ var Session::executeSmartTempo(const String& method, const var& p) {
     if (barAnchor > timelineEpsilon) newMeters.push_back({barAnchor, beatsPerBar, originalMeter.denominator.get(), false});
     else newMeters.front() = {0, beatsPerBar, originalMeter.denominator.get(), false};
     std::sort(newMeters.begin(), newMeters.end(), [](const auto& a, const auto& b) { return a.beat < b.beat; });
+    applyPerformanceTempo(*source, policy, points, newMeters);
+    storeCurve(*source, curve);
+    return object({{"clipId", source->itemID.toString()}, {"otherContent", policy}, {"firstBeat", firstBeat},
+        {"barAnchorBeat", barAnchor}, {"beatCount", beats.size()}});
+}
+
+void Session::applyPerformanceTempo(te::Clip& source, const String& policy,
+                                    const std::vector<TempoPoint>& points, const std::vector<MeterPoint>& newMeters) {
+    for (auto* track : te::getAudioTracks(*edit)) require(!isFrozenTrack(*track), "Unfreeze tracks before changing the tempo");
+    const auto previousPoints = readTempoPoints(edit->tempoSequence);
+    const auto before = makeTempoSequence(previousPoints, readMeterPoints(edit->tempoSequence));
     const auto prospective = makeTempoSequence(points, newMeters);
     validateHarmony(readHarmony(*edit), prospective);
-    require(prospective.toTime(te::BeatPosition::fromBeats(endBeat)) < te::Edit::getMaximumEditEnd(), "Tempo map exceeds project time limits");
+    require(prospective.toTime(te::BeatPosition::fromBeats(points.back().beat)) < te::Edit::getMaximumEditEnd(), "Tempo map exceeds project time limits");
     std::vector<MidiTimes> midiTimes;
     std::vector<AbsoluteWarp> warpTimes;
     std::vector<std::pair<te::Clip*, te::ClipPosition>> positions;
@@ -460,7 +470,7 @@ var Session::executeSmartTempo(const String& method, const var& p) {
     const auto oldPlayhead = transport.getPosition(), oldStart = transport.startPosition.get();
     const auto oldLoop = transport.getLoopRange();
     for (auto* track : te::getAudioTracks(*edit)) for (auto* other : track->getClips()) {
-        if (other != source && policy == "bars") {
+        if (other != &source && policy == "bars") {
             if (other->getSyncType() == te::Clip::syncAbsolute) absoluteSynced.push_back(other);
             continue;
         }
@@ -492,9 +502,6 @@ var Session::executeSmartTempo(const String& method, const var& p) {
             transport.setLoopRange(oldLoop);
             transport.setPosition(oldPlayhead);
         }));
-    storeCurve(*source, curve);
-    return object({{"clipId", source->itemID.toString()}, {"otherContent", policy}, {"firstBeat", firstBeat},
-        {"barAnchorBeat", barAnchor}, {"beatCount", beats.size()}});
 }
 
 void Session::collectSmartTempo() {

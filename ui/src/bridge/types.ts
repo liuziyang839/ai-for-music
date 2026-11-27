@@ -200,6 +200,59 @@ export interface TempoCurve {
   bpm?: number;
 }
 
+export interface SongAnalysisRange { start: number; end: number }
+export type SongBeatModel = "smart-tempo" | "beat-this-small0";
+export type SongAnalysisRequest = ({ clipId: string; trackId?: never } | { trackId: string; clipId?: never }) & {
+  range?: SongAnalysisRange;
+  beatModel?: SongBeatModel;
+};
+export interface SongChordCandidate { root: number; quality: string; bass?: number | null; confidence: number }
+export interface SongChord extends SongChordCandidate {
+  start: number;
+  end: number;
+  startBeat: number;
+  endBeat: number;
+  alternatives: SongChordCandidate[];
+}
+export interface SongKeyCandidate { root: number; scale: "major" | "minor"; confidence: number }
+export interface SongAnalysisResult {
+  ok: true;
+  clipId: string;
+  range: SongAnalysisRange;
+  beats: { t: number; beat: number; confidence: number }[];
+  downbeats: number[];
+  meter: { num: number; den: number; confidence: number };
+  tempo: { bpm: number; stable: boolean; curve: { t: number; bpm: number }[] };
+  key: (SongKeyCandidate & { alt?: SongKeyCandidate }) | null;
+  chords: SongChord[];
+  models: { beat: SongBeatModel; chord: string };
+  elapsedSeconds: number;
+  audioSeconds: number;
+}
+export interface SongAnalysisFailure {
+  ok: false;
+  error: string;
+  errorCode?: "model_missing";
+  modelId?: SongBeatModel;
+  cancelled?: boolean;
+}
+export interface SongApplyRequest {
+  jobId: string;
+  tempo?: "none" | "constant" | "curve";
+  chords?: boolean;
+  key?: boolean;
+  snap?: "beat" | "bar" | "none";
+  range?: SongAnalysisRange;
+}
+export interface SongChordPickRequest { jobId: string; index: number; alternative: number }
+export interface SongAnalysisJob extends Job {
+  kind: "analysis";
+  method: "analysis.song";
+  result: SongAnalysisResult | SongAnalysisFailure | null;
+  progress?: number;
+  message?: string | null;
+}
+
 export type PlayerKind = "drummer" | "bass" | "keyboard";
 export interface PlayerSettings {
   kind: PlayerKind;

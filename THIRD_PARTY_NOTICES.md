@@ -160,3 +160,15 @@ from the Debian source mirror at
 https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
 (SHA-256 `ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e`).
 See `third_party/lame/LAME-LICENSE.txt` and `third_party/lame/LAME-LGPL.txt`.
+
+## Song beat and chord analysis
+
+| Component | License and provenance |
+|---|---|
+| Beat This! small0 | CPJKU reference code and released model, MIT. Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria. The bundled FP32 ONNX conversion is pinned by source and output SHA-256 in `models/manifest.json`. The upstream author discusses training-song rights separately. [Source and license](https://github.com/CPJKU/beat_this/tree/ad7974846029835307ba19a3d5cefbf40b243041), [author discussion](https://github.com/CPJKU/beat_this/issues/18), [retained license](third_party/inference/Beat-This-LICENSE.txt) |
+| madmom RNN + DBN and DeepChroma + CRF | Offline comparison uses BSD-3-Clause code at `27f032e8947204902c675e5e341a3faf5dc86dae` and CC BY-NC-SA 4.0 pretrained models at `7e3dc1b0cad499792767074d03c38b194b9b0a79`. [Code license](https://github.com/CPJKU/madmom/blob/27f032e8947204902c675e5e341a3faf5dc86dae/LICENSE), [models license](https://github.com/CPJKU/madmom_models/blob/7e3dc1b0cad499792767074d03c38b194b9b0a79/LICENSE) |
+| Chordino / NNLS Chroma | Offline baseline uses the GPL-2.0 Windows x64 build of Matthias Mauch and Chris Cannam's Vamp plug-in. The plug-in runs in GPL-2.0-or-later Sonic Annotator 1.7 as a separate evaluation process. [Chordino upstream](https://isophonics.net/nnls-chroma), [Windows build](https://github.com/jotapemj/nnls-chroma-win64), [Sonic Annotator](https://github.com/sonic-visualiser/sonic-annotator) |
+| BTC large vocabulary | Offline comparison uses the MIT repository and the included pretrained checkpoint at `2682317be668032e6e4b269ded36adaa2ad57df0`. Copyright (c) 2019 Jonggwon Park. [Source, license and weights](https://github.com/jayg996/BTC-ISMIR19/tree/2682317be668032e6e4b269ded36adaa2ad57df0) |
+| GuitarSet 1.1.0 | CC BY 4.0. Qingyang Xi, Rachel M. Bittner, Johan Pauwels, Xuzhou Ye and Juan P. Bello. Evaluation uses the released mono microphone recordings and timing/chord annotations. [Zenodo 3371780](https://zenodo.org/records/3371780) |
+| POP909 | The source repository carries MIT. Arrangements are based on existing compositions whose underlying rights are separate. MIDI excerpts and annotations are used for local offline rendering and metrics. [Dataset repository](https://github.com/music-x-lab/POP909-Dataset), [dataset paper](https://arxiv.org/abs/2008.07142) |
+| mir_eval, PyTorch, TorchAudio, librosa | Offline metric, export and reference tools. [mir_eval MIT](https://github.com/mir-evaluation/mir_eval/blob/0.8.2/LICENSE), [PyTorch BSD-3-Clause](https://github.com/pytorch/pytorch/blob/v2.6.0/LICENSE), [TorchAudio BSD-2-Clause](https://github.com/pytorch/audio/blob/v2.6.0/LICENSE), [librosa ISC](https://github.com/librosa/librosa/blob/0.11.0/LICENSE.md) |

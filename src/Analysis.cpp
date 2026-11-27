@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "AnalysisTypes.h"
 #include "Warp.h"
+#include "SongAnalysisDSP.h"
 
 namespace afm {
 using namespace juce;
@@ -28,6 +29,7 @@ bool Session::updateAnalysis(Job& job) {
     if(a.cancelled)job.result=object({{"ok",false},{"cancelled",true},{"error","Analysis cancelled"}});
     if(!job.result.isObject())job.result=object({{"ok",false},{"error","Analysis worker exited without a result"}});
     if (a.method == "tempo.detect_curve") job.result.getDynamicObject()->setProperty("clipId", a.clipId);
+    if (a.method == "analysis.song" && (bool)job.result["ok"]) previewSong(job);
     a.worker.reset(); // Release the native process handle even while history retains this job.
     a.configFile.deleteFile();a.cancelFile.deleteFile();
     a.configFile.getSiblingFile("templates").deleteRecursively();
@@ -40,6 +42,7 @@ var Session::executeAnalysis(const String& method,const var&p) {
         for(auto&j:jobs)if(j->id==stringField(p,"jobId")){require(j->analysis&&!j->collected,"No running analysis for this job");stopAnalysis(*j);return true;}
         throw std::runtime_error("Analysis job not found");
     }
+    if (method == "analysis.song_apply" || method == "analysis.chord_pick") return executeSongEdit(method, p);
     if(method.startsWith("analysis.apply_")) {
         Job* job=nullptr;for(auto&j:jobs)if(j->id==stringField(p,"jobId"))job=j.get();
         require(job&&job->analysis,"Analysis job not found");updateJob(*job);auto&a=*job->analysis;
@@ -93,7 +96,8 @@ var Session::executeAnalysis(const String& method,const var&p) {
         }else throw std::runtime_error("Unknown analysis application command");
         edit->state.setProperty(applied,true,&edit->getUndoManager());return result;
     }
-    require(method=="analysis.audio_to_midi"||method=="analysis.tempo"||method=="analysis.key"||method=="analysis.inspect"||method=="analysis.inference_probe","Unknown analysis command");
+    const bool song = method == "analysis.song";
+    require(song||method=="analysis.audio_to_midi"||method=="analysis.tempo"||method=="analysis.key"||method=="analysis.inspect"||method=="analysis.inference_probe","Unknown analysis command");
     const auto mode=method=="analysis.audio_to_midi"?stringField(p,"mode"):String();
     require(mode.isEmpty()||mode=="melody"||mode=="drums"||mode=="harmony","Choose melody, harmony or drums");
     if(p.hasProperty("pitchBends"))boolField(p,"pitchBends");
@@ -103,11 +107,29 @@ var Session::executeAnalysis(const String& method,const var&p) {
     for(auto&j:jobs){updateJob(*j);require(j->collected,"Another scan, render or analysis is still running");}
     auto job=std::make_unique<Job>();job->id=Uuid().toString();job->kind="analysis";job->analysis=std::make_unique<AnalysisJob>();auto&a=*job->analysis;
     a.method=method;a.mode=mode;a.projectState=edit->state;
-    require(p.hasProperty("clipId")!=p.hasProperty("path"),"Choose an audio clip or one file path");
-    if(p.hasProperty("clipId")) {
-        a.clipId=stringField(p,"clipId");auto*wave=dynamic_cast<te::WaveAudioClip*>(clip(a.clipId));require(wave,"Audio clip required");
+    require(song ? p.hasProperty("clipId") != p.hasProperty("trackId") && !p.hasProperty("path") :
+        p.hasProperty("clipId") != p.hasProperty("path"), song ? "Choose an audio clip or track" : "Choose an audio clip or one file path");
+    if (song && p.hasProperty("trackId")) {
+        auto* owner = track(stringField(p,"trackId"));
+        for (auto* candidate : owner->getClips()) if (dynamic_cast<te::WaveAudioClip*>(candidate)) {
+            require(a.clipId.isEmpty(), "Track has multiple audio clips; choose a clip");
+            a.clipId = candidate->itemID.toString();
+        }
+        require(a.clipId.isNotEmpty(), "Track has no audio clip");
+    }
+    if (p.hasProperty("clipId")) a.clipId = stringField(p, "clipId");
+    if(a.clipId.isNotEmpty()) {
+        auto*wave=dynamic_cast<te::WaveAudioClip*>(clip(a.clipId));require(wave,"Audio clip required");
         const auto reason=warpEligibility(*wave);require(reason.isEmpty()&&!warpState(*wave).isValid(),"Bounce existing time/pitch processing or take comps before analyzing: "+reason);
         a.source=wave->getCurrentSourceFile();a.sourceInfo=sourceDescription(*wave);a.first=wave->getPosition().offset.inSeconds();a.end=a.first+wave->getPosition().getLength().inSeconds();a.start=wave->getPosition().getStart().inSeconds();
+        if (song && p.hasProperty("range")) {
+            const auto range = p["range"];
+            const auto first = numberField(range, "start", a.first, a.end);
+            const auto end = numberField(range, "end", first, a.end);
+            a.start += first - a.first;
+            a.first = first;
+            a.end = end;
+        }
     } else {a.source=File(stringField(p,"path"));a.first=p.hasProperty("firstSeconds")?numberField(p,"firstSeconds",0,86400):0;a.end=p.hasProperty("endSeconds")?numberField(p,"endSeconds",0,86400):-1;a.start=p.hasProperty("startBeat")?beatTime(*edit,numberField(p,"startBeat",0,1000000)).inSeconds():0;}
     AudioFormatManager formats;formats.registerBasicFormats();std::unique_ptr<AudioFormatReader>reader(formats.createReaderFor(a.source));
     require(reader&&reader->numChannels>0&&reader->numChannels<=8,"Analysis source cannot be decoded");const double duration=reader->lengthInSamples/reader->sampleRate;
@@ -116,6 +138,14 @@ var Session::executeAnalysis(const String& method,const var&p) {
     const auto directory=root.getChildFile(".runtime/analysis").getChildFile(job->id);require(directory.createDirectory().wasOk(),"Cannot create analysis workspace");
     a.configFile=directory.getChildFile("config.json");a.progressFile=directory.getChildFile("progress.json");a.cancelFile=directory.getChildFile("cancel");job->resultFile=directory.getChildFile("result.json");
     auto config=object({{"path",a.source.getFullPathName()},{"firstSeconds",a.first},{"endSeconds",a.end},{"method",method},{"mode",mode},{"pitchBends",p["pitchBends"]},{"sensitivity",sensitivity},{"captureTensors",p["captureTensors"]},{"progressFile",a.progressFile.getFullPathName()},{"cancelFile",a.cancelFile.getFullPathName()}});
+    if (song) {
+        const auto& meter = edit->tempoSequence.getTimeSigAt(te::TimePosition::fromSeconds(a.start));
+        const auto beatModel = p.hasProperty("beatModel") ? stringField(p, "beatModel") : String("beat-this-small0");
+        require(beatModel == "smart-tempo" || beatModel == "beat-this-small0", "Unknown song beat model");
+        config.getDynamicObject()->setProperty("numerator", meter.numerator.get());
+        config.getDynamicObject()->setProperty("denominator", meter.denominator.get());
+        config.getDynamicObject()->setProperty("beatModel", beatModel);
+    }
     require(a.configFile.replaceWithText(JSON::toString(config)),"Cannot write analysis request");
     a.worker=std::make_unique<ChildProcess>();
     require(a.worker->start(StringArray{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),"--analysis-worker",a.configFile.getFullPathName(),job->resultFile.getFullPathName()},0),"Cannot start analysis worker");

@@ -185,7 +185,41 @@ var tempoCurve(const std::vector<BeatOnset>& onsets, double duration, int beatsP
         {"audioSeconds", duration}});
 }
 
-var tempoCurve(const Audio& audio, int beatsPerBar, double beatUnit, const Progress& progress) {
-    return tempoCurve(onsetEnvelope(audio, progress), audio.seconds(), beatsPerBar, beatUnit, progress);
+var tempoCurve(const Audio& audio, int beatsPerBar, double beatUnit, const Progress& progress, bool alignDownbeats) {
+    const auto attacks = onsetEnvelope(audio, progress);
+    auto result = tempoCurve(attacks, audio.seconds(), beatsPerBar, beatUnit, progress);
+    if (!alignDownbeats) return result;
+
+    // A sustained instrument can peak after a simultaneous percussive accent.
+    // Keep the tracked pulse path and prefer a nearby, stronger bar attack.
+    auto* beats = result["beats"].getArray();
+    const auto weight = [](const BeatOnset& onset) { return onset.strength + .35 * onset.bass; };
+    const double shortest = 60 * beatUnit / 300, longest = 60 * beatUnit / 20;
+    for (int i = 0; i < beats->size(); ++i) {
+        const auto& point = beats->getReference(i);
+        if (!(bool)point["downbeat"]) continue;
+        const double seconds = point["seconds"];
+        const auto first = std::lower_bound(attacks.begin(), attacks.end(), seconds - .115,
+            [](const auto& a, double t) { return a.seconds < t; });
+        double bestWeight = 0, currentWeight = 0, candidate = seconds;
+        for (auto it = first; it != attacks.end() && it->seconds <= seconds + .015; ++it) {
+            if (std::abs(it->seconds - seconds) < .006) currentWeight = std::max(currentWeight, weight(*it));
+            if (weight(*it) > bestWeight) {
+                candidate = it->seconds;
+                bestWeight = weight(*it);
+            }
+        }
+        if (candidate >= seconds - .012 || bestWeight < 1.12 * currentWeight) continue;
+        const auto fits = [=](double interval) { return interval >= shortest && interval <= longest; };
+        if ((i > 0 && !fits(candidate - (double)beats->getReference(i - 1)["seconds"]))
+            || (i + 1 < beats->size() && !fits((double)beats->getReference(i + 1)["seconds"] - candidate))) continue;
+        point.getDynamicObject()->setProperty("seconds", candidate);
+    }
+    for (int i = 0; i < beats->size(); ++i) {
+        const int left = std::min(i, beats->size() - 2);
+        const double period = (double)beats->getReference(left + 1)["seconds"] - (double)beats->getReference(left)["seconds"];
+        beats->getReference(i).getDynamicObject()->setProperty("bpm", 60 * beatUnit / period);
+    }
+    return result;
 }
 }
