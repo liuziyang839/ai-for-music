@@ -867,6 +867,46 @@ Marker, chord, tempo, meter and other global timeline positions stay fixed.
 - `warp.enable` {clipId, sourceBpm?} initializes the two file boundary anchors. With no source BPM, it infers the rate from the current clip length. `warp.set` {clipId, anchors} replaces the map in one undoable edit. Use 2–4098 anchors with increasing source time and target beats. Include the fixed {sourceSeconds: 0, targetBeat: 0} and the end of the original file. Segment rates are 10–600 BPM. The visible source window is retained when anchor positions change.
 - `warp.disable` {clipId} restores source-speed playback of the current source window. The three edits return the same shape as `warp.get`. Warp clip trims and positions follow the project beat grid.
 
+### Sample editor
+
+`sample.*` works on individual mono or stereo waveform clips. `sample.get` returns
+`{clipId, sampleEdits, sourcePath, renderPath, sourceSampleRate, sourceLength, renderLength, renderStatus, jobId?, renderError?}`.
+Arrangement clip snapshots expose the list as `sampleEdits` and the remaining audio metadata as `sampleEditor` (without `clipId`).
+Each step is `{id, op, start, end, params, enabled, pasteSourcePath?}`. All intervals are half-open and measured in integer frames.
+Edit and preview intervals refer to the **original source**. Waveform, measure, audition, zero crossing, export and new-clip intervals refer to the **current render**.
+
+| Command | Parameters and behavior |
+| --- | --- |
+| `sample.get` | `{clipId}` reads the committed list and paths. Status is `ready`, `rendering`, `missing` or `error`. |
+| `sample.peaks` | `{clipId,startSample,endSample,width,channel?}`. Width 1?65536, channel 0 or 1. Returns `{mode,values,width,startSample,endSample,sampleRate,channels,valueChannels}`. In `peaks` mode `values` contains exact min/max pairs over the requested channel or both. In `samples` mode it contains the actual samples, interleaved if both channels are requested. Effective width is capped to the frame count. |
+| `sample.edit` | `{clipId,op,start,end,params,scope?}`. Appends a step. `scope:"all"` appends the same step to all arrangement clips sharing the original path. The default affects only the named clip. |
+| `sample.update` | `{clipId,id,params?,enabled?}`. Patches operation parameters and/or bypasses a step. |
+| `sample.remove` | `{clipId,id}`. Removes the named step. |
+| `sample.clear` | `{clipId}`. Clears the list and restores the original source. |
+| `sample.preview` | `{clipId,op,start,end,params}`. Plays the candidate result with up to 0.5 seconds of context on either side. Returns `{clipId,playing,frames}` or a job. |
+| `sample.preview_stop` | `{}`. Stops sample preview or audition and cancels pending sample previews. |
+| `sample.audition` | `{clipId,start,end,loop?}`. Plays the current render over the requested interval. Returns `{clipId,playing,frames,loop}`. |
+| `sample.zero_crossing` | `{clipId,sample,direction}`, where direction is `backward`, `forward`, or `nearest`. Returns `{found,sample}`. An unavailable crossing has `sample:null`. Uses the sum of the channels and breaks ties toward the earlier frame. |
+| `sample.measure` | `{clipId,start,end}` returns `{peak,peakDb,truePeakDb,rms,rmsDb,integratedLufs,dcOffset}`. Peak and RMS are linear amplitudes, and DC is a per-channel array. LUFS uses the existing gated meter and returns ?120 below its reporting floor. |
+| `sample.to_clip` | `{clipId,start,end,trackId?,beat?}` creates a new clip containing the current selection and returns `{clipId,trackId}`. Default placement is the selection's position on the source track. |
+| `sample.export` | `{clipId,start,end,path,format,sampleRate?,bitDepth?,quality?,bitrateKbps?,dither?,loudness?}` writes to a new file. Uses the export formats and encoder options supported by `render.start`. |
+
+Gain uses `{db}`. Normalize uses `{targetDb}` peak dBFS. Fade uses `{curve?}` with
+`linear`, `equal_power`, `exponential` (same shape as the clip's `slow` fade), or `smooth`.
+`silence`, `reverse`, `invert`, `dc_remove`, `delete` and `crop` use empty parameters.
+`insert_silence` uses `{samples}`. `paste` uses `{sourceClipId,sourceStart,sourceEnd,mode?}` and
+resolves the clip ID to its original file. The default mode is `insert`; `overwrite` replaces up to the end of the destination and extends it if needed.
+For paste and silence insertion, use `start == end` at the insertion point.
+`pitch_shift` uses `{semitones?,cents?}`; `time_stretch` uses `{ratio}` between 0.25 and 4.
+Use `start:0,end:sourceLength` for a whole-source edit.
+
+Stack mutations return the current `sample.get` shape with `updatedClipIds`, or
+`{clipId,jobId,renderStatus:"rendering"}`. Poll `jobs.get` for `progress` and the completed
+`result`, which adds `ok` and reports an error if publication failed. The previous render
+remains active until publication. `jobs.cancel` cancels a pending sample job. Each successful
+stack mutation or new clip is one undo step. Preview, audition and read commands leave the
+project revision and undo history unchanged. See [sample editor behavior](sample-editor.md).
+
 ### Audio takes
 
 - `takes.get` {clipId} returns the take stack with absolute beat ranges. Each take has a local numeric ID. A partial take can start after the visible clip starts or end before it ends. `audio.peaks` accepts an optional `takeId` for one aligned lane and returns zero outside that take's coverage. Omitting it previews the active comp.

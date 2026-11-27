@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "ProjectRecovery.h"
+#include "SampleEditorDSP.h"
 
 namespace afm {
 using namespace juce;
@@ -64,6 +65,7 @@ var Session::executeRecovery(const String& method, const var& p) {
         require(state.hasType(te::IDs::EDIT), "Invalid autosave session");
         // Resolve relative Assets against the original project, not .autosave.
         const auto original = projectFolder.getChildFile("session.tracktionedit");
+        sampleEditor::rebuildMissing(state, projectFolder);
         te::Edit::Options options{engine, state, te::ProjectItemID{}};
         options.editFileRetriever = [original] { return original; };
         replaceEdit([&] { return te::Edit::createEdit(std::move(options)); });

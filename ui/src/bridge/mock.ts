@@ -18,6 +18,7 @@ import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
 import { mockLibraryHandlers } from "./mockLibrary";
 import { mockStemModels } from "./mockStemModels";
+import { mockSampleEditorHandlers } from "./mockSampleEditor";
 import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
@@ -445,6 +446,7 @@ export function createMockBackend(): Backend {
     { name: "Windows Audio (Exclusive Mode)", outputs: ["UGREEN (NVIDIA High Definition Audio)", "Realtek Digital Output (Realtek(R) Audio)"], inputs: ["麦克风 (Realtek(R) Audio)"] },
     { name: "DirectSound", outputs: ["Primary Sound Driver", "UGREEN (NVIDIA High Definition Audio)"], inputs: ["Primary Sound Capture Driver"] },
   ];
+  const stateSnapshot = () => sampleEditor.snapshot(clone(s));
   const read: Record<string, Handler> = {
     "note.preview": () => ({ played: false }),
     "mix.get_plan": () => ({ available: false, audition: s.mixAudition ?? null }),
@@ -458,7 +460,7 @@ export function createMockBackend(): Backend {
     "clip.crossfade_preview": (p) => crossfade(p, false),
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
-    "session.get": () => clone(s),
+    "session.get": stateSnapshot,
     "plugins.list": () => clone(AVAILABLE.filter((entry) => managedPlugin(entry).state === "ok")),
     "plugins.manager_list": () => AVAILABLE.map(managedPlugin),
     "edit.history": (): EditHistory => {
@@ -960,7 +962,7 @@ export function createMockBackend(): Backend {
       setTimeout(() => {
         const j = s.jobs.find((j) => j.jobId === jobId);
         if (j?.running) { j.running = false; j.result = { ok: true, path: `Exports/Mix.${audioFormat}`,
-          frames: Math.round(seconds * format.sampleRate), peak: 0.81, rms: 0.17, ...format }; s.revision++; emit("afm_state", clone(s)); }
+          frames: Math.round(seconds * format.sampleRate), peak: 0.81, rms: 0.17, ...format }; s.revision++; emit("afm_state", stateSnapshot()); }
       }, 2500);
       return { jobId };
     },
@@ -986,7 +988,7 @@ export function createMockBackend(): Backend {
           return { trackId: track.id, name: track.name, kind: track.kind, fileName, path: `${path}/${fileName}`, loudness };
         }) };
         s.revision++;
-        emit("afm_state", clone(s));
+        emit("afm_state", stateSnapshot());
       }, 1600);
       return { jobId, total };
     },
@@ -1046,6 +1048,9 @@ export function createMockBackend(): Backend {
     }),
   });
   Object.assign(write, modulators.write);
+  const sampleEditor = mockSampleEditorHandlers({ state: () => s, findClip, findTrack, timeAt, beatAt, uid });
+  Object.assign(read, sampleEditor.read);
+  Object.assign(write, sampleEditor.write);
   const chordPads = mockChordPadHandlers({ state: () => s });
   Object.assign(read, chordPads.read, chordPads.live);
   Object.assign(write, chordPads.edit);
@@ -1116,7 +1121,7 @@ export function createMockBackend(): Backend {
             else track.height = height;
           }
         }
-        emit("afm_state", clone(s));
+        emit("afm_state", stateSnapshot());
         return { id, ok: true, revision: s.revision, result: { height, updated: selected.size } };
       }
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
@@ -1138,7 +1143,7 @@ export function createMockBackend(): Backend {
           if (s.project && entry.label !== "range.copy") s.project.dirty = true;
           applied++;
         }
-        s.revision++; recompute(); emit("afm_state", clone(s));
+        s.revision++; recompute(); emit("afm_state", stateSnapshot());
         emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
         return { id, ok: true, revision: s.revision, result: applied };
       } else {
@@ -1156,7 +1161,7 @@ export function createMockBackend(): Backend {
         }
         s.revision++;
         recompute();
-        emit("afm_state", clone(s));
+        emit("afm_state", stateSnapshot());
         emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
         return { id, ok: true, revision: s.revision, result };
       }
@@ -1184,7 +1189,7 @@ export function createMockBackend(): Backend {
         position = punchStop;
         s.playing = s.recording = false;
         s.punch.phase = "idle";
-        emit("afm_state", clone(s));
+        emit("afm_state", stateSnapshot());
       }
     }
     lastTick = now;

@@ -80,6 +80,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "render.stems") return startStemExport(p);
     if (method == "jobs.cancel") {
         const auto jobId = stringField(p, "jobId");
+        if (isSampleJob(jobId)) return cancelSampleJob(jobId);
         return libraryJob(jobId) ? cancelLibraryScan(jobId) : cancelExport(jobId);
     }
     if (method.startsWith("library.")) return executeLibrary(method, p);
@@ -87,6 +88,7 @@ var Session::execute(const String& method, const var& p) {
     if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "plugins.rescan"
         || method == "render.start" || method == "render.cue") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
+    if (method.startsWith("sample.")) return executeSampleEditor(method, p);
     if (method == "audio.transients" || method == "audio.transient_preview" || method == "audio.transient_apply")
         return executeTransients(method, p);
     if (method.startsWith("warp.")) return executeWarp(method, p);

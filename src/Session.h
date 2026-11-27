@@ -28,6 +28,7 @@ struct PitchPublication;
 struct MixAssistantState;
 struct LibraryScan;
 struct SampleLibrary;
+namespace sampleEditor { struct RenderJob; }
 
 class Session : private juce::Timer, private te::TransportControl::Listener,
                 private juce::ValueTree::Listener, private juce::ChangeListener, private te::SelectableListener {
@@ -77,6 +78,7 @@ public:
     te::Clip* sceneClip(const String&) const;
     te::Plugin* plugin(const String& id) const;
     var jobStatus(const String& id);
+    void describeSampleJob(const String&, juce::DynamicObject&) const;
     var executeLibrary(const String&, const var&);
     SampleLibrary& sampleLibrary();
     var executePattern(const String&, const var&);
@@ -204,6 +206,12 @@ private:
     PunchSettings punchSettings() const;
     var setPunch(const var&);
     void stopTakePreview();
+    var executeSampleEditor(const String&, const var&);
+    void startSamplePlayback(std::unique_ptr<juce::AudioFormatReader>, int start, int end, bool loop, juce::File temporary);
+    void stopSampleJobs();
+    void updateSampleJob(Job&);
+    bool isSampleJob(const String&) const;
+    var cancelSampleJob(const String&);
     var executeRouting(const String&, const var&);
     var executeCueMix(const String&, const var&);
     String cueListen;
@@ -409,6 +417,7 @@ private:
         std::unique_ptr<PitchJob> pitch;
         std::unique_ptr<MixJob> mix;
         std::shared_ptr<LibraryScan> libraryScan;
+        std::shared_ptr<sampleEditor::RenderJob> sampleRender;
         double started = juce::Time::getMillisecondCounterHiRes();
     };
     std::vector<std::unique_ptr<Job>> jobs;
@@ -426,6 +435,8 @@ private:
         std::map<String, var> ranges;
     };
     std::map<String, PeakFile> peakCache;
+    std::map<String, var> samplePeakCache;
+    std::map<String, String> sampleRenderErrors;
     std::set<String> seenMidiInputs;
     std::set<String> pendingNativeRestores;
     std::set<te::EditItemID> clipsBeforeCycle;
@@ -446,6 +457,8 @@ private:
     juce::AudioSourcePlayer takePreviewPlayer;
     std::unique_ptr<juce::AudioFormatReaderSource> takePreviewSource;
     var takePreviewState;
+    bool samplePreviewActive = false;
+    juce::File samplePreviewFile;
     struct MidiTakePreview {
         te::TimePosition restorePosition;
         var state;

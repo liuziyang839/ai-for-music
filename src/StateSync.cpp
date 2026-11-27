@@ -334,7 +334,7 @@ var Session::syncState(int64 baseRevision) {
         auto& cached = found->second;
         if (cached.value.isObject()) { const auto end = syncEnds.find(cached.end); if (end != syncEnds.end()) syncEnds.erase(end); }
         cached.end = timeBeat(*edit, cached.source->getPosition().getEnd()); syncEnds.insert(cached.end);
-        if (updateEntity(cached.value, describeClip(*cached.source)) || relocatedClips.count(id))
+        if (updateEntity(cached.value, describeClip(*cached.source, this)) || relocatedClips.count(id))
             changedClips.add(object({{"trackId", cached.trackId}, {"clip", cached.value}}));
     }
     var fields = object({});
