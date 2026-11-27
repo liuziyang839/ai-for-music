@@ -99,7 +99,95 @@ export interface Clip {
   takeStack?: TakeStack;
   midiTakeStack?: MidiTakeStack;
   warp?: { version: string; anchorCount: number };
+  sampleEdits?: SampleEdit[];
+  sampleEditor?: SampleEditorInfo;
   smartTempo?: TempoCurve;
+}
+
+export type SampleEditOp = "gain" | "normalize" | "fade_in" | "fade_out" | "silence" | "reverse" | "invert"
+  | "dc_remove" | "delete" | "crop" | "insert_silence" | "paste" | "pitch_shift" | "time_stretch";
+export type SampleFadeCurve = FadeCurve | "exponential";
+export interface SampleEditParams {
+  db?: number;
+  targetDb?: number;
+  curve?: SampleFadeCurve;
+  samples?: number;
+  sourceClipId?: string;
+  sourceStart?: number;
+  sourceEnd?: number;
+  mode?: "insert" | "overwrite";
+  semitones?: number;
+  cents?: number;
+  ratio?: number;
+}
+export interface SampleEdit {
+  id: string;
+  op: SampleEditOp;
+  start: number;
+  end: number;
+  params: SampleEditParams;
+  enabled: boolean;
+  pasteSourcePath?: string;
+}
+export interface SampleEditorInfo {
+  sourcePath: string;
+  renderPath: string;
+  sourceSampleRate: number;
+  sourceLength: number;
+  renderLength: number;
+  renderStatus: "ready" | "rendering" | "missing" | "error";
+  jobId?: string;
+  renderError?: string;
+}
+export interface SampleEditorState extends SampleEditorInfo {
+  clipId: string;
+  sampleEdits: SampleEdit[];
+  updatedClipIds?: string[];
+}
+export interface SampleRenderPending {
+  clipId: string;
+  jobId: string;
+  renderStatus: "rendering";
+}
+export interface SamplePlayback {
+  clipId: string;
+  playing: boolean;
+  frames: number;
+  loop?: boolean;
+}
+export interface SampleZeroCrossing {
+  sample: number | null;
+  found: boolean;
+}
+export interface SampleSelectionClip {
+  clipId: string;
+  trackId: string;
+}
+export interface SampleSelectionExport {
+  path: string;
+  format: NonNullable<AudioExportOptions["format"]>;
+  sampleRate: number;
+  frames: number;
+  loudness?: ExportLoudnessReport;
+}
+export interface SamplePeaks {
+  mode: "samples" | "peaks";
+  values: number[];
+  width: number;
+  startSample: number;
+  endSample: number;
+  sampleRate: number;
+  channels: number;
+  valueChannels: number;
+}
+export interface SampleMeasure {
+  peak: number;
+  peakDb: number;
+  truePeakDb: number;
+  rms: number;
+  rmsDb: number;
+  integratedLufs: number;
+  dcOffset: number[];
 }
 
 export interface TempoCurve {
@@ -648,7 +736,8 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "stem_model_download" | "analysis" | "mix";
+  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "stem_model_download" | "analysis" | "mix" | "sample.render" | "sample.preview";
+  progress?: number;
   clipId?: string;
   method?: string;
   running: boolean;
