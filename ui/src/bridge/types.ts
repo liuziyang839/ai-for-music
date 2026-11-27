@@ -312,6 +312,7 @@ export interface Plugin {
   enabled: boolean;
   ready: boolean;
   error: string;
+  errorCode?: "plugin_blocked";
   hasEditor: boolean;
   isolation?: PluginIsolation;
   drumRack?: boolean;
@@ -656,6 +657,26 @@ export interface Job {
 
 export type PunchPhase = "idle" | "pre_roll" | "capturing" | "post_roll";
 
+export type CountInBars = 0 | 1 | 2 | 4;
+export interface CountInStatus {
+  bars: CountInBars;
+  active: boolean;
+  remainingBeats: number;
+  currentBeat: number;
+}
+
+export interface EditHistoryEntry {
+  index: number;
+  label: string;
+  at?: number;
+}
+
+export interface EditHistory {
+  undo: EditHistoryEntry[];
+  redo: EditHistoryEntry[];
+  limit: number;
+}
+
 export interface PunchSettings {
   enabled: boolean;
   startBeat: number;
@@ -831,6 +852,7 @@ export interface Session {
   chainPlayback?: ChainPlayback | null;
   loop: { enabled: boolean; startBeat: number; endBeat: number };
   punch: PunchSettings;
+  countIn?: CountInStatus;
   metronome: boolean;
   metronomeAccent?: boolean;
   metronomeTarget?: MetronomeTarget;
@@ -1268,6 +1290,7 @@ export interface Transport {
   playing: boolean;
   recording: boolean;
   punchPhase?: PunchPhase;
+  countIn?: CountInStatus;
   chainPlayback?: ChainPlayback | null;
   scenePlayback?: ScenePlayback;
   positionBeats: number;
@@ -1330,8 +1353,24 @@ export interface AvailablePlugin {
   mainProcessReason?: string;
 }
 
+export type PluginManagerState = "ok" | "hidden" | "blocked";
+export type PluginManagerReason = "user" | "scan_failed" | "crashed";
+export interface ManagedPlugin {
+  key: string;
+  name: string;
+  path: string;
+  format: string;
+  manufacturer: string;
+  state: PluginManagerState;
+  reason: PluginManagerReason | null;
+  scanError: string | null;
+  crashCount: number;
+  lastCrashAt: number | null;
+  suggestBlock: boolean;
+}
+
 export interface Response<T = any> {
-  errorCode?: "unsaved_changes" | "no_midi_input";
+  errorCode?: "unsaved_changes" | "no_midi_input" | "plugin_blocked";
   projectName?: string;
   id: string;
   ok: boolean;

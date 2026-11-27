@@ -6,6 +6,7 @@
 #include "TrackFolders.h"
 #include "VcaControls.h"
 #include "PluginIsolation.h"
+#include "PluginManagement.h"
 #include "AudioDevices.h"
 #include "TrackVersions.h"
 #include "TrackMacros.h"
@@ -40,13 +41,15 @@ static var meterSnapshot(const te::Edit& edit, te::TimePosition position) {
 }
 static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
     auto* external = dynamic_cast<te::ExternalPlugin*>(&device);
+    const bool blocked = external && !external->getAudioPluginInstance() && isPluginBlocked(*external);
     auto result = object({{"id", device.itemID.toString()}, {"name", device.getName()}, {"manufacturer", external ? external->desc.manufacturerName : "Tracktion"},
         {"type", device.isSynth() ? "instrument" : "effect"}, {"builtin", external == nullptr}, {"enabled", device.isEnabled()},
-        {"ready", isPluginReady(device)}, {"error", external ? external->getLoadError() : String()}, {"hasEditor", true},
+        {"ready", isPluginReady(device)}, {"error", blocked ? String::fromUTF8("已在黑名单中") : external ? external->getLoadError() : String()}, {"hasEditor", !blocked},
         {"drumRack", isDrumRack(device)}, {"presetKey", presetDeviceKey(device)},
         {"sidechainChannels", slot ? sidechainChannels(device) : 0}, {"sidechainSourceId", device.getSidechainSourceID().isValid()
             ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
     if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
+    if (blocked) result.getDynamicObject()->setProperty("errorCode", "plugin_blocked");
     if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isModernSampler(device)) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
@@ -89,12 +92,12 @@ static Array<var> pluginSnapshot(const te::PluginList& list) {
 }
 var Session::transportSnapshot() const {
     auto& transport = edit->getTransport();
-    auto position = transport.getPosition();
+    auto position = jmax(te::TimePosition{}, transport.getPosition());
     auto audition = chainPlaybackSnapshot();
     return object({{"playing", transport.isPlaying() || audition.isObject()}, {"recording", transport.isRecording()},
         {"chainPlayback", audition}, {"scenePlayback", scenePlaybackSnapshot()}, {"effectiveGains", vcaEffectiveGains(*edit)},
         {"vcaGainLimited", vcaGainLimits(*edit)},
-        {"punchPhase", punchPhase()},
+        {"punchPhase", punchPhase()}, {"countIn", countInSnapshot()},
         {"positionBeats", timeBeat(*edit, position)}, {"positionSeconds", position.inSeconds()},
         {"meter", meterSnapshot(*edit, position)},
         {"bpm", edit->tempoSequence.getBpmAt(position)}});
@@ -264,7 +267,7 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"currentBpm", edit->tempoSequence.getBpmAt(transport.getPosition())},
         {"meter", meterSnapshot(*edit, transport.getPosition())},
         {"loop", object({{"enabled", transport.looping.get()}, {"startBeat", timeBeat(*edit, loop.getStart())}, {"endBeat", timeBeat(*edit, loop.getEnd())}})},
-        {"punch", punchSnapshot()}, {"midiCycleMode", midiCycleMode()},
+        {"punch", punchSnapshot()}, {"countIn", countInSnapshot()}, {"midiCycleMode", midiCycleMode()},
         {"chains", globals ? var(arrangementChains(*edit)) : syncHeader["chains"]}, {"chainPlayback", chainPlaybackSnapshot()},
         {"scenes", globals ? var(sceneLibrarySnapshot()) : syncHeader["scenes"]},
         {"sceneFollowSeed", (int64)projectFollowSeed(*edit)},
@@ -284,8 +287,8 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"mixAudition", mixAuditionSnapshot()},
         {"undo", edit->getUndoManager().getUndoDescription()}, {"redo", edit->getUndoManager().getRedoDescription()},
         {"canUndo", edit->getUndoManager().canUndo()}, {"canRedo", edit->getUndoManager().canRedo()},
-        {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", transport.getPosition().inSeconds()},
-        {"positionBeats", timeBeat(*edit, transport.getPosition())}, {"lengthBeats", length},
+        {"playing", transport.isPlaying()}, {"recording", transport.isRecording()}, {"inputs", inputs}, {"positionSeconds", jmax(0.0, transport.getPosition().inSeconds())},
+        {"positionBeats", jmax(0.0, timeBeat(*edit, transport.getPosition()))}, {"lengthBeats", length},
         {"master", object({{"gainDb", staticGain(volume.get())}, {"pan", staticPan(volume.get())},
             {"polarityInverted", volume ? volume->polarity.get() : false},
             {"gainAutomated", volume->volParam->hasAutomationPoints()}, {"panAutomated", volume->panParam->hasAutomationPoints()},

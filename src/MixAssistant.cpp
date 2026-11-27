@@ -1,6 +1,7 @@
 #include "MixAssistant.h"
 #include "MixAssistantDSP.h"
 #include "Commands.h"
+#include "PluginManagement.h"
 #include "VcaControls.h"
 #include "TrackFolders.h"
 #include "TrackMacros.h"
@@ -1061,10 +1062,7 @@ var runMixWorkerProcess(const File& configFile, const File& settingsDir) {
             ? settingsDir
             : outputDir.getChildFile("worker-settings");
         Session offlineSession(snapshotFile.getParentDirectory(), false, false, isolatedSettings);
-        if (pluginsXmlFile.existsAsFile()) {
-            if (auto catalog = XmlDocument::parse(pluginsXmlFile))
-                offlineSession.engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
-        }
+        if (pluginsXmlFile.existsAsFile()) readWorkerPluginCatalog(offlineSession.engine, pluginsXmlFile);
 
         auto renderTarget = [&](const String& mode, const String& targetId, AudioBuffer<float>& outAudio) {
             if (cancelFile.existsAsFile()) throw std::runtime_error("Mix analysis cancelled");

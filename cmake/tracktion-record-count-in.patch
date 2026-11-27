@@ -1,0 +1,290 @@
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.h
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.h
+@@ -402,6 +402,22 @@
+     // Read on the message thread when preparing each arrangement MIDI input.
+     std::optional<TimeRange> midiPunchRange;
+ 
++    struct RecordingCountIn
++    {
++        std::array<TimePosition, 4 * 32> clicks;
++        TimePosition captureStart;
++        int numBeats = 0, beatsPerBar = 0;
++    };
++
++    void setRecordingCountIn (std::optional<RecordingCountIn>);
++    std::optional<RecordingCountIn> getRecordingCountIn (bool realtime = false) const noexcept;
++
++private:
++    mutable juce::SpinLock recordingCountInLock;
++    std::optional<RecordingCountIn> recordingCountIn;
++
++public:
++
+     struct MidiRecallPosition
+     {
+         int64_t deviceKey;
+--- a/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
++++ b/modules/tracktion_engine/playback/tracktion_TransportControl.cpp
+@@ -1438,6 +1438,24 @@
+     }
+ }
+ 
++void TransportControl::setRecordingCountIn (std::optional<RecordingCountIn> plan)
++{
++    const juce::SpinLock::ScopedLockType lock (recordingCountInLock);
++    recordingCountIn = std::move (plan);
++}
++
++std::optional<TransportControl::RecordingCountIn> TransportControl::getRecordingCountIn (bool realtime) const noexcept
++{
++    if (realtime)
++    {
++        const juce::SpinLock::ScopedTryLockType lock (recordingCountInLock);
++        return lock.isLocked() ? recordingCountIn : std::nullopt;
++    }
++
++    const juce::SpinLock::ScopedLockType lock (recordingCountInLock);
++    return recordingCountIn;
++}
++
+ std::optional<std::pair<SyncPoint, std::optional<TimeRange>>> TransportControl::performRecord()
+ {
+     if (! edit.shouldPlay())
+@@ -1507,11 +1525,19 @@
+                         transportState->startTime = 0s;
+                 }
+ 
++                const auto countIn = getRecordingCountIn();
++                if (countIn)
++                    transportState->startTime = countIn->captureStart;
++
+                 auto prerollStart = transportState->startTime.get();
+                 double numCountInBeats = edit.getNumCountInBeats();
+                 const auto& ts = edit.tempoSequence;
+ 
+-                if (numCountInBeats > 0)
++                if (countIn)
++                {
++                    prerollStart = countIn->clicks.front();
++                }
++                else if (numCountInBeats > 0)
+                 {
+                     auto currentBeat = ts.toBeats (transportState->startTime);
+                     prerollStart = ts.toTime (currentBeat - BeatDuration::fromBeats (numCountInBeats + 0.5));
+@@ -1519,7 +1545,7 @@
+                     // If this changes, that will also need to change.
+                 }
+ 
+-                if (edit.getAbletonLink().isConnected())
++                if (! countIn && edit.getAbletonLink().isConnected())
+                 {
+                     double barLength = ts.getTimeSig (0)->numerator;
+                     double beatsUntilNextLinkCycle = edit.getAbletonLink().getBeatsUntilNextCycle (barLength);
+@@ -1539,7 +1565,7 @@
+ 
+                 if (playbackContext)
+                 {
+-                    if (edit.getNumCountInBeats() > 0)
++                    if (! countIn && edit.getNumCountInBeats() > 0)
+                         playHeadWrapper->setLoopTimes (true, { transportState->startTime.get(), Edit::getMaximumEditEnd() });
+ 
+                     if (looping)
+@@ -1587,7 +1613,7 @@
+ 
+                     playbackContext->prepareForRecording (prerollStart, transportState->startTime.get());
+ 
+-                    if (edit.getNumCountInBeats() > 0)
++                    if (! countIn && edit.getNumCountInBeats() > 0)
+                     {
+                         // As the pre-roll will be "num count in beats - 0.5" we have to add that back on before our calculation
+                         // We also roll back 0.5 beats the end time to avoid hearing a block that starts directly or just before a beat
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -840,11 +840,11 @@
+     {
+     public:
+         MidiRecordingContext (EditPlaybackContext& epc, EditItemID target, TimeRange punchRange_,
+-                              std::optional<TimeRange> hostPunchRange_)
++                              std::optional<TimeRange> hostPunchRange_, bool strictStart_)
+             : RecordingContext (target),
+               scopedActiveRecordingDevice (epc),
+               punchRange (punchRange_),
+-              hostPunchRange (hostPunchRange_)
++              hostPunchRange (hostPunchRange_), strictStart (strictStart_)
+         {
+             liveNotes = std::make_shared<choc::fifo::SingleReaderSingleWriterFIFO<juce::MidiMessage>>();
+             liveNotes->reset (100);
+@@ -853,6 +853,7 @@
+         detail::ScopedActiveRecordingDevice scopedActiveRecordingDevice;
+         const TimeRange punchRange;
+         const std::optional<TimeRange> hostPunchRange;
++        const bool strictStart;
+         juce::MidiMessageSequence recorded;
+         TimePosition unloopedStopTime;
+ 
+@@ -879,7 +880,8 @@
+                                                                       params.punchRange,
+                                                                       findAudioTrackForID (edit, targetID)
+                                                                           ? context.transport.midiPunchRange
+-                                                                          : std::nullopt);
++                                                                          : std::nullopt,
++                                                                      context.transport.getRecordingCountIn().has_value());
+             results.emplace_back (std::move (recContext));
+         }
+ 
+@@ -1065,13 +1067,16 @@
+             auto m1 = juce::MidiMessage (message, context.globalStreamTimeToEditTime (message.getTimeStamp()).inSeconds());
+             auto m2 = juce::MidiMessage (message, context.globalStreamTimeToEditTimeUnlooped (message.getTimeStamp()).inSeconds());
+ 
++            const std::shared_lock sl (contextLock);
++
+             for (auto& recContext : recordingContexts)
++            {
++                if (recContext->strictStart && m2.getTimeStamp() < recContext->punchRange.getStart().inSeconds())
++                    continue;
++
+                 recContext->liveNotes->push (m1);
+-
+-            const std::shared_lock sl (contextLock);
+-
+-            for (auto& recContext : recordingContexts)
+                 recContext->recorded.addEvent (m2);
++            }
+         }
+ 
+         juce::ScopedLock sl (consumerLock);
+@@ -1278,6 +1283,17 @@
+             timeAdjustMs -= 1000.0 * tracktion::graph::sampleToTime (context.getLatencySamples(), edit.engine.getDeviceManager().getSampleRate());
+ 
+         applyTimeAdjustment (recorded, timeAdjustMs);
++
++        if (recContext->strictStart)
++        {
++            const auto start = recContext->punchRange.getStart().inSeconds();
++            const auto first = recorded.getNextIndexAtTime (start);
++            for (int i = first; --i >= 0;)
++                recorded.deleteEvent (i, true);
++
++            if (recorded.getNumEvents() == 0)
++                return {};
++        }
+ 
+         TimeRange recordedRange (recContext->punchRange.getStart(), unloopedEndTime);
+         auto recordingStart = recordedRange.getStart();
+--- a/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_ClickNode.cpp
+@@ -137,8 +137,12 @@
+         return;
+     }
+ 
++    const auto countIn = edit.getTransport().getRecordingCountIn (true);
++    const bool countInBlock = countIn && editTime.getStart() < countIn->captureStart
++        && editTime.getEnd() > countIn->clicks.front();
++
+     // Use the end time here to avoid the end of blocks playing the start of a beat
+-    if (isMutedAtTime (editTime.getEnd()))
++    if (! countInBlock && isMutedAtTime (editTime.getEnd()))
+     {
+         reset();
+         return;
+@@ -147,8 +151,36 @@
+     const bool emphasis = edit.clickTrackEmphasiseBars;
+     const bool quarterNoteBeats = ! edit.engine.getEngineBehaviour().lengthOfOneBeatDependsOnTimeSignature();
+ 
+-    tempoPosition.set (editTime.getStart());
++    auto normalStart = editTime.getStart();
++    const TimePosition* click = nullptr;
++    const TimePosition* end = nullptr;
++    if (countInBlock)
++    {
++        end = countIn->clicks.data() + countIn->numBeats;
++        click = std::lower_bound (countIn->clicks.data(), end, editTime.getStart());
++        normalStart = countIn->captureStart;
++    }
++
++    tempoPosition.set (normalStart);
+     auto beatInfo = getBeatInfo (sequence, tempoPosition, quarterNoteBeats);
++    auto nextClick = [&] () -> std::optional<BeatInfo>
++    {
++        if (click != end && *click < editTime.getEnd())
++        {
++            const auto beat = click - countIn->clicks.data();
++            return BeatInfo { *click++, beat % countIn->beatsPerBar == 0, {} };
++        }
++
++        while (beatInfo.time < editTime.getEnd())
++        {
++            auto current = beatInfo;
++            tempoPosition.set (beatInfo.next);
++            beatInfo = getBeatInfo (sequence, tempoPosition, quarterNoteBeats);
++            if (current.time >= normalStart && (! countInBlock || ! isMutedAtTime (current.time)))
++                return current;
++        }
++        return {};
++    };
+ 
+     if (midi)
+     {
+@@ -156,21 +188,11 @@
+             return;
+ 
+         auto gain = edit.getClickTrackVolume();
+-        auto t = beatInfo.time;
+-
+-        while (t < editTime.getEnd())
+-        {
+-            auto note = (emphasis && beatInfo.isFirstBeatOfBar) ? bigClickMidiNote
+-                                                                : littleClickMidiNote;
+-
+-            if (t >= editTime.getStart())
+-                bufferForMidiMessages->addMidiMessage (juce::MidiMessage::noteOn (10, note, gain),
+-                                                       (t - editTime.getStart()).inSeconds(),
+-                                                       {});
+-
+-            tempoPosition.set (beatInfo.next);
+-            beatInfo = getBeatInfo (sequence, tempoPosition, quarterNoteBeats);
+-            t = beatInfo.time;
++        while (auto current = nextClick())
++        {
++            auto note = (emphasis && current->isFirstBeatOfBar) ? bigClickMidiNote : littleClickMidiNote;
++            bufferForMidiMessages->addMidiMessage (juce::MidiMessage::noteOn (10, note, gain),
++                                                   (current->time - editTime.getStart()).inSeconds(), {});
+         }
+     }
+     else
+@@ -186,29 +208,23 @@
+             render (dstView);
+         }
+ 
+-        auto t = beatInfo.time;
+-
+-        while (t < editTime.getEnd())
+-        {
+-            auto b = (emphasis && beatInfo.isFirstBeatOfBar) ? &bigClick : &littleClick;
+-
+-            if (b->getNumSamples() > 0 && t >= editTime.getStart() && ! isMutedAtTime (t))
++        while (auto current = nextClick())
++        {
++            const auto t = current->time;
++            auto b = (emphasis && current->isFirstBeatOfBar) ? &bigClick : &littleClick;
++            const bool forced = countInBlock && t < countIn->captureStart;
++            if (b->getNumSamples() > 0 && (forced || ! isMutedAtTime (t)))
+             {
+                 const auto clickStartTime = t - editTime.getStart();
+                 const auto clickStartOffset = static_cast<int> (toSamples (clickStartTime, sampleRate));
+ 
+                 trigger (b);
+-                isMutedAtTime (t);
+ 
+                 auto num = std::min (samplesRemaining(), int (destBuffer->getNumFrames()) - int (clickStartOffset));
+                 auto dstView = destBuffer->getFrameRange ({ choc::buffer::FrameCount (clickStartOffset), choc::buffer::FrameCount (clickStartOffset + num) });
+ 
+                 render (dstView);
+             }
+-
+-            tempoPosition.set (beatInfo.next);
+-            beatInfo = getBeatInfo (sequence, tempoPosition, quarterNoteBeats);
+-            t = beatInfo.time;
+         }
+     }
+ }

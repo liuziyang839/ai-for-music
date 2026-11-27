@@ -3,6 +3,7 @@
 #include "ExportFormat.h"
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
+#include "PluginManagement.h"
 #include "FollowActions.h"
 
 namespace afm {
@@ -18,6 +19,12 @@ void Session::startScanWorker(Job& job) {
     job.resultFile.deleteFile();
     job.started = Time::getMillisecondCounterHiRes();
     const File candidate(job.scanPaths[job.scanIndex]);
+    job.skipBlockedScan = job.rescanKey.isEmpty() && isPluginScanBlocked(engine, candidate.getFullPathName());
+    if (job.skipBlockedScan) {
+        job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"error", "Plugin is blocked"},
+            {"errorCode", "plugin_blocked"}})));
+        return;
+    }
     if (candidate.hasFileExtension("dll") && pluginBinaryBits(candidate) != 64) {
         const auto reason = pluginBinaryBits(candidate) == 32 ? String::fromUTF8("32 位插件不受支持") : String("Unsupported or invalid PE plugin binary");
         job.resultFile.replaceWithText(JSON::toString(object({{"ok", false}, {"unsupported", true}, {"error", reason}})));
@@ -41,12 +48,15 @@ void Session::collectScan(Job& job, const var& result) {
                 }
             }
         }
-        if (auto xml = engine.getPluginManager().knownPluginList.createXml())
-            xml->writeTo(root.getChildFile(".runtime/plugins.xml"));
     } else {
         auto row = object({{"path", job.scanPaths[job.scanIndex]}, {"error", result["error"].toString()}});
         job.failed.add(row);
         if ((bool)result["unsupported"]) job.unsupported.add(row);
+    }
+    if (!job.skipBlockedScan && !(bool)result["unsupported"]) {
+        updatePluginScanState(engine, job.scanPaths[job.scanIndex], job.rescanKey,
+            (bool)result["ok"], result["error"].toString());
+        writePluginCatalog(engine, root.getChildFile(".runtime/plugins.xml"));
     }
 }
 void Session::updateJob(Job& job) {
@@ -89,7 +99,11 @@ void Session::updateJob(Job& job) {
         return;
     }
     if (job.kind == "scan") {
-        collectScan(job, result);
+        try { collectScan(job, result); }
+        catch (const std::exception& error) {
+            result = object({{"ok", false}, {"error", error.what()}});
+            job.failed.add(object({{"path", job.scanPaths[job.scanIndex]}, {"error", result["error"]}}));
+        }
         ++job.scanIndex;
         if (job.scanIndex < job.scanPaths.size()) {
             job.result = object({{"added", job.added}, {"failed", job.failed}, {"unsupported", job.unsupported}, {"scanned", job.scanIndex}, {"total", job.scanPaths.size()}});
@@ -240,7 +254,8 @@ var Session::startJob(const String& method, const var& p) {
             }
             job->scanPaths.sort(true);
         } else {
-            const File path(stringField(p, "path"));
+            if (method == "plugins.rescan") job->rescanKey = stringField(p, "key");
+            const File path(job->rescanKey.isNotEmpty() ? pluginManagerPath(engine, job->rescanKey) : stringField(p, "path"));
             require(path.exists() && path.hasFileExtension("vst3;dll"), "Choose a VST3 bundle or VST2 DLL");
             job->scanPaths.add(path.getFullPathName());
         }

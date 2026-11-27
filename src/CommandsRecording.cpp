@@ -250,6 +250,7 @@ public:
 
 const Identifier punchType("AFM_PUNCH");
 constexpr double minPunchSeconds = 0.02;
+constexpr auto countInBarsProperty = "AFM_COUNT_IN_BARS";
 
 double measureBeats(const te::Edit& edit) {
     const auto* sig = edit.tempoSequence.getTimeSig(0);
@@ -259,6 +260,28 @@ double measureBeats(const te::Edit& edit) {
 te::TimePosition recordingPosition(te::TransportControl& transport) {
     if (auto* context = transport.getCurrentPlaybackContext()) return context->getUnloopedPosition();
     return transport.getPosition();
+}
+
+te::TransportControl::RecordingCountIn makeCountIn(te::Edit& edit, te::TimePosition start, int bars) {
+    auto& tempo = edit.tempoSequence;
+    auto cursor = te::createPosition(tempo);
+    cursor.set(start);
+    const auto meter = cursor.getTimeSignature();
+    const auto beat = cursor.getBeats();
+    te::TransportControl::RecordingCountIn result {};
+    result.captureStart = start;
+    result.beatsPerBar = meter.numerator;
+    result.numBeats = bars * meter.numerator;
+    require(result.numBeats > 0 && result.numBeats <= (int)result.clicks.size(), "Unsupported count-in time signature");
+    const double unit = 4.0 / meter.denominator;
+    const double secondsPerBeatAtZero = 60.0 / tempo.getTempo(0)->getBpm();
+    for (int i = 0; i < result.numBeats; ++i) {
+        const auto clickBeat = beat - te::BeatDuration::fromBeats((result.numBeats - i) * unit);
+        result.clicks[(size_t)i] = clickBeat.inBeats() < 0.0
+            ? te::TimePosition::fromSeconds(clickBeat.inBeats() * secondsPerBeatAtZero)
+            : tempo.toTime(clickBeat);
+    }
+    return result;
 }
 }
 
@@ -437,6 +460,33 @@ var Session::punchSnapshot() const {
         {"midiMode", p.layerMidi ? "layer" : "replace"}, {"phase", punchPhase()}});
 }
 
+int Session::countInBars() const {
+    return (int)edit->state.getProperty(countInBarsProperty, 0);
+}
+
+bool Session::countInActive() const {
+    auto& transport = edit->getTransport();
+    const auto plan = transport.getRecordingCountIn();
+    return plan && transport.isRecording() && recordingPosition(transport) < plan->captureStart;
+}
+
+var Session::countInSnapshot() const {
+    auto& transport = edit->getTransport();
+    const auto plan = transport.getRecordingCountIn();
+    const auto position = recordingPosition(transport);
+    const bool active = plan && transport.isRecording() && position < plan->captureStart;
+    int remainingBeats = 0, currentBeat = 0;
+    if (active) {
+        const auto first = plan->clicks.begin();
+        const int ticks = (int)(std::upper_bound(first, first + plan->numBeats, position) - first);
+        const int elapsed = jmax(0, ticks - 1);
+        remainingBeats = plan->numBeats - elapsed;
+        currentBeat = elapsed % plan->beatsPerBar + 1;
+    }
+    return object({{"bars", countInBars()}, {"active", active}, {"remainingBeats", remainingBeats},
+        {"currentBeat", currentBeat}});
+}
+
 var Session::setPunch(const var& p) {
     auto& transport = edit->getTransport();
     require(!transport.isRecording(), "Stop recording before changing the punch range");
@@ -473,6 +523,13 @@ var Session::setPunch(const var& p) {
 var Session::executeRecording(const String& method, const var& p) {
     auto& transport = edit->getTransport();
     if (method == "transport.punch") return setPunch(p);
+    if (method == "transport.count_in") {
+        require(!transport.isRecording(), "Stop recording before changing the count-in");
+        const auto bars = integerField(p, "bars", 0, 4);
+        require(bars != 3, "Count-in bars must be 0, 1, 2 or 4");
+        if (bars != countInBars()) edit->state.setProperty(countInBarsProperty, bars, &edit->getUndoManager());
+        return countInSnapshot();
+    }
     if (method == "transport.midi_cycle") {
         require(!transport.isRecording(), "Stop recording before changing the MIDI cycle mode");
         const auto mode = stringField(p, "mode");
@@ -509,6 +566,9 @@ var Session::executeRecording(const String& method, const var& p) {
         if (cycle && audioArmed) require(loop.getLength().inSeconds() >= 2.0, "Audio cycle recording requires a loop of at least 2 seconds");
         if (cycle && midiArmed) require(loop.getLength().inSeconds() >= minimumMidi, "The MIDI cycle is too short for the current audio buffer");
         auto preRollStart = transport.getPosition();
+        std::optional<te::TransportControl::RecordingCountIn> countIn;
+        if (!punch.enabled && countInBars() > 0)
+            countIn = makeCountIn(*edit, cycle ? loop.getStart() : preRollStart, countInBars());
         te::TimeRange punchRange;
         if (punch.enabled) {
             require(!cycle, "Turn off looping to start punch recording");
@@ -520,7 +580,7 @@ var Session::executeRecording(const String& method, const var& p) {
         }
         stopTakePreview();
         clearPunchPostRoll();
-        if ((cycle || punch.enabled) && transport.isPlaying()) transport.stop(false, false);
+        if ((cycle || punch.enabled || countIn) && transport.isPlaying()) transport.stop(false, false);
         // Restore persisted assignments after device/context changes as needed.
         for (auto* t : te::getAudioTracks(*edit)) if ((bool)t->state["AFM_ARMED"])
             assignInput(*t, t->state["AFM_INPUT"].toString(), false);
@@ -544,10 +604,24 @@ var Session::executeRecording(const String& method, const var& p) {
             if (midiArmed) transport.midiPunchRange = punchRange;
             transport.setPosition(preRollStart);
         }
+        transport.setRecordingCountIn(countIn);
         remotePlugin::setRecording(true);
         try { transport.record(false); }
-        catch (...) { remotePlugin::setRecording(transport.isRecording()); throw; }
+        catch (...) {
+            if (countIn && transport.isRecording()) transport.stop(true, false);
+            transport.setRecordingCountIn(std::nullopt);
+            remotePlugin::setRecording(transport.isRecording());
+            throw;
+        }
         remotePlugin::setRecording(transport.isRecording());
+        if (countIn) {
+            const auto* context = transport.getCurrentPlaybackContext();
+            if (!transport.isRecording() || !context || context->getNumActivelyRecordingDevices() == 0) {
+                if (transport.isPlaying() || transport.isRecording()) transport.stop(true, false);
+                transport.setRecordingCountIn(std::nullopt);
+                throw std::runtime_error("Could not start count-in recording on the assigned inputs");
+            }
+        }
         if (punch.enabled) {
             auto* context = transport.getCurrentPlaybackContext();
             if (!transport.isRecording() || !context || context->getNumActivelyRecordingDevices() == 0) {
@@ -595,6 +669,7 @@ var Session::executeRecording(const String& method, const var& p) {
     }
     require(method == "track.arm", "Unknown recording method");
     require(!punchCapture, "Stop recording before changing armed tracks during a punch");
+    require(!countInActive(), "Stop recording before changing armed tracks during count-in");
     auto enabled = boolField(p, "enabled");
     auto inputId = t->state["AFM_INPUT"].toString();
     if (enabled && inputId.isEmpty() && !t->state.hasProperty("AFM_INPUT")) {
@@ -622,10 +697,13 @@ var Session::executeRecording(const String& method, const var& p) {
 
 void Session::stopRecordingPass() {
     auto& transport = edit->getTransport();
-    const bool tooEarly = punchCapture && recordingPosition(transport) <= punchCapture->range.getStart();
+    const auto position = recordingPosition(transport);
+    const auto countIn = transport.getRecordingCountIn();
+    const bool tooEarly = (punchCapture && position <= punchCapture->range.getStart())
+        || (countIn && position <= countIn->captureStart);
     transport.stop(tooEarly, false);
     remotePlugin::setRecording(transport.isRecording());
-    captureNativeParameterState();
+    if (!tooEarly || !countIn) captureNativeParameterState();
 }
 
 void Session::updatePunch() {
@@ -677,6 +755,7 @@ void Session::recordingStopped(te::SyncPoint stop, bool discard) {
     remotePlugin::setRecording(false);
     updateSeparationPolicy();
     const auto recordedForChordPads = std::exchange(chordPadsRecordedClips, {});
+    edit->getTransport().setRecordingCountIn(std::nullopt);
     finalizeChordPadsRecording(*edit, chordPadsRecordStart, stop.time, recordedForChordPads, discard);
     if (auto punch = std::exchange(punchCapture, std::nullopt)) {
         edit->setClickTrackRange({});

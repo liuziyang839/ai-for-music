@@ -1,4 +1,5 @@
 #include "PluginIsolation.h"
+#include "PluginManagement.h"
 #include "RemotePluginInstance.h"
 #include "Session.h"
 #include "PluginArchitecture.h"
@@ -262,6 +263,14 @@ uintptr_t pluginEditorOwner() { return editorOwner.load(std::memory_order_acquir
 int previousPluginCrashCount(const PluginDescription& d) {
     return history.isObject() ? (int)history.getProperty(Identifier(key(d)), var()) : 0;
 }
+int64 lastPluginCrashAt(const PluginDescription& d) {
+    const auto pluginKey = key(d);
+    int64 at = 0;
+    if (auto* events = history["_events"].getArray())
+        for (const auto& event : *events)
+            if (event["pluginId"].toString() == pluginKey) at = jmax(at, (int64)event["at"]);
+    return at;
+}
 void resetPluginCrashObservation(const String& instanceId) { observedCrashes.erase(instanceId); }
 bool notePluginIsolationChange(tracktion::ExternalPlugin& plugin) {
     auto* instance = plugin.getAudioPluginInstance();
@@ -358,11 +367,16 @@ var pluginIsolationStatus(tracktion::ExternalPlugin& plugin) {
 bool reloadPluginIsolation(tracktion::ExternalPlugin& target, String& error) {
     auto* instance = target.getAudioPluginInstance();
     if (!remotePlugin::isRemote(instance)) { error = "Plugin is not isolated"; return false; }
+    const auto group = remotePlugin::status(*instance)["group"]["id"].toString();
     juce::ReferenceCountedArray<tracktion::Plugin> keepAlive;
     std::vector<AudioPluginInstance*> processors;
     for (auto* plugin : tracktion::getAllPlugins(target.edit, true)) {
         if (auto* external = dynamic_cast<tracktion::ExternalPlugin*>(plugin)) {
             if (auto* processor = external->getAudioPluginInstance(); remotePlugin::isRemote(processor)) {
+                if (isPluginBlocked(*external) && remotePlugin::status(*processor)["group"]["id"].toString() == group) {
+                    error = "The isolation group contains a blocked plugin";
+                    return false;
+                }
                 keepAlive.add(plugin);
                 processors.push_back(processor);
             }

@@ -189,6 +189,9 @@ private:
     void recordingStopped(te::SyncPoint, bool discard) override;
     void recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array&) override;
     void stopRecordingPass();
+    int countInBars() const;
+    var countInSnapshot() const;
+    bool countInActive() const;
     void updatePunch();
     void clearPunchPostRoll();
     String punchPhase() const;
@@ -386,6 +389,8 @@ private:
         var result;
         bool collected = false;
         bool folderScan = false;
+        String rescanKey;
+        bool skipBlockedScan = false;
         juce::StringArray scanPaths;
         int scanIndex = 0, added = 0;
         juce::Array<var> failed, unsupported;
