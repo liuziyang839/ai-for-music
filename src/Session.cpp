@@ -343,6 +343,7 @@ Session::~Session() {
         if (j->trackRender && !j->process.isRunning()) cleanTrackRenderFiles(*j);
         if (j->slicePads && !j->process.isRunning()) cleanSlicePadFiles(*j);
         if (j->pitch && !j->process.isRunning()) cleanPitch(*j);
+        if (j->stemModelDownload && !j->process.isRunning()) cleanStemModelDownload(*j);
         if (j->kind == "render" && !j->process.isRunning()) {
             j->snapshotFile.deleteFile();
             floatExportSource(j->outputFile).deleteFile();
@@ -744,6 +745,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
     if (method == "stems.status" || method == "stems.cancel" || method == "stems.estimate") return true;
+    if (method == "stems.models_status" || method == "stems.model_download") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;

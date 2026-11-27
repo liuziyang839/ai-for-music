@@ -16,6 +16,7 @@ import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues
 import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
 import { mockLibraryHandlers } from "./mockLibrary";
+import { mockStemModels } from "./mockStemModels";
 import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
@@ -125,6 +126,7 @@ export function createMockBackend(): Backend {
   const redoStack: History[] = [];
   const listeners: Record<string, Set<(p: any) => void>> = {};
   const emit = (e: string, p: unknown) => listeners[e]?.forEach((fn) => fn(p));
+  const stemModels = mockStemModels(uid, emit);
   let position = 0;
   let lastTick = performance.now();
   const peaks = new Map<string, [number, number]>();
@@ -1018,7 +1020,8 @@ export function createMockBackend(): Backend {
   }, () => locate(position, "beat").bpm);
   const exportJob = read["jobs.get"];
   Object.assign(read, library.read, {
-    "jobs.get": (p: any) => library.job(p.jobId) ?? exportJob(p),
+    ...stemModels.read,
+    "jobs.get": (p: any) => stemModels.job(p.jobId) ?? library.job(p.jobId) ?? exportJob(p),
     "drum.rack_get": (p: any) => s.tracks.find(t => t.id === p.trackId)?.drumRack,
   });
   Object.assign(write, library.write);

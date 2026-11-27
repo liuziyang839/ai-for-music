@@ -627,12 +627,15 @@ VCA offsets span silence (`-100`) through +12 dB per controller. The aggregate o
 Use normal track automation-mode tools and the `volume` automation target for VCA automation. `get_project` includes VCA direct members, resolved controllers and effective gain. Combine envelopes appear as `vca:<envelopeId>` member targets. Multiple distinct VCA ancestors add once in dB, while member faders retain their own values. The six folder tools and six VCA tools bring the typed tool catalog to 143 entries before the six MIDI Learn tools (149 total).
 
 
-### SCNet separation
+### Audio stem separation
 
-`stems.separate(clip_id, mode="four", quality="fast", lossless=True)` returns a job ID.
+`stems.separate(clip_id, mode=None, quality="fast", lossless=True, tier=None)` returns a job ID.
 Modes are four, vocals (vocals + accompaniment), and instrumental (accompaniment only).
-Fast uses bundled MIT SCNet INT8; high uses bundled MIT SCNet-large INT8. Poll
-`stems.status(job_id)` for progress/remaining time/results, or `stems.cancel(job_id)`.
+The fast and quality tiers use bundled SCNet INT8 and SCNet-large INT8. The vocals tier
+uses Kim Mel-Band RoFormer and defaults to vocals mode. Legacy `quality="high"` still selects
+SCNet-large when tier is omitted. Use `stems.models_status()` for model sizes and availability,
+and explicitly call `stems.model_download(id)` to download or resume an optional model.
+Poll `stems.status(job_id)` for separation and download progress, or `stems.cancel(job_id)`.
 Completion creates managed Assets and aligned child tracks in an organizational folder, preserves
 clip fades/gain, and mutes the original clip in one undo transaction. Cancellation/failure leaves
 no partial result; changed source/project is rejected. Lossless assigns the residual to other or

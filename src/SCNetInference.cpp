@@ -13,9 +13,6 @@ namespace afm::stems {
 using namespace juce;
 static void need(bool condition, const char* message) { if (!condition) analysis::need(false, String::fromUTF8(message)); }
 static void need(bool condition, const String& message) { analysis::need(condition, message); }
-constexpr int fftSize = 4096, hop = 1024, bins = 2049, frames = 476;
-constexpr int plane = bins * frames, paddedSamples = (frames - 1) * hop;
-
 static void verify(const File& file, const var& entry) {
     need(file.existsAsFile() && file.getSize() == (int64)entry["bytes"],
          String::fromUTF8("模型或运行库大小校验失败: ") + file.getFileName());
@@ -28,8 +25,10 @@ struct SCNet::Impl {
     DynamicLibrary library; // destroyed last
     std::unique_ptr<Ort::Env> environment;
     std::unique_ptr<Ort::Session> session;
-    dsp::FFT fft{12};
-    std::vector<float> input;
+    const bool vocalModel;
+    const int fftSize, hop, bins, frames, plane, samples, paddedSamples, sourceCount;
+    dsp::FFT fft;
+    std::vector<float> window, input;
     File folder, model;
     var manifest;
     bool gpu = false;
@@ -65,9 +64,14 @@ struct SCNet::Impl {
 #endif
         }
         session = std::make_unique<Ort::Session>(*environment, model.getFullPathName().toWideCharPointer(), options);
-        need(session->GetInputCount() == 1 && session->GetOutputCount() == 1, "SCNet 输入输出数量无效");
-        need(session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,4,bins,frames},
-             "SCNet 输入形状无效");
+        need(session->GetInputCount() == 1 && session->GetOutputCount() == 1, "分离模型输入输出数量无效");
+        const auto inputType = session->GetInputTypeInfo(0);
+        const auto outputType = session->GetOutputTypeInfo(0);
+        const auto inputInfo = inputType.GetTensorTypeAndShapeInfo();
+        const auto outputInfo = outputType.GetTensorTypeAndShapeInfo();
+        need(inputInfo.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
+             && inputInfo.GetShape() == std::vector<int64_t>{1,4,bins,frames}, "分离模型输入形状或类型无效");
+        need(outputInfo.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, "分离模型输出类型无效");
     }
     int adapterIndex = -1;
     void findAdapter() {
@@ -103,32 +107,39 @@ struct SCNet::Impl {
         auto api = reinterpret_cast<GetApi>(library.getFunction("OrtGetApiBase"));
         need(api && String(api()->GetVersionString()) == entry["version"].toString(), "ONNX Runtime 版本不匹配");
         Ort::InitApi(api()->GetApi(ORT_API_VERSION));
-        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "AIForMusic SCNet");
+        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "AIForMusic stems");
         environment->DisableTelemetryEvents();
         gpu = useGpu; threads = requestedThreads;
         createSession();
     }
-    explicit Impl(const File& application, const String& id, int threadCount, const String& provider)
-        : input(4 * plane), folder(application), requestedThreads(jlimit(1, 16, threadCount)) {
+    explicit Impl(const File& application, const String& id, int threadCount, const String& provider, const File& storage)
+        : vocalModel(id == "kim-mel-roformer"), fftSize(vocalModel ? 2048 : 4096),
+          hop(vocalModel ? 441 : 1024), bins(fftSize / 2 + 1), frames(vocalModel ? 801 : 476),
+          plane(bins * frames), samples(vocalModel ? vocalSegmentSamples : segmentSamples),
+          paddedSamples((frames - 1) * hop), sourceCount(vocalModel ? 1 : 4), fft(vocalModel ? 11 : 12),
+          window((size_t)fftSize, 1.f), input(4 * plane), folder(application), requestedThreads(jlimit(1, 16, threadCount)) {
         // The large model's metacommand implementations raise the GTX 1060
         // working-set peak. Shader operators retain float32 quality with a
         // modest execution-time cost and lower host memory use.
-        disableMetacommands = id == "scnet-large";
+        disableMetacommands = id == "scnet-large" || vocalModel;
 #if AFM_STEMS_TESTS
         allocationFailureTest = SystemStats::getEnvironmentVariable("AFM_STEMS_TEST_GPU_OOM", "");
         disableDmlArena = SystemStats::getEnvironmentVariable("AFM_STEMS_TEST_DISABLE_DML_ARENA", "0") == "1";
 #endif
-        need(id == "scnet" || id == "scnet-large", "未知的音轨分离模型");
+        need(id == "scnet" || id == "scnet-large" || vocalModel, "未知的音轨分离模型");
         manifest = JSON::parse(folder.getChildFile("models/manifest.json"));
         need((int)manifest["version"] == 1, "模型清单无效");
-        var entry;
-        const auto models = manifest["models"];
-        for (int i = 0; i < models.size(); ++i)
-            if (models[i]["id"].toString() == id) entry = models[i];
+        const auto entry = modelInfo(application, id);
         need(entry.isObject(), "缺少音轨分离模型清单");
-        model = folder.getChildFile("models").getChildFile(entry["file"].toString());
+        model = modelFile(application, storage, entry);
         verify(model, entry);
-        if (provider != "cpu") {
+        if (vocalModel) {
+            for (int i = 0; i < fftSize; ++i)
+                window[(size_t)i] = (float)(.5 - .5 * std::cos(MathConstants<double>::twoPi * i / fftSize));
+        }
+        // Kim's graph can exhaust system commit on the reference GTX 1060
+        // during DirectML initialization. Auto uses CPU for this model.
+        if (provider != "cpu" && (!vocalModel || provider == "directml")) {
             try { loadRuntime(true); return; }
             catch (const std::exception& error) { fallback = String::fromUTF8(error.what()); }
         }
@@ -136,8 +147,8 @@ struct SCNet::Impl {
     }
 };
 
-SCNet::SCNet(const File& folder, const String& id, int threads, const String& provider)
-    : impl(std::make_unique<Impl>(folder, id, threads, provider)) {}
+SCNet::SCNet(const File& folder, const String& id, int threads, const String& provider, const File& storage)
+    : impl(std::make_unique<Impl>(folder, id, threads, provider, storage)) {}
 SCNet::~SCNet() = default;
 void SCNet::setThreads(int count) {
     impl->requestedThreads = jlimit(1, 16, count);
@@ -165,10 +176,15 @@ var SCNet::executionInfo() const {
 
 Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) try {
     const auto transformBegan = std::chrono::steady_clock::now();
-    need(audio[0].size() == segmentSamples && audio[1].size() == segmentSamples, "SCNet 分段长度无效");
-    std::array<float, fftSize * 2> work{};
-    // SCNet.forward first appends zeros to 486400 samples, then torch.stft
-    // centers with reflection. Rectangular window and norm='ortho'.
+    const int fftSize = impl->fftSize, hop = impl->hop;
+    const int bins = impl->bins, frames = impl->frames, plane = impl->plane;
+    const int samples = impl->samples, paddedSamples = impl->paddedSamples, sourceCount = impl->sourceCount;
+    const bool vocalModel = impl->vocalModel;
+    const float scale = vocalModel ? 1.f : 64.f;
+    need(audio[0].size() == (size_t)samples && audio[1].size() == (size_t)samples, "分离模型分段长度无效");
+    std::array<float, 4096 * 2> work{};
+    // SCNet appends zeros and uses an orthonormal rectangular window.
+    // Kim uses the unnormalized periodic Hann transform with centered reflection.
     for (int c = 0; c < 2; ++c) {
         for (int t = 0; t < frames; ++t) {
             work.fill(0);
@@ -176,18 +192,19 @@ Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) 
                 int i = t * hop + j - fftSize / 2;
                 if (i < 0) i = -i;
                 if (i >= paddedSamples) i = 2 * paddedSamples - 2 - i;
-                if (i < segmentSamples) work[(size_t)j] = audio[(size_t)c][(size_t)i];
+                if (i < samples) work[(size_t)j] = audio[(size_t)c][(size_t)i] * impl->window[(size_t)j];
             }
             impl->fft.performRealOnlyForwardTransform(work.data(), true);
             for (int f = 0; f < bins; ++f) {
                 const int k = (2*c) * plane + f*frames + t;
-                impl->input[(size_t)k] = work[(size_t)(2*f)] / 64;
-                impl->input[(size_t)(k+plane)] = work[(size_t)(2*f+1)] / 64;
+                impl->input[(size_t)k] = work[(size_t)(2*f)] / scale;
+                impl->input[(size_t)(k+plane)] = work[(size_t)(2*f+1)] / scale;
             }
         }
     }
     stftSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-transformBegan).count();
-    progress(.15, String::fromUTF8(impl->gpu ? "SCNet GPU 推理" : "SCNet CPU 推理"));
+    const auto label = vocalModel ? "Kim Mel-Band RoFormer" : "SCNet";
+    progress(.15, String(label) + String::fromUTF8(impl->gpu ? " GPU 推理" : " CPU 推理"));
     auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const std::array<int64_t, 4> shape{1,4,bins,frames};
     auto input = Ort::Value::CreateTensor<float>(memory, impl->input.data(), impl->input.size(), shape.data(), shape.size());
@@ -213,35 +230,36 @@ Sources SCNet::segment(const Stereo& audio, const analysis::Progress& progress) 
         output = impl->session->Run(Ort::RunOptions{}, ins, &input, 1, outs, 1);
     }
     inferenceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();
-    need(output[0].GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,16,bins,frames}, "SCNet 输出形状无效");
+    need(output[0].GetTensorTypeAndShapeInfo().GetShape() == std::vector<int64_t>{1,sourceCount*4,bins,frames},
+         "分离模型输出形状无效");
     const auto* z = output[0].GetTensorData<float>();
     const auto inverseBegan = std::chrono::steady_clock::now();
     Sources result;
-    for (int s = 0; s < 4; ++s) for (int c = 0; c < 2; ++c) {
-        // Accumulate in double so overlapping inverse frames do not amplify
-        // float summation error. torch.istft divides by rectangular overlap.
+    for (int s = 0; s < sourceCount; ++s) for (int c = 0; c < 2; ++c) {
+        // The inverse uses the same window and divides by the squared-window overlap envelope.
         std::vector<double> sum((size_t)paddedSamples + fftSize), weight(sum.size());
         for (int t = 0; t < frames; ++t) {
             work.fill(0);
             for (int f = 0; f < bins; ++f) {
                 const int k = 2*(s*2+c)*plane + f*frames+t;
-                work[(size_t)(2*f)] = z[k]*64;
-                work[(size_t)(2*f+1)] = z[k+plane]*64;
+                work[(size_t)(2*f)] = z[k]*scale;
+                work[(size_t)(2*f+1)] = z[k+plane]*scale;
             }
             impl->fft.performRealOnlyInverseTransform(work.data());
             for (int j = 0; j < fftSize; ++j) {
                 const auto i = (size_t)(t*hop+j);
-                sum[i] += work[(size_t)j]; weight[i] += 1;
+                const double w = impl->window[(size_t)j];
+                sum[i] += work[(size_t)j] * w; weight[i] += w * w;
             }
         }
-        auto& target = result[(size_t)s][(size_t)c]; target.resize(segmentSamples);
-        for (int i = 0; i < segmentSamples; ++i) {
+        auto& target = result[(size_t)(vocalModel ? 3 : s)][(size_t)c]; target.resize((size_t)samples);
+        for (int i = 0; i < samples; ++i) {
             const auto k = (size_t)i + fftSize/2;
-            need(weight[k] > 0 && std::isfinite(sum[k]), "SCNet 输出包含无效样本");
+            need(weight[k] > 0 && std::isfinite(sum[k]), "分离模型输出包含无效样本");
             target[(size_t)i] = (float)(sum[k]/weight[k]);
         }
     }
-    progress(1, String::fromUTF8("SCNet 分段完成"));
+    progress(1, String(label) + String::fromUTF8(" 分段完成"));
     istftSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-inverseBegan).count();
     return result;
 } catch (const std::exception& error) {

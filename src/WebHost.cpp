@@ -63,6 +63,7 @@ WebHost::WebHost(Session& s, const String& url) : session(s), devUrl(url),
     addAndMakeVisible(*browser);
     session.onQuitRequested = [this](const var& event) { browser->emitEventIfBrowserIsVisible("afm_quit_requested", event); };
     session.onActivity = [this](const var& event) { browser->emitEventIfBrowserIsVisible("afm_activity", event); };
+    session.onStemModelProgress = [this](const var& event) { browser->emitEventIfBrowserIsVisible("afm_stem_model_progress", event); };
     browser->goToURL(devUrl.isEmpty() ? WebBrowserComponent::getResourceProviderRoot() : devUrl);
     startTimerHz(30);
 }
@@ -70,7 +71,7 @@ double WebHost::uiZoom() const {
     const double v = session.engine.getPropertyStorage().getPropertiesFile().getDoubleValue("AFM_UI_ZOOM", 1.0);
     return v >= 0.5 && v <= 2.0 ? v : 1.0;
 }
-WebHost::~WebHost() { stopTimer(); session.onQuitRequested = {}; session.onActivity = {}; chooser.reset(); browser.reset(); }
+WebHost::~WebHost() { stopTimer(); session.onQuitRequested = {}; session.onActivity = {}; session.onStemModelProgress = {}; chooser.reset(); browser.reset(); }
 void WebHost::resized() { if (browser) browser->setBounds(getLocalBounds()); }
 void WebHost::paint(Graphics& g) { g.fillAll(Colour(0xff0e1014)); }
 // JUCE forwards focus to WebView2 (MoveFocus) only on a focus *change*, and the

@@ -53,6 +53,7 @@ void Session::updateJob(Job& job) {
     if (job.collected) return;
     if (job.libraryScan) { updateLibraryScan(job); return; }
     if (job.separation) { updateSeparation(job); return; }
+    if (job.stemModelDownload) { updateStemModelDownload(job); return; }
     if (job.pitch) { updatePitch(job); return; }
     if (job.analysis) { updateAnalysis(job); return; }
     if (job.mix) { updateMixJob(job); return; }
@@ -200,6 +201,15 @@ var Session::jobStatus(const String& id) {
             status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
             status.getDynamicObject()->setProperty("message", progress["message"]);
             status.getDynamicObject()->setProperty("workerPid", progress["workerPid"]);
+        }
+        if (job->stemModelDownload) {
+            auto* fields = status.getDynamicObject();
+            const auto& transfer = job->stemModelDownload->progress;
+            for (const auto& key : {"id", "state", "receivedBytes", "totalBytes"})
+                fields->setProperty(key, transfer[key]);
+            if (transfer.hasProperty("error")) fields->setProperty("error", transfer["error"]);
+            fields->setProperty("progress", (double)transfer["receivedBytes"] /
+                                std::max(1.0, (double)transfer["totalBytes"]));
         }
         if (job->pitch) {
             const auto progress = JSON::parse(job->pitch->directory.getChildFile("progress.json"));

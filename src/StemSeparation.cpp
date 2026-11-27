@@ -2,9 +2,39 @@
 #include "ClipFades.h"
 #include "TrackFolders.h"
 #include "ProjectRecovery.h"
+#include "SCNetInference.h"
 
 namespace afm {
 using namespace juce;
+
+namespace {
+struct StemTier {
+    const char* tier;
+    const char* id;
+    const char* legacyQuality;
+    double secondsPerSegment;
+    int segmentSamples, overlap;
+};
+
+constexpr StemTier stemTiers[] {
+    {"fast", "scnet", "fast", 1.2, 485100, 4},
+    {"quality", "scnet-large", "high", 3.0, 485100, 4},
+    {"vocals", "kim-mel-roformer", "vocals", 8.0, 352800, 2}
+};
+
+const StemTier& stemTier(const var& params, const String& legacyQuality) {
+    if (params.hasProperty("tier")) {
+        const auto requested = params["tier"].toString();
+        for (const auto& entry : stemTiers) if (requested == entry.tier) return entry;
+        analysis::need(false, String::fromUTF8("请选择有效的音轨分离档位"));
+    }
+    return stemTiers[legacyQuality == "high" ? 1 : 0];
+}
+
+File applicationFolder() {
+    return File::getSpecialLocation(File::currentExecutableFile).getParentDirectory();
+}
+}
 
 void Session::updateSeparationPolicy() {
     if (!edit) return;
@@ -136,35 +166,161 @@ void Session::updateSeparation(Job& job) {
     job.result=result;job.collected=true;cleanSeparation(job);
 }
 
+void Session::cleanStemModelDownload(Job& job) {
+    const auto folder = job.stemModelDownload->directory;
+    if (folder.isAChildOf(root.getChildFile(".runtime")) && folder.getFileName() == "stem-model-" + job.id)
+        folder.deleteRecursively();
+}
+
+void Session::updateStemModelDownload(Job& job) {
+    auto& data = *job.stemModelDownload;
+    const auto latest = JSON::parse(data.directory.getChildFile("transfer.json"));
+    auto* fields = data.progress.getDynamicObject();
+    bool changed = false;
+    if (latest.isObject() && (latest["receivedBytes"] != data.progress["receivedBytes"]
+                             || latest["state"] != data.progress["state"])) {
+        fields->setProperty("receivedBytes", latest["receivedBytes"]);
+        fields->setProperty("state", latest["state"]);
+        changed = true;
+    }
+    if (!job.process.isRunning()) {
+        job.result = JSON::parse(job.resultFile);
+        if (!job.result.isObject())
+            job.result = object({{"ok", false}, {"error", String::fromUTF8("模型下载进程已退出")}});
+        if ((bool)job.result["ok"]) {
+            fields->setProperty("state", "completed");
+            fields->setProperty("receivedBytes", data.progress["totalBytes"]);
+        } else {
+            const bool cancelled = (bool)job.result["cancelled"] || data.directory.getChildFile("cancel").existsAsFile();
+            fields->setProperty("state", cancelled ? "cancelled" : "failed");
+            fields->setProperty("error", job.result["error"]);
+            const auto partial = job.outputFile.getSiblingFile(job.outputFile.getFileName() + ".part");
+            fields->setProperty("receivedBytes", partial.getSize());
+        }
+        job.collected = true;
+        cleanStemModelDownload(job);
+        changed = true;
+    }
+    if (changed && onStemModelProgress) onStemModelProgress(data.progress.clone());
+}
+
 var Session::executeSeparation(const String& method,const var& p) {
+    if (method == "stems.models_status") {
+        const auto application = applicationFolder(), storage = root.getChildFile("Models");
+        const auto calibration = JSON::parse(root.getChildFile(".runtime/stem-speeds.json"));
+        Array<var> tiers;
+        for (const auto& tier : stemTiers) {
+            const auto model = stems::modelInfo(application, tier.id);
+            require(model.isObject(), String::fromUTF8("缺少音轨分离模型清单"));
+            const auto file = stems::modelFile(application, storage, model);
+            const auto point = calibration[Identifier(String(tier.legacyQuality) + "-stopped")];
+            const bool measured = point.isObject() && point["cpu"].toString() == SystemStats::getCpuModel();
+            const double perSegment = measured ? (double)point["segmentSeconds"] : tier.secondsPerSegment;
+            const double stepSeconds = (double)tier.segmentSamples / tier.overlap / 44100;
+            const auto starts = std::ceil(60.0 / stepSeconds) + tier.overlap - 1;
+            tiers.add(object({{"tier", tier.tier}, {"id", tier.id}, {"name", model["name"]},
+                {"bytes", model["bytes"]}, {"downloaded", stems::modelPresent(file, model)}, {"bundled", model["bundled"]},
+                {"estimatedSecondsPerMinute", (measured ? (double)point["fixedSeconds"] : 6.0) + starts * perSegment},
+                {"estimatedMeasured", measured}}));
+        }
+        return object({{"tiers", tiers}});
+    }
+    if (method == "stems.model_download") {
+        const auto id = stringField(p, "id");
+        const auto application = applicationFolder(), storage = root.getChildFile("Models");
+        const auto model = stems::modelInfo(application, id);
+        require(model.isObject() && !(bool)model["bundled"], String::fromUTF8("分离模型不可按需下载"));
+        for (auto& existing : jobs) {
+            updateJob(*existing);
+            if (existing->stemModelDownload && !existing->collected) {
+                require(existing->stemModelDownload->progress["id"].toString() == id, String::fromUTF8("请等待其他模型下载完成"));
+                return object({{"jobId", existing->id}, {"id", id}});
+            }
+        }
+        auto job = std::make_unique<Job>();
+        job->id = Uuid().toString();
+        job->kind = "stem_model_download";
+        job->outputFile = stems::modelFile(application, storage, model);
+        job->stemModelDownload = std::make_unique<StemModelDownload>();
+        auto& data = *job->stemModelDownload;
+        data.directory = root.getChildFile(".runtime/stem-model-" + job->id);
+        data.progress = object({{"jobId", job->id}, {"id", id}, {"state", "downloading"},
+                                {"receivedBytes", 0}, {"totalBytes", model["bytes"]}});
+        job->resultFile = data.directory.getChildFile("result.json");
+        const auto config = data.directory.getChildFile("config.json");
+        try {
+            require(data.directory.createDirectory().wasOk(), String::fromUTF8("无法创建模型下载任务目录"));
+            require(config.replaceWithText(JSON::toString(object({{"method", method}, {"id", id},
+                {"modelStorage", storage.getFullPathName()}, {"transferFile", data.directory.getChildFile("transfer.json").getFullPathName()},
+                {"progressFile", data.directory.getChildFile("progress.json").getFullPathName()},
+                {"cancelFile", data.directory.getChildFile("cancel").getFullPathName()}}))), String::fromUTF8("无法保存模型下载任务"));
+            require(job->process.start(StringArray{File::getSpecialLocation(File::currentExecutableFile).getFullPathName(),
+                "--analysis-worker", config.getFullPathName(), job->resultFile.getFullPathName()}, 0), String::fromUTF8("无法启动模型下载"));
+        } catch (...) {
+            cleanStemModelDownload(*job);
+            throw;
+        }
+        if (jobs.size() >= 10) {
+            const auto old = std::find_if(jobs.begin(), jobs.end(), [](const auto& previous) { return previous->collected; });
+            if (old != jobs.end()) jobs.erase(old);
+        }
+        auto started = object({{"jobId", job->id}, {"id", id}});
+        jobs.push_back(std::move(job));
+        if (onStemModelProgress) onStemModelProgress(data.progress.clone());
+        return started;
+    }
     if(method=="stems.estimate") {
         auto* source=dynamic_cast<te::WaveAudioClip*>(clip(stringField(p,"clipId")));
         require(source,String::fromUTF8("请选择音频片段"));
-        const String quality=p["quality"].toString()=="high"?"high":"fast";
+        const auto& tier = stemTier(p, p["quality"].toString());
         const bool realtime=edit->getTransport().isPlaying()||edit->getTransport().isRecording();
         const double seconds=source->getPosition().getLength().inSeconds();
-        const int n=std::max(1,(int)std::llround(seconds*44100)),segment=485100,step=segment/4,border=segment-step;
-        const int padded=n+(n>2*border?2*border:0);
-        const int segments=std::max(1,(int)std::ceil((padded-segment)/(double)step)+1);
+        const int n=std::max(1,(int)std::llround(seconds*44100)),segment=tier.segmentSamples,
+            step=segment/tier.overlap,border=segment-step;
+        const bool reflected = n > 2 * border;
+        const int segments = String(tier.tier) == "vocals"
+            ? (int)std::ceil((n + (reflected ? border : 0)) / (double)step)
+            : std::max(1, (int)std::ceil((n + (reflected ? 2 * border : 0) - segment) / (double)step) + 1);
         const auto calibration=JSON::parse(root.getChildFile(".runtime/stem-speeds.json"));
-        const auto point=calibration[Identifier(quality+(realtime?"-playing":"-stopped"))];
+        const auto point=calibration[Identifier(String(tier.legacyQuality)+(realtime?"-playing":"-stopped"))];
         const bool measured=point.isObject()&&point["cpu"].toString()==SystemStats::getCpuModel();
-        const double perSegment=measured?(double)point["segmentSeconds"]:quality=="high"?3.0:1.2;
+        const double perSegment=measured?(double)point["segmentSeconds"]:tier.secondsPerSegment;
         return object({{"estimatedSeconds",(measured?(double)point["fixedSeconds"]:6.)+segments*perSegment},
             {"measured",measured},{"provider",measured?point["provider"]:var("auto")},{"segments",segments}});
     }
     if(method=="stems.status")return jobStatus(stringField(p,"jobId"));
     if(method=="stems.cancel") {
-        for(auto& job:jobs)if(job->id==stringField(p,"jobId")){require(job->separation && !job->collected,String::fromUTF8("该分离任务已结束"));stopSeparation(*job);return true;}
+        for (auto& job : jobs) if (job->id == stringField(p, "jobId")) {
+            if (job->stemModelDownload) updateJob(*job);
+            require(!job->collected, String::fromUTF8("该分离任务已结束"));
+            if (job->stemModelDownload) {
+                require(job->stemModelDownload->directory.getChildFile("cancel").replaceWithText("cancel"),
+                        String::fromUTF8("无法取消模型下载"));
+                return true;
+            }
+            require(job->separation != nullptr, String::fromUTF8("不是音轨分离任务"));
+            stopSeparation(*job);
+            return true;
+        }
         throw std::runtime_error("音轨分离任务不存在");
     }
     require(method=="stems.separate",String::fromUTF8("未知音轨分离命令"));
     require(!edit->getTransport().isRecording(),String::fromUTF8("请停止录音后再分离音轨"));
     auto* source=dynamic_cast<te::WaveAudioClip*>(clip(stringField(p,"clipId")));require(source,String::fromUTF8("请选择音频片段"));
-    const String mode=p.hasProperty("mode")?stringField(p,"mode"):"four";
     const String quality=p.hasProperty("quality")?stringField(p,"quality"):"fast";
+    const auto& tier = stemTier(p, quality);
+    const bool vocalModel = String(tier.tier) == "vocals";
+    const String mode=p.hasProperty("mode")?stringField(p,"mode"):(vocalModel ? "vocals" : "four");
     require(mode=="four"||mode=="vocals"||mode=="instrumental",String::fromUTF8("请选择四轨、只提取人声或去除人声"));
     require(quality=="fast"||quality=="high",String::fromUTF8("请选择快速或高质量"));
+    require(!vocalModel || mode != "four", String::fromUTF8("人声专用档支持提取人声或伴奏"));
+    const auto storage = root.getChildFile("Models");
+    if (vocalModel) {
+        const auto application = applicationFolder();
+        const auto model = stems::modelInfo(application, tier.id);
+        require(model.isObject() && stems::modelPresent(stems::modelFile(application, storage, model), model),
+                String::fromUTF8("请先下载人声专用分离模型"));
+    }
     const bool lossless=p.hasProperty("lossless")?boolField(p,"lossless"):true;
     for(auto& existing:jobs){updateJob(*existing);require(existing->collected,String::fromUTF8("请等待当前后台任务结束"));}
     AudioFormatManager formats;formats.registerBasicFormats();const File original=source->getCurrentSourceFile();
@@ -197,7 +353,8 @@ var Session::executeSeparation(const String& method,const var& p) {
         const File rendered=data.directory.getChildFile("input.wav");
         job->resultFile=data.directory.getChildFile("render-result.json");
         data.config=object({{"method","stems.separate"},{"path",rendered.getFullPathName()},{"firstFrame",prelude},{"frames",frames},
-            {"sampleRate",rate},{"channels",channels},{"mode",mode},{"quality",quality},{"lossless",lossless},
+            {"sampleRate",rate},{"channels",channels},{"mode",mode},{"quality",tier.legacyQuality},{"lossless",lossless},
+            {"modelId",tier.id},{"tier",tier.tier},{"modelStorage",storage.getFullPathName()},
             {"realtime",edit->getTransport().isPlaying()||edit->getTransport().isRecording()},
             {"controlFile",data.directory.getChildFile("control.json").getFullPathName()},
             {"outputDirectory",data.directory.getChildFile("output").getFullPathName()},

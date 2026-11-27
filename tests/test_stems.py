@@ -2,15 +2,296 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+import shutil
+import socket
 import struct
+from tempfile import TemporaryDirectory
+from threading import Thread
 import time
 import uuid
 import wave
 
 from test_routing import amplitude, sine
 from test_v3 import ROOT, native_host, stable
+
+
+@contextmanager
+def model_http_server(payload):
+    requests = []
+    fixture = {"corrupt": False}
+    cutoff = len(payload) // 4
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            if self.path != "/model.onnx":
+                self.send_error(404)
+                return
+            byte_range = self.headers.get("Range")
+            requests.append(byte_range)
+            if byte_range is None:
+                start = 0
+                self.send_response(200)
+            else:
+                if not byte_range.startswith("bytes=") or not byte_range.endswith("-"):
+                    self.send_error(416)
+                    return
+                try:
+                    start = int(byte_range[6:-1])
+                except ValueError:
+                    self.send_error(416)
+                    return
+                if not 0 <= start < len(payload):
+                    self.send_error(416)
+                    return
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+            self.send_header("Content-Length", str(len(payload) - start))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            if len(requests) == 1:
+                self.wfile.write(payload[:cutoff])
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                return
+            body = bytes([payload[0] ^ 1]) + payload[1:] if fixture["corrupt"] else payload
+            self.wfile.write(body[start:])
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/model.onnx", requests, fixture
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def model_download_gate():
+    from unittest.mock import patch
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
+    args = parser.parse_args()
+    original = args.exe.resolve()
+    model_id = "kim-mel-roformer"
+    payload = bytes(range(256)) * 4096
+    digest = hashlib.sha256(payload).hexdigest()
+    runtime = ROOT / ".runtime"
+    runtime.mkdir(exist_ok=True)
+    workspace = None
+    with TemporaryDirectory(prefix="stem-http-", dir=runtime) as temp, model_http_server(payload) as server:
+        url, requests, fixture = server
+        application = Path(temp)
+        exe = application / original.name
+        shutil.copy2(original, exe)
+        for dll in original.parent.glob("*.dll"):
+            shutil.copy2(dll, application / dll.name)
+        shutil.copytree(original.parent / "models", application / "models")
+        manifest_path = application / "models/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        optional = next(item for item in manifest["optionalStemModels"] if item["id"] == model_id)
+        optional.update(bytes=len(payload), sha256=digest, url="https://invalid.invalid/model.onnx")
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        try:
+            with patch.dict(os.environ, {"AFM_STEMS_TEST_DOWNLOAD_URL": url}), native_host(exe, inputs=True) as host:
+                workspace = host.workspace
+                model = workspace / "Models" / optional["file"]
+                partial = model.with_name(model.name + ".part")
+                revision = host.read()["revision"]
+
+                def status():
+                    models = host.read("stems.models_status")["tiers"]
+                    assert [entry["tier"] for entry in models] == ["fast", "quality", "vocals"], models
+                    return models[-1]
+
+                def download():
+                    started = host.read("stems.model_download", {"id": model_id})
+                    assert started["id"] == model_id
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        job = host.read("stems.status", {"jobId": started["jobId"]})
+                        assert job["kind"] == "stem_model_download" and job["id"] == model_id, job
+                        assert job["totalBytes"] == len(payload), job
+                        if not job["running"]:
+                            return job
+                        time.sleep(0.05)
+                    raise AssertionError("Model download did not finish")
+
+                assert not status()["downloaded"] and requests == []
+                interrupted = download()
+                assert interrupted["state"] == "failed" and not interrupted["result"]["ok"], interrupted
+                assert not model.exists() and 0 < partial.stat().st_size < len(payload)
+                resumed_from = partial.stat().st_size
+                resumed = download()
+                assert resumed["state"] == "completed" and resumed["receivedBytes"] == len(payload), resumed
+                assert requests == [None, f"bytes={resumed_from}-"], requests
+                assert model.read_bytes() == payload and status()["downloaded"] and not partial.exists()
+                assert download()["result"]["cached"] and len(requests) == 2
+
+                model.unlink()
+                fixture["corrupt"] = True
+                tampered = download()
+                assert tampered["state"] == "failed" and "SHA-256" in tampered["result"]["error"], tampered
+                assert tampered["error"] == tampered["result"]["error"], tampered
+                assert not model.exists() and not partial.exists() and not status()["downloaded"]
+                assert requests == [None, f"bytes={resumed_from}-", None], requests
+                assert host.read()["revision"] == revision
+        finally:
+            if workspace is not None:
+                assert workspace.resolve().is_relative_to(runtime.resolve())
+                shutil.rmtree(workspace)
+    summary = {"ok": True, "checks": ["explicit_download", "interrupted_transfer", "range_resume",
+                                     "verified_cache_reuse", "same_length_tampering", "revision_preserved"]}
+    (runtime / "stem-model-download.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(json.dumps(summary))
+
+
+def vocals_gate():
+    from unittest.mock import patch
+    from test_stem_integration import fixture, metrics, no_scratch, np, samples, start, wait
+    from test_v3 import wait_until
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--fallback-only", action="store_true")
+    args = parser.parse_args()
+    runtime = ROOT / ".runtime"
+    manifest = json.loads((args.exe.resolve().parent / "models/manifest.json").read_text(encoding="utf-8-sig"))
+    model = next(row for row in manifest["optionalStemModels"] if row["id"] == "kim-mel-roformer")
+    with args.model.open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == model["sha256"]
+    assert args.model.stat().st_size == model["bytes"]
+    workspace = None
+    checks = []
+
+    def active(host, job):
+        status = host.read("stems.status", {"jobId": job})
+        inference_messages = ("Kim Mel-Band RoFormer CPU 推理", "Kim Mel-Band RoFormer GPU 推理")
+        return status if status["running"] and status.get("message") in inference_messages else None
+
+    changes = {"AFM_STEMS_PROVIDER": "auto", "AFM_STEMS_TEST_GPU_OOM": ""}
+    if args.fallback_only:
+        changes["AFM_STEMS_PROVIDER"] = "directml"
+        changes["AFM_STEMS_TEST_GPU_OOM"] = "initialization"
+    try:
+        with patch.dict(os.environ, changes), native_host(args.exe, inputs=True, audio_config={}) as host:
+            workspace = host.workspace
+            short_track, clip, _ = fixture(host, rate=48000, seconds=8, start=0)
+            assert host.read("stems.estimate", {"clipId": clip, "tier": "vocals"})["segments"] == 2
+            status = host.read("stems.models_status")["tiers"][-1]
+            assert status["id"] == model["id"] and not status["downloaded"], status
+            before = host.read()
+            rejected = host.client.request("stems.separate", {"clipId": clip, "tier": "vocals"},
+                                           expected_revision=before["revision"])
+            assert not rejected["ok"] and "下载" in rejected["error"], rejected
+            assert host.read()["revision"] == before["revision"] and not (workspace / "Models").exists()
+            checks.append("missing_model_requires_explicit_download")
+
+            target = workspace / "Models" / model["file"]
+            target.parent.mkdir()
+            shutil.copyfile(args.model, target)
+            assert host.read("stems.models_status")["tiers"][-1]["downloaded"]
+            if args.fallback_only:
+                result, observed = wait(host, start(host, clip, tier="vocals", mode="instrumental"))
+                assert result["ok"] and result["execution"]["provider"] == "CPUExecutionProvider", result
+                assert "Injected DirectML" in result["execution"]["fallbackReason"], result
+                assert set(samples(result)) == {"instrumental"}, result
+                assert result["maximumReconstructionError"] <= 1e-6, result
+                checks.extend(["injected_directml_failure_retries_on_cpu", "instrumental_only"])
+                report = {"result": result, "observed": observed}
+            else:
+                with target.open("r+b") as stream:
+                    first = stream.read(1)
+                    stream.seek(0)
+                    stream.write(bytes([first[0] ^ 1]))
+                rejected, _ = wait(host, start(host, clip, tier="vocals"))
+                assert not rejected["ok"] and "SHA-256" in rejected["error"], rejected
+                with target.open("r+b") as stream:
+                    stream.write(first)
+                no_scratch(host)
+                checks.append("tampered_model_refuses_inference")
+
+                for phase in ("cancel", "clip", "file"):
+                    job = start(host, clip, tier="vocals")
+                    wait_until(lambda: active(host, job), "Kim inference did not start", timeout=120)
+                    if phase == "clip":
+                        host.edit("clip.audio_set", dict(clipId=clip, gainDb=-3))
+                    elif phase == "file":
+                        source_clip = next(item for item in host.track(short_track)["clips"] if item["id"] == clip)
+                        source_file = Path(source_clip["file"]).resolve()
+                        assert source_file.is_relative_to(workspace.resolve())
+                        stats = source_file.stat()
+                        os.utime(source_file, ns=(stats.st_atime_ns, stats.st_mtime_ns + 2_000_000_000))
+                    else:
+                        host.read("stems.cancel", {"jobId": job})
+                    expected = stable(host.read()["tracks"])
+                    result, _ = wait(host, job)
+                    assert not result["ok"] and result["cancelled"] == (phase == "cancel"), result
+                    assert stable(host.read()["tracks"]) == expected
+                    no_scratch(host)
+                checks.extend(["cancel_during_inference", "changed_clip_refuses_publication",
+                               "changed_source_file_refuses_publication"])
+
+                host.edit("track.delete", {"trackId": short_track})
+                track, clip, truth = fixture(host, rate=48000, seconds=60, start=0,
+                                             source_name="One minute.wav")
+                unrelated = host.edit("track.add", {"kind": "audio", "name": "Playback updates"})["trackId"]
+                host.edit("transport.loop", dict(startBeat=0, endBeat=120, enabled=True))
+                host.edit("transport.play")
+                time.sleep(.3)
+                initial = metrics(host)
+                started = time.monotonic()
+                job = start(host, clip, tier="vocals")
+                for index in range(80):
+                    host.edit("track.rename", {"trackId": unrelated, "name": f"Playback update {index}"})
+                    time.sleep(.25)
+                result, observed = wait(host, job, timeout=1800)
+                time.sleep(.5)
+                final = metrics(host)
+                elapsed = time.monotonic() - started
+                published = host.read()
+                assert published["playing"]
+                assert result["ok"] and result["tier"] == "vocals" and result["model"] == model["id"], result
+                assert result["execution"]["provider"] == "CPUExecutionProvider", result
+                assert result["frames"] == truth.shape[0], result
+                values = samples(result)
+                assert set(values) == {"vocals", "instrumental"}
+                error = float(np.abs(sum(values.values()) - truth).max())
+                assert error <= 1e-6 and result["maximumReconstructionError"] <= 1e-6, (error, result)
+                assert result["peakWorkingSetBytes"] <= 8_000_000_000, result
+                assert result["elapsedSeconds"] <= 600, result
+                assert final["callbackOverruns"] == initial["callbackOverruns"] and final["captureOverflows"] == 0
+                assert final["frames"] - initial["frames"] >= max(19, elapsed - .7) * 48000
+                assert next(item for item in host.track(track)["clips"] if item["id"] == clip)["muted"]
+                # Stopping transport adds its own undo action.
+                assert published["undo"] == "stems.separate", published["undo"]
+                host.edit("edit.undo")
+                assert not any(item["id"] == result["folderId"] for item in host.read()["tracks"])
+                assert not next(item for item in host.track(track)["clips"] if item["id"] == clip)["muted"]
+                host.edit("transport.stop")
+                checks.extend(["cpu_default_provider", "one_minute_playback", "lossless_reconstruction", "single_undo"])
+                report = {"result": result, "observed": observed, "audioSeconds": 60, "sampleRate": 48000,
+                          "endToEndSeconds": result["elapsedSeconds"], "peakWorkingSetBytes": result["peakWorkingSetBytes"],
+                          "maximumReconstructionError": error, "callbackOverruns": 0, "captureOverflows": 0}
+            no_scratch(host)
+    finally:
+        if workspace is not None:
+            assert workspace.resolve().is_relative_to(runtime.resolve())
+            shutil.rmtree(workspace)
+    report.update(ok=True, checks=checks)
+    label = "fallback" if args.fallback_only else "playback"
+    (runtime / f"stem-vocals-{label}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps({"ok": True, "checks": checks, "report": f"stem-vocals-{label}.json"}))
 
 
 def float_wav(path, channels=2):
@@ -199,6 +480,15 @@ if __name__ == "__main__":
     import sys
     if '--separation' in sys.argv:
         sys.argv.remove('--separation')
+        if '--stage' in sys.argv and sys.argv[sys.argv.index('--stage') + 1] == 'model-download':
+            index = sys.argv.index('--stage')
+            del sys.argv[index:index + 2]
+            raise SystemExit(model_download_gate())
+        if '--stage' in sys.argv and sys.argv[sys.argv.index('--stage') + 1] == 'vocals':
+            index = sys.argv.index('--stage')
+            del sys.argv[index:index + 2]
+            from realtime_lock import realtime_suite
+            raise SystemExit(realtime_suite()(vocals_gate)())
         if '--stage' in sys.argv and sys.argv[sys.argv.index('--stage') + 1] == 'integration':
             index = sys.argv.index('--stage')
             del sys.argv[index:index + 2]

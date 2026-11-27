@@ -9,7 +9,9 @@ AI 演奏员（鼓手、贝斯、键盘）已完成阶段 A（`0cd6852`）、阶
 音频片段右键“分离音轨…”提供四轨、只提取人声和去除人声。快速档采用 SCNet INT8，
 高质量档采用 SCNet-large INT8，均为作者明确授予 MIT 的权重并附带本地 SHA-256 校验。
 结果按原位置放入新的文件夹轨，保留淡入淡出；默认无损重建、原片段静音保留，支持
-单步撤销和取消。也可用 MCP `stems.separate/status/cancel`。
+单步撤销和取消。MCP `stems.separate` 还支持 `tier="vocals"`，使用 Kim Mel-Band RoFormer
+提取人声或伴奏。通过 `stems.models_status` 查询体积和可用性，首次使用前显式调用
+`stems.model_download` 下载。任务进度和取消沿用 `stems.status/cancel`。
 来源、数据集限制、门槛和性能见 [音轨分离](docs/stem-separation.md)。
 
 本轮 P1 收尾的验收标准为 44 通过、1 项真实商业 ARA2 插件待验证、0 失败；该待验证
