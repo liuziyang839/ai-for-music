@@ -1337,7 +1337,10 @@ var Session::request(const var& envelope, Source source) {
             edit->getUndoManager().beginNewTransaction();
             publishFollowActionPlan(*edit);
         }
-        return report(object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String::fromUTF8(e.what())}}));
+        auto failure = object({{"id", id}, {"ok", false}, {"revision", revision}, {"error", String::fromUTF8(e.what())}});
+        if (dynamic_cast<const sampleEditor::RangeUnmappable*>(&e))
+            failure.getDynamicObject()->setProperty("errorCode", "range_unmappable");
+        return report(failure);
     }
 }
 }
