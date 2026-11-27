@@ -123,11 +123,54 @@ SDR 使用 fast-bss-eval 0.1.4、512 抽头失真滤波器、固定分轨对应�
 
 ## 复验
 
+### 2026-11-19 A/B 通道复验
+
+在 `9643d8f` 的独立工作树重构建后，以一分钟 48 kHz 素材测量了两档的完整分离与工程发布。
+全程持续播放，执行 80 次编辑。实际后端均为 GTX 1060 上的 DirectML。
+
+| 现有档位 | 完整任务墙钟（秒） | 秒/分钟音频 | 峰值工作集 | 播放回调超时 / 捕获溢出 |
+|---|---:|---:|---:|---:|
+| 快速 SCNet | 44.219 | 43.534 | 784,326,656 B | 0 / 0 |
+| 高质量 SCNet-large | 108.782 | 108.147 | 2,304,552,960 B | 0 / 0 |
+
+真实曲目先导试验、候选权重大小及来源见 [M2-1 A/B 报告](research/stem-ab-2026-11.md)。
+用户自用研究评测中的用途限制见 [第三方声明](../THIRD_PARTY_NOTICES.md#stem-separation-research)。
+当前真实曲集覆盖、候选 DirectML 和逐段量化对照仍待验收。
+
+### 三档模型与下载
+
+`stems.separate` 可显式设置 `tier: "fast" | "quality" | "vocals"`。快速档继续使用 SCNet，
+高质量档继续使用 SCNet-large。16 首 MUSDB18-HQ 的四轨候选最高仅领先 SCNet-large
+0.26 dB，未达到 0.5 dB 更换门槛。人声专用档使用 Kim Mel-Band RoFormer。
+它只预测人声，伴奏由同采样率的对齐输入减去人声得到。输出可选人声加伴奏或仅伴奏。
+[A/B 报告](research/stem-ab-2026-11.md)
+
+Kim 的按需资产为 464,050,097 B 的 FP16 权重 ONNX，模型以 FP32 进行运算。
+SHA-256 为 `adcbbb826f12453fbb86652b503242d565a9c81cdef1bca2fe0e54752eba91ef`。
+模型文件位于 `<workspace>/Models`，可跨工程使用，宿主更新时也独立保留。
+`stems.models_status` 提供档位和体积，`stems.model_download {id}` 由用户显式发起，
+支持进度、取消和中断续传。完整文件通过哈希校验后才发布。推理进程在每次载入前再次校验。
+[桥接协议](bridge-protocol.md#native-audio-stem-separation) ·
+[固定转换资产](https://huggingface.co/audiojs/mel-roformer/tree/c1aba02c00a0bee852d6754fe6ede8164f90a4b3)
+
+人声档默认在工作进程内使用 ORT CPU。本机 GTX 1060 的 DirectML 初始化在默认配置和
+关闭内存池时均触发 8 GiB 系统提交内存保护。显式请求 DirectML 时仍可回退到 CPU。
+模型输入为 8 秒、44.1 kHz
+立体声的复数谱，STFT 和 iSTFT 在 C++ 执行，频带索引、重叠 Mel 频带投影和掩码
+由图中的训练参数决定。分段间隔 4 秒，采用 0.8 秒淡化。模型路径复用现有的撤销、
+取消、源变化拒绝和 GPU 回退机制。
+[Kim 的模型图约定](https://huggingface.co/audiojs/mel-roformer/blob/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/README.md#graph)
+
+### 命令
+
 ```powershell
 $env:AFM_DISABLE_HARDWARE_MIDI='1'
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -SkipUI -TestMidi -AnalysisTests -PitchTests -AraTests
 # 以已有依赖在 ui/ 执行 npm.cmd run build，暂存当前 dist 到 app/ui。
 python tests/test_stems.py --separation --stage integration
+python tests/test_stems.py --separation --stage model-download
+python tests/test_stems.py --separation --stage vocals --model $model
+python tests/test_stems.py --separation --stage vocals --model $model --fallback-only
 python -m unittest discover -s ai -p 'test_*.py'
 python tests/run_p1_regressions.py --stage scnet-stems
 ```
@@ -138,6 +181,28 @@ python tests/run_p1_regressions.py --stage scnet-stems
 检查点。所有普通测试宿主必须遵守 DEVELOPMENT 的硬件隔离约定；不使用实体声卡或
 MIDI，不使用 computer use。最终清理保留报告与压缩证据，移除参考 venv、检查点和原始
 临时目录。真实歌曲、人工听感与实体设备仍不在自动化验收范围内。
+
+`$model` 指向已校验的 Kim ONNX 文件。下载模拟和 GPU 故障注入使用 `-StemTests` 构建。
+播放中人声测试包含一分钟 48 kHz 音频、80 次无关编辑和工程发布，并记录重建误差、
+任务墙钟、峰值工作集和回调计数。
+
+### 一分钟播放中分离实测
+
+三档均使用 60 秒、48 kHz 合成素材和宿主测试音频设备。耗时包含准备、推理、
+写出和工程发布，峰值工作集来自各自的分离进程。
+
+| 档位 | 后端 | 完整任务（秒） | 峰值工作集（GiB） | 回调超时 | 捕获溢出 |
+|---|---|---:|---:|---:|---:|
+| fast | DirectML | 38.29 | 0.74 | 0 | 0 |
+| quality | DirectML | 79.16 | 2.12 | 0 | 0 |
+| vocals | CPU | 253.85 | 2.95 | 0 | 0 |
+
+人声档的逐采样最大重建误差为 `1.77e-8`。单步撤销移除分离文件夹轨并解除原片段静音。
+注入 DirectML 初始化失败后，CPU 完成了仅伴奏输出。以同一批十段合成素材对照 PyTorch，
+FP16 ONNX 的最大 SDR 差为 `0.00555 dB`，原生 CPU 的最大差为 `0.00548 dB`。
+两者分别通过 `0.2 dB` 量化门槛及 `0.5 dB` 原生移植门槛。
+
+### 上一轮两档验收归档
 
 最终恢复默认 Release（`AFM_ENABLE_MIDI_TESTS=OFF`），两档分离、重建、许可证显示及
 无实体 MIDI/音频设备打开的专项冒烟通过。完整 P1/分离验收构建已按 SHA-256 归档，

@@ -71,6 +71,23 @@
       "trainingData": "MUSDB18-HQ (research/educational use restrictions; pretrained weights explicitly MIT)"
     }
   ],
+  "optionalStemModels": [
+    {
+      "id": "kim-mel-roformer",
+      "name": "Kim Mel-Band RoFormer",
+      "version": "c1aba02c00a0bee852d6754fe6ede8164f90a4b3",
+      "url": "https://huggingface.co/audiojs/mel-roformer/resolve/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/mel-roformer.fp16.onnx",
+      "license": "MIT",
+      "licenseUrl": "https://huggingface.co/audiojs/mel-roformer/blob/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/LICENSE",
+      "sourceCheckpointSha256": "87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e",
+      "file": "mel-roformer.fp16.onnx",
+      "sha256": "adcbbb826f12453fbb86652b503242d565a9c81cdef1bca2fe0e54752eba91ef",
+      "bytes": 464050097,
+      "sampleRate": 44100,
+      "segmentSamples": 352800,
+      "sources": ["vocals"]
+    }
+  ],
   "directml": {
     "version": "1.23.0",
     "provider": "DmlExecutionProvider",

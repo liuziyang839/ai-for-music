@@ -2794,24 +2794,45 @@ def cancel_vocal_pitch(job_id: Id) -> dict[str, Any]:
 
 
 @_tool(name="stems.separate")
-def separate_audio_stems(clip_id: Id, mode: Literal["four", "vocals", "instrumental"] = "four",
-                         quality: Literal["fast", "high"] = "fast", lossless: bool = True) -> dict[str, Any]:
-    """Separate the visible audio clip locally. Fast uses SCNet INT8; high uses SCNet-large INT8.
+def separate_audio_stems(clip_id: Id, mode: Literal["four", "vocals", "instrumental"] | None = None,
+                         quality: Literal["fast", "high"] = "fast", lossless: bool = True,
+                         tier: Literal["fast", "quality", "vocals"] | None = None) -> dict[str, Any]:
+    """Separate the visible audio clip locally. Fast and quality use SCNet and SCNet-large INT8.
+    The vocals tier uses Kim Mel-Band RoFormer, requires an explicit model download, and defaults to vocals mode.
     Poll stems.status. Completion creates aligned Assets and an organizational folder, mutes the original,
     and is one undo step. Lossless puts the residual into other/accompaniment. Cancel leaves no partial tracks.
     """
-    return _mutate("stems.separate", {"clipId": clip_id, "mode": mode, "quality": quality, "lossless": lossless})
+    params = {"clipId": clip_id, "quality": quality, "lossless": lossless}
+    if tier is not None:
+        params["tier"] = tier
+    if mode is not None or tier != "vocals":
+        params["mode"] = "four" if mode is None else mode
+    return _mutate("stems.separate", params)
+
+
+@_tool(name="stems.models_status", annotations=READ_ONLY)
+def get_stem_models() -> dict[str, Any]:
+    """List stem models, download sizes and availability, and estimated seconds per minute of audio."""
+    return _read("stems.models_status", {})
+
+
+@_tool(name="stems.model_download")
+def download_stem_model(id: Id) -> dict[str, Any]:
+    """Explicitly download or resume an optional model. This transfers data to workspace Models.
+    Poll stems.status for progress and SHA-256 verification, or use stems.cancel to stop the transfer.
+    """
+    return _read("stems.model_download", {"id": id})
 
 
 @_tool(name="stems.status", annotations=READ_ONLY)
 def get_stem_separation(job_id: Id) -> dict[str, Any]:
-    """Read native separation progress, remaining time, model, output files, and numerical diagnostics."""
+    """Read progress and results for a separation or model download."""
     return _read("stems.status", {"jobId": job_id})
 
 
 @_tool(name="stems.cancel", annotations=READ_ONLY)
 def cancel_stem_separation(job_id: Id) -> dict[str, Any]:
-    """Cancel only this running separation worker and remove its temporary files; project remains unchanged."""
+    """Cancel a running separation or model download. A partial download can be resumed."""
     return {"job_id": job_id, "cancelled": bool(_read("stems.cancel", {"jobId": job_id}))}
 
 

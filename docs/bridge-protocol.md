@@ -1509,11 +1509,32 @@ Combine preserves each lost source's original fader-domain interpolation in a hi
 
 ## Native audio stem separation
 
-`stems.separate {clipId, mode?: "four"|"vocals"|"instrumental", quality?: "fast"|"high", lossless?: boolean}`
+`stems.separate {clipId, mode?: "four"|"vocals"|"instrumental", quality?: "fast"|"high", tier?: "fast"|"quality"|"vocals", lossless?: boolean}`
 returns `{jobId}`. This revisioned start command snapshots only the visible audio clip. Defaults are
-four, fast (SCNet INT8), lossless=true. High uses SCNet-large INT8, not shift averaging.
+four, fast (SCNet INT8), lossless=true. The quality tier uses SCNet-large INT8. An explicit tier
+selects the model when both fields are present. Legacy quality values `fast` and `high` still select
+SCNet and SCNet-large. The vocals tier uses Kim Mel-Band RoFormer and defaults to `mode:"vocals"`.
+It also accepts `mode:"instrumental"`. Its accompaniment is the aligned input less the predicted vocals.
 It starts an owned render/analysis process and publishes all result clips automatically as one undo
 transaction when complete. Ordinary editing and playback continue; recording prevents start/publication.
+
+`stems.estimate {clipId, tier?, quality?}` uses the same tier mapping. It returns the estimated wall
+time and whether the estimate comes from local measurements.
+
+`stems.models_status {}` returns `{tiers: [{tier,id,name,bytes,downloaded,bundled,
+estimatedSecondsPerMinute,estimatedMeasured}]}`. The query checks local file presence and size.
+The worker verifies SHA-256 before each model load. The vocals tier requires an explicit download
+when its model is absent. Its pinned download is 464,050,097 bytes.
+
+`stems.model_download {id}` starts an owned download and returns `{jobId,id}`. A repeat while
+the same model is downloading returns the same job. Optional models are stored in
+`<workspace>/Models`, outside the project Assets. An interrupted transfer leaves a partial file
+that the next explicit request resumes. A complete file is published after a SHA-256 check.
+The WebView receives `afm_stem_model_progress {jobId,id,receivedBytes,totalBytes,state,error?}`.
+States are `downloading`, `verifying`, `completed`, `failed` and `cancelled`. Headless and UI
+clients can poll `stems.status {jobId}` or `jobs.get {jobId}` for the same transfer fields,
+`kind:"stem_model_download"`, `running` and the final `result`. `stems.cancel` also accepts
+a running download ID.
 
 `stems.status {jobId}` (read only) returns `{jobId,kind:"separation",running,progress,message,
 elapsedSeconds,remainingSeconds,workerPid,result}`. `remainingSeconds=0` during initial preparation

@@ -46,7 +46,7 @@ def host(inputs=False):
             shutil.rmtree(directory)
 
 
-def fixture(h,rate=44100,channels=2,seconds=7,start=2):
+def fixture(h,rate=44100,channels=2,seconds=7,start=2,source_name='Synthetic.wav'):
     t=np.arange(round(rate*seconds))/rate
     rng=np.random.default_rng(89117)
     signal=.13*np.sin(2*np.pi*73*t)+.07*np.sin(2*np.pi*311*t)*np.sin(np.pi*2*t)**2
@@ -55,7 +55,7 @@ def fixture(h,rate=44100,channels=2,seconds=7,start=2):
         i=round(at*rate)
         if i<len(signal):signal[i]+=.45
     audio=signal[:,None] if channels==1 else np.stack([signal,signal*.81+.025*np.sin(2*np.pi*509*t)],axis=1)
-    path=h.workspace/'Synthetic.wav';write_audio(path,rate,audio.astype(np.float32))
+    path=h.workspace/source_name;write_audio(path,rate,audio.astype(np.float32))
     track=h.edit('track.add',dict(kind='audio',name='Synthetic separation'))['trackId']
     h.edit('track.gain',dict(trackId=track,db=0));h.edit('track.gain',dict(trackId='master',db=0))
     clip=h.edit('audio.import',dict(trackId=track,path=str(path),startBeat=start))['clipId']

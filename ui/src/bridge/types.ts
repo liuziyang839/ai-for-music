@@ -648,7 +648,7 @@ export type StemMode = "tracks" | "mix_stems";
 
 export interface Job {
   jobId: string;
-  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "analysis" | "mix";
+  kind: "scan" | "render" | "stems" | "track_render" | "separation" | "stem_model_download" | "analysis" | "mix";
   clipId?: string;
   method?: string;
   running: boolean;
@@ -1404,7 +1404,44 @@ export interface Backend {
   on(event: "afm_meters", fn: (m: Meters) => void): () => void;
   on(event: "afm_quit_requested", fn: (event: QuitRequested) => void): () => void;
   on(event: "afm_activity", fn: (a: Activity) => void): () => void;
+  on(event: "afm_stem_model_progress", fn: (p: StemModelProgress) => void): () => void;
 }
+
+export type StemSeparationTier = "fast" | "quality" | "vocals";
+export type StemSeparationMode = "four" | "vocals" | "instrumental";
+
+export interface StemSeparationParams {
+  clipId: string;
+  tier?: StemSeparationTier;
+  mode?: StemSeparationMode;
+  quality?: "fast" | "high";
+  lossless?: boolean;
+}
+
+export interface StemModelStatus {
+  tier: StemSeparationTier;
+  id: string;
+  name: string;
+  bytes: number;
+  downloaded: boolean;
+  bundled: boolean;
+  estimatedSecondsPerMinute: number;
+  estimatedMeasured: boolean;
+}
+
+export interface StemModelProgress {
+  jobId: string;
+  id: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: "downloading" | "verifying" | "completed" | "failed" | "cancelled";
+  error?: string;
+}
+
+export type StemModelDownloadJob = StemModelProgress & Job & {
+  kind: "stem_model_download";
+  progress: number;
+};
 
 /** file.save_text parameters. The native host always asks for the destination. */
 export interface SaveTextParams { suggestedName: string; extension: string; text: string }

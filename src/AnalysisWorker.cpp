@@ -23,6 +23,7 @@ var runWorker(const File& configFile,const File& applicationFolder) {
     try {
         need(config.isObject(),"Invalid analysis configuration");
         if(config["method"].toString()=="stems.separate")return stems::separateFile(config,applicationFolder,progress);
+        if(config["method"].toString()=="stems.model_download")return stems::downloadModel(config,applicationFolder,progress);
         if (config["method"].toString() == "tempo.detect_curve" && config["onsets"].isArray()) {
             std::vector<BeatOnset> onsets;
             for (const auto& row : *config["onsets"].getArray())

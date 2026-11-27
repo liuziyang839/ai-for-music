@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(AIForMusic VERSION 0.1.0 LANGUAGES C CXX)
 option(AFM_ENABLE_MIDI_TESTS "Enable guarded headless MIDI injection/capture" OFF)
-option(AFM_ENABLE_STEM_TESTS "Enable guarded SCNet allocation failure injection" OFF)
+option(AFM_ENABLE_STEM_TESTS "Enable guarded stem allocation failure and loopback download fixtures" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -147,8 +147,9 @@ target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/Pitch
     src/SmartTempo.cpp src/SmartTempoDSP.cpp src/MixAssistant.cpp src/MixAssistantDSP.cpp)
 target_sources(AIForMusic PRIVATE src/AiPlayerEngine.cpp src/AiPlayerContext.cpp src/AiPlayers.cpp)
 target_sources(AIForMusic PRIVATE src/SCNetInference.cpp src/StemWorker.cpp src/StemSeparation.cpp)
-# Scope the application's switch to SCNet; the standalone probe defines its own.
-set_property(SOURCE src/SCNetInference.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+# Scope the application's test switches to stem inference and downloads.
+# The standalone probe defines its own inference switch.
+set_property(SOURCE src/SCNetInference.cpp src/StemWorker.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,AIForMusic>:AFM_STEMS_TESTS=$<BOOL:${AFM_ENABLE_STEM_TESTS}>>")
 set_source_files_properties(src/SCNetInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_sources(AIForMusic PRIVATE src/PitchRender.cpp src/PitchPSOLA.cpp src/PitchEditModel.cpp src/PitchEdits.cpp src/PitchWorker.cpp src/AraEdits.cpp

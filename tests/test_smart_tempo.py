@@ -629,12 +629,17 @@ def performance_gate(exe):
         fixture['audio'] = np.pad(fixture['audio'][:48000 * 60], (0, max(0, 48000 * 60 - len(fixture['audio']))))
         fixture['duration'] = 60
         track, clip = add_audio(h, fixture, 'One minute')
+
+        def callback_metrics():
+            sample = h.metrics()
+            return sample if {'callbackOverruns', 'frames'} <= sample.keys() else None
+
         h.edit('transport.play')
-        before = wait_until(lambda: h.metrics() if 'callbackOverruns' in h.metrics() else None, 'Callback metrics')
+        before = wait_until(callback_metrics, 'Callback metrics before analysis')
         started = time.perf_counter()
         job, result = detect(h, clip)
         wall = time.perf_counter() - started
-        after = h.metrics()
+        after = wait_until(callback_metrics, 'Callback metrics after analysis')
         h.edit('transport.stop')
         overruns = after['callbackOverruns'] - before['callbackOverruns']
         assert result['elapsedSeconds'] <= 3 and wall <= 3, (result, wall)

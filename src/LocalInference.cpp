@@ -1,4 +1,5 @@
 #include "AnalysisTypes.h"
+#include "SCNetInference.h"
 #define ORT_API_MANUAL_INIT
 #include <onnxruntime_cxx_api.h>
 #define NOMINMAX
@@ -129,5 +130,39 @@ ModelOutput runBasicPitch(const Audio& audio, const File& folder, const Progress
     }
     progress(1, "Inference complete");
     return result;
+}
+}
+
+namespace afm::stems {
+using namespace juce;
+
+var modelInfo(const File& application, const String& id) {
+    const auto catalog = analysis::manifest(application);
+    for (const auto* category : {"models", "optionalStemModels"}) {
+        const auto list = catalog[category];
+        if (const auto* entries = list.getArray()) {
+            for (const auto& entry : *entries) {
+                if (entry["id"].toString() != id || !entry["sources"].isArray()) continue;
+                const String name = entry["file"].toString(), hash = entry["sha256"].toString();
+                analysis::need(name.isNotEmpty() && name != "." && name != ".." && name == File::createLegalFileName(name)
+                    && !name.containsAnyOf("/\\:") && (int64)entry["bytes"] > 0
+                    && hash.length() == 64 && hash.containsOnly("0123456789abcdef"), String::fromUTF8("音轨分离模型条目无效"));
+                auto copy = entry.clone();
+                copy.getDynamicObject()->setProperty("bundled", String(category) == "models");
+                return copy;
+            }
+        }
+    }
+    return {};
+}
+
+File modelFile(const File& application, const File& storage, const var& model) {
+    const bool bundled = (bool)model["bundled"];
+    analysis::need(model.isObject() && (bundled || storage != File{}), String::fromUTF8("缺少分离模型目录"));
+    return (bundled ? application.getChildFile("models") : storage).getChildFile(model["file"].toString());
+}
+
+bool modelPresent(const File& file, const var& model) {
+    return file.existsAsFile() && file.getSize() == (int64)model["bytes"];
 }
 }

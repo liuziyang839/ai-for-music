@@ -139,6 +139,110 @@ static void atomicJson(const File& target, const var& value) {
         && temporary.overwriteTargetFileWithTemporary(), "无法更新分离任务状态");
 }
 
+var downloadModel(const var& config, const File& application, const analysis::Progress& progress) {
+    const String id = config["id"].toString();
+    const auto model = modelInfo(application, id);
+    need(model.isObject() && !(bool)model["bundled"], "分离模型不可按需下载");
+    const File storage(config["modelStorage"].toString());
+    need(storage.createDirectory().wasOk(), "无法创建分离模型目录");
+    const File target = modelFile(application, storage, model);
+    const File partial = target.getSiblingFile(target.getFileName() + ".part");
+    const File transfer(config["transferFile"].toString());
+    const int64 total = (int64)model["bytes"];
+    const auto started = Clock::now();
+    const auto publish = [&](int64 received, const char* state, const char* message) {
+        progress(jmin(.99, (double)received / (double)total), String::fromUTF8(message));
+        atomicJson(transfer, record({{"id", id}, {"receivedBytes", received}, {"totalBytes", total}, {"state", state}}));
+    };
+    const auto complete = [&](bool cached) {
+        return record({{"ok", true}, {"id", id}, {"receivedBytes", total}, {"totalBytes", total},
+                       {"cached", cached}, {"seconds", std::chrono::duration<double>(Clock::now() - started).count()}});
+    };
+
+    InterProcessLock lock("AFM-StemModel-" + String::toHexString(target.getFullPathName().toLowerCase().hashCode64()));
+    need(lock.enter(0), "该模型已有下载任务");
+    struct Lease {
+        InterProcessLock& lock;
+        ~Lease() { lock.exit(); }
+    } lease { lock };
+    const String expectedHash = model["sha256"].toString();
+    if (modelPresent(target, model)) {
+        publish(total, "verifying", "正在校验本地模型");
+        if (analysis::sha256(target) == expectedHash) {
+            if (partial.existsAsFile()) partial.deleteFile();
+            return complete(true);
+        }
+        need(target.deleteFile(), "无法移除未通过校验的模型文件");
+    }
+
+    if (partial.existsAsFile() && partial.getSize() > total)
+        need(partial.deleteFile(), "无法移除过大的模型临时文件");
+    int64 received = partial.existsAsFile() ? partial.getSize() : 0;
+    if (received == total && analysis::sha256(partial) != expectedHash) {
+        need(partial.deleteFile(), "无法移除未通过校验的模型临时文件");
+        received = 0;
+    }
+    if (received < total) {
+        String address = model["url"].toString();
+        need(address.startsWith("https://"), "分离模型下载地址无效");
+#if AFM_STEMS_TESTS
+        const auto fixture = SystemStats::getEnvironmentVariable("AFM_STEMS_TEST_DOWNLOAD_URL", "");
+        if (fixture.isNotEmpty()) {
+            const URL testUrl(fixture);
+            need(fixture.startsWith("http://127.0.0.1:") && testUrl.getDomain() == "127.0.0.1"
+                && testUrl.getPort() > 0, "分离模型测试地址无效");
+            address = fixture;
+        }
+#endif
+        WebInputStream incoming(URL(address), false);
+        String headers = "Accept-Encoding: identity\r\n";
+        if (received > 0) headers += "Range: bytes=" + String(received) + "-\r\n";
+        incoming.withConnectionTimeout(15000).withNumRedirectsToFollow(8).withExtraHeaders(headers);
+        publish(received, "downloading", "正在连接分离模型下载");
+        need(incoming.connect(nullptr), "无法连接分离模型下载");
+        const int status = incoming.getStatusCode();
+        if (status == 200) received = 0; // A server may ignore Range and return the entire asset.
+        else if (status == 206 && received > 0) {
+            auto headers = incoming.getResponseHeaders();
+            headers.setIgnoresCase(true);
+            const auto expected = "bytes " + String(received) + "-" + String(total - 1) + "/" + String(total);
+            need(headers.getValue("Content-Range", {}).trim() == expected, "模型下载的续传范围无效");
+        } else {
+            if (status == 416) partial.deleteFile(); // The next explicit attempt starts at zero.
+            analysis::need(false, String::fromUTF8("模型下载请求失败，HTTP ") + String(status));
+        }
+        const int64 advertised = incoming.getTotalLength();
+        need(advertised < 0 || advertised == total - received, "模型下载长度与清单不符");
+        auto output = partial.createOutputStream();
+        need(output && output->setPosition(received) && output->truncate().wasOk(), "无法写入分离模型临时文件");
+        publish(received, "downloading", "正在下载分离模型");
+        auto lastUpdate = Clock::now();
+        std::array<char, 64 * 1024> buffer{};
+        while (received < total) {
+            const int requested = (int)std::min<int64>((int64)buffer.size(), total - received);
+            const int length = incoming.read(buffer.data(), requested);
+            need(length > 0 && length <= requested, "模型下载已中断，可重新发起以续传");
+            need(output->write(buffer.data(), (size_t)length), "无法保存模型下载数据");
+            received += length;
+            if (Clock::now() - lastUpdate >= std::chrono::milliseconds(150)) {
+                publish(received, "downloading", "正在下载分离模型");
+                lastUpdate = Clock::now();
+            }
+        }
+        output->flush();
+        need(output->getStatus().wasOk(), "无法完成分离模型文件写入");
+    }
+
+    publish(total, "verifying", "正在校验分离模型");
+    if (!modelPresent(partial, model) || analysis::sha256(partial) != expectedHash) {
+        partial.deleteFile();
+        need(false, "模型下载 SHA-256 校验失败");
+    }
+    progress(.99, String::fromUTF8("正在保存已校验模型"));
+    need(partial.replaceFileIn(target), "无法保存已校验的分离模型");
+    return complete(false);
+}
+
 var separateFile(const var& config, const File& application, const analysis::Progress& progress) {
     const auto began = Clock::now();
     const File input(config["path"].toString()), directory(config["outputDirectory"].toString());
@@ -147,13 +251,21 @@ var separateFile(const var& config, const File& application, const analysis::Pro
     const int rate = (int)config["sampleRate"], channels = (int)config["channels"], count = (int)config["frames"];
     WaveReader original(input, channels, (int64)config["firstFrame"], count);
     need(original.rate == rate, "音频采样率不匹配");
-    constexpr int block = 16384, step = segmentSamples / 4, border = segmentSamples - step, fade = segmentSamples / 10;
+    const String explicitModel = config["modelId"].toString();
+    const String modelId = explicitModel.isNotEmpty() ? explicitModel
+        : config["quality"].toString() == "high" ? "scnet-large" : "scnet";
+    const bool vocalModel = modelId == "kim-mel-roformer";
+    const int firstStem = vocalModel ? 3 : 0;
+    const String mode = config["mode"].toString();
+    need(!vocalModel || mode == "vocals" || mode == "instrumental", "人声专用档支持提取人声或伴奏");
+    constexpr int block = 16384;
+    const int segmentSamples = vocalModel ? vocalSegmentSamples : afm::stems::segmentSamples;
+    const int step = segmentSamples / (vocalModel ? 2 : 4), border = segmentSamples - step, fade = segmentSamples / 10;
     const int64 internalFrames = std::llround((double)count * sampleRate / rate);
     need(internalFrames > 0 && internalFrames <= std::numeric_limits<int>::max() - 2 * border, "音频长度超出分离范围");
     const int n = (int)internalFrames;
-    const String modelId = config["quality"].toString() == "high" ? "scnet-large" : "scnet";
     const int idleThreads = std::max(1, SystemStats::getNumPhysicalCpus() - 1);
-    const int liveThreads = std::min(2, idleThreads);
+    const int liveThreads = std::min(vocalModel ? 4 : 2, idleThreads);
     bool realtime = (bool)config["realtime"];
     int64 policyRevision = 0, policyPublishedTicks = 0;
     const File control(config["controlFile"].toString());
@@ -172,7 +284,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
     };
     progress(.02, String::fromUTF8("校验并加载音轨分离模型"));
     const auto provider = SystemStats::getEnvironmentVariable("AFM_STEMS_PROVIDER", "auto");
-    SCNet model(application, modelId, readPolicy(), provider);
+    SCNet model(application, modelId, readPolicy(), provider, File(config["modelStorage"].toString()));
 
     // Spool the resampled input once. The second pass preserves the old global
     // mean / sample standard deviation, rather than normalizing per window.
@@ -183,13 +295,14 @@ var separateFile(const var& config, const File& application, const analysis::Pro
         for (int first = 0; first < n; first += block) {
             progress(.03 + .04 * first / n, String::fromUTF8("流式准备音轨"));
             const auto samples = resampler.read(first, std::min(block, n - first));
-            for (size_t i = 0; i < samples[0].size(); ++i) mean += (samples[0][i] + samples[(size_t)(channels - 1)][i]) * .5;
+            if (!vocalModel)
+                for (size_t i = 0; i < samples[0].size(); ++i) mean += (samples[0][i] + samples[(size_t)(channels - 1)][i]) * .5;
             writer.write(samples);
         }
     }
     mean /= n;
     WaveReader audio(resampled, channels);
-    for (int first = 0; first < n; first += block) {
+    for (int first = 0; !vocalModel && first < n; first += block) {
         progress(.07 + .01 * first / n, String::fromUTF8("计算全片段归一化"));
         const auto samples = audio.read(first, std::min(block, n - first));
         for (size_t i = 0; i < samples[0].size(); ++i) {
@@ -197,15 +310,22 @@ var separateFile(const var& config, const File& application, const analysis::Pro
             squares += d * d;
         }
     }
-    const double deviation = std::sqrt(squares / std::max(1, n - 1)) + 1e-8;
+    const double deviation = vocalModel ? 1.0 : std::sqrt(squares / std::max(1, n - 1)) + 1e-8;
     const bool wide = n > 2 * border;
     const int length = n + (wide ? 2 * border : 0);
     std::vector<int> starts;
-    for (int i = 0;; i += step) { starts.push_back(i); if ((int64)i + segmentSamples >= length) break; }
+    if (vocalModel) {
+        // Match the reference's half-window stride. Chunks starting entirely
+        // in the right-hand reflection have no samples in the visible clip.
+        for (int64 i = 0; i < n + (wide ? border : 0); i += step) starts.push_back((int)i);
+    } else {
+        for (int i = 0;; i += step) { starts.push_back(i); if ((int64)i + segmentSamples >= length) break; }
+    }
     std::array<std::unique_ptr<WaveWriter>, 4> spool;
-    for (int s = 0; s < 4; ++s) spool[(size_t)s] = std::make_unique<WaveWriter>(scratch.getChildFile(String(s) + ".wav"), sampleRate, channels);
+    for (int s = firstStem; s < 4; ++s) spool[(size_t)s] = std::make_unique<WaveWriter>(scratch.getChildFile(String(s) + ".wav"), sampleRate, channels);
     std::array<std::vector<std::vector<double>>, 4> sums;
-    for (auto& stem : sums) stem = std::vector<std::vector<double>>((size_t)channels, std::vector<double>(segmentSamples));
+    for (int s = firstStem; s < 4; ++s)
+        sums[(size_t)s] = std::vector<std::vector<double>>((size_t)channels, std::vector<double>(segmentSamples));
     std::vector<double> weights(segmentSamples);
     int produced = 0;
     Array<var> executionSegments, policyHistory;
@@ -217,7 +337,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
     const File execution = directory.getSiblingFile("execution.json");
     const auto publishExecution = [&](int completed) {
         auto info = model.executionInfo(); auto* o = info.getDynamicObject();
-        double average = modelId == "scnet" ? .8 : 2.3;
+        double average = vocalModel ? 8.0 : modelId == "scnet" ? .8 : 2.3;
         if (!times.empty()) {
             const auto from = times.size() > 3 ? times.size() - 3 : 0;
             average = std::accumulate(times.begin() + (ptrdiff_t)from, times.end(), 0.) / (times.size() - from);
@@ -270,7 +390,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
                 // Earlier GPU segments differ numerically from CPU. Rebuild
                 // every output on CPU so the complete files have CPU parity.
                 spool = {};
-                for (int s = 0; s < 4; ++s)
+                for (int s = firstStem; s < 4; ++s)
                     spool[(size_t)s] = std::make_unique<WaveWriter>(scratch.getChildFile(String(s) + ".wav"), sampleRate, channels);
                 for (auto& stem : sums) for (auto& channel : stem) std::fill(channel.begin(), channel.end(), 0.);
                 std::fill(weights.begin(), weights.end(), 0.);
@@ -291,7 +411,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
             if (k > 0 && j < fade) w = (double)j / (fade - 1);
             if (k + 1 < starts.size() && j >= segmentSamples - fade) w = std::min(w, (double)(segmentSamples - 1 - j) / (fade - 1));
             const auto at = (size_t)(dest % segmentSamples); weights[at] += w;
-            for (int s = 0; s < 4; ++s) for (int c = 0; c < channels; ++c) {
+            for (int s = firstStem; s < 4; ++s) for (int c = 0; c < channels; ++c) {
                 double value = output[(size_t)s][(size_t)c][(size_t)j];
                 if (channels == 1) value = .5 * (value + output[(size_t)s][1][(size_t)j]);
                 sums[(size_t)s][(size_t)c][at] += value * w;
@@ -301,7 +421,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
         const int until = k + 1 == starts.size() ? n : jlimit(0, n, starts[k + 1] - (wide ? border : 0));
         while (produced < until) {
             const int size = std::min(block, until - produced);
-            for (int s = 0; s < 4; ++s) {
+            for (int s = firstStem; s < 4; ++s) {
                 Channels samples((size_t)channels, std::vector<float>((size_t)size));
                 for (int i = 0; i < size; ++i) {
                     const auto at = (size_t)((produced + i) % segmentSamples);
@@ -325,11 +445,11 @@ var separateFile(const var& config, const File& application, const analysis::Pro
 
     std::array<std::unique_ptr<WaveReader>, 4> readers;
     std::array<std::unique_ptr<Resampler>, 4> resamplers;
-    for (int s = 0; s < 4; ++s) {
+    for (int s = firstStem; s < 4; ++s) {
         readers[(size_t)s] = std::make_unique<WaveReader>(scratch.getChildFile(String(s) + ".wav"), channels);
         resamplers[(size_t)s] = std::make_unique<Resampler>(*readers[(size_t)s], rate);
     }
-    const String mode = config["mode"].toString(); const bool lossless = (bool)config["lossless"];
+    const bool lossless = (bool)config["lossless"];
     const StringArray names = mode == "four" ? StringArray{"vocals", "drums", "bass", "other"}
         : mode == "vocals" ? StringArray{"vocals", "instrumental"} : StringArray{"instrumental"};
     std::vector<std::unique_ptr<WaveWriter>> writers;
@@ -344,9 +464,23 @@ var separateFile(const var& config, const File& application, const analysis::Pro
     for (int first = 0; first < count; first += block) {
         progress(.88 + .11 * first / count, String::fromUTF8("流式重采样与保存音轨"));
         const int size = std::min(block, count - first);
+        const auto source = original.read(first, size);
+        if (vocalModel) {
+            const auto vocals = resamplers[3]->read(first, size);
+            Channels accompaniment = source;
+            for (int c = 0; c < channels; ++c) for (int i = 0; i < size; ++i) {
+                const auto ch = (size_t)c, at = (size_t)i;
+                accompaniment[ch][at] = source[ch][at] - vocals[ch][at];
+                const double residual = (double)source[ch][at] - vocals[ch][at] - accompaniment[ch][at];
+                residualPower += residual * residual;
+                error = std::max(error, std::abs(residual));
+            }
+            if (mode == "vocals") writers.front()->write(vocals);
+            writers.back()->write(accompaniment);
+            continue;
+        }
         std::array<Channels, 4> separated;
         for (int s = 0; s < 4; ++s) separated[(size_t)s] = resamplers[(size_t)s]->read(first, size);
-        const auto source = original.read(first, size);
         for (int c = 0; c < channels; ++c) for (int i = 0; i < size; ++i) {
             const auto ch = (size_t)c, at = (size_t)i;
             double sum = 0; for (int s = 0; s < 4; ++s) sum += separated[(size_t)s][ch][at];
@@ -375,7 +509,7 @@ var separateFile(const var& config, const File& application, const analysis::Pro
     Array<var> segmentTimes; for (const auto value : times) segmentTimes.add(value);
     PROCESS_MEMORY_COUNTERS_EX memory{}; memory.cb = sizeof(memory);
     need(GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)), "无法读取内存指标");
-    return record({{"ok", true}, {"files", files}, {"model", modelId}, {"segments", (int)starts.size()},
+    return record({{"ok", true}, {"files", files}, {"model", modelId}, {"tier", config["tier"]}, {"segments", (int)starts.size()},
         {"sampleRate", rate}, {"frames", count}, {"channels", channels}, {"lossless", lossless},
         {"maximumReconstructionError", error}, {"residualRmsDbfs", 20 * std::log10(std::max(1e-30, std::sqrt(residualPower / ((double)count * channels))))},
         {"execution", model.executionInfo()}, {"executionSegments", executionSegments}, {"segmentSeconds", segmentTimes},

@@ -45,7 +45,7 @@ public:
     var transportSnapshot() const;
     te::Edit& monitoredEdit() const;
     juce::Array<te::InputDevice*> availableInputs() const;
-    std::function<void(const var&)> onActivity, onQuitRequested;
+    std::function<void(const var&)> onActivity, onQuitRequested, onStemModelProgress;
     std::function<void()> onQuitConfirmed;
     // Test-device callbacks quiesce the hosted callback before replacing an Edit.
     std::function<void()> onEditWillChange, onEditDidChange;
@@ -272,6 +272,12 @@ private:
     void stopSeparation(Job&);
     void cleanSeparation(Job&);
     void updateSeparationPolicy();
+    void updateStemModelDownload(Job&);
+    void cleanStemModelDownload(Job&);
+    struct StemModelDownload {
+        juce::File directory;
+        var progress;
+    };
     struct SeparationJob {
         std::unique_ptr<juce::ChildProcess> worker;
         juce::File directory, project, source, snapshot, destination;
@@ -399,6 +405,7 @@ private:
         std::unique_ptr<SlicePads> slicePads;
         std::unique_ptr<AnalysisJob> analysis;
         std::unique_ptr<SeparationJob> separation;
+        std::unique_ptr<StemModelDownload> stemModelDownload;
         std::unique_ptr<PitchJob> pitch;
         std::unique_ptr<MixJob> mix;
         std::shared_ptr<LibraryScan> libraryScan;
