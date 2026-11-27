@@ -4,6 +4,7 @@
 #include "ProjectHistory.h"
 #include "TrackMonitoring.h"
 #include "Commands.h"
+#include "PluginManagement.h"
 #include "AiPlayers.h"
 #include "AraEdits.h"
 #include "RealtimeLatencyProbe.h"
@@ -53,6 +54,9 @@ class DeviceBehaviour final : public te::EngineBehaviour {
 public:
     explicit DeviceBehaviour(bool useAudio) : audio(useAudio) {}
     bool autoInitialiseDeviceManager() override { return audio; }
+    bool shouldLoadPlugin(te::ExternalPlugin& plugin) override {
+        return !isPluginBlocked(plugin) && te::EngineBehaviour::shouldLoadPlugin(plugin);
+    }
     juce::PluginDescription decoratePluginCreationDescription(te::ExternalPlugin& plugin, const juce::PluginDescription& desc) override {
         return isolatedCreationDescription(plugin, desc);
     }
@@ -303,7 +307,10 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     autosaveVersions = jlimit(1, 50, engine.getPropertyStorage().getPropertiesFile().getIntValue("AFM_AUTOSAVE_VERSIONS", 10));
     startTimer(100);
     auto cache = root.getChildFile(".runtime/plugins.xml");
-    if (auto xml = XmlDocument::parse(cache)) engine.getPluginManager().knownPluginList.recreateFromXml(*xml);
+    if (auto xml = XmlDocument::parse(cache)) {
+        engine.getPluginManager().knownPluginList.recreateFromXml(*xml);
+        writePluginCatalog(engine, cache);
+    }
     const auto action = engine.getPropertyStorage().getPropertiesFile().getValue("AFM_STARTUP_ACTION", "hub");
     const auto recent = startupProject != File() ? startupProject : action == "last" ? projectHub::lastProject(root) : File();
     if (recent != File()) {
@@ -456,18 +463,19 @@ void Session::openProject(File path, const var& p) {
     restoreNativeParameterState();
     projectFolder = manifest.getParentDirectory();
     projectId = data["id"].toString();
-    bool resumedPitchCache = false;
     for (auto* track : te::getAudioTracks(*edit)) for (auto* item : track->getClips()) {
         if (auto* wave = dynamic_cast<te::WaveAudioClip*>(item); wave && wave->state.hasProperty("AFM_PITCH_STATE")) {
             const auto cache = wave->state["AFM_PITCH_CACHE"].toString();
             if (wave->state["AFM_PITCH_VERSION"] != wave->state["AFM_PITCH_CACHE_VERSION"]
                 || (cache.isNotEmpty() && !te::SourceFileReference::findFileFromString(*edit, cache).existsAsFile())) {
-                try { executePitch("pitch.render", object({{"clipId", wave->itemID.toString()}})); resumedPitchCache = true; }
+                try { executePitch("pitch.render", object({{"clipId", wave->itemID.toString()}})); }
                 catch (const std::exception&) { /* pitch.get exposes source/cache readiness for recovery. */ }
             }
         }
     }
-    if (resumedPitchCache) edit->getUndoManager().clearUndoHistory();
+    // Deserialisation, processor restore and pending cache work establish the
+    // project's initial state and can create unnamed native transactions.
+    edit->getUndoManager().clearUndoHistory();
     if (nextRecovery) recovery = std::move(nextRecovery);
     resetProjectDirty();
     autosavedRevision = -1; autosavedChange = -1;
@@ -747,6 +755,7 @@ bool Session::isReadOnly(const String& method) {
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
+    if (method == "edit.history" || method == "plugins.manager_list") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
@@ -1117,7 +1126,7 @@ static bool editsMusicalState(const String& method) {
         || method.startsWith("routing.") || method.startsWith("takes.")
         || method == "audio.import" || method == "audio.transient_apply" || (method.startsWith("plugin.") && method != "plugin.editor" && method != "plugin.isolation.reload")
         || method.startsWith("tempo.") || method.startsWith("timesig.") || method == "transport.loop" || method == "transport.metronome"
-        || method == "transport.punch" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
+        || method == "transport.punch" || method == "transport.count_in" || method == "preset.apply" || method == "section.apply" || method.startsWith("warp.")
         || method.startsWith("midi_map.") || method.startsWith("track_versions.") || method == "macro.set" || method == "macro.recall_variation"
         || method == "modulator.configure" || method == "modulator.remove"
         || method.startsWith("rack.") || method == "automation.set" || method.startsWith("automation.point_curve")
@@ -1187,6 +1196,7 @@ var Session::request(const var& envelope, Source source) {
         const bool chainSnapshot = method == "chain.play" || method == "chain.flatten";
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         const bool engineOnly = projectHub::handles(method) || method.startsWith("template.")
+            || method == "plugins.set_state" || method == "plugins.rescan"
             || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
         if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
@@ -1279,8 +1289,10 @@ var Session::request(const var& envelope, Source source) {
             // The next command closes this transaction. Deferred plugin setup
             // belongs to the command which inserted the plugin, not a new undo step.
             if (method == "project.new" || method == "project.create" || method == "project.open"
-                || method == "project.close" || method == "project.version_open" || method == "project.version_restore")
+                || method == "project.close" || method == "project.version_open" || method == "project.version_restore") {
+                edit->getUndoManager().clearUndoHistory();
                 result = snapshot();
+            }
         }
         if (method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty()) {
             drumSaveBurst.revision = revision;
@@ -1296,6 +1308,9 @@ var Session::request(const var& envelope, Source source) {
         responses.emplace_back(id, std::make_pair(fingerprint, response));
         if (responses.size() > 256) responses.pop_front();
         return report(response);
+    } catch (const PluginBlocked&) {
+        return report(object({{"id", id}, {"ok", false}, {"revision", revision},
+            {"error", "Plugin is blocked"}, {"errorCode", "plugin_blocked"}}));
     } catch (const NoMidiInput&) {
         return report(object({{"id", id}, {"ok", false}, {"revision", revision},
             {"error", "no_midi_input"}, {"errorCode", "no_midi_input"}}));

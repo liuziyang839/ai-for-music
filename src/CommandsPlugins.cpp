@@ -11,6 +11,7 @@
 #include "RemotePluginRecovery.h"
 #include "PluginArchitecture.h"
 #include "PluginCatalog.h"
+#include "PluginManagement.h"
 #include "Vst2Migration.h"
 #include "AraEdits.h"
 #include "ChordPads.h"
@@ -58,6 +59,12 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     if (method == "plugin.isolation.status" && !p.hasProperty("instanceId"))
         return object({{"groups", isolationGroups(*edit)}, {"defaultIsolationGrouping", defaultIsolationGrouping(engine)}});
+    if (method == "plugins.manager_list") return pluginManagerList(engine);
+    if (method == "plugins.set_state") {
+        auto row = setPluginManagerState(engine, stringField(p, "key"), stringField(p, "state"));
+        writePluginCatalog(engine, root.getChildFile(".runtime/plugins.xml"));
+        return row;
+    }
     if (method == "plugins.settings" || method == "plugins.settings_set") {
         auto& settings = engine.getPropertyStorage().getPropertiesFile();
         if (method == "plugins.settings_set") {
@@ -91,7 +98,7 @@ var Session::executePlugins(const String& method, const var& p) {
     }
     if (method == "plugins.list") {
         Array<var> list;
-        const auto types = engine.getPluginManager().knownPluginList.getTypes();
+        const auto types = browseablePlugins(engine);
         const bool showAll = p.hasProperty("showAllFormats") ? (bool)p["showAllFormats"]
             : engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_PLUGIN_SHOW_ALL_FORMATS", false);
         for (const auto& d : types) {
@@ -187,8 +194,10 @@ var Session::executePlugins(const String& method, const var& p) {
             instance = edit->getPluginCache().createNewPlugin(xmlType, {});
         } else {
             auto pluginId = stringField(p, "pluginId");
+            if (isPluginBlocked(engine, pluginId)) throw PluginBlocked{};
             for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
                 if (d.createIdentifierString() == pluginId) {
+                    if (isPluginBlocked(engine, d)) throw PluginBlocked{};
                     const auto preference = defaultIsolationGrouping(engine);
                     const auto defaultMode = preference == "format_default"
                         ? String(d.pluginFormatName == "VST" ? "per_instance" : "in_process")
@@ -261,6 +270,7 @@ var Session::executePlugins(const String& method, const var& p) {
                 description = d; found = true; break;
             }
         require(found, "Scan the embedded VST2 DLL before conversion: " + source.binary.getFullPathName());
+        if (isPluginBlocked(engine, description)) throw PluginBlocked{};
         String error;
         auto candidate = remotePlugin::create(description, 48000, 512, error);
         require(candidate != nullptr, "Native VST2 validation failed: " + error);
@@ -349,6 +359,7 @@ var Session::executePlugins(const String& method, const var& p) {
         }
         auto* instance = external->getAudioPluginInstance();
         if (method == "plugin.isolation.reload") {
+            if (isPluginBlocked(*external)) throw PluginBlocked{};
             if (!instance && effectivePluginIsolationMode(*external) == "per_instance") {
                 require(!edit->getTransport().isRecording(),
                     "Initial isolated plugin load failed; stop recording before retrying this instance");
@@ -386,6 +397,7 @@ var Session::executePlugins(const String& method, const var& p) {
             const auto before = effectivePluginIsolationMode(*external);
             const auto previousGrouping = pluginIsolationGrouping(*external);
             if (before == mode && (mode == "in_process" || previousGrouping == grouping)) return pluginIsolationStatus(*external);
+            if (isPluginBlocked(*external)) throw PluginBlocked{};
             auto checkpointWarning = std::make_shared<String>();
             auto switchMode = [this, keepAlive = plug, checkpointWarning](const String& next, const String& nextGrouping) {
                 auto* target = static_cast<te::ExternalPlugin*>(keepAlive.get());

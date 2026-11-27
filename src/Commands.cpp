@@ -84,7 +84,8 @@ var Session::execute(const String& method, const var& p) {
     }
     if (method.startsWith("library.")) return executeLibrary(method, p);
     if (method == "track.freeze" || method == "track.bounce") return startTrackRender(method, p);
-    if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "render.start" || method == "render.cue") return startJob(method, p);
+    if (method == "plugins.scan" || method == "plugins.scan_folder" || method == "plugins.rescan"
+        || method == "render.start" || method == "render.cue") return startJob(method, p);
     if (method == "audio.peaks") return audioPeaks(p);
     if (method == "audio.transients" || method == "audio.transient_preview" || method == "audio.transient_apply")
         return executeTransients(method, p);
@@ -117,7 +118,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("range.")) return executeRange(method, p);
     if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "track.monitor" || method == "transport.record" || method == "transport.punch"
-        || method == "transport.midi_cycle")
+        || method == "transport.midi_cycle" || method == "transport.count_in")
     {
         auto result=executeRecording(method,p);
         if(method=="transport.record")updateSeparationPolicy();
@@ -131,6 +132,7 @@ var Session::execute(const String& method, const var& p) {
         stopTakePreview();
         const bool wasPlaying = transport.isPlaying();
         const bool play = method == "transport.play" || (method == "transport.toggle" && !wasPlaying);
+        if (!play && countInActive()) { stopRecordingPass(); updateSeparationPolicy(); return true; }
         // A completed automation pass is the next undo action after stop.
         if (!play && automationModes && automationModes->finishPass()) {
             transport.stop(false, false);
@@ -422,17 +424,39 @@ var Session::execute(const String& method, const var& p) {
     }
     if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
     if (method.startsWith("plugin.") || method.startsWith("plugins.")) return executePlugins(method, p);
+    if (method == "edit.history") {
+        constexpr int limit = 100;
+        const auto& manager = edit->getUndoManager();
+        auto entries = [&](const StringArray& names, bool undoing) {
+            Array<var> result;
+            for (int i = 0; i < jmin(limit, names.size()); ++i) {
+                const auto at = manager.getLastActionTimeForTransaction(undoing ? -1 - i : i);
+                result.add(object({{"index", i}, {"label", names[i]}, {"at", at.toMilliseconds()}}));
+            }
+            return result;
+        };
+        return object({{"undo", entries(manager.getUndoDescriptions(), true)},
+            {"redo", entries(manager.getRedoDescriptions(), false)}, {"limit", limit}});
+    }
     if (method == "edit.undo" || method == "edit.redo") {
+        const int requested = p.hasProperty("steps") ? integerField(p, "steps", 1, 100) : 1;
         stopTakePreview();
         finishRecording();
         releaseEditChordPads(*edit);
-        const bool possible = method == "edit.undo" ? edit->getUndoManager().canUndo() : edit->getUndoManager().canRedo();
-        if (method == "edit.undo") edit->undo(); else edit->redo();
+        auto& manager = edit->getUndoManager();
+        const bool undoing = method == "edit.undo";
+        int steps = 0;
+        while (steps < requested && (undoing ? manager.canUndo() : manager.canRedo())) {
+            if (undoing) edit->undo(); else edit->redo();
+            // JUCE clears the history if an action could not be applied.
+            if (!(undoing ? manager.canRedo() : manager.canUndo())) break;
+            ++steps;
+        }
         refreshAraClips(*edit);
         syncTrackOutputs(*edit);
         cueListen = syncCueMixRealtime(*edit, cueListen);
         edit->tempoSequence.updateTempoData();
-        return possible;
+        return steps;
     }
     throw std::runtime_error("Unknown method: " + method.toStdString());
 }

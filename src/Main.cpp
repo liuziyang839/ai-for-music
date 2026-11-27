@@ -6,6 +6,7 @@
 #include "CrashDiagnostics.h"
 #include "RemotePluginInstance.h"
 #include "PluginIsolation.h"
+#include "PluginManagement.h"
 #include "PluginArchitecture.h"
 #include "../tests/isolation/EngineGate.h"
 #include "ControlServer.h"
@@ -126,10 +127,7 @@ public:
                 // Offline child processes never read or write the user's engine preferences.
                 worker = std::make_unique<Session>(File(args[1]).getParentDirectory(), false, false,
                     settingsDirectory == File() ? resultFile.getSiblingFile(resultFile.getFileNameWithoutExtension() + ".settings") : settingsDirectory);
-                if (!rendersSlicePads()) {
-                    if (auto catalog = XmlDocument::parse(File(args[5])))
-                        worker->engine.getPluginManager().knownPluginList.recreateFromXml(*catalog);
-                }
+                readWorkerPluginCatalog(worker->engine, File(args[5]), !rendersSlicePads());
                 worker->edit = te::loadEditFromFile(worker->engine, File(args[1]), te::Edit::EditRole::forRendering);
                 require(worker->edit != nullptr, "Could not load render snapshot");
                 prepareTrackOutputs(*worker->edit);

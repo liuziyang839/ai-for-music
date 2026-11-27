@@ -22,6 +22,7 @@ juce::var pluginIsolationStatus(tracktion::ExternalPlugin&);
 bool notePluginIsolationChange(tracktion::ExternalPlugin&);
 void resetPluginCrashObservation(const juce::String& instanceId);
 int previousPluginCrashCount(const juce::PluginDescription&);
+juce::int64 lastPluginCrashAt(const juce::PluginDescription&);
 void setPluginEditorOwner(uintptr_t);
 uintptr_t pluginEditorOwner();
 // Captures the remote coherent recovery point only when it is safe to request native state.

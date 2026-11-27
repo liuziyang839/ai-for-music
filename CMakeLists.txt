@@ -54,7 +54,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-clip-gain-envelope.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-range-automation.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-shaped-automation-playback.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-expression.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-expression.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-record-count-in.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)
@@ -113,7 +114,8 @@ if(NOT AFM_VST2_STATE_PRESENT STREQUAL "0")
 endif()
 # Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
 juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
-foreach(AFM_JUCE_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch juce-isolation-midi-capacity.patch)
+foreach(AFM_JUCE_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch juce-isolation-midi-capacity.patch
+                                juce-undo-history-time.patch)
     set(AFM_JUCE_PATCH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${AFM_JUCE_PATCH}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_JUCE_PATCH_PATH}")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_JUCE_PATCH_PATH}"
@@ -134,7 +136,8 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Mess
     src/DrumRack.cpp src/DrumPattern.cpp src/MultiPattern.cpp src/SamplerDSP.cpp src/SyntheticDrums.cpp src/BuiltinDynamics.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinContinuity.cpp
     src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/Modulators.cpp src/ParallelRacks.cpp src/RackZones.cpp
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp src/MidiTools.cpp src/MidiExpressionEdits.cpp src/LogicalEditor.cpp src/Arpeggiator.cpp src/ChordPads.cpp
-    tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp)
+    tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp
+    src/PluginManagement.cpp)
 set_source_files_properties(src/MidiMapping.cpp PROPERTIES COMPILE_DEFINITIONS "AFM_ENABLE_MIDI_TESTS=$<BOOL:${AFM_ENABLE_MIDI_TESTS}>")
 target_compile_definitions(AIForMusic PRIVATE
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_VST=1 JUCE_PLUGINHOST_ARA=1 TRACKTION_ENABLE_ARA=1 JUCE_ASIO=1 FST_DONT_DEPRECATE_UNKNOWN=1

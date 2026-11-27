@@ -1,0 +1,47 @@
+--- a/modules/juce_data_structures/undomanager/juce_UndoManager.h
++++ b/modules/juce_data_structures/undomanager/juce_UndoManager.h
+@@ -245,6 +245,11 @@
+     */
+     StringArray getRedoDescriptions() const;
+ 
++    /** Returns the last action time of a transaction relative to the history cursor.
++        Offset -1 is the next undo and 0 is the next redo.
++    */
++    Time getLastActionTimeForTransaction (int offset) const;
++
+     /** Returns the time to which the state would be restored if redo() was to be called.
+         If a redo isn't currently possible, it'll return Time::getCurrentTime().
+         @see redo, canRedo
+--- a/modules/juce_data_structures/undomanager/juce_UndoManager.cpp
++++ b/modules/juce_data_structures/undomanager/juce_UndoManager.cpp
+@@ -71,6 +71,7 @@
+     OwnedArray<UndoableAction> actions;
+     String name;
+     Time time { Time::getCurrentTime() };
++    Time lastActionTime { time };
+ };
+ 
+ //==============================================================================
+@@ -155,6 +156,7 @@
+ 
+             totalUnitsStored += action->getSizeInUnits();
+             actionSet->actions.add (std::move (action));
++            actionSet->lastActionTime = Time::getCurrentTime();
+             newTransaction = false;
+ 
+             moveFutureTransactionsToStash();
+@@ -331,6 +333,14 @@
+     }
+ }
+ 
++Time UndoManager::getLastActionTimeForTransaction (int offset) const
++{
++    if (auto* s = transactions[nextIndex + offset])
++        return s->lastActionTime;
++
++    return {};
++}
++
+ Time UndoManager::getTimeOfUndoTransaction() const
+ {
+     if (auto* s = getCurrentSet())

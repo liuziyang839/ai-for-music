@@ -2,6 +2,7 @@
 #include "Commands.h"
 #include "Warp.h"
 #include "PluginIsolation.h"
+#include "PluginManagement.h"
 #include <memory>
 #include <utility>
 
@@ -116,7 +117,7 @@ void refreshAraClips(te::Edit& edit) {
 var araCommand(Session& session, const String& method, const var& params) {
     if (method == "ara.plugins") {
         Array<var> plugins;
-        for (const auto& description : session.engine.getPluginManager().knownPluginList.getTypes())
+        for (const auto& description : browseablePlugins(session.engine))
             if (description.pluginFormatName == "VST3" && description.hasARAExtension
                 && description.araHighestApiGeneration >= ARA::kARAAPIGeneration_2_0_Final)
                 plugins.add(object({{"id", description.createIdentifierString()}, {"name", description.name},
@@ -151,6 +152,7 @@ var araCommand(Session& session, const String& method, const var& params) {
     PluginDescription description;
     for (const auto& candidate : session.engine.getPluginManager().knownPluginList.getTypes())
         if (candidate.createIdentifierString() == pluginId) description = candidate;
+    if (isPluginBlocked(session.engine, pluginId) || isPluginBlocked(session.engine, description)) throw PluginBlocked{};
     require(description.hasARAExtension && description.pluginFormatName == "VST3"
         && description.araHighestApiGeneration >= ARA::kARAAPIGeneration_2_0_Final, "Select a scanned ARA2-capable VST3 plugin");
     if (wave->isUsingARA() && wave->araPluginDescription.get().createIdentifierString() == pluginId) {
