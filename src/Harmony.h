@@ -26,6 +26,7 @@ inline const juce::Identifier harmonyPartType("AFM_HARMONY_PART");
 
 HarmonyMap readHarmony(const te::Edit&);
 void setHarmony(te::Edit&, const HarmonyMap&, juce::UndoManager*);
+void applyHarmonyMap(te::Edit&, const HarmonyMap&);
 var harmonySnapshot(const te::Edit&, bool catalog = false);
 var harmonyPartSnapshot(const te::Clip&);
 void validateHarmony(const HarmonyMap&, const te::tempo::Sequence&);

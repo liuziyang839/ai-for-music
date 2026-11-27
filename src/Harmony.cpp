@@ -354,6 +354,27 @@ void refreshVersionHarmony(te::MidiClip& clip) {
         replaceHarmonyNotes(clip, partNotes(readHarmony(clip.edit), readPart(link), clip.getStartBeat().inBeats(), clip.getEndBeat().inBeats()));
 }
 
+void applyHarmonyMap(te::Edit& edit, const HarmonyMap& next) {
+    requireStopped(edit);
+    validateHarmony(next, edit.tempoSequence.getInternalSequence());
+    const auto previous = readHarmony(edit);
+    std::vector<std::pair<te::MidiClip*, Array<var>>> updates;
+    if (next.chords != previous.chords) for (auto* track : te::getAudioTracks(edit)) {
+        for (const auto& archived : frozenSource(*track))
+            require(!archived.getChildWithName(harmonyPartType).isValid(), "Unfreeze the harmony part before editing chords");
+        for (auto* clip : track->getClips()) {
+            auto* midi = dynamic_cast<te::MidiClip*>(clip);
+            auto link = clip->state.getChildWithName(harmonyPartType);
+            if (!midi || !link.isValid()) continue;
+            updates.emplace_back(midi, partNotes(next, readPart(link), midi->getStartBeat().inBeats(), midi->getEndBeat().inBeats()));
+        }
+    }
+    if (next.chords != previous.chords || next.keys != previous.keys) {
+        setHarmony(edit, next, &edit.getUndoManager());
+        for (const auto& [clip, notes] : updates) replaceHarmonyNotes(*clip, notes);
+    }
+}
+
 var Session::executeHarmony(const String& method, const var& p) {
     if (method == "harmony.get") return harmonySnapshot(*edit, true);
     const auto map = readHarmony(*edit);
@@ -363,22 +384,7 @@ var Session::executeHarmony(const String& method, const var& p) {
         auto next = map;
         if (p.hasProperty("chords")) next.chords = parseChords(p["chords"], map.chords);
         if (p.hasProperty("keys")) next.keys = parseKeys(p["keys"]);
-        validateHarmony(next, edit->tempoSequence.getInternalSequence());
-        std::vector<std::pair<te::MidiClip*, Array<var>>> updates;
-        if (next.chords != map.chords) for (auto* track : te::getAudioTracks(*edit)) {
-            for (const auto& archived : frozenSource(*track))
-                require(!archived.getChildWithName(harmonyPartType).isValid(), "Unfreeze the harmony part before editing chords");
-            for (auto* clip : track->getClips()) {
-                auto* midi = dynamic_cast<te::MidiClip*>(clip);
-                auto link = clip->state.getChildWithName(harmonyPartType);
-                if (!midi || !link.isValid()) continue;
-                updates.emplace_back(midi, partNotes(next, readPart(link), midi->getStartBeat().inBeats(), midi->getEndBeat().inBeats()));
-            }
-        }
-        if (next.chords != map.chords || next.keys != map.keys) {
-            setHarmony(*edit, next, &edit->getUndoManager());
-            for (const auto& [clip, notes] : updates) replaceHarmonyNotes(*clip, notes);
-        }
+        applyHarmonyMap(*edit, next);
         return harmonySnapshot(*edit);
     }
     if (method == "harmony.audition") {

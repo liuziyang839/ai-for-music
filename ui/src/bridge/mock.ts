@@ -19,6 +19,7 @@ import { mockModulatorHandlers } from "./mockModulators";
 import { mockLibraryHandlers } from "./mockLibrary";
 import { mockStemModels } from "./mockStemModels";
 import { mockChordPadHandlers } from "./mockChordPads";
+import { mockChordBeat } from "./mockChordBeat";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -1086,12 +1087,14 @@ export function createMockBackend(): Backend {
     return track;
   }, () => locate(position, "beat").bpm);
   const exportJob = read["jobs.get"];
-  Object.assign(read, library.read, {
+  const song = mockChordBeat({ session: () => s, beatAt, timeAt, bpmAt: seconds => locate(seconds, "seconds").bpm,
+    setTempos, setSignatures, id: uid });
+  Object.assign(read, library.read, song.read, {
     ...stemModels.read,
-    "jobs.get": (p: any) => stemModels.job(p.jobId) ?? library.job(p.jobId) ?? exportJob(p),
+    "jobs.get": (p: any) => song.job(p.jobId) ?? stemModels.job(p.jobId) ?? library.job(p.jobId) ?? exportJob(p),
     "drum.rack_get": (p: any) => s.tracks.find(t => t.id === p.trackId)?.drumRack,
   });
-  Object.assign(write, library.write);
+  Object.assign(write, library.write, song.write);
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

@@ -11,6 +11,22 @@
     "sha256": "dec964ab1ee36cc9b0ae247d13b376627992fc57dec0454354017ab8fd84f1ea",
     "bytes": 14186016
   },
+  "songModels": [
+    {
+      "id": "beat-this-small0",
+      "name": "Beat This! small0",
+      "version": "1.1.0",
+      "sourceUrl": "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt",
+      "sourceCheckpointSha256": "6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/CPJKU/beat_this/blob/ad7974846029835307ba19a3d5cefbf40b243041/LICENSE",
+      "file": "beat-this-small0.onnx",
+      "sha256": "a861728623b1063ee2ef5224305a3c76b72488821fe5ae3f35ed6097b5fd2a2b",
+      "bytes": 10818654,
+      "sampleRate": 22050,
+      "bundled": true
+    }
+  ],
   "models": [
     {
       "id": "basic-pitch",

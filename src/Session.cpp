@@ -754,7 +754,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "pitch.get" || method == "pitch.cancel") return true;
     if (method == "stems.status" || method == "stems.cancel" || method == "stems.estimate") return true;
     if (method == "stems.models_status" || method == "stems.model_download") return true;
-    if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_")) return true;
+    if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_") && method != "analysis.song_apply") return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
@@ -1121,7 +1121,7 @@ static bool editsMusicalState(const String& method) {
     if (method.startsWith("players.") && method != "players.list") return true;
     if (method == "ara.enable" || method == "ara.disable") return true;
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
-    if (method.startsWith("analysis.apply_")) return true;
+    if (method.startsWith("analysis.apply_") || method == "analysis.song_apply") return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
     if (method == "project.key" || method.startsWith("arp.") || method == "chordpads.set") return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")

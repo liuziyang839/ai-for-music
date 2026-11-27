@@ -149,6 +149,56 @@ See [verification status and design](audio-analysis.md). Diagnostic
 | `analysis.apply_key` | `{jobId,candidate?:0|1|2}`; defaults to candidate 0; uses `project.key` |
 | `analysis.models` | `{licenses?:false}`; pinned model/runtime provenance and optional full notices |
 
+### Song analysis
+
+| Command | Payload and result |
+|---|---|
+| `analysis.song` | `{clipId or trackId, range?, beatModel?}` returns `{jobId}`. A track must identify one forward audio clip. `range: {start, end}` is in source-file seconds and must fit the visible clip. `beatModel` accepts `beat-this-small0` (default) or `smart-tempo`. |
+| `analysis.chord_pick` | `{jobId, index, alternative}` swaps the selected chord with the zero-based alternative and returns the updated chord row. The song job changes immediately. Project revision and undo history stay the same. |
+| `analysis.song_apply` | `{jobId, tempo?, chords?, key?, snap?, range?}` applies selected lanes in one `analysis.song_apply` undo transaction. `tempo` defaults to `none`. `chords` and `key` default to false. `snap` defaults to `none`. |
+
+The completed `jobs.get` result contains `ok`, `clipId`, `range`,
+`beats: [{t, beat, confidence}]`, `downbeats: [t]`,
+`meter: {num, den, confidence}`, `tempo: {bpm, stable, curve: [{t, bpm}]}`,
+`key: {root, scale, confidence, alt?} | null`,
+`chords: [{start, end, startBeat, endBeat, root, quality, bass?, confidence, alternatives}]`
+and `models: {beat, chord}`. Chords contain three candidate alternatives with
+the same `root`, `quality`, `bass` and `confidence` fields. Roots and bass
+are pitch classes numbered from C = 0. `alt` is the duration-weighted
+chord-based key estimate when it differs from the existing audio key analysis.
+Unpitched or unmetered audio can produce empty lanes. An absent explicitly
+selected model produces a completed job result with `ok: false`,
+`errorCode: "model_missing"` and `modelId`. Use `analysis.cancel` to stop the
+owned worker.
+
+Source times `t`, `start` and `end` are in seconds, including any source
+offset at the visible clip boundary. Preview beat coordinates use the
+prospective full tempo curve when one is available. Application recomputes
+coordinates using the chosen tempo mode and the clip's current position.
+
+- `curve` uses step tempos between detected pulses and anchors the project
+  meter to the detected bar phase. Beat This! can interpolate internal
+  pulse gaps when neighboring intervals agree and extend a consistent
+  downbeat phase to the first complete detected pulse. Clip
+  playback keeps its source offset, duration and project time. Existing tempo
+  points outside the detected beat span retain their project beat positions.
+- `constant` installs one average BPM at beat 0 and moves the analyzed clip
+  so its first downbeat lands on the next available barline at that BPM.
+  The project start remains at time zero. This tempo mode is project-wide.
+- `chords: true` replaces the portion of the HarmonyMap covered by the apply
+  range. Chords crossing the boundary are trimmed or split to retain their
+  outside portions. `snap: "beat"` and `snap: "bar"` use detected pulse
+  and downbeat times respectively, bounded by the selected range. Apply
+  `harmony.replace` for later project chord edits.
+- `key: true` applies the primary key within the selected range on the
+  HarmonyMap key lane. The previous active key resumes after the range.
+
+An optional apply range must be inside the analyzed source range. It limits
+the chord and key replacement and the detected pulses used by curve mode.
+The standalone Smart Tempo `tempo.detect_curve` retains its original
+onset tracker, job result and snapshot shape. See the [song analysis evaluation](research/chord-beat-ab-2026-11.md)
+for the compatibility comparison.
+
 File requests support optional `firstSeconds`, `endSeconds`, `startBeat` (insertion
 position), with a 600-second range limit. Existing transformed/take-comp clips must
 be bounced first. Note times and pitch-bend times are seconds relative to the

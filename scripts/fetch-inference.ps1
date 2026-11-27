@@ -14,6 +14,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/onnxruntime_cxx_api.h'
 foreach ($model in $manifest.models) {
     Get-VerifiedAsset $model.url (Join-Path $analysisRoot ('models/' + $model.file)) $model.sha256
 }
+foreach ($model in $manifest.songModels) {
+    $file = Join-Path $analysisRoot ('models/' + $model.file)
+    if ((Get-Item -LiteralPath $file).Length -ne $model.bytes -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $model.sha256) {
+        throw "Bundled song model integrity check failed: $file"
+    }
+}
 if ((Get-FileHash -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.runtime.sha256) { throw 'Runtime DLL integrity check failed' }
 if ($manifest.directml) {
     $dmlRoot = Join-Path $analysisRoot '.deps/onnxruntime-directml-1.23.0'
@@ -34,6 +41,9 @@ foreach ($destination in @((Join-Path $analysisRoot 'app'), (Join-Path $analysis
     Copy-Item -LiteralPath (Join-Path $sdk 'lib/onnxruntime.dll') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $analysisRoot 'models/manifest.json') -Destination (Join-Path $destination 'models') -Force
     foreach ($model in $manifest.models) {
+        Copy-Item -LiteralPath (Join-Path $analysisRoot ('models/' + $model.file)) -Destination (Join-Path $destination 'models') -Force
+    }
+    foreach ($model in $manifest.songModels) {
         Copy-Item -LiteralPath (Join-Path $analysisRoot ('models/' + $model.file)) -Destination (Join-Path $destination 'models') -Force
     }
     Copy-Item -Path (Join-Path $analysisRoot 'third_party/inference/*.txt') -Destination (Join-Path $destination 'licenses') -Force
