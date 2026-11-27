@@ -2,7 +2,8 @@
 // desktop app (vite dev server in a normal browser). Implements the commands of
 // docs/bridge-protocol.md closely enough to design and test the UI.
 import type {
-  Activity, AvailablePlugin, Backend, Clip, Meters, Note, Plugin, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
+  Activity, AvailablePlugin, Backend, Clip, CountInStatus, EditHistory, ManagedPlugin, Meters, Note, Plugin,
+  PluginManagerState, Response, Session, SongMarker, TempoPoint, TimeSignatureChange, Track, Transport,
 } from "./types";
 import { editNumber, mockClipSlice, mockRange, relocateMockClip, setMockClipGain, setMockCurves } from "./mockEditTools";
 import type { MockRangeClipboard } from "./mockEditTools";
@@ -20,6 +21,7 @@ import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+class MockPluginBlocked extends Error {}
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const palette = ["#e8913a", "#5a7fe0", "#8cc84b", "#3fa9d8", "#d86cb4", "#e5c443", "#9b6ee0", "#3fbf9a"];
 
@@ -82,6 +84,7 @@ function initialSession(): Session {
     tempoMap: [{ beat: 0, bpm: 122, seconds: 0, transition: "step" }],
     timeSignatureMap: [{ beat: 0, bar: 1, numerator: 4, denominator: 4 }], markers: [],
     punch: { enabled: false, startBeat: 0, endBeat: 4, preRollBars: 1, postRollBars: 0, countIn: false, midiMode: "replace", phase: "idle" },
+    countIn: { bars: 0, active: false, remainingBeats: 0, currentBeat: 0 },
     metronome: false, metronomeAccent: true, undo: "", redo: "", canUndo: false, canRedo: false, playing: false,
     positionBeats: 0, positionSeconds: 0, lengthBeats: 96, audioDevice: "扬声器 (UU远程虚拟音频设备)",
     sampleRate: 48000, bufferSize: 256, aiEndpoint: true,
@@ -120,13 +123,21 @@ export function createMockBackend(): Backend {
   };
   audioDefaults(s);
   let rangeClipboard: MockRangeClipboard | undefined;
-  type History = { label: string; state: Session; rangeClipboard?: MockRangeClipboard };
+  type History = { label: string; at: number; state: Session; rangeClipboard?: MockRangeClipboard };
   const undoStack: History[] = [];
   const redoStack: History[] = [];
   const listeners: Record<string, Set<(p: any) => void>> = {};
   const emit = (e: string, p: unknown) => listeners[e]?.forEach((fn) => fn(p));
   let position = 0;
   let lastTick = performance.now();
+  let countIn: { start: number; end: number; clicks: number[]; beatsPerBar: number } | undefined;
+  const managedStates = new Map<string, PluginManagerState>();
+  const managedPlugin = (entry: AvailablePlugin): ManagedPlugin => {
+    const state = managedStates.get(entry.id) ?? "ok";
+    return { key: entry.id, name: entry.name, path: entry.path, manufacturer: entry.manufacturer,
+      format: entry.format ?? "VST3", state, reason: state === "ok" ? null : "user",
+      scanError: null, crashCount: 0, lastCrashAt: null, suggestBlock: false };
+  };
   const peaks = new Map<string, [number, number]>();
   const paramValues = new Map<string, Record<string, number>>();
   const PARAM_NAMES = ["Cutoff", "Resonance", "Attack", "Decay", "Sustain", "Release", "Drive", "Mix", "Width", "Detune", "Glide", "Volume"];
@@ -194,6 +205,19 @@ export function createMockBackend(): Backend {
   };
   const timeAt = (beat: number) => locate(beat, "beat").seconds;
   const beatAt = (seconds: number) => locate(seconds, "seconds").beat;
+  const currentCountIn = (now = performance.now()): CountInStatus => {
+    const bars = s.countIn?.bars ?? 0;
+    if (!countIn || now >= countIn.end) return { bars, active: false, remainingBeats: 0, currentBeat: 0 };
+    const elapsed = Math.max(0, countIn.clicks.filter((click) => click <= now).length - 1);
+    return { bars, active: true, remainingBeats: countIn.clicks.length - elapsed,
+      currentBeat: elapsed % countIn.beatsPerBar + 1 };
+  };
+  const stopTransport = () => {
+    if (countIn) position = countIn.start;
+    countIn = undefined;
+    s.countIn = currentCountIn();
+    s.playing = s.recording = false;
+  };
   const crossfade = (p: Record<string, any>, apply: boolean) => {
     const [trackA, a] = findClip(p.leftClipId), [trackB, b] = findClip(p.rightClipId);
     if (trackA !== trackB || a === b || a.type !== "audio" || b.type !== "audio") throw new Error("Choose two audio clips on the same track");
@@ -433,7 +457,13 @@ export function createMockBackend(): Backend {
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": () => clone(s),
-    "plugins.list": () => clone(AVAILABLE),
+    "plugins.list": () => clone(AVAILABLE.filter((entry) => managedPlugin(entry).state === "ok")),
+    "plugins.manager_list": () => AVAILABLE.map(managedPlugin),
+    "edit.history": (): EditHistory => {
+      const limit = 100;
+      const entries = (stack: History[]) => stack.slice(-limit).reverse().map(({ label, at }, index) => ({ label, at, index }));
+      return { undo: entries(undoStack), redo: entries(redoStack), limit };
+    },
     "plugin.telemetry": (p) => {
       const [, found] = findPlugin(p.instanceId);
       return mockBuiltinTelemetry(found.builtinType ?? "", found.id, builtinValues(found.id));
@@ -470,8 +500,8 @@ export function createMockBackend(): Backend {
 
   const write: Record<string, Handler> = {
     "transport.play": () => { s.playing = true; lastTick = performance.now(); },
-    "transport.stop": () => { s.playing = false; s.recording = false; },
-    "transport.toggle": () => { s.playing = !s.playing; lastTick = performance.now(); },
+    "transport.stop": stopTransport,
+    "transport.toggle": () => { if (s.playing) stopTransport(); else s.playing = true; lastTick = performance.now(); },
     "transport.seek": (p) => { position = p.beat ?? locate(p.seconds, "seconds").beat; },
     "transport.loop": (p) => {
       Object.assign(s.loop, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)));
@@ -487,6 +517,12 @@ export function createMockBackend(): Backend {
       s.punch = update;
       if (s.punch.enabled) s.loop.enabled = false;
       return s.punch;
+    },
+    "transport.count_in": (p) => {
+      if (s.recording) throw new Error("Stop recording before changing the count-in");
+      if (![0, 1, 2, 4].includes(p.bars)) throw new Error("Count-in bars must be 0, 1, 2 or 4");
+      s.countIn = { ...currentCountIn(), bars: p.bars };
+      return s.countIn;
     },
     "transport.metronome": (p) => {
       if (p.enabled !== undefined) s.metronome = p.enabled;
@@ -790,6 +826,7 @@ export function createMockBackend(): Backend {
     "plugin.load": (p) => {
       const d = AVAILABLE.find((a) => a.id === p.pluginId);
       if (!d) throw new Error("Plugin unavailable; scan it first");
+      if (managedPlugin(d).state === "blocked") throw new MockPluginBlocked("Plugin is blocked");
       return insertPlugin(p, plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer));
     },
     "plugin.builtin": (p) => {
@@ -866,9 +903,23 @@ export function createMockBackend(): Backend {
     },
     "track.input": (p) => { findTrack(p.trackId).input = p.inputId; return true; },
     "transport.record": () => {
+      if (s.recording) { stopTransport(); return true; }
       if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
-      s.recording = !s.recording; s.playing = s.recording; lastTick = performance.now();
-      if (s.recording && s.punch.enabled) position = rollBeat(s.punch.startBeat, -s.punch.preRollBars);
+      s.playing = s.recording = true;
+      lastTick = performance.now();
+      if (s.punch.enabled) position = rollBeat(s.punch.startBeat, -s.punch.preRollBars);
+      else if (s.countIn?.bars) {
+        const start = s.loop.enabled ? s.loop.startBeat : position;
+        const { numerator, denominator } = barAt(start, s);
+        const count = s.countIn.bars * numerator;
+        const secondsAt = (beat: number) => beat < 0 ? beat * 60 / s.bpm : timeAt(beat);
+        const times = Array.from({ length: count }, (_, i) => secondsAt(start - (count - i) * 4 / denominator));
+        const end = lastTick + (timeAt(start) - times[0]) * 1000;
+        countIn = { start, end, beatsPerBar: numerator, clicks: times.map((time) => lastTick + (time - times[0]) * 1000) };
+        position = times[0] < 0 ? 0 : beatAt(times[0]);
+        s.countIn = currentCountIn(lastTick);
+      }
+      return true;
     },
     "plugin.editor": () => true,
     "audio.set": (p) => {
@@ -883,6 +934,21 @@ export function createMockBackend(): Backend {
     "audio.test_tone": () => ({ played: true, device: audio.output }),
     "plugins.scan": () => ({ jobId: uid() }),
     "plugins.scan_folder": () => ({ jobId: uid() }),
+    "plugins.set_state": (p) => {
+      const entry = AVAILABLE.find((item) => item.id === p.key);
+      if (!entry) throw new Error("Plugin catalog key not found");
+      if (!["ok", "hidden", "blocked"].includes(p.state)) throw new Error("Plugin state must be ok, hidden or blocked");
+      managedStates.set(entry.id, p.state);
+      return managedPlugin(entry);
+    },
+    "plugins.rescan": (p) => {
+      const entry = AVAILABLE.find((item) => item.id === p.key);
+      if (!entry) throw new Error("Plugin catalog key not found");
+      const jobId = uid();
+      managedStates.delete(entry.id);
+      s.jobs.unshift({ jobId, kind: "scan", running: false, result: { ok: true } });
+      return { jobId };
+    },
     "render.start": (p) => {
       const format = mockExportOptions(p, false, s.sampleRate ?? 48000);
       const seconds = p.seconds ?? timeAt(p.endBeat ?? 4) - timeAt(p.startBeat ?? 0);
@@ -986,6 +1052,7 @@ export function createMockBackend(): Backend {
     replace(next) {
       s = { ...next, revision: s.revision };
       position = 0;
+      countIn = undefined;
       undoStack.length = redoStack.length = 0;
       rangeClipboard = undefined;
     },
@@ -1050,18 +1117,27 @@ export function createMockBackend(): Backend {
         return { id, ok: true, revision: s.revision, result: { height, updated: selected.size } };
       }
       if (read[method]) return { id, ok: true, revision: s.revision, result: read[method](params) };
+      if (method === "plugins.set_state" || method === "plugins.rescan")
+        return { id, ok: true, revision: s.revision, result: write[method](params) };
       if (logical.readOnly(method, params)) return { id, ok: true, revision: s.revision, result: logical.read["midi.logical:readonly"](params) };
       if (expectedRevision !== undefined && expectedRevision !== s.revision) throw new Error("Project changed; read state again");
       if (method === "edit.undo" || method === "edit.redo") {
         const [from, to] = method === "edit.undo" ? [undoStack, redoStack] : [redoStack, undoStack];
-        const entry = from.pop();
-        if (entry) {
-          to.push({ label: entry.label, state: clone(s), rangeClipboard });
+        const requested = params.steps === undefined ? 1 : params.steps;
+        if (!Number.isInteger(requested) || requested < 1 || requested > 100) throw new Error("steps must be an integer from 1 to 100");
+        let applied = 0;
+        while (applied < requested && from.length) {
+          const entry = from.pop()!;
+          to.push({ label: entry.label, at: entry.at, state: clone(s), rangeClipboard });
           rangeClipboard = entry.rangeClipboard;
-          const keep = { playing: s.playing };
+          const keep = { playing: s.playing, revision: s.revision };
           s = { ...entry.state, ...keep };
           if (s.project && entry.label !== "range.copy") s.project.dirty = true;
+          applied++;
         }
+        s.revision++; recompute(); emit("afm_state", clone(s));
+        emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
+        return { id, ok: true, revision: s.revision, result: applied };
       } else {
         const h = write[method];
         if (!h) throw new Error("Unknown method: " + method);
@@ -1070,8 +1146,9 @@ export function createMockBackend(): Backend {
         const result = h(params);
         audioDefaults(s);
         const projectDataOnly = method in projectHub.write && !["track.monitor", "project.collect", "project.relink", "project.relink_search"].includes(method);
-        if (!projectDataOnly && !noUndo.has(method)) {
-          undoStack.push({ label: method, state: before, rangeClipboard: previousClipboard }); redoStack.length = 0;
+        const unchangedCountIn = method === "transport.count_in" && s.countIn?.bars === before.countIn?.bars;
+        if (!projectDataOnly && !noUndo.has(method) && !unchangedCountIn) {
+          undoStack.push({ label: method, at: Date.now(), state: before, rangeClipboard: previousClipboard }); redoStack.length = 0;
           if (s.project && method !== "range.copy") s.project.dirty = true;
         }
         s.revision++;
@@ -1080,12 +1157,11 @@ export function createMockBackend(): Backend {
         emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
         return { id, ok: true, revision: s.revision, result };
       }
-      s.revision++; recompute(); emit("afm_state", clone(s));
-      emit("afm_activity", { source: "ui", method, ok: true, revision: s.revision, at: Date.now() } satisfies Activity);
-      return { id, ok: true, revision: s.revision, result: true };
     } catch (e) {
       emit("afm_activity", { source: "ui", method, ok: false, error: String((e as Error).message), revision: s.revision, at: Date.now() });
       const details = e instanceof MockUnsavedChanges ? { errorCode: "unsaved_changes" as const, projectName: e.projectName } : {};
+      if (e instanceof MockPluginBlocked)
+        return { id, ok: false, revision: s.revision, error: e.message, errorCode: "plugin_blocked" };
       return { id, ok: false, revision: s.revision, error: (e as Error).message, ...details };
     }
   }
@@ -1093,7 +1169,11 @@ export function createMockBackend(): Backend {
   // Transport + meters at ~30 Hz.
   setInterval(() => {
     const now = performance.now();
-    if (s.playing) {
+    if (countIn) {
+      position = beatAt(Math.max(0, timeAt(countIn.start) + (now - countIn.end) / 1000));
+      s.countIn = currentCountIn(now);
+      if (!s.countIn.active) countIn = undefined;
+    } else if (s.playing) {
       position = locate(timeAt(position) + (now - lastTick) / 1000, "seconds").beat;
       if (s.loop.enabled && position >= s.loop.endBeat) position = s.loop.startBeat + (position - s.loop.endBeat);
       const punchStop = rollBeat(s.punch.endBeat, s.punch.postRollBars);
@@ -1107,7 +1187,9 @@ export function createMockBackend(): Backend {
     lastTick = now;
     s.punch.phase = !s.recording || !s.punch.enabled ? "idle" : position < s.punch.startBeat ? "pre_roll"
       : position < s.punch.endBeat ? "capturing" : "post_roll";
-    const t: Transport = { playing: s.playing, recording: !!s.recording, punchPhase: s.punch.phase, positionBeats: position,
+    s.positionBeats = position;
+    s.positionSeconds = timeAt(position);
+    const t: Transport = { playing: s.playing, recording: !!s.recording, punchPhase: s.punch.phase, countIn: s.countIn, positionBeats: position,
       positionSeconds: timeAt(position), bpm: locate(position, "beat").bpm, cpu: s.playing ? 0.12 + Math.random() * 0.05 : 0.02 };
     emit("afm_transport", t);
     const m: Meters = { master: [0, 0], tracks: {} };

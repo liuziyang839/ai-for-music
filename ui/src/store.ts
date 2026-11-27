@@ -660,8 +660,10 @@ function receiveTransport(t: Transport) {
     || Object.keys(before?.cells ?? {}).length !== Object.keys(after?.cells ?? {}).length
     || Object.entries(after?.cells ?? {}).some(([id, cell]) => before?.cells[id]?.queued !== cell.queued
       || before?.cells[id]?.playing !== cell.playing);
+  const countInChanged = cur.countIn?.bars !== t.countIn?.bars || cur.countIn?.active !== t.countIn?.active
+    || cur.countIn?.remainingBeats !== t.countIn?.remainingBeats || cur.countIn?.currentBeat !== t.countIn?.currentBeat;
   if (cur.playing !== t.playing || cur.recording !== t.recording || chainChanged || sceneChanged || cur.punchPhase !== t.punchPhase || Math.round(cur.bpm * 10) !== Math.round(t.bpm * 10) || crossedSignature
-      || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
+      || countInChanged || Math.floor(cur.positionBeats * 4) !== Math.floor(t.positionBeats * 4))
     useStore.setState({ transport: t });
 }
 backend.on("afm_transport", (t) => {
