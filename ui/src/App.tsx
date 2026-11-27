@@ -46,6 +46,7 @@ import { InstrumentOutputs } from "./components/InstrumentOutputs";
 import { TrackRenderDialog } from "./components/TrackRender";
 import { Takes } from "./components/Takes";
 import { Warp } from "./components/Warp";
+import { SampleEditor } from "./components/SampleEditor";
 import { PitchEditor } from "./components/PitchEditor";
 import { AraEditor } from "./components/AraEditor";
 import { Scenes } from "./components/Scenes";
@@ -71,8 +72,28 @@ function useViewportHeight() {
   return height;
 }
 
-const DOCK_NAMES: Record<string, string> = { editor: "钢琴卷帘", steps: "步进", score: "乐谱", takes: "录次", warp: "Warp", pitch: "人声音高", ara: "ARA",
+const DOCK_NAMES: Record<string, string> = { editor: "钢琴卷帘", steps: "步进", score: "乐谱", takes: "录次", sample: "采样编辑", warp: "Warp", pitch: "人声音高", ara: "ARA",
   mixer: "混音台", devices: "设备", scenes: "场景", drums: "鼓组", chordpads: "和弦板", patterns: "Pattern", cues: "耳返", players: "演奏员" };
+
+const AUDIO_DOCKS = new Set(["sample", "warp", "pitch"]);
+const AUDIO_KEY = "afm.audioDock";
+const lastAudioDock = (): "sample" | "warp" | "pitch" => { try { const v = localStorage.getItem(AUDIO_KEY); return v === "warp" || v === "pitch" ? v : "sample"; } catch { return "sample"; } };
+/** One audio editor with pages (Cubase Sample Editor / Logic Audio Track Editor): waveform, Warp, onsets, vocal pitch. */
+function AudioTabs() {
+  const dock = useStore((s) => s.dock);
+  const page = useStore((s) => s.warpPage);
+  const set = useStore((s) => s.set);
+  useEffect(() => { try { localStorage.setItem(AUDIO_KEY, dock); } catch { /* convenience only */ } }, [dock]);
+  const tabs: [string, string, () => void, boolean][] = [
+    ["sample", "波形", () => set({ dock: "sample" }), dock === "sample"],
+    ["warp", "Warp", () => set({ dock: "warp", warpPage: "anchors" }), dock === "warp" && page !== "transients"],
+    ["transients", "起音", () => set({ dock: "warp", warpPage: "transients" }), dock === "warp" && page === "transients"],
+    ["pitch", "人声音高", () => set({ dock: "pitch" }), dock === "pitch"],
+  ];
+  return <div className="audio-tabs" role="tablist" aria-label="音频编辑页">
+    {tabs.map(([id, label, go, on]) => <button key={id} type="button" role="tab" aria-selected={on} className={on ? "on" : ""} onClick={go}>{label}</button>)}
+  </div>;
+}
 
 function Dock() {
   const dock = useStore((s) => s.dock);
@@ -110,8 +131,8 @@ function Dock() {
           <button className={"btn" + (dock === "steps" ? " on" : "")} onClick={() => set({ dock: "steps" })} title="步进编辑当前 MIDI 片段 (F9)"><I.Midi size={13} />步进</button>
           <button className={"btn" + (dock === "score" ? " on" : "")} onClick={() => set({ dock: "score" })} title="乐谱：把 MIDI 片段显示成五线谱，可直接编辑并导出 MusicXML"><I.Note size={13} />乐谱</button>
           <button className={"btn" + (dock === "takes" ? " on" : "")} onClick={() => set({ dock: "takes", editClipId: null })} title="录音录次与选段"><I.Wave size={13} />录次</button>
-          <button className={"btn" + (dock === "warp" ? " on" : "")} onClick={() => set({ dock: "warp", editClipId: null })} title="对齐音频到拍点并保持音高"><I.Wave size={13} />Warp</button>
-          <button className={"btn" + (dock === "pitch" ? " on" : "")} onClick={() => set({ dock: "pitch", editClipId: null })}><I.Note size={13} />人声音高</button>
+          <button className={"btn" + (AUDIO_DOCKS.has(dock) ? " on" : "")} onClick={() => set({ dock: AUDIO_DOCKS.has(dock) ? dock : lastAudioDock(), editClipId: null })}
+            title="音频编辑：采样编辑、Warp 对齐、起音和人声音高"><I.Wave size={13} />音频编辑</button>
           <button className={"btn" + (dock === "ara" ? " on" : "")} onClick={() => set({ dock: "ara", editClipId: null })}>ARA</button>
           <button className={"btn" + (dock === "mixer" ? " on" : "")} onClick={() => set({ dock: "mixer" })} title="混音台 (F3)"><I.Sliders size={13} />混音台</button>
           <button className={"btn" + (dock === "devices" ? " on" : "")} onClick={() => set({ dock: "devices" })} title="设备链：当前轨道的音源和效果器参数 (F4)"><I.Chain size={13} />设备</button>
@@ -122,6 +143,7 @@ function Dock() {
           <button className={"btn" + (dock === "cues" ? " on" : "")} onClick={() => set({ dock: "cues" })} title="耳返混音：给录音的人单独一份耳机混音"><I.Headphones size={13} />耳返</button>
           <button className={"btn" + (dock === "players" ? " on" : "")} onClick={() => set({ dock: "players" })}>演奏员</button>
         </div>
+        {AUDIO_DOCKS.has(dock) && <AudioTabs />}
         <div ref={setToolbar} className="dock-toolbar" />
         <button className={"btn flat icon small dock-max-btn" + (max ? " on" : "")} aria-pressed={max}
           aria-label={max ? "退出全屏" : `全屏${DOCK_NAMES[dock] ?? ""}`}
@@ -130,7 +152,7 @@ function Dock() {
         <button className="btn flat icon small" title="收起面板" onClick={() => set({ dockOpen: false, dockMax: false })}><I.X size={13} /></button>
       </div>
       <div className="dock-body"><PanelBoundary key={dock} name={dock}>{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
-        dock === "steps" ? <Steps /> : dock === "score" ? <Suspense fallback={<div className="score-empty">正在载入乐谱…</div>}><Score /></Suspense> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
+        dock === "steps" ? <Steps /> : dock === "score" ? <Suspense fallback={<div className="score-empty">正在载入乐谱…</div>}><Score /></Suspense> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "sample" ? <SampleEditor /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
           dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</PanelBoundary></div>
     </div>
   );

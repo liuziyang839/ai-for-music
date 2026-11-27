@@ -26,6 +26,7 @@ import { openTrackVersions } from "./TrackVersions";
 import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
+import { openSampleEditor } from "./SampleEditor";
 import { openAudioAnalysis } from "./AudioAnalysis";
 import { openSmartTempo, SmartTempoClipBeats } from "./SmartTempo";
 import { openStemSeparation } from "./StemSeparation";
@@ -1056,7 +1057,7 @@ export function Arranger() {
       else if (h.clip.midiTakeStack) openTakes(h.clip.id, h.track.id);
       else if (h.clip.type === "midi") set({ editClipId: h.clip.id, dock: "editor", dockOpen: true });
       else if (h.clip.takeStack) openTakes(h.clip.id, h.track.id);
-      else openWarp(h.clip.id, h.track.id);
+      else openSampleEditor(h.clip.id, h.track.id);
       return;
     }
     const t = tracks[rowIndexAt(y)];
@@ -1140,7 +1141,8 @@ export function Arranger() {
             ...(!h.clip.player ? midiToolItems(h.clip, ids) : []),
         ] : [
           ...(h.clip.takeStack ? [{ label: "打开录次", icon: <I.Wave />, kbd: "双击", action: () => openTakes(h.clip.id, h.track.id) }] : []),
-          ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, kbd: "双击", action: () => openWarp(h.clip.id, h.track.id) }] : []),
+          ...(!h.clip.takeStack ? [{ label: "采样编辑", icon: <I.Wave />, kbd: "双击", action: () => openSampleEditor(h.clip.id, h.track.id) }] : []),
+          ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
           ...audioProcessItems(h.clip, !!session?.recording),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
