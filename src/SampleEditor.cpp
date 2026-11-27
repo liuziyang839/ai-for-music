@@ -45,12 +45,36 @@ Range currentRange(const var& p, int frames) {
     return range;
 }
 
-File pasteSource(Session& session, const var& params, const File& existing = {}) {
-    if (!params.hasProperty("sourceClipId")) {
-        require(existing != File(), "Paste requires sourceClipId");
-        return existing;
+bool renderSpace(const var& params, const char* key) {
+    if (!params.hasProperty(key)) return false;
+    const auto space = stringField(params, key);
+    require(space == "original" || space == "render", String(key) + " must be original or render");
+    return space == "render";
+}
+
+Step requestStep(Session& session, String id, String op, Range range, var params, double rate, const File& folder,
+                 const File& previousPaste = {}) {
+    File paste = previousPaste;
+    if (op == "paste") {
+        require(params.isObject(), "Sample edit params must be an object");
+        const auto rendered = renderSpace(params, "sourceSpace");
+        if (params.hasProperty("sourceClipId")) {
+            auto& source = individual(session.clip(stringField(params, "sourceClipId")));
+            paste = rendered ? sourceOf(source) : originalFile(source);
+            if (rendered) {
+                const auto info = inspect(paste);
+                const auto start = integerField(params, "sourceStart", 0, info.frames - 1);
+                const auto end = integerField(params, "sourceEnd", start + 1, info.frames);
+                const auto mode = params.hasProperty("mode") ? stringField(params, "mode") : String("insert");
+                require(mode == "insert" || mode == "overwrite", "Paste mode must be insert or overwrite");
+                auto reader = readerFor(paste);
+                paste = freezePasteSource(*reader, {start, end}, folder);
+                params = object({{"sourceStart", 0}, {"sourceEnd", end - start}, {"mode", mode}, {"sourceSpace", "render"}});
+            }
+        }
+        require(paste != File(), "Paste requires sourceClipId");
     }
-    return originalFile(individual(session.clip(stringField(params, "sourceClipId"))));
+    return readStep(std::move(id), std::move(op), range, params, paste, rate);
 }
 
 bool needsOfflineProcessing(const Step& step) {
@@ -63,6 +87,12 @@ var mergedParams(const Step& step, const var& patch) {
     auto merged = object({});
     auto* fields = merged.getDynamicObject();
     for (const auto& entry : step.params.getDynamicObject()->getProperties()) fields->setProperty(entry.name, entry.value);
+    if (step.op == "paste") {
+        if (patch.hasProperty("sourceClipId")) fields->removeProperty("sourceSpace");
+        else if (patch.hasProperty("sourceSpace"))
+            require(renderSpace(patch, "sourceSpace") == renderSpace(step.params, "sourceSpace"),
+                "Changing paste sourceSpace requires sourceClipId");
+    }
     if (step.op == "normalize" && patch.hasProperty("mode")) {
         if (patch["mode"].toString() == "lufs") fields->removeProperty("targetDb");
         else {
@@ -376,8 +406,12 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         const auto makeEdit = [&](const String& editId) {
             const auto op = stringField(p, "op");
             const auto params = p.hasProperty("params") ? p["params"] : object({});
-            return readStep(editId, op, readRange(p, source.frames), params,
-                op == "paste" ? pasteSource(*this, params) : File(), source.rate);
+            Range range;
+            if (renderSpace(p, "space")) {
+                const auto splices = plan(data->targets.front().before, source.frames);
+                range = originalRange(readRange(p, outputFrames(source.frames, splices)), source.frames, splices);
+            } else range = readRange(p, source.frames);
+            return requestStep(*this, editId, op, range, params, source.rate, projectFolder);
         };
         bool background = false;
         if (isPreview) {
@@ -415,8 +449,8 @@ var Session::executeSampleEditor(const String& method, const var& p) {
                     require(p.hasProperty("params") || p.hasProperty("enabled"), "Supply sample params or enabled");
                     if (p.hasProperty("params")) {
                         const auto params = mergedParams(*first, p["params"]);
-                        auto next = readStep(first->id, first->op, first->range, params,
-                            first->op == "paste" ? pasteSource(*this, params, first->pasteFile) : File(), source.rate);
+                        auto next = requestStep(*this, first->id, first->op, first->range, params, source.rate,
+                            projectFolder, first->pasteFile);
                         next.enabled = first->enabled;
                         *first = std::move(next);
                     }
@@ -498,11 +532,12 @@ var Session::executeSampleEditor(const String& method, const var& p) {
     }
     if (method == "sample.export") {
         const auto path = stringField(p, "path");
-        require(File::isAbsolutePath(path), "Sample export path must be absolute");
+        const auto file = projectFolder.getChildFile(path);
+        require(File::isAbsolutePath(path) || file.isAChildOf(projectFolder), "Sample export path must stay within the project");
         auto format = audioExportFormat(p, 24, "sample export", 48000);
         if (!p.hasProperty("sampleRate") && (format.name == "wav" || format.name == "aiff" || format.name == "flac"))
             format.sampleRate = (int)source.rate;
-        return exportSelection(*reader, range, File(path), format);
+        return exportSelection(*reader, range, file, format);
     }
     if (method == "sample.to_clip") {
         require(!edit->getTransport().isRecording(), "Stop recording before creating a sample clip");

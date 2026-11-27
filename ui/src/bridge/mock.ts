@@ -18,7 +18,7 @@ import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
 import { mockLibraryHandlers } from "./mockLibrary";
 import { mockStemModels } from "./mockStemModels";
-import { mockSampleEditorHandlers } from "./mockSampleEditor";
+import { MockSampleRangeUnmappable, mockSampleEditorHandlers } from "./mockSampleEditor";
 import { mockChordPadHandlers } from "./mockChordPads";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 
@@ -1171,6 +1171,8 @@ export function createMockBackend(): Backend {
       const details = e instanceof MockUnsavedChanges ? { errorCode: "unsaved_changes" as const, projectName: e.projectName } : {};
       if (e instanceof MockPluginBlocked)
         return { id, ok: false, revision: s.revision, error: e.message, errorCode: "plugin_blocked" };
+      if (e instanceof MockSampleRangeUnmappable)
+        return { id, ok: false, revision: s.revision, error: e.message, errorCode: "range_unmappable" };
       return { id, ok: false, revision: s.revision, error: (e as Error).message, ...details };
     }
   }

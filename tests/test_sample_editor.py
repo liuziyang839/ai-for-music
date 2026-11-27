@@ -229,6 +229,49 @@ def stretch(exe):
         return evidence
 
 
+def render_coordinates(exe):
+    with hosted(exe) as h:
+        _, clip, audio, _ = add_audio(h, "render coordinates", wave_fixture())
+        apply(h, clip, "delete", 8000, 16000)
+        apply(h, clip, "insert_silence", 24000, 24000, {"samples": 3000})
+        stretched = apply(h, clip, "time_stretch", 32000, 48000, {"ratio": 2})
+        _, rendered = read_wav(stretched["renderPath"])
+        assert len(rendered) == len(audio) + 11000
+        revision = h.read()["revision"]
+        args = {"clipId": clip, "op": "gain", "space": "render", "params": {"db": -6}}
+        rejected = [(17000, 17500), (16000, 16500), (18500, 19000), (27001, 29000)]
+        for method in ("sample.edit", "sample.preview"):
+            for start, end in rejected:
+                reply = h.client.request(method, {**args, "start": start, "end": end}, expected_revision=revision)
+                assert reply["ok"] is False and reply["errorCode"] == "range_unmappable", reply
+        preview = result(h, h.read("sample.preview", {**args, "start": 28000, "end": 40000}))
+        assert preview["playing"] and preview["frames"] == 60000, preview
+        h.read("sample.preview_stop")
+        assert h.read()["revision"] == revision and get(h, clip)["sampleEdits"] == stretched["sampleEdits"]
+
+        expected = rendered.copy()
+        maximum_error = 0
+        for start, end, original_start, original_end in (
+            (8000, 97000, 16000, 86000),  # Starts at the delete seam and spans both splices.
+            (28000, 40000, 32500, 38500),  # Both ends are within the stretched region.
+            (7800, 8000, 7800, 8000),  # Ends at the near side of the deletion.
+            (15900, 16000, 23900, 24000),  # Ends at the left edge of inserted audio.
+            (19000, 19100, 24000, 24100),  # Starts at the right edge.
+            (100000, 107000, 89000, 96000),  # Render bounds can exceed the original length.
+        ):
+            updated = apply(h, clip, "gain", start, end, {"db": -6}, space="render")
+            stored = updated["sampleEdits"][-1]
+            assert (stored["start"], stored["end"]) == (original_start, original_end), stored
+            expected[start:end] *= np.float32(10**(-6 / 20))
+            maximum_error = max(maximum_error, assert_samples(h, clip, expected))
+        inserted = apply(h, clip, "insert_silence", 8000, 8000, {"samples": 120}, space="render")
+        stored = inserted["sampleEdits"][-1]
+        assert (stored["start"], stored["end"]) == (16000, 16000), stored
+        maximum_error = max(maximum_error, assert_samples(
+            h, clip, np.concatenate((expected[:8000], np.zeros((120, 2)), expected[8000:]))))
+        return {"renderFrames": len(rendered), "rejectedRangesPerCommand": rejected, "maxGainError": maximum_error}
+
+
 def lufs_normalize(exe):
     with hosted(exe) as h:
         body = wave_fixture(2 * RATE, peak=.04, dc=0)
@@ -560,6 +603,23 @@ def selection_export(exe):
         export = h.read("sample.export", {**key, "start": a, "end": b, "path": str(exported), "format": "wav", "bitDepth": 32})
         assert export["frames"] == len(window) and h.read()["revision"] == revision
         np.testing.assert_array_equal(read_wav(exported)[1], window)
+        first_hash = checksum(exported)
+        second = h.read("sample.export", {**key, "start": a, "end": b, "path": str(exported), "format": "wav", "bitDepth": 32})
+        assert Path(second["path"]) == exported.with_name("selection (2).wav") and checksum(exported) == first_hash
+        relative = "Exports/Nested/selection.wav"
+        project = Path(h.read()["projectPath"]).parent
+        relative_names = []
+        for suffix, start in (("", a), (" (2)", a + 200), (" (3)", a + 400)):
+            relative_export = h.read("sample.export", {**key, "start": start, "end": b, "path": relative,
+                                                       "format": "wav", "bitDepth": 32})
+            path = Path(relative_export["path"])
+            assert path == project / f"Exports/Nested/selection{suffix}.wav", relative_export
+            np.testing.assert_array_equal(read_wav(path)[1], window[start - a:])
+            relative_names.append(path.name)
+        original_relative = project / relative
+        np.testing.assert_array_equal(read_wav(original_relative)[1], window)
+        escape = h.client.request("sample.export", {**key, "start": a, "end": b, "path": "../escaped.wav", "format": "wav"})
+        assert escape["ok"] is False and not (project.parent / "escaped.wav").exists(), escape
         for format_name in ("aiff", "flac", "ogg", "mp3"):
             path = h.workspace / ("selection." + format_name)
             converted = h.read("sample.export", {**key, "start": a, "end": b, "path": str(path), "format": format_name})
@@ -573,7 +633,8 @@ def selection_export(exe):
         # first frame. This catches uncompensated interpolator latency.
         np.testing.assert_allclose(audio[::2], window, rtol=0, atol=ATOL)
         assert h.read()["revision"] == revision
-        return {"formats": ["wav", "aiff", "flac", "ogg", "mp3"], "wavFrames": len(window), "resampledFrames": len(audio)}
+        return {"formats": ["wav", "aiff", "flac", "ogg", "mp3"], "wavFrames": len(window),
+                "resampledFrames": len(audio), "relativeExports": relative_names}
 
 
 def persistence(exe):
@@ -622,6 +683,59 @@ def persistence(exe):
         h.edit("project.open", {"path": str(destination / "project.aimusic")})
         assert_samples(h, clip, expected)
         return {"cacheName": path.name, "archiveMedia": sorted(name for name in entries if name.lower().endswith(".wav"))}
+
+
+def render_paste(exe):
+    with hosted(exe) as h:
+        _, clip, original, _ = add_audio(h, "render paste destination", wave_fixture())
+        _, source, _, _ = add_audio(h, "render paste clipboard", wave_fixture(48000, .14))
+        apply(h, source, "delete", 4000, 8000)
+        apply(h, source, "insert_silence", 10000, 10000, {"samples": 1000})
+        modified = apply(h, source, "gain", 8000, 16000, {"db": 5})
+        _, rendered = read_wav(modified["renderPath"])
+        start, end, at = 3000, 13000, 22000
+        frozen_pcm = rendered[start:end]
+        params = {"sourceClipId": source, "sourceStart": start, "sourceEnd": end, "sourceSpace": "render"}
+        applied = apply(h, clip, "paste", at, at, params)
+        saved = applied["sampleEdits"][-1]
+        frozen = Path(saved["pasteSourcePath"])
+        project = Path(h.read()["projectPath"])
+        assert frozen.parent == project.parent / "media/sample-paste"
+        assert len(frozen.stem) == 64 and int(frozen.stem, 16)
+        assert saved["params"] == {"sourceSpace": "render", "sourceStart": 0, "sourceEnd": len(frozen_pcm), "mode": "insert"}
+        np.testing.assert_array_equal(read_wav(frozen)[1], frozen_pcm)
+        assert_samples(h, clip, np.concatenate((original[:at], frozen_pcm, original[at:])))
+        duplicate = apply(h, clip, "paste", at + 12000, at + 12000, params)
+        assert duplicate["sampleEdits"][-1]["pasteSourcePath"] == str(frozen)
+        change(h, clip, "remove", id=duplicate["sampleEdits"][-1]["id"])
+
+        change(h, source, "clear")
+        h.edit("clip.delete", {"clipIds": [source]})
+        Path(modified["renderPath"]).unlink()
+        changed = change(h, clip, "update", id=saved["id"], params={"mode": "overwrite"})
+        assert changed["sampleEdits"][-1]["pasteSourcePath"] == str(frozen)
+        expected = original.copy()
+        expected[at:at + len(frozen_pcm)] = frozen_pcm
+        assert_samples(h, clip, expected)
+        h.edit("project.collect")
+        assert Path(get(h, clip)["sampleEdits"][-1]["pasteSourcePath"]) == frozen
+        h.edit("project.save")
+        archive = h.workspace / "render-paste-project.zip"
+        h.edit("project.archive_export", {"path": str(archive), "includeMedia": True})
+        member = frozen.relative_to(project.parent).as_posix()
+        with zipfile.ZipFile(archive) as bundle:
+            assert bundle.read(member) == frozen.read_bytes()
+        destination = h.workspace / "RenderPasteRestored"
+        h.edit("project.archive_import", {"zip": str(archive), "location": str(destination)})
+        restored_project = destination / "project.aimusic"
+        h.edit("project.open", {"path": str(restored_project)})
+        restored = get(h, clip)
+        assert Path(restored["sampleEdits"][-1]["pasteSourcePath"]) == destination / member
+        h.edit("project.new")
+        Path(restored["renderPath"]).unlink()
+        h.edit("project.open", {"path": str(restored_project)})
+        assert_samples(h, clip, expected)
+        return {"frozenMedia": member, "sourceFrames": [start, end], "pasteFrames": len(frozen_pcm)}
 
 
 def failed_render(exe):
@@ -707,8 +821,9 @@ def realtime(exe):
         return evidence
 
 
-CASES = {case.__name__: case for case in (operations, stretch, lufs_normalize, builtin_plugins, mapping, history_and_scope,
-         selection_export, persistence, failed_render, read_and_listen, external_plugins, plugin_failures, performance, realtime)}
+CASES = {case.__name__: case for case in (operations, stretch, render_coordinates, render_paste, lufs_normalize,
+         builtin_plugins, mapping, history_and_scope, selection_export, persistence, failed_render, read_and_listen,
+         external_plugins, plugin_failures, performance, realtime)}
 
 
 def main():

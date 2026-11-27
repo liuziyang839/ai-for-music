@@ -5,6 +5,14 @@
 #include <limits>
 #include <numeric>
 #include <juce_cryptography/juce_cryptography.h>
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <filesystem>
+#endif
 
 namespace afm::sampleEditor {
 using namespace juce;
@@ -340,6 +348,28 @@ Range readRange(const var& p, int frames) {
     return {integerField(p, "start", 0, frames), integerField(p, "end", 0, frames)};
 }
 
+Range originalRange(Range rendered, int originalFrames, const Splices& splices) {
+    require(rendered.end >= rendered.start, "Sample range end must follow its start");
+    const auto reversed = inverse(splices);
+    const auto boundary = [&](int frame, bool right) {
+        const auto forward = [&](int original) { return std::llround(mapPosition(splices, original, right)); };
+        const auto nearest = (int)std::clamp(std::llround(mapPosition(reversed, frame, right)), 0LL, (long long)originalFrames);
+        if (forward(nearest) == frame) return nearest;
+
+        // Rounding can also make a neighboring original boundary represent this frame.
+        int first = 0, last = originalFrames;
+        while (first < last) {
+            const int middle = first + (last - first) / 2;
+            if (forward(middle) < frame) first = middle + 1;
+            else last = middle;
+        }
+        if (forward(first) != frame) throw RangeUnmappable();
+        return first;
+    };
+    const int start = boundary(rendered.start, true);
+    return {start, rendered.length() == 0 ? start : boundary(rendered.end, false)};
+}
+
 Step readStep(String id, String op, Range range, const var& p, File pasteFile, double rate) {
     require(p.isObject(), "Sample edit params must be an object");
     require(range.end >= range.start, "Sample range end must follow its start");
@@ -373,6 +403,8 @@ Step readStep(String id, String op, Range range, const var& p, File pasteFile, d
         require(mode == "insert" || mode == "overwrite", "Paste mode must be insert or overwrite");
         pasted = frameCount(std::max<int64>(1, std::llround((end - first) * rate / source.rate)));
         params = object({{"sourceStart", first}, {"sourceEnd", end}, {"mode", mode}});
+        if (p["sourceSpace"].toString() == "render")
+            params.getDynamicObject()->setProperty("sourceSpace", "render");
     } else if (op == "pitch_shift") {
         params = object({{"semitones", p.hasProperty("semitones") ? numberField(p, "semitones", -24, 24) : 0.0},
             {"cents", p.hasProperty("cents") ? numberField(p, "cents", -100, 100) : 0.0}});
@@ -550,6 +582,20 @@ void writeWav(const File& file, const AudioBuffer<float>& audio, double rate) {
     require(temporary.overwriteTargetFileWithTemporary(), "Cannot publish sample WAV");
 }
 
+File freezePasteSource(AudioFormatReader& reader, Range range, const File& project) {
+    const auto audio = readAudio(reader, range);
+    MemoryOutputStream content;
+    content.writeDouble(reader.sampleRate);
+    content.writeInt(audio.getNumChannels());
+    content.writeInt(audio.getNumSamples());
+    for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+        content << SHA256(audio.getReadPointer(ch), sizeof(float) * (size_t)range.length()).toHexString();
+    const auto hash = SHA256(content.getData(), content.getDataSize()).toHexString();
+    const auto file = project.getChildFile("media/sample-paste").getChildFile(hash + ".wav");
+    if (!file.existsAsFile()) writeWav(file, audio, reader.sampleRate);
+    return file;
+}
+
 var measureSelection(AudioFormatReader& reader, Range range) {
     require(range.length() > 0, "Choose a nonempty sample selection");
     SelectionLoudness meter(reader.sampleRate);
@@ -577,7 +623,7 @@ var measureSelection(AudioFormatReader& reader, Range range) {
 }
 
 var exportSelection(AudioFormatReader& reader, Range range, const File& file, const AudioExportFormat& format) {
-    require(range.length() > 0 && file.hasFileExtension(format.name) && !file.exists(), "Choose a nonempty selection and an unused output path matching the format");
+    require(range.length() > 0 && file.hasFileExtension(format.name), "Choose a nonempty selection and an output path matching the format");
     requireExportSpace(file, range.length() / reader.sampleRate, format, 1);
     require(file.getParentDirectory().createDirectory().wasOk(), "Cannot create sample export directory");
     const auto staging = file.getSiblingFile(".afm-sample-" + Uuid().toString() + "." + format.name);
@@ -591,10 +637,28 @@ var exportSelection(AudioFormatReader& reader, Range range, const File& file, co
     }
     writeWav(wav, audio, format.sampleRate);
     auto source = readerFor(wav);
-    auto result = object({{"path", file.getFullPathName()}, {"format", format.name}, {"sampleRate", format.sampleRate}, {"frames", selectedFrames}});
+    auto result = object({{"format", format.name}, {"sampleRate", format.sampleRate}, {"frames", selectedFrames}});
     encodeExport(*source, staging, format, *result.getDynamicObject());
-    require(!file.exists() && staging.moveFileTo(file), "Cannot publish sample selection export");
-    return result;
+    for (int suffix = 1; ; ++suffix) {
+        const auto candidate = suffix == 1 ? file : file.getSiblingFile(file.getFileNameWithoutExtension()
+            + " (" + String(suffix) + ")" + file.getFileExtension());
+        if (candidate.exists()) continue;
+       #if JUCE_WINDOWS
+        const auto published = MoveFileW(staging.getFullPathName().toWideCharPointer(), candidate.getFullPathName().toWideCharPointer());
+        if (!published) {
+            const auto error = GetLastError();
+            if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS || candidate.exists()) continue;
+        }
+       #else
+        std::error_code error;
+        std::filesystem::create_hard_link(staging.getFullPathName().toRawUTF8(), candidate.getFullPathName().toRawUTF8(), error);
+        if (error == std::errc::file_exists) continue;
+        const bool published = !error;
+       #endif
+        require(published, "Cannot publish sample selection export");
+        result.getDynamicObject()->setProperty("path", candidate.getFullPathName());
+        return result;
+    }
 }
 
 var peaks(AudioFormatReader& reader, Range range, int width, int channel) {

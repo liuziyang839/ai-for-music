@@ -873,24 +873,35 @@ Marker, chord, tempo, meter and other global timeline positions stay fixed.
 `{clipId, sampleEdits, sourcePath, renderPath, sourceSampleRate, sourceLength, renderLength, renderStatus, jobId?, renderError?}`.
 Arrangement clip snapshots expose the list as `sampleEdits` and the remaining audio metadata as `sampleEditor` (without `clipId`).
 Each step is `{id, op, start, end, params, enabled, pasteSourcePath?, result?}`. All intervals are half-open and measured in integer frames.
-Edit and preview intervals refer to the **original source**. Waveform, measure, audition, zero crossing, export and new-clip intervals refer to the **current render**.
+Stored step ranges always refer to the **original source**. Edit and preview requests default to
+`space:"original"`; use `space:"render"` to select frames from the committed render. Waveform,
+measure, audition, zero crossing, export and new-clip intervals always refer to the current render.
 
 | Command | Parameters and behavior |
 | --- | --- |
 | `sample.get` | `{clipId}` reads the committed list and paths. Status is `ready`, `rendering`, `missing` or `error`. |
 | `sample.plugin_targets` | `{}` returns `{builtins,plugins}`. Built-in rows are `{builtin,name}`. Catalog rows are `{pluginId,name,manufacturer,format,isolation:"worker"}`. The catalog includes scanned, unblocked VST2/VST3 audio effects. |
 | `sample.peaks` | `{clipId,startSample,endSample,width,channel?}`. Width 1?65536, channel 0 or 1. Returns `{mode,values,width,startSample,endSample,sampleRate,channels,valueChannels}`. In `peaks` mode `values` contains exact min/max pairs over the requested channel or both. In `samples` mode it contains the actual samples, interleaved if both channels are requested. Effective width is capped to the frame count. |
-| `sample.edit` | `{clipId,op,start,end,params,scope?}`. Appends a step. `scope:"all"` appends the same step to all arrangement clips sharing the original path. The default affects only the named clip. |
+| `sample.edit` | `{clipId,op,start,end,params,space?,scope?}`. Appends a step. With `scope:"all"`, the named clip determines the original range and the same step is appended to all arrangement clips sharing its original path. The default affects only the named clip. |
 | `sample.update` | `{clipId,id,params?,enabled?}`. Patches operation parameters and/or bypasses a step. |
 | `sample.remove` | `{clipId,id}`. Removes the named step. |
 | `sample.clear` | `{clipId}`. Clears the list and restores the original source. |
-| `sample.preview` | `{clipId,op,start,end,params}`. Plays the candidate result with its audible tail and up to 0.5 seconds of context on either side. Returns `{clipId,playing,frames,result?}` or a job. |
+| `sample.preview` | `{clipId,op,start,end,params,space?}`. Plays the candidate result with its audible tail and up to 0.5 seconds of context on either side. Returns `{clipId,playing,frames,result?}` or a job. |
 | `sample.preview_stop` | `{}`. Stops sample preview or audition and cancels pending sample previews. |
 | `sample.audition` | `{clipId,start,end,loop?}`. Plays the current render over the requested interval. Returns `{clipId,playing,frames,loop}`. |
 | `sample.zero_crossing` | `{clipId,sample,direction}`, where direction is `backward`, `forward`, or `nearest`. Returns `{found,sample}`. An unavailable crossing has `sample:null`. Uses the sum of the channels and breaks ties toward the earlier frame. |
 | `sample.measure` | `{clipId,start,end}` returns `{peak,peakDb,truePeakDb,rms,rmsDb,integratedLufs,dcOffset}`. Peak and RMS are linear amplitudes, and DC is a per-channel array. LUFS uses the existing gated meter and returns ?120 below its reporting floor. |
 | `sample.to_clip` | `{clipId,start,end,trackId?,beat?}` creates a new clip containing the current selection and returns `{clipId,trackId}`. Default placement is the selection's position on the source track. |
-| `sample.export` | `{clipId,start,end,path,format,sampleRate?,bitDepth?,quality?,bitrateKbps?,dither?,loudness?}` writes to a new file. Uses the export formats and encoder options supported by `render.start`. |
+| `sample.export` | `{clipId,start,end,path,format?,sampleRate?,bitDepth?,quality?,bitrateKbps?,dither?,loudness?}`. Accepts an absolute or project-relative path, creates parent directories, and writes a new file. On collisions it tries `name (2).ext`, `name (3).ext`, and so on. The result's `path` is the actual absolute output path. Uses the export formats and encoder options supported by `render.start`, with WAV as the default. |
+
+For `space:"render"`, the host reverses the enabled length changes and checks that the
+integer original boundaries map forward to the exact requested bounds. At a collapsed
+deletion or crop seam, a range start (or insertion point) uses the later original
+boundary and a range end uses the earlier one. An inserted span can lie strictly inside
+the selection. A start can touch its right edge and an end can touch its left edge.
+Bounds inside newly inserted material or at a frame that stretch cannot represent fail
+with `error:"range_unmappable",errorCode:"range_unmappable"`. A selection can cross a stretch
+boundary when both endpoints map exactly.
 
 Gain uses `{db}`. Normalize defaults to peak dBFS with `{mode?:"peak",targetDb}`.
 `{mode:"lufs",targetLufs,truePeakDb?}` uses the gated, integrated loudness of the processed
@@ -903,8 +914,15 @@ optional limit range is −120 to 0 dBTP. `sample.update` accepts `truePeakDb:nu
 Fade uses `{curve?}` with
 `linear`, `equal_power`, `exponential` (same shape as the clip's `slow` fade), or `smooth`.
 `silence`, `reverse`, `invert`, `dc_remove`, `delete` and `crop` use empty parameters.
-`insert_silence` uses `{samples}`. `paste` uses `{sourceClipId,sourceStart,sourceEnd,mode?}` and
-resolves the clip ID to its original file. The default mode is `insert`; `overwrite` replaces up to the end of the destination and extends it if needed.
+`insert_silence` uses `{samples}`. `paste` uses `{sourceClipId,sourceStart,sourceEnd,sourceSpace?,mode?}`.
+The default `sourceSpace:"original"` reads the source clip's original file. With `sourceSpace:"render"`,
+the bounds select exact PCM in its committed render, including inserted and stretched audio.
+The host freezes that PCM as a content-addressed float WAV under `media/sample-paste/`.
+The stored step keeps `sourceSpace:"render"` and zero-based offsets into that file, available as
+`pasteSourcePath`. Subsequent edits to the clipboard clip leave the snapshot intact. Collect and
+media-inclusive archive include it. To switch the source space of an existing step, supply a
+`sourceClipId` and the new source bounds. The default mode is `insert`; `overwrite` replaces up to
+the end of the destination and extends it if needed.
 For paste and silence insertion, use `start == end` at the insertion point.
 `pitch_shift` uses `{semitones?,cents?}`; `time_stretch` uses `{ratio}` between 0.25 and 4.
 Use `start:0,end:sourceLength` for a whole-source edit.

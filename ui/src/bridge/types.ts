@@ -107,6 +107,7 @@ export interface Clip {
 export type SampleEditOp = "gain" | "normalize" | "fade_in" | "fade_out" | "silence" | "reverse" | "invert"
   | "dc_remove" | "delete" | "crop" | "insert_silence" | "paste" | "pitch_shift" | "time_stretch" | "plugin";
 export type SampleFadeCurve = FadeCurve | "exponential";
+export type SampleCoordinateSpace = "original" | "render";
 export interface SampleEditParams {
   db?: number;
   targetDb?: number;
@@ -121,10 +122,22 @@ export interface SampleEditParams {
   sourceClipId?: string;
   sourceStart?: number;
   sourceEnd?: number;
+  sourceSpace?: SampleCoordinateSpace;
   mode?: "insert" | "overwrite" | "peak" | "lufs";
   semitones?: number;
   cents?: number;
   ratio?: number;
+}
+export interface SamplePreviewRequest {
+  clipId: string;
+  op: SampleEditOp;
+  start: number;
+  end: number;
+  space?: SampleCoordinateSpace;
+  params?: SampleEditParams;
+}
+export interface SampleEditRequest extends SamplePreviewRequest {
+  scope?: "clip" | "all";
 }
 export type SampleStepResult =
   | { kind: "lufs"; measuredLufs: number; measuredTruePeakDb: number; appliedGainDb: number; truePeakLimited: boolean }
@@ -179,7 +192,15 @@ export interface SampleSelectionClip {
   clipId: string;
   trackId: string;
 }
+export interface SampleSelectionExportRequest extends AudioExportOptions {
+  clipId: string;
+  start: number;
+  end: number;
+  /** Absolute or relative to the project directory. */
+  path: string;
+}
 export interface SampleSelectionExport {
+  /** Actual absolute output path, including any collision suffix. */
   path: string;
   format: NonNullable<AudioExportOptions["format"]>;
   sampleRate: number;
@@ -1475,7 +1496,7 @@ export interface ManagedPlugin {
 }
 
 export interface Response<T = any> {
-  errorCode?: "unsaved_changes" | "no_midi_input" | "plugin_blocked";
+  errorCode?: "unsaved_changes" | "no_midi_input" | "plugin_blocked" | "range_unmappable";
   projectName?: string;
   id: string;
   ok: boolean;

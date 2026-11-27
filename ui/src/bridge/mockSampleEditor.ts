@@ -1,6 +1,7 @@
 import type {
-  AvailablePlugin, Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditorInfo, SampleEditorState, SamplePeaks,
-  SamplePluginTargets, SampleStepResult, Session, Track,
+  AvailablePlugin, Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditRequest, SampleEditorInfo,
+  SampleEditorState, SamplePeaks, SamplePluginTargets, SamplePreviewRequest, SampleSelectionExport, SampleSelectionExportRequest,
+  SampleStepResult, Session, Track,
 } from "./types";
 
 const rate = 48000;
@@ -14,6 +15,9 @@ const builtinTargets = [
 type Span = { start: number; end: number };
 type Splice = { start: number; removed: number; inserted: number };
 type Audio = Float32Array[];
+export class MockSampleRangeUnmappable extends Error {
+  constructor() { super("range_unmappable"); }
+}
 interface Context {
   state: () => Session;
   plugins: () => AvailablePlugin[];
@@ -49,6 +53,11 @@ function renderPath(key: string) {
 
 function mergeEditParams(edit: SampleEdit, patch: SampleEditParams = {}): SampleEditParams {
   const next = { ...edit.params };
+  if (edit.op === "paste") {
+    if (patch.sourceClipId !== undefined) delete next.sourceSpace;
+    else if (patch.sourceSpace !== undefined && patch.sourceSpace !== (next.sourceSpace ?? "original"))
+      throw new Error("Changing paste sourceSpace requires sourceClipId");
+  }
   if (edit.op === "normalize" && patch.mode === "lufs") delete next.targetDb;
   if (edit.op === "normalize" && patch.mode === "peak") {
     delete next.targetLufs;
@@ -81,6 +90,29 @@ function map(frame: number, splices: Splice[], right = false): number {
   return frame;
 }
 
+function inverse(splices: Splice[]): Splice[] {
+  return [...splices].reverse().map(({ start, removed, inserted }) => ({ start, removed: inserted, inserted: removed }));
+}
+
+function originalSpan(range: Span, originalLength: number, splices: Splice[]): Span {
+  const reversed = inverse(splices);
+  const boundary = (frame: number, right: boolean) => {
+    const forward = (source: number) => Math.round(map(source, splices, right));
+    const nearest = Math.max(0, Math.min(originalLength, Math.round(map(frame, reversed, right))));
+    if (forward(nearest) === frame) return nearest;
+    let first = 0, last = originalLength;
+    while (first < last) {
+      const middle = Math.floor((first + last) / 2);
+      if (forward(middle) < frame) first = middle + 1;
+      else last = middle;
+    }
+    if (forward(first) !== frame) throw new MockSampleRangeUnmappable();
+    return first;
+  };
+  const start = boundary(range.start, true);
+  return { start, end: range.start === range.end ? start : boundary(range.end, false) };
+}
+
 function splice(audio: Audio, { start, removed, inserted }: Splice, replacement?: Audio): Audio {
   return audio.map((speaker, channel) => {
     const result = new Float32Array(speaker.length - removed + inserted);
@@ -111,6 +143,7 @@ function resample(input: Float32Array, frames: number, rateRatio: number, wrap =
 export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, timeAt, beatAt, uid }: Context) {
   const sources = new Map<string, { length: number; channels: number }>();
   const materialised = new Map<string, Audio>();
+  const exports = new Set<string>();
   const renders = new Map<string, { audio: Audio; splices: Splice[]; diagnostics: (SampleStepResult | undefined)[] }>();
   const targets = (): SamplePluginTargets => ({ builtins: builtinTargets, plugins: plugins().filter(p => !p.instrument)
     .map(p => ({ pluginId: p.id, name: p.name, manufacturer: p.manufacturer,
@@ -260,29 +293,65 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
       case "fade_in": case "fade_out": curve(0, params.curve); return step;
       case "insert_silence": integer(params.samples, 1, 33554432, "samples"); return step;
       case "paste": {
-        const path = params.sourceClipId ? info(audioClip(params.sourceClipId)[1]).sourcePath : existingPath;
+        if (params.sourceSpace !== undefined && params.sourceSpace !== "render" && params.sourceSpace !== "original")
+          throw new Error("sourceSpace must be original or render");
+        const mode = params.mode ?? "insert";
+        if (mode !== "insert" && mode !== "overwrite") throw new Error("Invalid paste mode");
+        let path = existingPath;
+        const sourceSpace = params.sourceSpace === "render" ? params.sourceSpace : undefined;
+        let sourceStart = params.sourceStart, sourceEnd = params.sourceEnd;
+        if (params.sourceClipId !== undefined) {
+          const [, source] = audioClip(params.sourceClipId);
+          path = info(source).sourcePath;
+          if (sourceSpace === "render") {
+            const { audio } = plan(source, source.sampleEdits ?? []);
+            const section = span(sourceStart, sourceEnd, audio[0].length);
+            const frozen = audio.map(channel => channel.slice(section.start, section.end));
+            let hash = Math.imul(2166136261 ^ frozen.length, 16777619);
+            for (const channel of frozen)
+              for (const bits of new Uint32Array(channel.buffer)) hash = Math.imul(hash ^ bits, 16777619);
+            path = `media/sample-paste/${(hash >>> 0).toString(16)}.wav`;
+            sourceStart = 0;
+            sourceEnd = section.end - section.start;
+            if (!materialised.has(path)) {
+              materialised.set(path, frozen);
+              sources.set(path, { channels: frozen.length, length: sourceEnd });
+            }
+          }
+        }
         if (!path) throw new Error("Paste requires sourceClipId");
-        span(params.sourceStart, params.sourceEnd, sources.get(path)!.length);
-        if (params.mode && params.mode !== "insert" && params.mode !== "overwrite") throw new Error("Invalid paste mode");
-        const { sourceClipId: _id, ...stored } = step.params;
-        return { ...step, params: { ...stored, mode: stored.mode ?? "insert" }, pasteSourcePath: path };
+        span(sourceStart, sourceEnd, sources.get(path)!.length);
+        return { ...step, params: { sourceStart, sourceEnd, mode, ...(sourceSpace ? { sourceSpace } : {}) }, pasteSourcePath: path };
       }
       default: throw new Error("Unknown sample edit operation");
     }
+  };
+  const requestedEdit = (clip: Clip, p: SamplePreviewRequest) => {
+    const length = info(clip).sourceLength;
+    const point = p.op === "paste" || p.op === "insert_silence";
+    let range: Span;
+    if (p.space === "render") {
+      const { audio, splices } = plan(clip, clip.sampleEdits ?? []);
+      range = originalSpan(span(p.start, p.end, audio[0].length, point), length, splices);
+    } else {
+      if (p.space !== undefined && p.space !== "original") throw new Error("space must be original or render");
+      range = span(p.start, p.end, length, point);
+    }
+    return makeEdit(clip, p.op, range.start, range.end, p.params ?? {});
   };
   const prepare = (clip: Clip, edits: SampleEdit[]) => {
     if (edits.length > 128) throw new Error("A sample edit list can contain at most 128 steps");
     const metadata = info(clip);
     const { audio, splices, diagnostics } = plan(clip, edits);
     const former = plan(clip, clip.sampleEdits ?? []).splices;
-    const inverse = [...former].reverse().map(({ start, removed, inserted }) => ({ start, removed: inserted, inserted: removed }));
+    const reversed = inverse(former);
     const originalLength = metadata.sourceLength;
     const length = audio[0].length;
     const offset = (timeAt(clip.startBeat + clip.offsetBeats) - timeAt(clip.startBeat)) * rate;
     const trackLength = (timeAt(clip.startBeat + clip.lengthBeats) - timeAt(clip.startBeat)) * rate;
-    const first = map(offset <= 1 ? 0 : map(offset, inverse), splices);
+    const first = map(offset <= 1 ? 0 : map(offset, reversed), splices);
     const last = map(Math.abs(offset + trackLength - metadata.renderLength) <= 1 ? originalLength
-      : map(offset + trackLength, inverse, true), splices, true);
+      : map(offset + trackLength, reversed, true), splices, true);
     if (last <= first) throw new Error("Sample edit would leave an empty clip");
     const rendered = edits.some(edit => edit.enabled) ? renderPath(renderKey(metadata.sourcePath, edits)) : metadata.sourcePath;
     let i = 0;
@@ -303,7 +372,7 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
       return { ...describe(clip), updatedClipIds: [clip.id] };
     }
     if (method === "edit") {
-      const step = makeEdit(clip, p.op, p.start, p.end, p.params ?? {});
+      const step = requestedEdit(clip, p);
       const scope = p.scope ?? "clip";
       if (scope !== "all" && scope !== "clip") throw new Error("Sample edit scope must be clip or all");
       const targets = scope === "all" ? state().tracks.flatMap(track => track.clips).filter(c =>
@@ -385,9 +454,9 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
         const { start, end } = span(p.start, p.end, audio[0].length);
         return { clipId: p.clipId, playing: true, loop: p.loop ?? false, frames: end - start };
       },
-      "sample.preview": (p: any) => {
+      "sample.preview": (p: SamplePreviewRequest) => {
         const { clip, audio, splices } = current(p.clipId);
-        const step = makeEdit(clip, p.op, p.start, p.end, p.params ?? {});
+        const step = requestedEdit(clip, p);
         const preview = plan(clip, [...(clip.sampleEdits ?? []), step]);
         const next = preview.splices.slice(splices.length);
         const result = preview.diagnostics.at(-1);
@@ -397,15 +466,35 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
         return { clipId: clip.id, playing: true, frames: Math.round(map(last, next, true) - map(first, next)), result };
       },
       "sample.preview_stop": () => true,
-      "sample.export": (p: any) => {
+      "sample.export": (p: SampleSelectionExportRequest): SampleSelectionExport => {
         const { audio } = current(p.clipId);
         const { start, end } = span(p.start, p.end, audio[0].length);
         const sampleRate = p.sampleRate ?? rate;
-        return { path: p.path, format: p.format, sampleRate, frames: Math.round((end - start) * sampleRate / rate) };
+        let file: string = p.path.replace(/\\/g, "/");
+        if (!/^(?:\/|[a-z]:\/)/i.test(file)) {
+          const project = state().projectPath.replace(/\\/g, "/").replace(/\/[^/]*$/, "");
+          const segments: string[] = [];
+          for (const segment of file.split("/")) {
+            if (segment === "..") {
+              if (!segments.length) throw new Error("Sample export path must stay within the project");
+              segments.pop();
+            } else if (segment && segment !== ".") segments.push(segment);
+          }
+          file = `${project}/${segments.join("/")}`;
+        }
+        const format = p.format ?? "wav";
+        const ext = file.lastIndexOf(".");
+        if (file.slice(ext + 1).toLowerCase() !== format || ext <= file.lastIndexOf("/"))
+          throw new Error("Choose an output path matching the format");
+        let path = file;
+        for (let suffix = 2; exports.has(path.toLowerCase()); suffix++)
+          path = `${file.slice(0, ext)} (${suffix})${file.slice(ext)}`;
+        exports.add(path.toLowerCase());
+        return { path, format, sampleRate, frames: Math.round((end - start) * sampleRate / rate) };
       },
     },
     write: {
-      "sample.edit": (p: any) => update("edit", p),
+      "sample.edit": (p: SampleEditRequest) => update("edit", p),
       "sample.update": (p: any) => update("update", p),
       "sample.remove": (p: any) => update("remove", p),
       "sample.clear": (p: any) => update("clear", p),
