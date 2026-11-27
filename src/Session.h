@@ -311,7 +311,7 @@ private:
         std::unique_ptr<juce::ChildProcess> worker;
         juce::File configFile, progressFile, cancelFile, source;
         juce::ValueTree projectState;
-        var sourceInfo;
+        var sourceInfo, progress;
         String clipId, method, mode;
         juce::int64 size = 0, modified = 0;
         double first = 0, end = 0, start = 0;

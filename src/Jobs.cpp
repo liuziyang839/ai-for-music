@@ -209,12 +209,16 @@ var Session::jobStatus(const String& id) {
             }
         }
         if (job->analysis) {
-            status.getDynamicObject()->setProperty("clipId", job->analysis->clipId);
-            status.getDynamicObject()->setProperty("method", job->analysis->method);
-            const auto progress = JSON::parse(job->analysis->progressFile);
-            status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : (double)progress["progress"]);
-            status.getDynamicObject()->setProperty("message", progress["message"]);
-            status.getDynamicObject()->setProperty("workerPid", progress["workerPid"]);
+            auto& analysis = *job->analysis;
+            const auto latest = JSON::parse(analysis.progressFile);
+            if (latest.isObject() && (double)latest["progress"] >= (double)analysis.progress["progress"])
+                analysis.progress = latest;
+            auto* fields = status.getDynamicObject();
+            fields->setProperty("clipId", analysis.clipId);
+            fields->setProperty("method", analysis.method);
+            fields->setProperty("progress", job->collected ? 1.0 : (double)analysis.progress["progress"]);
+            fields->setProperty("message", analysis.progress["message"]);
+            fields->setProperty("workerPid", analysis.progress["workerPid"]);
         }
         if (job->stemModelDownload) {
             auto* fields = status.getDynamicObject();
