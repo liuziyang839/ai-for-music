@@ -377,6 +377,9 @@ void Session::stopTakePreview() {
     takePreview.setSource(nullptr);
     takePreviewSource.reset();
     takePreviewState = var();
+    samplePreviewActive = false;
+    samplePreviewFile.deleteFile();
+    samplePreviewFile = File();
 }
 
 var Session::executeTakes(const String& method, const var& p) {

@@ -27,6 +27,7 @@
 #include "ChordPads.h"
 #include "AiPlayers.h"
 #include "FollowActions.h"
+#include "SampleEditor.h"
 
 namespace afm {
 using namespace juce;
@@ -102,7 +103,7 @@ var Session::transportSnapshot() const {
         {"meter", meterSnapshot(*edit, position)},
         {"bpm", edit->tempoSequence.getBpmAt(position)}});
 }
-var describeClip(te::Clip& c) {
+var describeClip(te::Clip& c, const Session* session) {
     const auto pos = c.getPosition();
     auto* mc = dynamic_cast<te::MidiClip*>(&c);
     auto item = object({{"id", c.itemID.toString()}, {"name", c.getName()}, {"type", mc ? "midi" : "audio"},
@@ -154,6 +155,13 @@ var describeClip(te::Clip& c) {
                 item.getDynamicObject()->setProperty("ara", araClipSummary(*ac));
             describeAudioFades(*ac, *item.getDynamicObject());
             describeAudioProcess(*ac, *item.getDynamicObject());
+        }
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(&c); wave && !wave->getClipSlot() && !wave->hasAnyTakes() && !takeStack(c).isValid()) {
+            auto sample = sampleEditor::describeClip(*wave, session);
+            item.getDynamicObject()->setProperty("sampleEdits", sample["sampleEdits"]);
+            sample.getDynamicObject()->removeProperty("sampleEdits");
+            sample.getDynamicObject()->removeProperty("clipId");
+            item.getDynamicObject()->setProperty("sampleEditor", sample);
         }
         if (auto takes = takeStackSnapshot(c); takes.isObject()) item.getDynamicObject()->setProperty("takeStack", takes);
         if (auto warp = warpState(c); warp.isValid())
@@ -219,7 +227,7 @@ var Session::snapshot() {
         auto row = describeTrack(*t, index++);
         Array<var> clips;
         for (auto* c : t->getClips()) {
-            clips.add(describeClip(*c));
+            clips.add(describeClip(*c, this));
             length = jmax(length, timeBeat(*edit, c->getPosition().getEnd()));
         }
         row.getDynamicObject()->setProperty("clips", clips);

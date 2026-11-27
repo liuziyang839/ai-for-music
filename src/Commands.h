@@ -174,7 +174,7 @@ void adoptMidiTakes(te::MidiClip&);
 void applyMidiPunch(te::MidiClip&, bool layer);
 var midiTakeStackSnapshot(te::MidiClip&, bool includeNotes = false);
 void replaceMidiNotes(te::MidiClip&, const juce::Array<var>&, bool resetOffset = true);
-var describeClip(te::Clip&);
+var describeClip(te::Clip&, const Session* = nullptr);
 var describeTrack(te::AudioTrack&, int index);
 void settleClipOrder(te::Edit&);
 bool isInstrumentTrack(te::AudioTrack&);

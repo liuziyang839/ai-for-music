@@ -33,6 +33,7 @@
 #include "Arpeggiator.h"
 #include "ChordPads.h"
 #include "FollowActions.h"
+#include "SampleEditor.h"
 #include <cmath>
 
 // The pinned engine uses this same drain in its own project loader; its public
@@ -334,6 +335,7 @@ Session::~Session() {
     audioTestTone.reset();
     stopChainPlayback(false);
     stopTakePreview();
+    stopSampleJobs();
     for (auto& j : jobs) {
         if (j->libraryScan && !j->collected) {
             j->libraryScan->cancelled.store(true);
@@ -448,7 +450,7 @@ void Session::openProject(File path, const var& p) {
     var data;
     try {
         data = projectHub::readManifest(manifest);
-        projectHub::readEdit(source);
+        sampleEditor::rebuildMissing(projectHub::readEdit(source), source.getParentDirectory());
         if (!sameProject) nextRecovery = std::make_unique<ProjectRecovery>(manifest.getParentDirectory());
         resolveUnsaved(p);
         replaceEdit([&] { return te::loadEditFromFile(engine, source); });
@@ -488,6 +490,10 @@ void Session::openProject(File path, const var& p) {
     removeScratch(oldScratch);
 }
 void Session::replaceEdit(const std::function<std::unique_ptr<te::Edit>()>& create) {
+    stopTakePreview();
+    stopSampleJobs();
+    samplePeakCache.clear();
+    sampleRenderErrors.clear();
     const auto previousState = edit ? edit->state.createCopy() : ValueTree();
     const auto previousFile = edit && edit->editFileRetriever ? edit->editFileRetriever() : File();
     if (midiControllers) midiControllers->detach();
@@ -738,6 +744,9 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
+    if (method == "sample.get" || method == "sample.peaks" || method == "sample.measure"
+        || method == "sample.zero_crossing" || method == "sample.preview" || method == "sample.preview_stop"
+        || method == "sample.audition" || method == "sample.export") return true;
     if (method == "projects.list" || method == "projects.trash_list" || method == "templates.list"
         || method == "startup.get" || method == "project.versions" || method == "project.media_report"
         || method == "project.reveal") return true;
@@ -1115,6 +1124,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (sampleEditor::changesStack(method) || method == "sample.to_clip") return true;
     if ((method.startsWith("cue.") && method != "cue.get" && method != "cue.listen") || method == "transport.metronome_target") return true;
     if (method.startsWith("pattern.") && method != "pattern.get") return true;
     if (method == "mix.apply") return true;
@@ -1179,7 +1189,8 @@ var Session::request(const var& envelope, Source source) {
             return report(cached.second.second);
         }
         if (!live) for (auto& job : jobs) updateJob(*job);
-        const bool readOnly = readCommand || (method == "jobs.cancel" && libraryJob(envelope["params"]["jobId"].toString()))
+        const bool readOnly = readCommand || (method == "jobs.cancel"
+            && (libraryJob(envelope["params"]["jobId"].toString()) || isSampleJob(envelope["params"]["jobId"].toString())))
             || (method == "track.automation_mode"
             && !envelope["params"].hasProperty("mode") && !envelope["params"].hasProperty("glideMs"));
         if (!readOnly && method != "drum.pattern_save") drumSaveBurst = {};
@@ -1249,12 +1260,13 @@ var Session::request(const var& envelope, Source source) {
             refreshTarget = findCueSendPlugin(*track(stringField(args, "trackId")), stringField(args, "cueId"));
         }
         auto result = execute(method, args);
+        const bool queuedSampleRender = sampleEditor::changesStack(method) && result.hasProperty("jobId");
         if (method == "logical.preset_save" || method == "logical.preset_delete") {
             ++presetLibraryRevision;
             syncGlobalsDirty = true;
         }
         const bool drumSaved = method == "drum.pattern_save" && drumSaveBurst.id.isNotEmpty();
-        if (aiPlayers && !live && !readOnly && (transaction || drumSaved) && !startsTrackRender
+        if (aiPlayers && !live && !readOnly && (transaction || drumSaved) && !startsTrackRender && !queuedSampleRender
             && method != "project.save" && method != "project.save_as") aiPlayers->refresh(&edit->getUndoManager());
         if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate"
             || (method.startsWith("range.") && method != "range.copy")) refreshAraClips(*edit);
@@ -1268,7 +1280,7 @@ var Session::request(const var& envelope, Source source) {
         }
         if (automationModes && !live && !readOnly
             && (editsMusicalState(method) || method == "edit.undo" || method == "edit.redo")) automationModes->refresh();
-        if (!readOnly && !engineOnly) {
+        if (!readOnly && !engineOnly && !queuedSampleRender) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.
             if (liveCommit || (method == "recovery.choose" && args["version"].toString() == "autosave")) workingDirty = true;

@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "SampleEditor.h"
 #include "SampleLibrary.h"
 #include "ExportFormat.h"
 #include "PluginArchitecture.h"
@@ -61,6 +62,7 @@ void Session::collectScan(Job& job, const var& result) {
 }
 void Session::updateJob(Job& job) {
     if (job.collected) return;
+    if (job.sampleRender) { updateSampleJob(job); return; }
     if (job.libraryScan) { updateLibraryScan(job); return; }
     if (job.separation) { updateSeparation(job); return; }
     if (job.stemModelDownload) { updateStemModelDownload(job); return; }
@@ -175,6 +177,10 @@ var Session::jobStatus(const String& id) {
     for (auto& job : jobs) if (job->id == id) {
         updateJob(*job);
         auto status = object({{"jobId", id}, {"kind", job->kind}, {"running", !job->collected}, {"result", job->result}});
+        if (job->sampleRender) {
+            status.getDynamicObject()->setProperty("progress", job->collected ? 1.0 : job->sampleRender->progress.load());
+            status.getDynamicObject()->setProperty("clipId", job->sampleRender->clipId);
+        }
         if (job->libraryScan) {
             auto* fields = status.getDynamicObject();
             fields->setProperty("progress", job->collected ? 1.0 : std::min(.99, job->libraryScan->progress.load()));
