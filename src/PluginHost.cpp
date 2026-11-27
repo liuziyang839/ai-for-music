@@ -717,17 +717,17 @@ public:
         }
         adopt(*point, updateCurrent); changed();
     }
+    Recovery snapshotCurrent(Generation& generation) {
+        Barrier lock(*this);
+        publishParameters(generation);
+        return decodeSnapshot(control(generation, Command::snapshot));
+    }
     void capture(bool initial = false) {
         // The host policy also covers disabled/suspended nodes that receive no
         // processBlock updates and therefore have a stale local playhead flag.
         if (!initial && recordingActive.load(std::memory_order_acquire)) return;
         auto* g = active.load(); if (!g || g->reaped || g->fault.load()) return;
-        Recovery next;
-        {
-            Barrier lock(*this);
-            publishParameters(*g);
-            next = decodeSnapshot(control(*g, Command::snapshot));
-        }
+        auto next = snapshotCurrent(*g);
         // The source is free to continue processing while a second unpublished
         // child validates this exact immutable checkpoint.
         bool knownBlob = false;
@@ -1397,6 +1397,20 @@ void closeEditor(AudioPluginInstance& p) {
     });
 }
 void refreshStateCache(AudioPluginInstance& p) { if (auto* remote = dynamic_cast<Proxy*>(&p); remote && !recordingActive.load()) { String error; remote->sync([remote] { if (!recordingActive.load()) remote->capture(); }, error); } }
+bool captureCurrentState(AudioPluginInstance& instance, MemoryBlock& bytes, std::vector<float>& parameters, String& error) {
+    auto* remote = dynamic_cast<Proxy*>(&instance);
+    if (!remote) { error = "Plugin is not isolated"; return false; }
+    return remote->sync([&] {
+        if (recordingActive.load()) throw std::runtime_error("Stop recording before capturing a sample device");
+        auto* generation = remote->active.load();
+        if (!generation || generation->reaped || generation->fault.load())
+            throw std::runtime_error("Isolated sample device is unavailable");
+        // The offline sample worker restores this snapshot independently of recovery.
+        auto snapshot = remote->snapshotCurrent(*generation);
+        bytes = std::move(snapshot.state);
+        parameters = std::move(snapshot.parameters);
+    }, error);
+}
 void flushParameterEvents(AudioPluginInstance& instance) {
     if (auto* remote = dynamic_cast<Proxy*>(&instance)) remote->flushNativeEdits();
 }

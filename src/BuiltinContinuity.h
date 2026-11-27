@@ -2,8 +2,8 @@
 #include "Session.h"
 
 namespace afm {
-// Transient output smoothing is armed only by an in-process built-in latency
-// change. It does not repair asynchronous PDC timing or add steady-state delay.
+// Built-in latency changes and sample-render publication can arm a brief
+// output guard for the graph replacement, with no steady-state delay.
 class BuiltinContinuity final : private te::TransportControl::Listener, private juce::Timer {
 public:
     explicit BuiltinContinuity(te::Edit&);

@@ -1,6 +1,6 @@
 # Unified sample editor
 
-Sample edits belong to an individual audio clip. The original audio is read-only. An enabled stack produces a 32-bit float WAV in `media/edits/`, and the clip plays that file. Bypass, remove, or clear steps to change the result. If no steps are enabled, the clip plays the original. Duplicated clips can share the same immutable cache. An edit is local by default, and **All** appends the same step to every arrangement clip that shares the original path.
+Sample edits belong to an individual audio clip. The original audio is read-only. An enabled stack produces a 32-bit float WAV in `media/edits/`, and the clip plays that file. During playback, a short output guard smooths the transition when a new render replaces the clip source. Bypass, remove, or clear steps to change the result. If no steps are enabled, the clip plays the original. Duplicated clips can share the same immutable cache. An edit is local by default, and **All** appends the same step to every arrangement clip that shares the original path.
 
 The cache key uses the original and pasted source SHA-256 digests, the enabled operations in order, their sample ranges, their parameters and external plugin fingerprints. Collect and archive follow the original, render, diagnostic and paste references. Opening a project rebuilds missing sample caches from the persisted list when the source files and matching scanned effects are available.
 
@@ -20,6 +20,13 @@ Gain, fades, reverse, inversion, silence and DC removal operate on the selected 
 Selection export accepts absolute paths and paths relative to the project directory. It creates parent directories, keeps existing files and returns the path it wrote. When a name is in use, the first alternative is `name (2).ext`.
 
 The plugin operation reinstantiates a built-in or scanned external effect in a separate process with the supplied state. The process uses a fresh DSP state, receives audio for the selection followed by silence, and compensates the reported latency. Tail samples mix into the dry audio after an interior selection. At the last frame, they extend the file. The worker is disposable, and the host publishes only after the worker exits successfully. A failing, crashed or stalled plugin leaves the previous clip render active. The offline worker uses its own isolation regardless of the live plugin grouping setting.
+
+Use `sample.device_sources` to find effects in the project, then pass the returned track and instance
+IDs as `fromDevice` to edit or preview. The host captures the current sound settings, including native
+state from isolated plugins. A saved step keeps its source device's name and a self-contained snapshot,
+so changing the device or removing it from the track leaves the saved result intact. A bypassed device
+can still be captured and applied for its effect. Capture samples the current controls. Track automation
+and sidechain routing belong to the live graph.
 
 The editor accepts mono or stereo sources, up to 33,554,432 original or rendered frames and 128 steps per clip. Edits that would leave the clip shorter than the host's minimum are rejected. The editor requires a forward, individual arrangement clip for mutations. Bounce take comps, looping sources, clip effects and ARA before editing. Offline effects use the main audio buses at a fixed 120 BPM with no sidechain or MIDI input. The maximum explicit tail is 60 seconds.
 

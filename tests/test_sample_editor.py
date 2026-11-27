@@ -15,6 +15,7 @@ import struct
 import time
 import traceback
 import wave
+import xml.etree.ElementTree as ET
 import zipfile
 
 import numpy as np
@@ -365,16 +366,153 @@ def external_plugin(h):
     return description["id"]
 
 
-def echo_reference(original, a, b, tail):
+def echo_reference(original, a, b, tail, *, gain=.5, wet_gain=1, dry_gain=0):
     expected = np.pad(original, ((0, tail if b == len(original) else 0), (0, 0)))
     count = b - a
     wet = np.zeros((count + 64, original.shape[1]))
-    wet[:count] = original[a:b] * .5
-    wet[64:64 + count] += original[a:b] * .25
+    wet[:count] = original[a:b] * (gain * wet_gain + dry_gain)
+    wet[64:64 + count] += original[a:b] * (.25 * wet_gain)
     expected[a:b] = wet[:count]
     available = min(64, tail)
     expected[b:b + available] += wet[count:count + available]
     return expected
+
+
+def device_eq(exe):
+    with hosted(exe, capture=True) as h:
+        earlier = h.edit("track.add", {"name": "Other effects", "kind": "audio"})["trackId"]
+        delay = h.edit("plugin.builtin", {"trackId": earlier, "type": "delay"})["instanceId"]
+        h.edit("plugin.enable", {"instanceId": delay, "enabled": False})
+        h.edit("plugin.builtin", {"trackId": earlier, "type": "4osc"})
+        h.edit("plugin.builtin", {"trackId": earlier, "type": "afm_spectrum"})
+        t = np.arange(2 * RATE) / RATE
+        tone = .06 * (np.sin(math.tau * 1000 * t) + np.sin(math.tau * 8000 * t))
+        track, clip, original, _ = add_audio(h, "Live EQ source", np.column_stack((tone, tone)))
+        eq = h.edit("plugin.builtin", {"trackId": track, "type": "eq"})["instanceId"]
+        params = {"Mid freq 1": (1000 - 20) / (20000 - 20), "Mid gain 1": .8, "Mid Q 1": (1.4 - .1) / (4 - .1)}
+        for parameter, value in params.items():
+            h.edit("plugin.parameter_set", {"instanceId": eq, "parameterId": parameter, "normalized": value})
+        h.edit("plugin.state_set", {"instanceId": eq, "properties": {"phaseInvert": True}})
+        before = h.read()
+        sources = h.read("sample.device_sources", {"clipId": clip})
+        assert [(row["trackId"], row["pluginId"], row["kind"], row["bypassed"]) for row in sources] == [
+            (track, eq, "builtin", False), (earlier, delay, "builtin", True)], sources
+        assert sources[0]["trackName"] == "Live EQ source" and sources[1]["trackName"] == "Other effects"
+        assert h.read()["revision"] == before["revision"]
+
+        def live_peaks():
+            frame = wait_until(lambda: h.metrics().get("frames"), "Hosted output clock stalled")
+            h.edit("transport.seek", {"beat": 0})
+            h.edit("transport.play")
+            wait_until(lambda: h.metrics().get("capturedFrames", 0) > frame + 60000, "Live EQ output capture stalled")
+            h.edit("transport.stop")
+            blocks = [block for block in capture_blocks(h, frame) if block[3] and 8000 <= block[1] < 46000]
+            assert len(blocks) >= 50 and all(b[0] - a[0] == 480 for a, b in zip(blocks, blocks[1:]))
+            signal = np.array([block[4::2] for block in blocks]).ravel()[:RATE // 2]
+            return np.abs(np.fft.rfft(signal))[[500, 4000]]
+
+        live_eq = live_peaks()
+        h.edit("plugin.enable", {"instanceId": eq, "enabled": False})
+        live_dry = live_peaks()
+        assert h.read("sample.device_sources", {"clipId": clip})[0]["bypassed"]
+
+        a, b = RATE // 4, 3 * RATE // 2
+        source = {"fromDevice": {"trackId": track, "pluginId": eq}}
+        wrong_track = {"clipId": clip, "op": "plugin", "start": a, "end": b,
+                       "params": {"fromDevice": {"trackId": earlier, "pluginId": eq}}}
+        rev = h.read()["revision"]
+        rejected = h.client.request("sample.edit", wrong_track, expected_revision=rev)
+        assert rejected["ok"] is False and h.read()["revision"] == rev
+        conflicting = {**wrong_track, "params": {**source, "builtin": "eq", "state": ""}}
+        rejected = h.client.request("sample.edit", conflicting, expected_revision=rev)
+        assert rejected["ok"] is False and h.read()["revision"] == rev
+        applied = apply(h, clip, "plugin", a, b, source)
+        saved = applied["sampleEdits"][0]
+        assert saved["deviceName"] == sources[0]["name"] and saved["params"]["builtin"] == "eq"
+        assert "fromDevice" not in saved["params"]
+        snapshot = json.loads(base64.b64decode(saved["params"]["state"]))
+        assert snapshot["properties"]["phaseInvert"] is True
+        for parameter, value in params.items():
+            assert abs(snapshot["parameters"][parameter] - value) < ATOL, snapshot
+        _, rendered = read_wav(applied["renderPath"])
+        np.testing.assert_array_equal(rendered[:a], original[:a])
+        np.testing.assert_array_equal(rendered[b:], original[b:])
+        center = rendered[a + RATE // 4:a + 3 * RATE // 4, 0]
+        dry = np.abs(np.fft.rfft(original[a + RATE // 4:a + 3 * RATE // 4, 0]))[[500, 4000]]
+        offline_peaks = np.abs(np.fft.rfft(center))[[500, 4000]]
+        difference = 20 * np.log10((offline_peaks / dry) / (live_eq / live_dry))
+        np.testing.assert_allclose(difference, 0, atol=.1, rtol=0)
+        assert 20 * np.log10(offline_peaks[0] / offline_peaks[1]) > 11
+
+        h.edit("plugin.parameter_set", {"instanceId": eq, "parameterId": "Mid gain 1", "normalized": .25})
+        h.edit("plugin.remove", {"instanceId": eq})
+        assert all(row["pluginId"] != eq for row in h.read("sample.device_sources", {"clipId": clip}))
+        change(h, clip, "update", id=saved["id"], enabled=False)
+        change(h, clip, "update", id=saved["id"], enabled=True)
+        assert_samples(h, clip, rendered)
+        assert get(h, clip)["sampleEdits"][0] == saved
+        return {"liveComparisonDb": difference.tolist(), "deviceName": saved["deviceName"]}
+
+
+def device_external(exe):
+    with hosted(exe) as h:
+        _, clip, audio, _ = add_audio(h, "Device VST3 destination", wave_fixture())
+        track = h.edit("track.add", {"name": "Device VST3 source", "kind": "audio"})["trackId"]
+        plugin_id = external_plugin(h)
+        a, b = 12000, 60000
+        output = {}
+        for mode, gain in (("in_process", .4), ("per_instance", 1.1)):
+            instance = h.edit("plugin.load", {"trackId": track, "pluginId": plugin_id, "isolationMode": mode})["instanceId"]
+            wait_until(lambda: isolation(h, instance)["status"] == "running", "VST3 source instance is not ready")
+            assert isolation(h, instance)["mode"] == mode
+            sources = h.read("sample.device_sources", {"clipId": clip})
+            assert [(item["pluginId"], item["kind"]) for item in sources] == [(instance, "vst3")], sources
+            gain_id = next(row["id"] for row in h.read("plugin.parameters", {"instanceId": instance}) if row["name"] == "Gain")
+            params = {"fromDevice": {"trackId": track, "pluginId": instance}}
+            rev = h.read()["revision"]
+            preview = result(h, h.read("sample.preview", {"clipId": clip, "op": "plugin", "start": a, "end": b, "params": params}))
+            assert preview["playing"] and preview["result"]["latencyFrames"] == 37
+            h.read("sample.preview_stop")
+            assert h.read()["revision"] == rev and not get(h, clip)["sampleEdits"]
+            wet, dry = (1, 0) if mode == "in_process" else (.75, .25)
+            if dry:
+                for parameter, value in (("wet level", wet), ("dry level", dry)):
+                    h.edit("plugin.parameter_set", {"instanceId": instance, "parameterId": parameter, "normalized": value})
+            h.edit("plugin.parameter_set", {"instanceId": instance, "parameterId": gain_id, "normalized": gain / 2})
+            applied = apply(h, clip, "plugin", a, b, params)
+            step = applied["sampleEdits"][0]
+            snapshot = step["params"]
+            assert step["deviceName"] == sources[0]["name"] and snapshot["pluginId"] == plugin_id and "fromDevice" not in snapshot
+            raw_state = base64.b64decode(snapshot["state"])
+            assert raw_state.startswith(struct.pack("<I", 0x21324356))
+            if dry:
+                # Check the isolated component chunk itself, independently of
+                # the host values used to replay pending parameter edits.
+                xml_length = struct.unpack_from("<I", raw_state, 4)[0]
+                chunk = ET.fromstring(raw_state[8:8 + xml_length]).findtext("IComponent")
+                size, encoded = chunk.split(".", 1)
+                alphabet = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+                bits = sum(alphabet.index(ch) << (6 * i) for i, ch in enumerate(encoded))
+                component = bits.to_bytes(int(size), "little")
+                offset = component.index(b"AFMSFX01")
+                assert component[offset:offset + 16] == struct.pack("<8sfi", b"AFMSFX01", gain, 0), component
+                assert snapshot["deviceMix"] == {"dry": dry, "wet": wet}
+            expected = echo_reference(audio, a, b, 64, gain=gain, wet_gain=wet, dry_gain=dry)
+            error = assert_samples(h, clip, expected)
+            h.edit("plugin.parameter_set", {"instanceId": instance, "parameterId": gain_id, "normalized": .125})
+            h.edit("plugin.remove", {"instanceId": instance})
+            project = Path(h.read()["projectPath"])
+            render = Path(applied["renderPath"])
+            h.edit("project.save")
+            h.edit("project.new")
+            render.unlink()
+            render.with_suffix(".json").unlink()
+            h.edit("project.open", {"path": str(project)})
+            assert get(h, clip)["sampleEdits"][0] == step
+            assert_samples(h, clip, expected)
+            output[mode] = {"maxSampleError": error, "stateBytes": len(raw_state)}
+            change(h, clip, "clear")
+        return output
 
 
 def external_plugins(exe):
@@ -794,7 +932,7 @@ def realtime(exe):
         h.edit("track.gain", {"trackId": track, "db": 0})
         h.edit("track.gain", {"trackId": "master", "db": 0})
         h.edit("transport.play")
-        first = h.metrics()["frames"] + RATE // 4
+        first = wait_until(lambda: h.metrics().get("frames"), "Hosted output clock stalled") + RATE // 4
         wait_until(lambda: h.metrics().get("capturedFrames", 0) >= first + RATE // 4, "Original playback stalled")
         old = get(h, clip)
         revision = h.read()["revision"]
@@ -805,15 +943,19 @@ def realtime(exe):
             assert pending["renderPath"] == old["renderPath"] and pending["sampleEdits"] == []
         published = result(h, queued)
         assert published["renderPath"] != old["sourcePath"] and h.read()["revision"] == revision + 1
-        final = h.metrics()["frames"] + RATE // 2
+        final = wait_until(lambda: h.metrics().get("frames"), "Hosted output clock stalled") + RATE // 2
         wait_until(lambda: h.metrics().get("capturedFrames", 0) >= final, "Rendered playback stalled")
         blocks = [block for block in capture_blocks(h, first) if block[0] < final]
         assert all(b[3] for b in blocks) and all(b[0] - a[0] == 480 for a, b in zip(blocks, blocks[1:])), "Output transport stalled or dropped blocks"
-        assert h.metrics()["captureOverflows"] == 0
+        assert wait_until(lambda: h.metrics() or None, "Hosted capture metrics unavailable")["captureOverflows"] == 0
         audio = np.concatenate([np.asarray(block[4:]).reshape(-1, 2) for block in blocks])
         limit = 10**(-.1 / 20)
+        jumps = np.abs(np.diff(audio, axis=0))
+        frame, channel = np.unravel_index(jumps.argmax(), jumps.shape)
         evidence = {"maxSample": float(audio.max()), "minSample": float(audio.min()),
-                    "peakAbs": float(np.abs(audio).max()), "maxJump": float(np.abs(np.diff(audio, axis=0)).max()),
+                    "peakAbs": float(np.abs(audio).max()), "maxJump": float(jumps[frame, channel]),
+                    "jumpP95": float(np.percentile(jumps, 95)), "maxJumpFrame": int(blocks[0][0] + frame + 1),
+                    "maxJumpSamples": audio[frame:frame + 2, channel].tolist(),
                     "limit": limit, "observedOldRenderPending": pending["renderStatus"] == "rendering"}
         assert np.isfinite(audio).all() and evidence["maxSample"] > .6 and evidence["minSample"] < -.6, evidence
         assert evidence["maxJump"] <= limit and evidence["peakAbs"] <= limit, evidence
@@ -822,7 +964,7 @@ def realtime(exe):
 
 
 CASES = {case.__name__: case for case in (operations, stretch, render_coordinates, render_paste, lufs_normalize,
-         builtin_plugins, mapping, history_and_scope, selection_export, persistence, failed_render, read_and_listen,
+         builtin_plugins, device_eq, device_external, mapping, history_and_scope, selection_export, persistence, failed_render, read_and_listen,
          external_plugins, plugin_failures, performance, realtime)}
 
 
@@ -837,7 +979,7 @@ def main():
         parser.error("Unknown case; use " + ", ".join(CASES))
     evidence = {}
     for name in selected:
-        sensitive = {"read_and_listen", "external_plugins", "plugin_failures", "performance", "realtime"}
+        sensitive = {"read_and_listen", "device_eq", "device_external", "external_plugins", "plugin_failures", "performance", "realtime"}
         acquired = RealtimeLock(lane="sample-editor") if name in sensitive else nullcontext()
         try:
             with acquired:

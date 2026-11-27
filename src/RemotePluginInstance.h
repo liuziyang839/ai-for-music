@@ -31,5 +31,6 @@ juce::var status(juce::AudioPluginInstance&);
 void openEditor(juce::AudioPluginInstance&, uintptr_t owner);
 void closeEditor(juce::AudioPluginInstance&);
 void refreshStateCache(juce::AudioPluginInstance&);
+bool captureCurrentState(juce::AudioPluginInstance&, juce::MemoryBlock&, std::vector<float>&, juce::String& error);
 void flushParameterEvents(juce::AudioPluginInstance&);
 }
