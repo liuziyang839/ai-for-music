@@ -115,7 +115,7 @@ endif()
 # Reverse-engineered GPL FST definitions, not the Steinberg VST2 SDK.
 juce_set_vst2_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/third_party/fst")
 foreach(AFM_JUCE_PATCH IN ITEMS juce-ara-factory-lifetime.patch juce-vst3-ara-detection.patch juce-isolation-midi-capacity.patch
-                                juce-undo-history-time.patch)
+                                juce-undo-history-time.patch juce-offline-vst3-state.patch)
     set(AFM_JUCE_PATCH_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${AFM_JUCE_PATCH}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AFM_JUCE_PATCH_PATH}")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${AFM_JUCE_PATCH_PATH}"
@@ -131,7 +131,7 @@ set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
 target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/MessageThreadDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
     src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/TrackFolders.cpp src/VcaControls.cpp src/CueMix.cpp
     src/CommandsClips.cpp src/RangeEdits.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp src/SampleLibrary.cpp
-    src/CommandsInstrument.cpp src/Jobs.cpp src/ExportAudio.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/SampleEditor.cpp src/SampleEditorDSP.cpp src/SampleEditorTimeline.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
+    src/CommandsInstrument.cpp src/Jobs.cpp src/ExportAudio.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/SampleEditor.cpp src/SampleEditorDSP.cpp src/SampleEditorTimeline.cpp src/SampleEditorPlugin.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/FollowActions.cpp src/Harmony.cpp
     src/DrumRack.cpp src/DrumPattern.cpp src/MultiPattern.cpp src/SamplerDSP.cpp src/SyntheticDrums.cpp src/BuiltinDynamics.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinContinuity.cpp
     src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/Modulators.cpp src/ParallelRacks.cpp src/RackZones.cpp

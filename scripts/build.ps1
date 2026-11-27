@@ -1,4 +1,4 @@
-param([ValidateRange(1, [int]::MaxValue)][int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests, [switch]$MixTests)
+param([ValidateRange(1, [int]::MaxValue)][int]$Jobs = 2, [switch]$SkipUI, [switch]$TestMidi, [switch]$StemTests, [switch]$BuiltinTests, [switch]$AnalysisTests, [switch]$PitchTests, [switch]$AraTests, [switch]$PlayersTests, [switch]$MixTests, [switch]$SampleEditorTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'ui-build-cache.ps1')
@@ -25,7 +25,8 @@ $midiTestOption = if ($TestMidi) { 'ON' } else { 'OFF' }
 $stemTestOption = if ($StemTests) { 'ON' } else { 'OFF' }
 $pitchTestOption = if ($PitchTests) { 'ON' } else { 'OFF' }
 $araTestOption = if ($AraTests) { 'ON' } else { 'OFF' }
-& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption" "-DAFM_ENABLE_STEM_TESTS=$stemTestOption" "-DAFM_BUILD_PITCH_BENCH=$pitchTestOption" "-DAFM_BUILD_ARA_TEST=$araTestOption"
+$sampleEditorTestOption = if ($SampleEditorTests) { 'ON' } else { 'OFF' }
+& $cmakeExe -S $projectRoot -B (Join-Path $projectRoot 'build') -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninjaExe" -DCMAKE_BUILD_TYPE=Release "-DAFM_ENABLE_MIDI_TESTS=$midiTestOption" "-DAFM_ENABLE_STEM_TESTS=$stemTestOption" "-DAFM_BUILD_PITCH_BENCH=$pitchTestOption" "-DAFM_BUILD_ARA_TEST=$araTestOption" "-DAFM_BUILD_SAMPLE_EDITOR_TEST=$sampleEditorTestOption"
 if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
 & $cmakeExe --build (Join-Path $projectRoot 'build') --target AIForMusic --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
@@ -52,6 +53,10 @@ if ($PitchTests) {
 if ($AraTests) {
     & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMAraTest_VST3 AFMAraFactoryProbe --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'ARA reference fixture build failed.' }
+}
+if ($SampleEditorTests) {
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMSampleEditorTest_VST3 --parallel $Jobs
+    if ($LASTEXITCODE -ne 0) { throw 'Sample editor VST3 fixture build failed.' }
 }
 $applicationDirectory = Join-Path $projectRoot 'app'
 New-Item -ItemType Directory -Force -Path $applicationDirectory | Out-Null

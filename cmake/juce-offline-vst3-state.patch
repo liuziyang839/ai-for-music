@@ -1,0 +1,148 @@
+diff --git a/modules/juce_audio_processors_headless/utilities/juce_AudioPluginExtensions.h b/modules/juce_audio_processors_headless/utilities/juce_AudioPluginExtensions.h
+--- a/modules/juce_audio_processors_headless/utilities/juce_AudioPluginExtensions.h
++++ b/modules/juce_audio_processors_headless/utilities/juce_AudioPluginExtensions.h
+@@ -90,6 +90,8 @@
+         virtual Steinberg::Vst::IComponent* getIComponentPtr() const noexcept = 0;
+         virtual MemoryBlock getPreset() const = 0;
+         virtual bool setPreset (const MemoryBlock&) = 0;
++        virtual bool restoreStateChecked (const void*, int) = 0;
++        virtual void setStrictOfflineErrors (bool) = 0;
+     };
+
+     /** Can be used to retrieve information about an AudioUnit that is wrapped by an AudioProcessor. */
+diff --git a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
+@@ -2348,7 +2348,10 @@
+         setup.sampleRate            = newSampleRate;
+         setup.processMode           = isNonRealtime() ? kOffline : kRealtime;
+
+-        warnOnFailure (processor->setupProcessing (setup));
++        const auto setupResult = processor->setupProcessing (setup);
++        if (strictOfflineErrors && setupResult != kResultOk)
++            throw std::runtime_error ("VST3 plugin rejected offline audio setup");
++        warnOnFailure (setupResult);
+
+         holder->initialise();
+
+@@ -2387,8 +2390,12 @@
+
+         setStateForAllMidiBuses (true);
+
+-        warnOnFailure (holder->component->setActive (true));
+-        warnOnFailureIfImplemented (processor->setProcessing (true));
++        const auto active = holder->component->setActive (true);
++        const auto processing = processor->setProcessing (true);
++        if (strictOfflineErrors && (active != kResultOk || (processing != kResultOk && processing != kNotImplemented)))
++            throw std::runtime_error ("VST3 plugin refused to start offline audio processing");
++        warnOnFailure (active);
++        warnOnFailureIfImplemented (processing);
+
+         isActive = true;
+     }
+@@ -2512,7 +2519,9 @@
+             inputParameterChanges->set (cachedParamValues.getParamID (index), value, 0);
+         });
+
+-        processor->process (data);
++        const auto processed = processor->process (data);
++        if (strictOfflineErrors && processed != kResultOk)
++            throw std::runtime_error ("VST3 plugin rejected an offline audio block");
+
+         outputParameterChanges->forEach ([&] (Steinberg::int32 vstParamIndex, Vst::ParamID id, float value)
+         {
+@@ -2848,38 +2857,71 @@
+
+     void setStateInformation (const void* data, int sizeInBytes) override
+     {
+-        // The VST3 plugin format requires that get/set state calls are made
+-        // from the message thread.
+-        // We'll lock the message manager here as a safety precaution, but some
+-        // plugins may still misbehave!
+-
++        restoreState (data, sizeInBytes, false);
++    }
++
++    bool strictOfflineErrors = false;
++
++    void setStrictOfflineErrors (bool enabled) override { strictOfflineErrors = enabled; }
++
++    bool restoreStateChecked (const void* data, int sizeInBytes) override
++    {
++        return restoreState (data, sizeInBytes, true);
++    }
++
++    bool restoreState (const void* data, int sizeInBytes, bool checkResults)
++    {
++        // State restoration and controller updates belong on the message thread.
+         JUCE_ASSERT_MESSAGE_THREAD
+         MessageManagerLock lock;
+
+         parameterDispatcher.flush();
+-
+-        if (auto head = AudioProcessor::getXmlFromBinary (data, sizeInBytes))
+-        {
+-            auto componentStream (createMemoryStreamForState (*head, "IComponent"));
+-
+-            if (componentStream != nullptr && holder->component != nullptr)
+-                holder->component->setState (componentStream.get());
+-
+-            if (editController != nullptr)
++        auto head = AudioProcessor::getXmlFromBinary (data, sizeInBytes);
++        if (head == nullptr || (checkResults && ! head->hasTagName ("VST3PluginState")))
++            return false;
++
++        auto componentStream = createMemoryStreamForState (*head, "IComponent");
++        auto controllerStream = createMemoryStreamForState (*head, "IEditController");
++        if (checkResults && ((! componentStream && ! controllerStream)
++                             || (head->getChildByName ("IComponent") != nullptr && ! componentStream)
++                             || (head->getChildByName ("IEditController") != nullptr && ! controllerStream)))
++            return false;
++
++        if (componentStream != nullptr && holder->component != nullptr)
++        {
++            const auto result = holder->component->setState (componentStream.get());
++            if (checkResults && result != kResultOk && result != kNotImplemented)
++                return false;
++        }
++
++        if (editController != nullptr)
++        {
++            if (componentStream != nullptr)
+             {
+-                if (componentStream != nullptr)
++                Steinberg::int64 position = 0;
++                componentStream->seek (0, IBStream::kIBSeekSet, &position);
++                if (checkResults)
+                 {
+-                    Steinberg::int64 result;
+-                    componentStream->seek (0, IBStream::kIBSeekSet, &result);
++                    const auto result = editController->setComponentState (componentStream.get());
++                    if (result != kResultOk && result != kNotImplemented)
++                        return false;
++                    resetParameters();
++                }
++                else
++                {
+                     setComponentStateAndResetParameters (*componentStream);
+                 }
+-
+-                auto controllerStream (createMemoryStreamForState (*head, "IEditController"));
+-
+-                if (controllerStream != nullptr)
+-                    editController->setState (controllerStream.get());
+             }
+-        }
++
++            if (controllerStream != nullptr)
++            {
++                const auto result = editController->setState (controllerStream.get());
++                if (checkResults && result != kResultOk && result != kNotImplemented)
++                    return false;
++            }
++        }
++
++        return true;
+     }
+
+     void setComponentStateAndResetParameters (MemoryStream& stream)

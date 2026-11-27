@@ -23,6 +23,7 @@
 #include "AnalysisWorker.h"
 #include "MixAssistant.h"
 #include "PitchEdits.h"
+#include "SampleEditorPlugin.h"
 #include "MessageThreadDiagnostics.h"
 #include <future>
 #include <cmath>
@@ -70,6 +71,17 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
     void initialise(const String&) override {
         args = getCommandLineParameterArray();
+        if (args.size() == 3 && args[0] == "--sample-plugin-worker") {
+            resultFile = File(args[2]);
+           #if JUCE_WINDOWS
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+            SetEnvironmentVariableW(L"AFM_DISABLE_HARDWARE_MIDI", L"1");
+           #else
+            setenv("AFM_DISABLE_HARDWARE_MIDI", "1", 1);
+           #endif
+            finish(sampleEditor::runOfflinePluginWorker(File(args[1])));
+            return;
+        }
         if (args.size() == 3 && args[0] == "--pitch-worker") {
             resultFile = File(args[2]);
             const File config(args[1]);

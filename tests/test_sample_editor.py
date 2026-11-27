@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager, nullcontext
 import ctypes
 import hashlib
@@ -20,12 +21,15 @@ import numpy as np
 
 from integration import wait_for_job
 from realtime_lock import RealtimeLock
+from test_export_formats import reference_lufs
+from test_isolation_phase1 import isolation, scan
 from test_pdc import capture_blocks, offline
 from test_v3 import ROOT, assert_hardware_midi_isolated, native_host, wait_until
 
 
 RATE = 48000
 REPORT = ROOT / ".runtime/sample-editor-tests.json"
+PLUGIN = ROOT / "build/AFMSampleEditorTest_artefacts/Release/VST3/AFM Sample Editor Test.vst3"
 ATOL = 1e-6
 
 
@@ -223,6 +227,190 @@ def stretch(exe):
                             "amplitude": float(amplitude), "outputFrames": len(audio)}
             change(h, clip, "clear")
         return evidence
+
+
+def lufs_normalize(exe):
+    with hosted(exe) as h:
+        body = wave_fixture(2 * RATE, peak=.04, dc=0)
+        body[:RATE // 2] *= 10
+        body[3 * RATE // 2:] *= 18
+        _, clip, original, _ = add_audio(h, "lufs selection", body)
+        a, b = RATE // 2, 3 * RATE // 2
+        selection = {"clipId": clip, "start": a, "end": b}
+        dry = h.read("sample.measure", selection)
+        independent = reference_lufs(original[a:b])
+        assert abs(independent - dry["integratedLufs"]) < .1, (independent, dry)
+        uncapped = apply(h, clip, "normalize", a, b, {"mode": "lufs", "targetLufs": -18})
+        step = uncapped["sampleEdits"][0]
+        desired = -18 - dry["integratedLufs"]
+        assert abs(step["result"]["appliedGainDb"] - desired) < 1e-5 and not step["result"]["truePeakLimited"], step
+        expected = original.copy()
+        expected[a:b] *= 10**(desired / 20)
+        assert_samples(h, clip, expected)
+        assert abs(reference_lufs(read_wav(uncapped["renderPath"])[1][a:b]) + 18) < .1
+        capped = change(h, clip, "update", id=step["id"], params={"truePeakDb": -20})
+        limited = capped["sampleEdits"][0]["result"]
+        assert limited["truePeakLimited"] and limited["kind"] == "lufs"
+        effective = -20 - dry["truePeakDb"]
+        assert abs(limited["appliedGainDb"] - effective) < 1e-5, limited
+        expected[a:b] = original[a:b] * 10**(effective / 20)
+        assert_samples(h, clip, expected)
+        after = h.read("sample.measure", selection)
+        assert abs(after["truePeakDb"] + 20) < .001 and after["truePeakDb"] <= -20, after
+        restored = change(h, clip, "update", id=step["id"], params={"truePeakDb": None})
+        assert restored["renderPath"] == uncapped["renderPath"] and restored["sampleEdits"][0]["result"] == step["result"]
+        peak = change(h, clip, "update", id=step["id"], params={"mode": "peak", "targetDb": -12})
+        assert peak["sampleEdits"][0]["params"] == {"targetDb": -12}
+        before = h.read()["revision"]
+        failed = h.client.request("sample.edit", {**selection, "end": a + 100, "op": "normalize",
+                                  "params": {"mode": "lufs", "targetLufs": -14}}, expected_revision=before)
+        assert not failed["ok"] and "loudness gate" in failed["error"] and h.read()["revision"] == before
+        return {"independentLufs": independent, "measured": dry, "uncapped": step["result"],
+                "capped": limited, "outputTruePeakDb": after["truePeakDb"]}
+
+
+def builtin_state(properties):
+    return base64.b64encode(json.dumps(properties).encode("utf8")).decode("ascii")
+
+
+def builtin_plugins(exe):
+    with hosted(exe) as h:
+        t = np.arange(2 * RATE) / RATE
+        audio = .06 * (np.sin(2 * np.pi * 1000 * t) + np.sin(2 * np.pi * 8000 * t))
+        _, clip, original, _ = add_audio(h, "builtin selection", np.column_stack((audio, audio)))
+        rev = h.read()["revision"]
+        targets = h.read("sample.plugin_targets")
+        assert {"gain", "eq"} <= {row["builtin"] for row in targets["builtins"]}
+        assert h.read()["revision"] == rev
+        a, b = RATE // 2, 3 * RATE // 2
+        level = apply(h, clip, "plugin", a, b, {"builtin": "gain", "state": builtin_state({"gainDb": -6})})
+        expected = original.copy()
+        expected[a:b] *= 10**(-6/20)
+        error = assert_samples(h, clip, expected)
+        assert level["sampleEdits"][0]["result"]["isolation"] == "worker"
+        change(h, clip, "clear")
+        eq_state = builtin_state({"parameters": {"Mid freq 1": (1000 - 20) / (20000 - 20),
+                                  "Mid gain 1": (12 + 20) / 40, "Mid Q 1": (1.4 - .1) / (4 - .1)}})
+        shaped = apply(h, clip, "plugin", a, b, {"builtin": "eq", "state": eq_state})
+        _, output = read_wav(shaped["renderPath"])
+        np.testing.assert_array_equal(output[:a], original[:a])
+        np.testing.assert_array_equal(output[b:], original[b:])
+        start, end = a + RATE // 4, b - RATE // 4
+        dry = np.abs(np.fft.rfft(original[start:end, 0]))
+        wet = np.abs(np.fft.rfft(output[start:end, 0]))
+        centre, high = 20 * np.log10(wet[[500, 4000]] / dry[[500, 4000]])
+        assert abs(centre - 12) < .2 and abs(high) < .55, (centre, high)
+        return {"gainMaxSampleError": error, "eq1000HzDb": float(centre), "eq8000HzDb": float(high)}
+
+
+def fixture_state(gain=.5, fault=0, valid=True):
+    # Wrap the fixture's component state in the host's native VST3 state format.
+    component = struct.pack("<8sfi", b"AFMSFX01", gain, fault)
+    alphabet = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+    bits = int.from_bytes(component, "little")
+    juce64 = str(len(component)) + "." + "".join(alphabet[(bits >> i) & 63] for i in range(0, 8 * len(component), 6))
+    xml = (f"<VST3PluginState><IComponent>{juce64}</IComponent></VST3PluginState>" if valid else "<InvalidState/>").encode("ascii")
+    return base64.b64encode(struct.pack("<II", 0x21324356, len(xml)) + xml + b"\0").decode("ascii")
+
+
+def external_plugin(h):
+    assert PLUGIN.exists(), f"Build the AFMSampleEditorTest_VST3 fixture first: {PLUGIN}"
+    description = scan(h, PLUGIN, "AFM Sample Editor Test")
+    h.edit("plugins.settings_set", {"defaultIsolationGrouping": "instance"})
+    available = next(row for row in h.read("sample.plugin_targets")["plugins"] if row["pluginId"] == description["id"])
+    assert available["format"] == "VST3" and available["isolation"] == "worker"
+    return description["id"]
+
+
+def echo_reference(original, a, b, tail):
+    expected = np.pad(original, ((0, tail if b == len(original) else 0), (0, 0)))
+    count = b - a
+    wet = np.zeros((count + 64, original.shape[1]))
+    wet[:count] = original[a:b] * .5
+    wet[64:64 + count] += original[a:b] * .25
+    expected[a:b] = wet[:count]
+    available = min(64, tail)
+    expected[b:b + available] += wet[count:count + available]
+    return expected
+
+
+def external_plugins(exe):
+    with hosted(exe, capture=True) as h:
+        track, clip, audio, _ = add_audio(h, "VST3 selection", wave_fixture())
+        plugin_id = external_plugin(h)
+        isolation_track = h.edit("track.add", {"name": "Live isolation check", "kind": "audio"})["trackId"]
+        instance = h.edit("plugin.load", {"trackId": isolation_track, "pluginId": plugin_id})["instanceId"]
+        wait_until(lambda: isolation(h, instance)["status"] == "running", "The live isolated instance did not initialize")
+        assert isolation(h, instance)["mode"] == "per_instance"
+        params = {"pluginId": plugin_id, "state": fixture_state()}
+        a, b = 12000, 60000
+        before = h.read()
+        preview = result(h, h.read("sample.preview", {"clipId": clip, "op": "plugin", "start": a, "end": b, "params": params}))
+        assert preview["playing"] and preview["result"]["tailFrames"] == 64 and preview["result"]["latencyFrames"] == 37
+        start = wait_until(lambda: h.metrics().get("frames"), "No hosted output clock")
+        wait_until(lambda: h.metrics().get("capturedFrames", 0) >= start + RATE // 8, "VST3 preview output stalled")
+        assert any(max(map(abs, block[4:])) > .04 for block in capture_blocks(h, start)), "VST3 preview was silent"
+        h.read("sample.preview_stop")
+        current = h.read()
+        assert (current["revision"], current["undo"]) == (before["revision"], before["undo"])
+        interior = apply(h, clip, "plugin", a, b, params)
+        metrics = interior["sampleEdits"][0]["result"]
+        assert metrics["tailFrames"] == 64 and metrics["latencyFrames"] == 37 and metrics["isolation"] == "worker"
+        error = assert_samples(h, clip, echo_reference(audio, a, b, 64))
+        original_hash = checksum(interior["sourcePath"])
+        change(h, clip, "clear")
+        end = apply(h, clip, "plugin", a, len(audio), {**params, "tailSeconds": .003})
+        assert end["renderLength"] == len(audio) + 144
+        assert abs(clip_row(h, track, clip)["lengthSeconds"] - (len(audio) + 144) / RATE) < 1e-8
+        assert_samples(h, clip, echo_reference(audio, a, len(audio), 144))
+        h.edit("edit.undo")
+        assert_samples(h, clip, audio)
+        h.edit("edit.redo")
+        assert_samples(h, clip, echo_reference(audio, a, len(audio), 144))
+        project = Path(h.read()["projectPath"])
+        render = Path(end["renderPath"])
+        h.edit("project.save")
+        h.edit("project.new")
+        render.unlink()
+        render.with_suffix(".json").unlink()
+        h.edit("project.open", {"path": str(project)})
+        restored = get(h, clip)
+        assert restored["sampleEdits"] == end["sampleEdits"] and render.with_suffix(".json").is_file()
+        assert_samples(h, clip, echo_reference(audio, a, len(audio), 144))
+        assert checksum(restored["sourcePath"]) == original_hash
+        return {"interiorMaxSampleError": error, "reportedTailFrames": 64, "overrideTailFrames": 144,
+                "latencyFrames": 37, "liveDefaultIsolation": "per_instance"}
+
+
+def plugin_failures(exe):
+    with hosted(exe) as h:
+        _, clip, audio, _ = add_audio(h, "plugin failure selection", wave_fixture())
+        plugin_id = external_plugin(h)
+        previous = apply(h, clip, "gain", 0, len(audio), {"db": -6})
+        revision = h.read()["revision"]
+        undo = h.read()["undo"]
+        failed = {}
+        for name, state, message in (
+            ("invalid_state", fixture_state(valid=False), "rejected"),
+            ("processing_error", fixture_state(fault=1), "non-finite"),
+            ("crash", fixture_state(fault=2), "crashed"),
+            ("timeout", fixture_state(fault=3), "timed out"),
+        ):
+            queued = h.edit("sample.edit", {"clipId": clip, "op": "plugin", "start": 12000, "end": 48000,
+                                             "params": {"pluginId": plugin_id, "state": state}})
+            assert "jobId" in queued, queued
+            try:
+                result(h, queued)
+            except AssertionError as error:
+                assert message in str(error), (name, str(error))
+                failed[name] = get(h, clip)["renderError"]
+            else:
+                raise AssertionError(f"{name} published a sample edit")
+            now = get(h, clip)
+            assert now["renderPath"] == previous["renderPath"] and now["sampleEdits"] == previous["sampleEdits"]
+            assert h.read()["revision"] == revision and h.read()["undo"] == undo
+            assert_samples(h, clip, audio * 10**(-6 / 20))
+        return failed
 
 
 def mapping(exe):
@@ -519,7 +707,8 @@ def realtime(exe):
         return evidence
 
 
-CASES = {case.__name__: case for case in (operations, stretch, mapping, history_and_scope, selection_export, persistence, failed_render, read_and_listen, performance, realtime)}
+CASES = {case.__name__: case for case in (operations, stretch, lufs_normalize, builtin_plugins, mapping, history_and_scope,
+         selection_export, persistence, failed_render, read_and_listen, external_plugins, plugin_failures, performance, realtime)}
 
 
 def main():
@@ -533,7 +722,8 @@ def main():
         parser.error("Unknown case; use " + ", ".join(CASES))
     evidence = {}
     for name in selected:
-        acquired = RealtimeLock(lane="sample-editor") if name in {"read_and_listen", "performance", "realtime"} else nullcontext()
+        sensitive = {"read_and_listen", "external_plugins", "plugin_failures", "performance", "realtime"}
+        acquired = RealtimeLock(lane="sample-editor") if name in sensitive else nullcontext()
         try:
             with acquired:
                 data = CASES[name](args.exe)

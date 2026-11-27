@@ -872,18 +872,19 @@ Marker, chord, tempo, meter and other global timeline positions stay fixed.
 `sample.*` works on individual mono or stereo waveform clips. `sample.get` returns
 `{clipId, sampleEdits, sourcePath, renderPath, sourceSampleRate, sourceLength, renderLength, renderStatus, jobId?, renderError?}`.
 Arrangement clip snapshots expose the list as `sampleEdits` and the remaining audio metadata as `sampleEditor` (without `clipId`).
-Each step is `{id, op, start, end, params, enabled, pasteSourcePath?}`. All intervals are half-open and measured in integer frames.
+Each step is `{id, op, start, end, params, enabled, pasteSourcePath?, result?}`. All intervals are half-open and measured in integer frames.
 Edit and preview intervals refer to the **original source**. Waveform, measure, audition, zero crossing, export and new-clip intervals refer to the **current render**.
 
 | Command | Parameters and behavior |
 | --- | --- |
 | `sample.get` | `{clipId}` reads the committed list and paths. Status is `ready`, `rendering`, `missing` or `error`. |
+| `sample.plugin_targets` | `{}` returns `{builtins,plugins}`. Built-in rows are `{builtin,name}`. Catalog rows are `{pluginId,name,manufacturer,format,isolation:"worker"}`. The catalog includes scanned, unblocked VST2/VST3 audio effects. |
 | `sample.peaks` | `{clipId,startSample,endSample,width,channel?}`. Width 1?65536, channel 0 or 1. Returns `{mode,values,width,startSample,endSample,sampleRate,channels,valueChannels}`. In `peaks` mode `values` contains exact min/max pairs over the requested channel or both. In `samples` mode it contains the actual samples, interleaved if both channels are requested. Effective width is capped to the frame count. |
 | `sample.edit` | `{clipId,op,start,end,params,scope?}`. Appends a step. `scope:"all"` appends the same step to all arrangement clips sharing the original path. The default affects only the named clip. |
 | `sample.update` | `{clipId,id,params?,enabled?}`. Patches operation parameters and/or bypasses a step. |
 | `sample.remove` | `{clipId,id}`. Removes the named step. |
 | `sample.clear` | `{clipId}`. Clears the list and restores the original source. |
-| `sample.preview` | `{clipId,op,start,end,params}`. Plays the candidate result with up to 0.5 seconds of context on either side. Returns `{clipId,playing,frames}` or a job. |
+| `sample.preview` | `{clipId,op,start,end,params}`. Plays the candidate result with its audible tail and up to 0.5 seconds of context on either side. Returns `{clipId,playing,frames,result?}` or a job. |
 | `sample.preview_stop` | `{}`. Stops sample preview or audition and cancels pending sample previews. |
 | `sample.audition` | `{clipId,start,end,loop?}`. Plays the current render over the requested interval. Returns `{clipId,playing,frames,loop}`. |
 | `sample.zero_crossing` | `{clipId,sample,direction}`, where direction is `backward`, `forward`, or `nearest`. Returns `{found,sample}`. An unavailable crossing has `sample:null`. Uses the sum of the channels and breaks ties toward the earlier frame. |
@@ -891,7 +892,15 @@ Edit and preview intervals refer to the **original source**. Waveform, measure, 
 | `sample.to_clip` | `{clipId,start,end,trackId?,beat?}` creates a new clip containing the current selection and returns `{clipId,trackId}`. Default placement is the selection's position on the source track. |
 | `sample.export` | `{clipId,start,end,path,format,sampleRate?,bitDepth?,quality?,bitrateKbps?,dither?,loudness?}` writes to a new file. Uses the export formats and encoder options supported by `render.start`. |
 
-Gain uses `{db}`. Normalize uses `{targetDb}` peak dBFS. Fade uses `{curve?}` with
+Gain uses `{db}`. Normalize defaults to peak dBFS with `{mode?:"peak",targetDb}`.
+`{mode:"lufs",targetLufs,truePeakDb?}` uses the gated, integrated loudness of the processed
+audio inside the selection. It applies one gain to every channel. A supplied true-peak limit
+reduces the gain when needed. The step result is
+`{kind:"lufs",measuredLufs,measuredTruePeakDb,appliedGainDb,truePeakLimited}`. The selection must
+contain at least 400 ms of audio above the loudness gate. The target range is −70 to 0 LUFS and the
+optional limit range is −120 to 0 dBTP. `sample.update` accepts `truePeakDb:null` to remove that limit.
+
+Fade uses `{curve?}` with
 `linear`, `equal_power`, `exponential` (same shape as the clip's `slow` fade), or `smooth`.
 `silence`, `reverse`, `invert`, `dc_remove`, `delete` and `crop` use empty parameters.
 `insert_silence` uses `{samples}`. `paste` uses `{sourceClipId,sourceStart,sourceEnd,mode?}` and
@@ -899,6 +908,25 @@ resolves the clip ID to its original file. The default mode is `insert`; `overwr
 For paste and silence insertion, use `start == end` at the insertion point.
 `pitch_shift` uses `{semitones?,cents?}`; `time_stretch` uses `{ratio}` between 0.25 and 4.
 Use `start:0,end:sourceLength` for a whole-source edit.
+
+`plugin` uses `{pluginId,state,tailSeconds?}` for a catalog effect or `{builtin,state,tailSeconds?}`
+for a device from `sample.plugin_targets`. `state` is standard base64 (up to 1,048,576 characters).
+An empty string uses the default effect state. For built-ins, encode UTF-8 JSON with
+`{properties?,parameters?}`. `properties` uses the `plugin.state` property names and
+`parameters` maps automatable parameter IDs to normalized 0–1 values. The Gain device also accepts
+`{gainDb}`. VST3 accepts the host's native state bytes or a `.vstpreset`; VST2 accepts FXP/FXB or a
+native state chunk. A state copied from a project XML attribute must be decoded from JUCE's
+length-prefixed encoding before re-encoding it as standard base64.
+
+An audio effect runs in a disposable headless worker. It uses mono or stereo main buses, no MIDI and
+a 120 BPM playhead. Its reported processing latency is compensated. The optional `tailSeconds` (0–60)
+overrides the reported tail. The processed selection replaces the selected samples. The tail mixes
+into the following samples and is truncated at the end of the file. A selection ending at the last
+frame extends the file by its tail. The step result is
+`{kind:"plugin",tailSeconds,tailFrames,latencyFrames,isolation:"worker"}`.
+An enabled LUFS or plugin step whose original interval was removed by an earlier step is skipped and
+returns `{kind,skipped:true}`. During failure, crash, cancellation or timeout, the job keeps the
+previous clip render and committed list. `sample.preview` processes the effect on the same worker path.
 
 Stack mutations return the current `sample.get` shape with `updatedClipIds`, or
 `{clipId,jobId,renderStatus:"rendering"}`. Poll `jobs.get` for `progress` and the completed

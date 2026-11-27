@@ -83,7 +83,7 @@ inline std::vector<MediaReference> mediaReferences(ValueTree state, const File& 
         const bool audioSource = te::Clip::isClipState(node) || node.hasType("AFM_TAKE")
             || node.hasType(te::IDs::TAKE) || node.hasType("AFM_DRUM_PAD") || node.hasType("SOUND");
         for (const auto* property : {"source", "AFM_PITCH_SOURCE", "AFM_PITCH_CACHE", "AFM_SAMPLER_SOURCE",
-                                     "AFM_SAMPLE_SOURCE", "AFM_SAMPLE_CACHE", "AFM_SAMPLE_PASTE_SOURCE"}) {
+                                     "AFM_SAMPLE_SOURCE", "AFM_SAMPLE_CACHE", "AFM_SAMPLE_META", "AFM_SAMPLE_PASTE_SOURCE"}) {
             if (std::string_view(property) == "source" && !audioSource) continue;
             const auto name = node[property].toString();
             if (name.isEmpty()) continue;
