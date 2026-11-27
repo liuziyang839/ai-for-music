@@ -1,0 +1,64 @@
+.song-an { width: min(860px, calc(100vw - 32px)); max-height: min(88vh, 760px); display: flex; flex-direction: column; }
+.song-an .phead { gap: 10px; }
+.song-an-sub { flex: 1; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song-an-start { padding: 16px 18px 14px; display: grid; gap: 14px; }
+.song-an-lead { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.song-an-lead b { color: var(--text); font-weight: 600; }
+.song-an-row { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-2); }
+.song-an-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, var(--panel)); }
+.song-an-seg button { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; min-height: 26px; padding: 3px 12px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-2); font: 12px var(--font); cursor: pointer; }
+.song-an-seg button small { font-size: 10px; color: var(--text-3); }
+.song-an-seg button.on { background: var(--raised, var(--panel-2)); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.song-an-seg.sm button { min-height: 22px; padding: 0 9px; font-size: 11.5px; }
+.song-an-progress { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-size: 11.5px; color: var(--text-2); }
+.song-an-progress progress { grid-column: 1 / -1; width: 100%; height: 5px; }
+.song-an-actions { display: flex; align-items: center; gap: 8px; }
+.song-an-error { font-size: 11.5px; color: var(--rec); }
+
+.song-an-result { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; min-height: 0; overflow-y: auto; }
+.song-an-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.song-an-card { display: grid; gap: 2px; padding: 9px 11px; border-radius: 9px; background: color-mix(in srgb, var(--text) 5%, var(--panel)); box-shadow: inset 0 0 0 1px var(--line); }
+.song-an-card small { font-size: 10.5px; color: var(--text-3); }
+.song-an-card b { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.song-an-card b em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-3); margin-left: 3px; }
+.song-an-card span { font-size: 10.5px; color: var(--text-2); }
+
+.song-an-tl-wrap { border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; flex: none; }
+.song-an-tl-tools { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 11px; font-size: 11.5px; font-weight: 600; border-bottom: 1px solid var(--line); }
+.song-an-tl-tools small { font-weight: 400; color: var(--text-3); font-size: 10.5px; }
+.song-an-tl { overflow-x: auto; background: var(--inset); }
+.song-an-tl-inner { position: relative; min-width: 100%; height: 118px; }
+.song-an-bars { position: absolute; inset: 0 0 auto 0; height: 16px; border-bottom: 1px solid var(--line); }
+.song-an-bars span { position: absolute; top: 0; height: 118px; padding-left: 3px; border-left: 1px solid color-mix(in srgb, var(--text) 16%, transparent); font: 9.5px/16px var(--mono); color: var(--text-3); pointer-events: none; }
+.song-an-chords { position: absolute; left: 0; right: 0; top: 20px; height: 40px; }
+.song-an-chord { position: absolute; top: 0; height: 40px; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 6px; overflow: hidden;
+  border: 0; border-radius: 6px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text); text-align: left; cursor: pointer; font: 12px var(--font); }
+.song-an-chord b { font-weight: 650; white-space: nowrap; }
+.song-an-chord small { font: 9.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+.song-an-chord.unsure { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent); }
+.song-an-chord:hover { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.song-an-chord.on { background: var(--accent); color: var(--accent-text); opacity: 1 !important; }
+.song-an-chord.on small { color: inherit; opacity: .75; }
+.song-an-wave { position: absolute; left: 0; right: 0; top: 66px; height: 46px; }
+.song-an-wave svg { position: absolute; inset: 3px 0; width: 100%; height: 40px; }
+.song-an-wave path { stroke: color-mix(in srgb, var(--text) 35%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; fill: none; }
+.song-an-wave i { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.song-an-wave i.down { width: 2px; background: var(--accent); }
+.song-an-cands { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.song-an-cands-time { font: 10.5px var(--mono); color: var(--text-3); margin-right: 4px; }
+.song-an-cand { display: grid; grid-template-columns: auto 48px auto; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 6%, var(--panel)); color: var(--text); font: 12px var(--font); cursor: pointer; }
+.song-an-cand:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 12%, var(--panel)); }
+.song-an-cand.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); cursor: default; }
+.song-an-cand .bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; }
+.song-an-cand .bar i { display: block; height: 100%; background: var(--accent); }
+.song-an-cand small { font: 10px var(--mono); color: var(--text-3); }
+
+.song-an-apply { display: grid; gap: 8px; padding: 10px 12px; border-radius: 9px; background: color-mix(in srgb, var(--text) 4%, var(--panel)); }
+.song-an-opt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); min-height: 26px; flex-wrap: wrap; }
+.song-an-opt-name { width: 52px; color: var(--text); font-weight: 600; }
+.song-an-opt .song-an-seg { margin-left: 6px; }
+.song-an-foot-note { font-size: 10.5px; color: var(--text-3); }
+@media (max-width: 640px) { .song-an-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

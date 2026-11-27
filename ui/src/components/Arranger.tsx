@@ -30,6 +30,7 @@ import { openSampleEditor } from "./SampleEditor";
 import { openAudioAnalysis } from "./AudioAnalysis";
 import { openSmartTempo, SmartTempoClipBeats } from "./SmartTempo";
 import { openStemSeparation } from "./StemSeparation";
+import { openSongAnalysis } from "./SongAnalysis";
 import { openPlayer } from "./AiPlayers";
 import { drawPlayerClip, PLAYER_NAMES } from "../lib/aiPlayers";
 import { openPitch } from "./PitchEditor";
@@ -1146,6 +1147,7 @@ export function Arranger() {
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
           ...audioProcessItems(h.clip, !!session?.recording),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
+          { label: "分析歌曲（拍点 / 速度 / 和弦）…", icon: <I.Sparkle />, action: () => openSongAnalysis(h.clip.id) },
           { label: "分离音轨…", icon: <I.Wave />, action: () => openStemSeparation(h.clip.id) },
           { label: "编辑人声音高", icon: <I.Note />, action: () => openPitch(h.clip.id, h.track.id) },
           { label: "ARA 插件…", icon: <I.Chain />, action: () => openAra(h.clip.id, h.track.id) },

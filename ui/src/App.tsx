@@ -3,6 +3,7 @@ import { AiPlayers } from "./components/AiPlayers";
 import { AudioAnalysisDialog } from "./components/AudioAnalysis";
 import { SmartTempoDialog } from "./components/SmartTempo";
 import { StemSeparationDialog, StemSeparationTask } from "./components/StemSeparation";
+import { SongAnalysisDialog } from "./components/SongAnalysis";
 import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./components/MixAssistant";
 import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
@@ -519,6 +520,7 @@ export function App() {
       <AudioAnalysisDialog />
       <SmartTempoDialog />
       <StemSeparationDialog />
+      <SongAnalysisDialog />
       <MixAssistantDialog />
     </div>
   );
