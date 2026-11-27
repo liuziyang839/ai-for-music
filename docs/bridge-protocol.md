@@ -872,7 +872,7 @@ Marker, chord, tempo, meter and other global timeline positions stay fixed.
 `sample.*` works on individual mono or stereo waveform clips. `sample.get` returns
 `{clipId, sampleEdits, sourcePath, renderPath, sourceSampleRate, sourceLength, renderLength, renderStatus, jobId?, renderError?}`.
 Arrangement clip snapshots expose the list as `sampleEdits` and the remaining audio metadata as `sampleEditor` (without `clipId`).
-Each step is `{id, op, start, end, params, enabled, pasteSourcePath?, result?}`. All intervals are half-open and measured in integer frames.
+Each step is `{id, op, start, end, params, enabled, pasteSourcePath?, deviceName?, result?}`. All intervals are half-open and measured in integer frames.
 Stored step ranges always refer to the **original source**. Edit and preview requests default to
 `space:"original"`; use `space:"render"` to select frames from the committed render. Waveform,
 measure, audition, zero crossing, export and new-clip intervals always refer to the current render.
@@ -881,6 +881,7 @@ measure, audition, zero crossing, export and new-clip intervals always refer to 
 | --- | --- |
 | `sample.get` | `{clipId}` reads the committed list and paths. Status is `ready`, `rendering`, `missing` or `error`. |
 | `sample.plugin_targets` | `{}` returns `{builtins,plugins}`. Built-in rows are `{builtin,name}`. Catalog rows are `{pluginId,name,manufacturer,format,isolation:"worker"}`. The catalog includes scanned, unblocked VST2/VST3 audio effects. |
+| `sample.device_sources` | `{clipId}` lists track effects available for offline capture as `[{trackId,trackName,pluginId,name,kind,bypassed}]`. The clip's track appears first, followed by the other tracks and the master channel (`trackId:"master"`). Here `pluginId` is an **instance ID** and `kind` is `"builtin"`, `"vst2"`, or `"vst3"`. Instruments, MIDI processors, unsupported devices and unavailable external instances are excluded. |
 | `sample.peaks` | `{clipId,startSample,endSample,width,channel?}`. Width 1?65536, channel 0 or 1. Returns `{mode,values,width,startSample,endSample,sampleRate,channels,valueChannels}`. In `peaks` mode `values` contains exact min/max pairs over the requested channel or both. In `samples` mode it contains the actual samples, interleaved if both channels are requested. Effective width is capped to the frame count. |
 | `sample.edit` | `{clipId,op,start,end,params,space?,scope?}`. Appends a step. With `scope:"all"`, the named clip determines the original range and the same step is appended to all arrangement clips sharing its original path. The default affects only the named clip. |
 | `sample.update` | `{clipId,id,params?,enabled?}`. Patches operation parameters and/or bypasses a step. |
@@ -935,6 +936,17 @@ An empty string uses the default effect state. For built-ins, encode UTF-8 JSON 
 `{gainDb}`. VST3 accepts the host's native state bytes or a `.vstpreset`; VST2 accepts FXP/FXB or a
 native state chunk. A state copied from a project XML attribute must be decoded from JUCE's
 length-prefixed encoding before re-encoding it as standard base64.
+
+For `sample.edit` and `sample.preview`, `{fromDevice:{trackId,pluginId},tailSeconds?}` captures
+one live instance from `sample.device_sources`. A bypassed source is processed with its current
+settings. Capture takes place when the request is accepted. An isolated instance supplies a fresh
+snapshot from its child process. The saved step has `deviceName` and canonical `pluginId` (catalog ID)
+or `builtin` plus base64 `state`. External captures use the native state chunk and can include
+`deviceParameters` (normalized values by native parameter ID) and `deviceMix` (linear `dry` and
+`wet` gains). This preserves live settings even if some host parameter changes are still pending
+in the plugin. The saved data is independent of the live instance, including after it is removed.
+Updating the tail or bypass preserves the snapshot. Supplying a replacement `state` to
+`sample.update` clears the captured display name, native parameter overrides and wet/dry mix.
 
 An audio effect runs in a disposable headless worker. It uses mono or stereo main buses, no MIDI and
 a 120 BPM playhead. Its reported processing latency is compensated. The optional `tailSeconds` (0–60)

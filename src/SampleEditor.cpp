@@ -3,6 +3,8 @@
 #include "SampleEditorTimeline.h"
 #include "FollowActions.h"
 #include "ProjectRecovery.h"
+#include "ParallelRacks.h"
+#include "BuiltinContinuity.h"
 
 namespace afm {
 using namespace juce;
@@ -50,6 +52,39 @@ bool renderSpace(const var& params, const char* key) {
     const auto space = stringField(params, key);
     require(space == "original" || space == "render", String(key) + " must be original or render");
     return space == "render";
+}
+
+Array<te::Plugin*> masterSampleDevices(te::Edit& edit) {
+    Array<te::Plugin*> devices;
+    for (auto* slot : userPlugins(edit.getMasterPluginList())) {
+        if (auto* rack = parallelRack(*slot)) {
+            for (const auto& branch : parallelBranches(*rack)) devices.addArray(branch.devices);
+        } else devices.add(slot);
+    }
+    return devices;
+}
+
+var describeDeviceSources(te::Edit& edit, te::AudioTrack* owner) {
+    Array<var> sources;
+    const auto append = [&](const String& trackId, const String& trackName, const Array<te::Plugin*>& devices) {
+        for (auto* device : devices) if (const auto kind = offlineDeviceKind(*device); kind.isNotEmpty())
+            sources.add(object({{"trackId", trackId}, {"trackName", trackName}, {"pluginId", device->itemID.toString()},
+                {"name", device->getName()}, {"kind", kind}, {"bypassed", !device->isEnabled()}}));
+    };
+    if (owner) append(owner->itemID.toString(), owner->getName(), soundDevices(*owner));
+    for (auto* track : te::getAudioTracks(edit))
+        if (track != owner) append(track->itemID.toString(), track->getName(), soundDevices(*track));
+    append("master", "Master", masterSampleDevices(edit));
+    return sources;
+}
+
+te::Plugin::Ptr findSampleDevice(Session& session, const var& source) {
+    require(source.isObject(), "fromDevice must contain trackId and pluginId");
+    const auto pluginId = stringField(source, "pluginId");
+    const auto trackId = stringField(source, "trackId");
+    const auto devices = trackId == "master" ? masterSampleDevices(*session.edit) : soundDevices(*session.track(trackId));
+    for (auto* device : devices) if (device->itemID.toString() == pluginId) return device;
+    throw std::runtime_error("Sample device instance not found on that track");
 }
 
 Step requestStep(Session& session, String id, String op, Range range, var params, double rate, const File& folder,
@@ -105,6 +140,10 @@ var mergedParams(const Step& step, const var& patch) {
         if (patch[key] != step.params[key])
             require(patch.hasProperty("state"), "Supply state when changing the sample plugin");
         fields->removeProperty(key == Identifier("builtin") ? "pluginId" : "builtin");
+    }
+    if (step.op == "plugin" && patch.hasProperty("state")) {
+        fields->removeProperty("deviceParameters");
+        fields->removeProperty("deviceMix");
     }
     for (const auto& entry : patch.getDynamicObject()->getProperties()) {
         const bool removable = (step.op == "plugin" && entry.name == Identifier("tailSeconds"))
@@ -190,6 +229,9 @@ var publish(Session& session, RenderJob& data) {
     Array<var> updated;
     var result;
     auto* undo = &session.edit->getUndoManager();
+    if (session.builtinContinuity && std::any_of(publications.begin(), publications.end(),
+        [](const auto& entry) { return entry.target.current != entry.target.output; }))
+        session.builtinContinuity->arm();
     for (auto& entry : publications) {
         auto& clip = entry.clip;
         const auto& target = entry.target;
@@ -232,6 +274,7 @@ var describeClip(te::WaveAudioClip& clip, const Session* session) {
         if (step.hasProperty(pasteProperty)) item.getDynamicObject()->setProperty("pasteSourcePath",
             te::SourceFileReference::findFileFromString(clip.edit, step[pasteProperty].toString()).getFullPathName());
         if (step.hasProperty("result")) item.getDynamicObject()->setProperty("result", JSON::parse(step["result"].toString()));
+        if (step.hasProperty("deviceName")) item.getDynamicObject()->setProperty("deviceName", step["deviceName"]);
         steps.add(item);
     }
     auto result = object({{"clipId", clip.itemID.toString()}, {"sampleEdits", steps}, {"sourcePath", original.getFullPathName()},
@@ -389,6 +432,7 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         return true;
     }
     auto& wave = individual(clip(stringField(p, "clipId")));
+    if (method == "sample.device_sources") return describeDeviceSources(*edit, dynamic_cast<te::AudioTrack*>(wave.getTrack()));
     const auto id = wave.itemID.toString();
     const auto file = sourceOf(wave);
     if (method == "sample.get") return sampleEditor::describeClip(wave, this);
@@ -405,13 +449,22 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         const auto source = data->targets.front().source;
         const auto makeEdit = [&](const String& editId) {
             const auto op = stringField(p, "op");
-            const auto params = p.hasProperty("params") ? p["params"] : object({});
+            auto params = p.hasProperty("params") ? p["params"] : object({});
             Range range;
             if (renderSpace(p, "space")) {
                 const auto splices = plan(data->targets.front().before, source.frames);
                 range = originalRange(readRange(p, outputFrames(source.frames, splices)), source.frames, splices);
             } else range = readRange(p, source.frames);
-            return requestStep(*this, editId, op, range, params, source.rate, projectFolder);
+            String deviceName;
+            if (op == "plugin" && params.hasProperty("fromDevice")) {
+                require(range.length() > 0, "Choose a nonempty sample selection");
+                auto device = findSampleDevice(*this, params["fromDevice"]);
+                deviceName = device->getName();
+                params = captureOfflineDevice(*device, params);
+            }
+            auto step = requestStep(*this, editId, op, range, params, source.rate, projectFolder);
+            step.deviceName = deviceName;
+            return step;
         };
         bool background = false;
         if (isPreview) {
@@ -451,6 +504,7 @@ var Session::executeSampleEditor(const String& method, const var& p) {
                         const auto params = mergedParams(*first, p["params"]);
                         auto next = requestStep(*this, first->id, first->op, first->range, params, source.rate,
                             projectFolder, first->pasteFile);
+                        if (!p["params"].hasProperty("state")) next.deviceName = first->deviceName;
                         next.enabled = first->enabled;
                         *first = std::move(next);
                     }

@@ -1049,7 +1049,11 @@ export function createMockBackend(): Backend {
   });
   Object.assign(write, modulators.write);
   const sampleEditor = mockSampleEditorHandlers({ state: () => s,
-    plugins: () => read["plugins.list"]({}) as AvailablePlugin[], findClip, findTrack, timeAt, beatAt, uid });
+    plugins: () => read["plugins.list"]({}) as AvailablePlugin[], findClip, findTrack, timeAt, beatAt, uid,
+    builtinForDevice: device => device.builtinType ?? Object.keys(BUILTIN_NAMES).find(key => BUILTIN_NAMES[key][0] === device.name),
+    deviceParameters: instanceId => Object.fromEntries(
+      (read["plugin.parameters"]({ instanceId }) as { id: string; normalized: number }[]).map(p => [p.id, p.normalized])),
+  });
   Object.assign(read, sampleEditor.read);
   Object.assign(write, sampleEditor.write);
   const chordPads = mockChordPadHandlers({ state: () => s });

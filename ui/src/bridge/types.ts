@@ -108,6 +108,16 @@ export type SampleEditOp = "gain" | "normalize" | "fade_in" | "fade_out" | "sile
   | "dc_remove" | "delete" | "crop" | "insert_silence" | "paste" | "pitch_shift" | "time_stretch" | "plugin";
 export type SampleFadeCurve = FadeCurve | "exponential";
 export type SampleCoordinateSpace = "original" | "render";
+export interface SampleDeviceRef {
+  trackId: string;
+  pluginId: string;
+}
+export interface SampleDeviceSource extends SampleDeviceRef {
+  trackName: string;
+  name: string;
+  kind: "builtin" | "vst2" | "vst3";
+  bypassed: boolean;
+}
 export interface SampleEditParams {
   db?: number;
   targetDb?: number;
@@ -116,6 +126,9 @@ export interface SampleEditParams {
   builtin?: string;
   pluginId?: string;
   state?: string;
+  fromDevice?: SampleDeviceRef;
+  deviceParameters?: Record<string, number>;
+  deviceMix?: { dry: number; wet: number };
   tailSeconds?: number | null;
   curve?: SampleFadeCurve;
   samples?: number;
@@ -154,6 +167,7 @@ export interface SampleEdit {
   end: number;
   params: SampleEditParams;
   enabled: boolean;
+  deviceName?: string;
   pasteSourcePath?: string;
   result?: SampleStepResult;
 }

@@ -1,5 +1,5 @@
 import type {
-  AvailablePlugin, Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditRequest, SampleEditorInfo,
+  AvailablePlugin, Clip, Plugin, SampleDeviceSource, SampleEdit, SampleEditOp, SampleEditParams, SampleEditRequest, SampleEditorInfo,
   SampleEditorState, SamplePeaks, SamplePluginTargets, SamplePreviewRequest, SampleSelectionExport, SampleSelectionExportRequest,
   SampleStepResult, Session, Track,
 } from "./types";
@@ -26,6 +26,8 @@ interface Context {
   timeAt: (beat: number) => number;
   beatAt: (seconds: number) => number;
   uid: () => string;
+  builtinForDevice: (plugin: Plugin) => string | undefined;
+  deviceParameters: (instanceId: string) => Record<string, number>;
 }
 
 function integer(value: unknown, low: number, high: number, field: string): number {
@@ -68,6 +70,10 @@ function mergeEditParams(edit: SampleEdit, patch: SampleEditParams = {}): Sample
       throw new Error("Supply state when changing the sample plugin");
     if (patch.builtin) delete next.pluginId;
     else delete next.builtin;
+  }
+  if (edit.op === "plugin" && patch.state !== undefined) {
+    delete next.deviceParameters;
+    delete next.deviceMix;
   }
   Object.assign(next, patch);
   if (patch.truePeakDb === null) delete next.truePeakDb;
@@ -140,7 +146,7 @@ function resample(input: Float32Array, frames: number, rateRatio: number, wrap =
   });
 }
 
-export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, timeAt, beatAt, uid }: Context) {
+export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, timeAt, beatAt, uid, builtinForDevice, deviceParameters }: Context) {
   const sources = new Map<string, { length: number; channels: number }>();
   const materialised = new Map<string, Audio>();
   const exports = new Set<string>();
@@ -164,6 +170,21 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
     if (editing && (track.frozen || clip.reversed || clip.looped || state().recording))
       throw new Error("Sample source is unavailable for editing");
     return [track, clip];
+  };
+  const deviceSources = (first: Track) => {
+    const catalog = targets().plugins;
+    const tracks = [first, ...state().tracks.filter(track => track.id !== first.id),
+      { id: "master", name: "Master", plugins: state().master.plugins }];
+    return tracks.flatMap(track => track.plugins.flatMap(slot => slot.branches?.flatMap(branch => branch.devices) ?? [slot])
+      .flatMap(device => {
+        if (!device.ready || device.type !== "effect") return [];
+        const builtin = builtinForDevice(device);
+        const external = device.builtin ? undefined : catalog.find(entry => entry.name === device.name && entry.manufacturer === device.manufacturer);
+        if (!builtinTargets.some(entry => entry.builtin === builtin) && !external) return [];
+        const row: SampleDeviceSource = { trackId: track.id, trackName: track.name, pluginId: device.id, name: device.name,
+          kind: external ? (external.format === "VST2" ? "vst2" : "vst3") : "builtin", bypassed: !device.enabled };
+        return [{ row, builtin, external }];
+      }));
   };
   const original = (path: string): Audio => {
     const existing = materialised.get(path);
@@ -203,8 +224,11 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
         audio = splice(audio, { start: first, removed, inserted: section[0].length }, section);
         if (section[0].length !== removed) splices.push({ start: first + removed, removed: 0, inserted: section[0].length - removed });
       } else if (op === "plugin" && count) {
-        const state = params.builtin && params.state ? JSON.parse(atob(params.state)) : {};
-        const multiplier = params.builtin === "gain" ? gain(state.gainDb ?? 0) : .75;
+        const snapshot = params.builtin && params.state
+          ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(params.state), c => c.charCodeAt(0)))) : {};
+        const multiplier = params.builtin === "gain" ? gain(snapshot.gainDb ?? 0)
+          : params.builtin === "eq" && snapshot.parameters ? gain(((snapshot.parameters["Mid gain 1"] ?? snapshot.parameters.gain ?? .5) - .5) * 40)
+          : params.deviceParameters?.gain ?? .75;
         const tailSeconds = params.tailSeconds ?? 0;
         const tail = Math.min(Math.round(tailSeconds * rate), last === frames ? 33554432 - frames : frames - last);
         if (last === frames && tail) change({ start: frames, removed: 0, inserted: tail });
@@ -277,6 +301,7 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
         }
         return step;
       case "plugin":
+        if (params.fromDevice !== undefined) throw new Error("fromDevice is only available when appending or previewing a sample effect");
         if (!!params.builtin === !!params.pluginId || typeof params.state !== "string") throw new Error("Choose a sample plugin and state");
         if (params.builtin && !builtinTargets.some(p => p.builtin === params.builtin)) throw new Error("Unknown built-in sample effect");
         if (params.pluginId && !targets().plugins.some(p => p.pluginId === params.pluginId)) throw new Error("Sample plugin is unavailable");
@@ -337,7 +362,23 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
       if (p.space !== undefined && p.space !== "original") throw new Error("space must be original or render");
       range = span(p.start, p.end, length, point);
     }
-    return makeEdit(clip, p.op, range.start, range.end, p.params ?? {});
+    const params = p.params ?? {};
+    if (p.op !== "plugin" || params.fromDevice === undefined)
+      return makeEdit(clip, p.op, range.start, range.end, params);
+    const { fromDevice, builtin, pluginId, state: suppliedState, tailSeconds } = params;
+    if (builtin !== undefined || pluginId !== undefined || suppliedState !== undefined
+        || params.deviceParameters !== undefined || params.deviceMix !== undefined)
+      throw new Error("Use fromDevice or an explicit sample plugin and state");
+    if (!fromDevice || typeof fromDevice.trackId !== "string" || typeof fromDevice.pluginId !== "string")
+      throw new Error("fromDevice must contain trackId and pluginId");
+    const captured = deviceSources(audioClip(clip.id)[0]).find(({ row }) =>
+      row.trackId === fromDevice.trackId && row.pluginId === fromDevice.pluginId);
+    if (!captured) throw new Error("Sample device instance not found on that track");
+    const parameters = deviceParameters(fromDevice.pluginId);
+    const state = btoa(Array.from(new TextEncoder().encode(JSON.stringify({ parameters })), byte => String.fromCharCode(byte)).join(""));
+    const saved = captured.external ? { pluginId: captured.external.pluginId, deviceParameters: parameters }
+      : { builtin: captured.builtin };
+    return { ...makeEdit(clip, p.op, range.start, range.end, { ...saved, state, tailSeconds }), deviceName: captured.row.name };
   };
   const prepare = (clip: Clip, edits: SampleEdit[]) => {
     if (edits.length > 128) throw new Error("A sample edit list can contain at most 128 steps");
@@ -385,7 +426,7 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
     if (!old) throw new Error("Sample edit ID not found");
     const next = method === "remove" ? existing.filter(edit => edit !== old) : existing.map(edit => edit === old
       ? { ...makeEdit(clip, edit.op, edit.start, edit.end, mergeEditParams(edit, p.params), edit.id, edit.pasteSourcePath),
-        enabled: p.enabled ?? edit.enabled } : edit);
+        deviceName: p.params?.state === undefined ? edit.deviceName : undefined, enabled: p.enabled ?? edit.enabled } : edit);
     prepare(clip, next)();
     return { ...describe(clip), updatedClipIds: [clip.id] };
   };
@@ -405,6 +446,7 @@ export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, 
     },
     read: {
       "sample.plugin_targets": targets,
+      "sample.device_sources": (p: { clipId: string }) => deviceSources(audioClip(p.clipId)[0]).map(({ row }) => row),
       "sample.get": (p: any) => describe(audioClip(p.clipId)[1]),
       "sample.peaks": (p: any): SamplePeaks => {
         const { audio } = current(p.clipId);

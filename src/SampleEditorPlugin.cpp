@@ -1,5 +1,6 @@
 #include "SampleEditorPlugin.h"
 #include "PluginManagement.h"
+#include "RemotePluginInstance.h"
 #include <cstring>
 
 namespace afm::sampleEditor {
@@ -36,6 +37,11 @@ const Builtin& findBuiltin(const String& id) {
 bool supported(const PluginDescription& plugin) {
     return !plugin.isInstrument && plugin.numInputChannels > 0 && plugin.numOutputChannels > 0
         && (plugin.pluginFormatName == "VST" || plugin.pluginFormatName == "VST3");
+}
+
+String nativeParameterId(AudioProcessorParameter& parameter, int index) {
+    if (auto* hosted = dynamic_cast<HostedAudioProcessorParameter*>(&parameter)) return hosted->getParameterID();
+    return "index:" + String(index);
 }
 
 MemoryBlock decodeState(const var& value) {
@@ -127,6 +133,9 @@ var renderBlocks(const AudioBuffer<float>& input, double rate, int channels, int
                  const var& request, const File& output, const File& heartbeat, ProcessBlock process) {
     require(latency >= 0 && latency <= rate * maxPluginTailSeconds, "Sample plugin reported unsupported latency");
     const auto& params = request["params"];
+    const auto mix = params["deviceMix"];
+    const float wet = mix.isObject() ? (float)mix["wet"] : 1.f;
+    const float dryMix = mix.isObject() ? (float)mix["dry"] : 0.f;
     const double seconds = params.hasProperty("tailSeconds") ? (double)params["tailSeconds"] : reportedTail;
     require(std::isfinite(seconds) && seconds >= 0 && seconds <= maxPluginTailSeconds,
         "Sample plugin tail exceeds 60 seconds; set tailSeconds explicitly");
@@ -155,8 +164,10 @@ var renderBlocks(const AudioBuffer<float>& input, double rate, int channels, int
             const auto* left = block.getReadPointer(std::min(c, channels - 1));
             const auto* right = block.getReadPointer(channels - 1);
             for (int i = first; i < count; ++i) {
+                const auto frame = at + i - latency;
                 const auto value = result.getNumChannels() == 1 && channels == 2 ? .5f * (left[i] + right[i]) : left[i];
-                dest[at + i - latency] = value;
+                dest[frame] = value * wet;
+                if (dryMix > 0 && frame < input.getNumSamples()) dest[frame] += input.getSample(c, frame) * dryMix;
             }
         }
         const auto now = Time::getMillisecondCounterHiRes();
@@ -214,6 +225,16 @@ var runExternal(const var& request, const MemoryBlock& state, const AudioBuffer<
     plugin->prepareToPlay(rate, processBlockSize);
     ScopeGuard release([&] { plugin->releaseResources(); plugin->setPlayHead(nullptr); });
     restoreExternal(*plugin, state);
+    if (const auto* values = request["params"]["deviceParameters"].getDynamicObject()) {
+        int index = 0;
+        for (auto* parameter : plugin->getParameters()) {
+            const Identifier id(nativeParameterId(*parameter, index++));
+            if (values->hasProperty(id) && parameter->isAutomatable() && !parameter->isMetaParameter()) {
+                const auto value = (float)values->getProperty(id);
+                if (std::abs(value - parameter->getValue()) > 1e-7f) parameter->setValueNotifyingHost(value);
+            }
+        }
+    }
     const auto latency = plugin->getLatencySamples();
     MidiBuffer midi;
     return renderBlocks(audio, rate, channels, latency, plugin->getTailLengthSeconds(), request, output, heartbeat,
@@ -238,7 +259,79 @@ var offlinePluginTargets(te::Engine& engine) {
     return object({{"builtins", internal}, {"plugins", plugins}});
 }
 
+String offlineDeviceKind(te::Plugin& plugin) {
+    if (plugin.isSynth() || !isPluginReady(plugin)) return {};
+    if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin)) {
+        auto* processor = external->getAudioPluginInstance();
+        if (!processor || processor->isMidiEffect() || !supported(external->desc) || isPluginBlocked(*external)
+            || (bool)external->state["AFM_ARA_INSTANCE"]) return {};
+        if (remotePlugin::isRemote(processor) && remotePlugin::status(*processor)["status"].toString() != "running") return {};
+        return external->desc.pluginFormatName == "VST" ? "vst2" : "vst3";
+    }
+    for (const auto& builtin : builtins) if (plugin.getPluginType() == builtin.type) return "builtin";
+    return {};
+}
+
+var captureOfflineDevice(te::Plugin& plugin, const var& request) {
+    require(!request.hasProperty("pluginId") && !request.hasProperty("builtin") && !request.hasProperty("state")
+        && !request.hasProperty("deviceParameters") && !request.hasProperty("deviceMix"),
+        "Use fromDevice or an explicit sample plugin and state");
+    require(!plugin.edit.getTransport().isRecording(), "Stop recording before capturing a sample device");
+    require(offlineDeviceKind(plugin).isNotEmpty(), "Sample device is unavailable or is not an offline audio effect");
+    auto params = object({});
+    auto* fields = params.getDynamicObject();
+    MemoryBlock state;
+    if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin)) {
+        auto& processor = *external->getAudioPluginInstance();
+        const bool isolated = remotePlugin::isRemote(&processor);
+        std::vector<float> values;
+        if (isolated) {
+            String error;
+            const auto captured = remotePlugin::captureCurrentState(processor, state, values, error);
+            require(captured, "Cannot capture " + plugin.getName() + ": " + error);
+            require(values.size() == (size_t)processor.getParameters().size(), "Incomplete isolated device parameter snapshot");
+        } else {
+            const auto suspended = processor.isSuspended();
+            if (!suspended) processor.suspendProcessing(true);
+            const ScopeGuard resume([&] { if (!suspended) processor.suspendProcessing(false); });
+            processor.getStateInformation(state);
+        }
+        auto parameters = object({});
+        int index = 0;
+        for (auto* parameter : processor.getParameters()) {
+            // Some plugins have host edits pending in the controller when the
+            // component serializes its state. Keep the native values as well.
+            const auto value = isolated ? values[(size_t)index] : parameter->getValue();
+            if (parameter->isAutomatable() && !parameter->isMetaParameter())
+                parameters.getDynamicObject()->setProperty(Identifier(nativeParameterId(*parameter, index)), value);
+            ++index;
+        }
+        fields->setProperty("pluginId", external->desc.createIdentifierString());
+        if (parameters.getDynamicObject()->getProperties().size() != 0)
+            fields->setProperty("deviceParameters", parameters);
+        const auto dry = external->dryGain->getCurrentValue(), wet = external->wetGain->getCurrentValue();
+        if (dry > .00004f || wet < .999f)
+            fields->setProperty("deviceMix", object({{"dry", dry > .00004f ? dry : 0.f}, {"wet", wet < .999f ? wet : 1.f}}));
+    } else {
+        for (const auto& builtin : builtins) if (plugin.getPluginType() == builtin.type) {
+            fields->setProperty("builtin", builtin.id);
+            break;
+        }
+        auto parameters = object({});
+        for (auto* parameter : plugin.getAutomatableParameters())
+            parameters.getDynamicObject()->setProperty(Identifier(parameter->paramID), parameter->getCurrentNormalisedValue());
+        const auto json = JSON::toString(object({{"type", plugin.getPluginType()},
+            {"properties", builtinStateProperties(plugin)}, {"parameters", parameters}}), true);
+        state = MemoryBlock(json.toRawUTF8(), json.getNumBytesAsUTF8());
+    }
+    require(state.getSize() <= (size_t)maxStateChars / 4 * 3, "Sample device state exceeds the offline state size limit");
+    fields->setProperty("state", Base64::toBase64(state.getData(), state.getSize()));
+    if (request.hasProperty("tailSeconds")) fields->setProperty("tailSeconds", request["tailSeconds"]);
+    return params;
+}
+
 var offlinePluginParams(const var& p) {
+    require(!p.hasProperty("fromDevice"), "fromDevice is only available when appending or previewing a sample effect");
     require(p.hasProperty("pluginId") != p.hasProperty("builtin"), "Choose pluginId or builtin for sample processing");
     decodeState(p["state"]);
     auto output = object({{"state", p["state"]}});
@@ -248,6 +341,19 @@ var offlinePluginParams(const var& p) {
     output.getDynamicObject()->setProperty(key, id);
     if (p.hasProperty("tailSeconds"))
         output.getDynamicObject()->setProperty("tailSeconds", numberField(p, "tailSeconds", 0, maxPluginTailSeconds));
+    if (p.hasProperty("deviceParameters")) {
+        const auto* parameters = p["deviceParameters"].getDynamicObject();
+        require(key == Identifier("pluginId") && parameters && parameters->getProperties().size() <= 32768,
+            "Invalid sample device parameter snapshot");
+        for (const auto& entry : parameters->getProperties()) numberField(p["deviceParameters"], entry.name, 0, 1);
+        output.getDynamicObject()->setProperty("deviceParameters", p["deviceParameters"]);
+    }
+    if (p.hasProperty("deviceMix")) {
+        const auto mix = p["deviceMix"];
+        require(key == Identifier("pluginId") && mix.isObject(), "Invalid sample device wet/dry mix");
+        output.getDynamicObject()->setProperty("deviceMix",
+            object({{"dry", numberField(mix, "dry", 0, 1)}, {"wet", numberField(mix, "wet", 0, 1)}}));
+    }
     return output;
 }
 

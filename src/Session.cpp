@@ -744,7 +744,7 @@ te::Plugin* Session::plugin(const String& id) const {
     throw std::runtime_error("Plugin instance not found");
 }
 bool Session::isReadOnly(const String& method) {
-    if (method == "sample.get" || method == "sample.plugin_targets" || method == "sample.peaks" || method == "sample.measure"
+    if (method == "sample.get" || method == "sample.plugin_targets" || method == "sample.device_sources" || method == "sample.peaks" || method == "sample.measure"
         || method == "sample.zero_crossing" || method == "sample.preview" || method == "sample.preview_stop"
         || method == "sample.audition" || method == "sample.export") return true;
     if (method == "projects.list" || method == "projects.trash_list" || method == "templates.list"

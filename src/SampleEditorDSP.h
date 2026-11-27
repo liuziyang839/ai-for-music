@@ -39,6 +39,7 @@ struct Step {
     int pasteFrames = 0;
     var result;
     std::optional<juce::PluginDescription> plugin;
+    String deviceName;
 };
 using Steps = std::vector<Step>;
 using Progress = std::function<void(double)>;

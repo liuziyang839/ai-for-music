@@ -13,7 +13,11 @@ class SampleEditorTestPlugin final : public juce::AudioProcessor {
 public:
     SampleEditorTestPlugin() : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
-        .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+        .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
+        auto parameter = std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("gain", 1), "Gain", 0.f, 2.f, .75f);
+        gain = parameter.get();
+        addParameter(parameter.release());
+    }
 
     const juce::String getName() const override { return "AFM Sample Editor Test"; }
     bool acceptsMidi() const override { return false; }
@@ -54,13 +58,14 @@ public:
            #endif
         }
         if (fault == 3) juce::Thread::sleep(45000);
+        const auto level = gain->get();
         for (int i = 0; i < audio.getNumSamples(); ++i) {
             for (int c = 0; c < 2; ++c) {
                 auto& memory = ring[(size_t)c];
                 memory[(size_t)cursor] = audio.getSample(c, i);
                 const auto direct = memory[(size_t)((cursor + capacity - latency) % capacity)];
                 const auto echo = memory[(size_t)((cursor + capacity - latency - echoFrames) % capacity)];
-                audio.setSample(c, i, gain * direct + .25f * echo);
+                audio.setSample(c, i, level * direct + .25f * echo);
             }
             cursor = (cursor + 1) % capacity;
         }
@@ -69,7 +74,7 @@ public:
     void getStateInformation(juce::MemoryBlock& output) override {
         juce::MemoryOutputStream state(output, false);
         state.write("AFMSFX01", 8);
-        state.writeFloat(gain);
+        state.writeFloat(gain->get());
         state.writeInt(fault);
     }
 
@@ -82,7 +87,7 @@ public:
         const auto nextFault = state.readInt();
         if (!std::isfinite(value) || value < 0 || value > 2 || nextFault < 0 || nextFault > 3)
             throw std::runtime_error("Sample fixture rejected state values");
-        gain = value;
+        *gain = value;
         fault = nextFault;
     }
 
@@ -90,7 +95,7 @@ private:
     static constexpr int latency = 37, echoFrames = 64, capacity = latency + echoFrames + 1;
     std::array<std::array<float, capacity>, 2> ring{};
     double sampleRate = 48000;
-    float gain = .75f;
+    juce::AudioParameterFloat* gain = nullptr;
     int cursor = 0, fault = 0;
 };
 }

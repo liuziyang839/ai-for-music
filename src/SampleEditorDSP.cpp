@@ -305,7 +305,8 @@ Steps readStoredSteps(const ValueTree& state, const File& folder) {
         require(result.size() < 128 && first >= 0 && last >= first && last <= maxFrames && pasted >= 0 && pasted <= maxFrames,
             "Invalid stored sample range");
         result.push_back({step["id"].toString(), step["op"].toString(), {first, last},
-            params, (bool)step["enabled"], resolve(folder, step[pasteProperty]), pasted, JSON::parse(step["result"].toString())});
+            params, (bool)step["enabled"], resolve(folder, step[pasteProperty]), pasted,
+            JSON::parse(step["result"].toString()), {}, step["deviceName"].toString()});
     }
     return result;
 }
@@ -419,6 +420,7 @@ var describeStep(const Step& step) {
     auto item = object({{"id", step.id}, {"op", step.op}, {"start", step.range.start}, {"end", step.range.end},
         {"params", step.params}, {"enabled", step.enabled}});
     if (step.result.isObject()) item.getDynamicObject()->setProperty("result", step.result);
+    if (step.deviceName.isNotEmpty()) item.getDynamicObject()->setProperty("deviceName", step.deviceName);
     return item;
 }
 
