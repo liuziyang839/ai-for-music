@@ -114,9 +114,11 @@ export interface TempoCurve {
 
 export interface SongAnalysisRange { start: number; end: number }
 export type SongBeatModel = "smart-tempo" | "beat-this-small0";
+export type SongChordModel = "chordino" | "spectral-chroma";
 export type SongAnalysisRequest = ({ clipId: string; trackId?: never } | { trackId: string; clipId?: never }) & {
   range?: SongAnalysisRange;
   beatModel?: SongBeatModel;
+  chordModel?: SongChordModel;
 };
 export interface SongChordCandidate { root: number; quality: string; bass?: number | null; confidence: number }
 export interface SongChord extends SongChordCandidate {
@@ -137,7 +139,7 @@ export interface SongAnalysisResult {
   tempo: { bpm: number; stable: boolean; curve: { t: number; bpm: number }[] };
   key: (SongKeyCandidate & { alt?: SongKeyCandidate }) | null;
   chords: SongChord[];
-  models: { beat: SongBeatModel; chord: string };
+  models: { beat: SongBeatModel; chord: SongChordModel };
   elapsedSeconds: number;
   audioSeconds: number;
 }

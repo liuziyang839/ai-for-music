@@ -184,8 +184,9 @@ var keyFromChords(const juce::Array<var>& rows) {
 }
 }
 
-var song(const Audio& rhythm, const Audio& pitched, double first, int numerator, int denominator,
-         const File& application, const String& beatModel, const Progress& progress) {
+var song(const Audio& rhythm, const Audio& pitched, const Audio& nativeChordAudio, double first,
+         int numerator, int denominator, const File& application, const String& beatModel,
+         const String& chordModel, const Progress& progress) {
     var detected, detectedKey;
     const Progress beatProgress = [&](double p, const String& message) { progress(.14 + .30 * p, message); };
     if (beatModel == "beat-this-small0") {
@@ -203,7 +204,8 @@ var song(const Audio& rhythm, const Audio& pitched, double first, int numerator,
     } catch (const std::runtime_error&) {
         progress(.60, "No reliable key");
     }
-    const auto rows = chords(pitched, first, (double)detectedKey["tuningSemitones"], progress);
+    const auto rows = chordModel == "chordino" ? chordinoChords(nativeChordAudio, first, progress)
+        : chords(pitched, first, (double)detectedKey["tuningSemitones"], progress);
     var songKey;
     if (detectedKey.isObject()) {
         const auto primary = detectedKey["candidates"][0];
@@ -232,6 +234,6 @@ var song(const Audio& rhythm, const Audio& pitched, double first, int numerator,
         {"meter", record({{"num", numerator}, {"den", denominator}, {"confidence", (double)detected["downbeatConfidence"]}})},
         {"tempo", record({{"bpm", bpm}, {"stable", bpm > 0 && maximum - minimum <= .04 * bpm}, {"curve", curve}})},
         {"key", songKey}, {"chords", rows},
-        {"models", record({{"beat", beatModel}, {"chord", "spectral-chroma"}})}});
+        {"models", record({{"beat", beatModel}, {"chord", chordModel}})}});
 }
 }

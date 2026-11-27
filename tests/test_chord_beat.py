@@ -80,7 +80,7 @@ def own_fixture(directory):
     return target, dict(beats=times[:-1].tolist(), downbeats=times[:-1:4].tolist(), chords=chords)
 
 
-def application(h, path, truth, beat_model=None):
+def application(h, path, truth, beat_model=None, chord_model=None):
     track, clip = add_audio(h, path)
     source = lambda: next(item for item in h.track(track)["clips"] if item["id"] == clip)
     original_clip = source()
@@ -88,6 +88,8 @@ def application(h, path, truth, beat_model=None):
                                "keys": [{"beat": 0, "root": 2, "scale": "minor"}]})
     before = musical(h)
     params = {"beatModel": beat_model} if beat_model else {}
+    if chord_model:
+        params["chordModel"] = chord_model
     job, result = song(h, trackId=track, **params)
     assert result["clipId"] == clip and len(result["beats"]) >= 4 and result["chords"], result
     assert all(len(row["alternatives"]) == 3 for row in result["chords"])
@@ -148,7 +150,7 @@ def parity(h, path, checkpoint):
     audio, rate = sf.read(path, dtype="float32")
     assert rate == RATE and audio.ndim == 1
     track, clip = add_audio(h, path)
-    _, native = song(h, clipId=clip, beatModel="beat-this-small0")
+    _, native = song(h, clipId=clip, beatModel="beat-this-small0", chordModel="spectral-chroma")
     reference = chord_labels(audio)
     predicted = []
     for i in range(len(reference)):
@@ -172,6 +174,31 @@ def parity(h, path, checkpoint):
         report["maxBeatAndDownbeatErrorMs"] = error * 1000
     h.edit("track.delete", {"trackId": track})
     return report
+
+
+def chord_models(h, path):
+    track, clip = add_audio(h, path)
+    params = dict(clipId=clip, beatModel="smart-tempo")
+    _, default = song(h, **params)
+    assert default["models"]["chord"] == "chordino"
+    _, alternate = song(h, **params, chordModel="spectral-chroma")
+    assert alternate["models"]["chord"] == "spectral-chroma"
+    native = default["chords"]
+    assert native
+    previous = 0.
+    for row in native:
+        unique = {(c["root"], c["quality"], c.get("bass")) for c in (row, *row["alternatives"])}
+        assert len(row["alternatives"]) == 3 and len(unique) == 4
+        alternatives = [c["confidence"] for c in row["alternatives"]]
+        assert alternatives == sorted(alternatives, reverse=True)
+        assert all(0 <= value <= 1 for value in [row["confidence"], *alternatives])
+        assert row["confidence"] + sum(alternatives) <= 1 + 1e-9
+        assert previous <= row["start"] < row["end"] <= default["range"]["end"]
+        previous = row["end"]
+    error = h.client.request("analysis.song", {**params, "chordModel": "unknown"})
+    assert not error["ok"] and error["error"] == "Unknown song chord model", error
+    h.edit("track.delete", {"trackId": track})
+    return dict(default=default["models"]["chord"], alternate=alternate["models"]["chord"], nativeSegments=len(native))
 
 
 def missing(exe, directory, path):
@@ -210,8 +237,9 @@ def main():
 
     with RealtimeLock(lane="chord-beat"):
         with native_host(args.exe) as host:
-            run("application", lambda: application(host, synth, truth, "smart-tempo"))
+            run("application", lambda: application(host, synth, truth, "smart-tempo", "spectral-chroma"))
             run("parity", lambda: parity(host, synth, args.checkpoint))
+            run("chordModels", lambda: chord_models(host, synth))
         if args.pop909_index:
             item = next(row for row in json.loads(args.pop909_index.read_text()) if row["id"] == "pop909-001-controlled")
             with native_host(args.exe) as host:

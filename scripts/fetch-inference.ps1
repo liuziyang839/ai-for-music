@@ -47,6 +47,7 @@ foreach ($destination in @((Join-Path $analysisRoot 'app'), (Join-Path $analysis
         Copy-Item -LiteralPath (Join-Path $analysisRoot ('models/' + $model.file)) -Destination (Join-Path $destination 'models') -Force
     }
     Copy-Item -Path (Join-Path $analysisRoot 'third_party/inference/*.txt') -Destination (Join-Path $destination 'licenses') -Force
+    Copy-Item -LiteralPath (Join-Path $analysisRoot 'third_party/chordino/COPYING') -Destination (Join-Path $destination 'licenses/Chordino-COPYING.txt') -Force
     if ($manifest.directml) {
         $dmlDestination = Join-Path $destination 'inference/directml'
         New-Item -ItemType Directory -Force -Path $dmlDestination | Out-Null

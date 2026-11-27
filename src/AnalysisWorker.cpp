@@ -46,17 +46,23 @@ var runWorker(const File& configFile,const File& applicationFolder) {
         const double end=config.hasProperty("endSeconds")?(double)config["endSeconds"]:-1;
         if (config["method"].toString() == "analysis.song") {
             const auto beatModel = config["beatModel"].toString();
+            const auto chordModel = config.hasProperty("chordModel") ? config["chordModel"].toString() : String(defaultSongChordModel);
+            need(chordModel == "chordino" || chordModel == "spectral-chroma", "Unknown song chord model");
             if (beatModel == "beat-this-small0" && !applicationFolder.getChildFile("models/beat-this-small0.onnx").existsAsFile())
                 return record({{"ok", false}, {"error", "Beat This! model is missing"},
                     {"errorCode", "model_missing"}, {"modelId", beatModel}});
-            Audio rhythm;
+            Audio rhythm, nativeChord;
+            const bool useChordino = chordModel == "chordino";
             if (beatModel == "smart-tempo")
                 rhythm = readAudio(source, first, end,
                     [&](double p, const String& message) { progress(.07 * p, message); }, 0, true);
             const auto pitched = readAudio(source, first, end,
-                [&](double p, const String& message) { progress(.07 + .07 * p, message); });
-            auto result = song(rhythm, pitched, first, (int)config["numerator"], (int)config["denominator"],
-                applicationFolder, beatModel, progress);
+                [&](double p, const String& message) { progress(.07 + (useChordino ? .03 : .07) * p, message); });
+            if (useChordino)
+                nativeChord = readAudio(source, first, end,
+                    [&](double p, const String& message) { progress(.10 + .04 * p, message); }, 0);
+            auto result = song(rhythm, pitched, nativeChord, first, (int)config["numerator"], (int)config["denominator"],
+                applicationFolder, beatModel, chordModel, progress);
             need(source.getSize()==size&&source.getLastModificationTime().toMilliseconds()==modified,"Audio source changed during analysis");
             result.getDynamicObject()->setProperty("ok", true);
             result.getDynamicObject()->setProperty("audioSeconds", pitched.seconds());

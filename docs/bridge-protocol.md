@@ -153,7 +153,7 @@ See [verification status and design](audio-analysis.md). Diagnostic
 
 | Command | Payload and result |
 |---|---|
-| `analysis.song` | `{clipId or trackId, range?, beatModel?}` returns `{jobId}`. A track must identify one forward audio clip. `range: {start, end}` is in source-file seconds and must fit the visible clip. `beatModel` accepts `beat-this-small0` (default) or `smart-tempo`. |
+| `analysis.song` | `{clipId or trackId, range?, beatModel?, chordModel?}` returns `{jobId}`. A track must identify one forward audio clip. `range: {start, end}` is in source-file seconds and must fit the visible clip. `beatModel` accepts `beat-this-small0` (default) or `smart-tempo`. `chordModel` accepts `chordino` (default) or `spectral-chroma`. |
 | `analysis.chord_pick` | `{jobId, index, alternative}` swaps the selected chord with the zero-based alternative and returns the updated chord row. The song job changes immediately. Project revision and undo history stay the same. |
 | `analysis.song_apply` | `{jobId, tempo?, chords?, key?, snap?, range?}` applies selected lanes in one `analysis.song_apply` undo transaction. `tempo` defaults to `none`. `chords` and `key` default to false. `snap` defaults to `none`. |
 
@@ -162,9 +162,15 @@ The completed `jobs.get` result contains `ok`, `clipId`, `range`,
 `meter: {num, den, confidence}`, `tempo: {bpm, stable, curve: [{t, bpm}]}`,
 `key: {root, scale, confidence, alt?} | null`,
 `chords: [{start, end, startBeat, endBeat, root, quality, bass?, confidence, alternatives}]`
-and `models: {beat, chord}`. Chords contain three candidate alternatives with
-the same `root`, `quality`, `bass` and `confidence` fields. Roots and bass
-are pitch classes numbered from C = 0. `alt` is the duration-weighted
+and `models: {beat, chord}` with the engines used for the result. Chords
+contain three distinct alternatives with the same `root`, `quality`, `bass`
+and `confidence` fields. Roots and bass are pitch classes numbered from C = 0.
+Chordino maps its vocabulary to the HarmonyMap qualities, including sevenths,
+and emits slash bass as `bass`. Chordino leaves no-chord spans as gaps. Its
+preview confidence averages the HMM posterior for the label over the segment's
+frames, summing the probabilities of states that yield the same label. The
+three alternatives are the remaining chord labels with the highest scores.
+Chord changes require explicit application. `alt` is the duration-weighted
 chord-based key estimate when it differs from the existing audio key analysis.
 Unpitched or unmetered audio can produce empty lanes. An absent explicitly
 selected model produces a completed job result with `ok: false`,

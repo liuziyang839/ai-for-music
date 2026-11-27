@@ -71,11 +71,11 @@ madmom's 25.259 s on that render measures its Python rhythm stage alone.
 | POP909 original | BTC large vocabulary | .7591 | .7588 | .7363 | .7588 | .7363 | .8320 |
 | POP909 original | Native spectral chroma | .8679 | .7719 | .7490 | .7719 | .7490 | .8633 |
 
-The chord promotion gate requires real-recording majmin of at least .75
-and a result above Chordino. Chordino led GuitarSet at .5166. All three
-challengers fell below the gate. The application uses native spectral
-chroma as a provisional chord preview with editable candidates and
-explicit application. It ships without a separate chord checkpoint.
+The real-recording quality gate requires majmin of at least .75 and a
+result above Chordino. Chordino led GuitarSet at .5166. All three
+challengers fell below the gate. Round one used native spectral chroma
+as a provisional chord preview with editable candidates and explicit
+application. It used built-in chord profiles.
 
 ## Smart Tempo compatibility
 
@@ -124,3 +124,71 @@ python tests/test_chord_beat.py --checkpoint .runtime/chord-beat-eval/small0.ckp
 Per-excerpt scores and timings are written to
 `.runtime/chord-beat-eval/ab-native.json`. Reference predictions and
 native worker outputs are retained beside that report.
+
+## Round two · Native Chordino preview
+
+The Windows analysis worker compiles Chordino's NNLS Chroma and chord
+decoder from the upstream revision in the third-party notices. It uses
+source-rate mono audio, Chordino's 16,384-sample Hann window and 2,048-sample
+hop, global tuning, spectral whitening, and the Lawson–Hanson fit of the
+harmonic note dictionary. Bass and treble chroma are matched against the
+original chord profiles. The Viterbi path uses Chordino's .99 probability
+of remaining in the same state. No-chord spans stay empty in the preview.
+The bridge maps the chord vocabulary to HarmonyMap qualities, including
+seventh chords, and keeps the bass pitch class for slash chords. The
+installed app needs no chord checkpoint, Vamp host, or Python runtime.
+
+Confidence comes from forward–backward posteriors of the same HMM,
+using the chroma matching scores as emissions. Each segment's confidence
+is the mean posterior across its frames, with duplicate states combined
+into one chord label. The three alternatives are the remaining chord
+labels with the largest mean posteriors. GuitarSet confidence groups
+use duration-weighted majmin on comparable reference intervals, restricted
+to the chord segments the worker emits.
+
+The parity check compares the exact root, chord tones and bass over all
+decoded audio time. It aligns the two timelines by their boundaries and
+includes no-chord gaps. The reference uses Sonic Annotator and the Windows
+x64 Vamp build listed in the notices. The quality comparison runs the same
+60 GuitarSet excerpts, three controlled POP909 renders and one original
+POP909 MIDI render through each recognizer. The CPU budget measures
+complete native Beat This! plus chord analysis of the 180-second render.
+The additional candidate uses madmom's pretrained CNN chord features and
+CRF decoder. Both its code and weights are listed in the notices. Its
+first 27 clips used SciPy convolution. The remaining clips used madmom's
+OpenCV Headless 4.11.0.86 backend. Both backends returned identical chord
+metrics on two excerpts checked with each.
+
+| Dataset | Clips | Exact native/reference agreement | Native Chordino majmin | Reference Chordino majmin | Spectral chroma majmin | madmom CNN + CRF majmin |
+|---|---:|---:|---:|---:|---:|---:|
+| GuitarSet | 60 | 99.9338% | .5163 | .5166 | .2908 | .5099 |
+| POP909 controlled | 3 | 100.0000% | .9404 | .9404 | .9702 | .6374 |
+| POP909 original | 1 | 99.8104% | .8722 | .8731 | .7719 | .5859 |
+
+Exact agreement was 99.9246% overall against a 98% threshold. Native
+Chordino gained .22551 majmin over spectral chroma on GuitarSet. Its POP909
+differences were −.02985 on the controlled renders and +.10025 on the
+original MIDI render, within the allowed .03 loss for each set. The
+180-second CPU run took 16.678 s on an Intel Core i7-10700KF against a
+30 s budget. The spectral run took 12.463 s on the same render.
+The final build's default `analysis.song` command took 17.137 s of worker
+time and 17.244 s wall time and returned the same 117 chord labels.
+
+| GuitarSet segment confidence | Segments | Comparable reference seconds | Majmin |
+|---|---:|---:|---:|
+| ≥ .5 | 851 | 1,118.45 | .5761 |
+| < .5 | 255 | 150.10 | .1630 |
+
+Native Chordino is the `analysis.song` default. Spectral chroma remains
+selectable as `chordModel: "spectral-chroma"`. The GuitarSet result remains
+below the .75 quality gate for real recordings, so applying chords still
+requires confirmation. The madmom candidate scored .00639 below native
+Chordino on GuitarSet and missed the +.05 integration threshold.
+
+```powershell
+python tests/eval/chordino_round2.py --exe app/AIForMusic.exe --cnn
+```
+
+The report is written to `.runtime/chord-beat-eval/round2/ab.json`.
+Pass `--resume` to continue a partial report with the same build, corpus,
+and selected models.
