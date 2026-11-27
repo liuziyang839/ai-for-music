@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { backend, cmd } from "../store";
 import { openPluginProcesses, RUN_MODES } from "./PluginIsolation";
+import { openPluginManager } from "./PluginManager";
 import { Select } from "./Select";
 
 type DefaultGrouping = "format_default" | "in_process" | "instance" | "manufacturer" | "track" | "shared";
@@ -32,6 +33,7 @@ export function PluginScanSettings() {
       if (path && !paths.includes(path)) await save([...paths, path]);
     }}>添加文件夹…</button>
     <div className="settings-hint">支持 64 位 VST2 和 VST3。32 位插件不受支持。</div>
+    <div className="row"><button className="btn small" onClick={() => openPluginManager()}>插件管理（隐藏 / 黑名单）…</button></div>
     {grouping !== null && <div className="plugin-default-mode">
       <div className="label">新插件默认运行方式</div>
       <div className="row">

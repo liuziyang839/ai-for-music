@@ -45,14 +45,20 @@ export const TOOLS: { id: Tool; icon: JSX.Element; name: string; key: string; hi
 function Position() {
   const bbt = useRef<HTMLSpanElement>(null);
   const time = useRef<HTMLSpanElement>(null);
+  const cell = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const t = transportRef.current;
       const s = useStore.getState().session;
+      const counting = !!t.countIn?.active;
+      if (cell.current) cell.current.classList.toggle("counting", counting);
       if (bbt.current) {
-        const [bar, beat, six] = formatBBT(t.positionBeats, s).split(".");
-        bbt.current.textContent = `${bar.padStart(3, " ")}. ${beat}. ${six}`;
+        if (counting) bbt.current.textContent = `预备  ${t.countIn!.remainingBeats}`;
+        else {
+          const [bar, beat, six] = formatBBT(t.positionBeats, s).split(".");
+          bbt.current.textContent = `${bar.padStart(3, " ")}. ${beat}. ${six}`;
+        }
       }
       if (time.current) time.current.textContent = formatTime(t.positionSeconds);
       raf = requestAnimationFrame(tick);
@@ -62,10 +68,34 @@ function Position() {
   }, []);
   return (
     <>
-      <div className="cell position-cell bars" title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">小节 · 拍</span></div>
+      <div ref={cell} className="cell position-cell bars" title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">小节 · 拍</span></div>
       <div className="cell position-cell time" title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">时间</span></div>
     </>
   );
+}
+
+const COUNT_IN_KEY = "afm.countIn.lastBars";
+/** Count-in before recording (Logic / Ableton): click toggles, right-click picks 1 / 2 / 4 bars. */
+function CountInButton() {
+  const bars = useStore((s) => s.session?.countIn?.bars ?? 0);
+  const has = useStore((s) => !!s.session?.countIn);
+  const recording = useStore((s) => !!s.session?.recording);
+  if (!has) return null;
+  const last = () => { try { const n = Number(localStorage.getItem(COUNT_IN_KEY)); return n === 2 || n === 4 ? n : 1; } catch { return 1; } };
+  const setBars = (n: 0 | 1 | 2 | 4) => {
+    if (n) try { localStorage.setItem(COUNT_IN_KEY, String(n)); } catch { /* per-viewer convenience only */ }
+    void cmd("transport.count_in", { bars: n });
+  };
+  const options: [0 | 1 | 2 | 4, string][] = [[0, "不用预备拍"], [1, "1 小节"], [2, "2 小节"], [4, "4 小节"]];
+  return <button type="button" className={"count-in" + (bars ? " on" : "")} disabled={recording}
+    title={(bars ? `录音前预备 ${bars} 小节` : "录音前预备拍（关）") + " · 右键选小节数"}
+    onClick={() => setBars(bars ? 0 : last() as 1 | 2 | 4)}
+    onContextMenu={(e) => openMenu(e, options.map(([n, label]) => ({ label: (bars === n ? "✓ " : "　 ") + label, action: () => setBars(n) })))}>
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+      <path d="M3 12.5V9M6.3 12.5V7M9.7 12.5V5M13 12.5V3" />
+    </svg>
+    {bars > 0 && <span className="count-in-n">{bars}</span>}
+  </button>;
 }
 
 function Tempo() {
@@ -356,6 +386,7 @@ export function TopBar() {
             onClick={() => cmd("transport.metronome", { enabled: !s?.metronome })}
             onContextMenu={(e) => openMenu(e, [{ label: (s?.metronomeAccent ? "✓ " : "") + "小节首拍加重音",
               action: () => cmd("transport.metronome", { accentBars: !s?.metronomeAccent }) }])}><I.Metronome /></button>
+          <CountInButton />
           <PunchControls />
         </div>
         <div className="lcd">

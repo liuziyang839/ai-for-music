@@ -12,6 +12,7 @@ import { rangeKey } from "./components/RangeTool";
 import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
 import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
+import { PluginManager } from "./components/PluginManager";
 import { FileExchange } from "./components/FileExchange";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { Arranger, duplicateClips, importAudio } from "./components/Arranger";
@@ -475,6 +476,7 @@ export function App() {
       <ShortcutsDialog />
       <PluginIsolationSuggestion />
       <PluginProcesses />
+      <PluginManager />
       <FileExchange />
       <AddTrackDialog />
       <AudioSettings />

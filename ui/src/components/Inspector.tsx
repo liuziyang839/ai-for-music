@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from "react";
-import type { Activity, Clip } from "../bridge/types";
+import { useEffect, useState, type ReactNode } from "react";
+import type { Clip, EditHistory, EditHistoryEntry } from "../bridge/types";
 import { fadeNames } from "../lib/fades";
 import { inputLabel, isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { pluginCatalog } from "../lib/pluginGroups";
 import { useTheme } from "../lib/theme";
-import { cmd, findSceneCell, useStore } from "../store";
+import { backend, cmd, findSceneCell, useStore } from "../store";
 import { addPlugin, createParallelRack } from "../plugins";
 import { useSelectedTrack } from "./Arranger";
 import { cachedPlugins, scanFolder, usePluginList } from "./Browser";
@@ -23,6 +23,7 @@ import { openTrackMacros } from "./TrackMacros";
 import { SideResize, useSideWidth } from "./SideResize";
 import { AudioProcess } from "./AudioProcess";
 import { Select } from "./Select";
+import { openPluginManager } from "./PluginManager";
 
 /** Menu of plugins that can be added to a track (used by inspector and mixer). */
 export function pluginMenuItems(trackId: string): MenuItem[] {
@@ -47,6 +48,7 @@ export function pluginMenuItems(trackId: string): MenuItem[] {
         label: "保存效果链…", action: () => openPresetSave({ kind: "effects", trackId, name: track?.name ?? "主输出" }),
       }] : []),
       { label: "扫描插件目录…", action: scanFolder },
+      { label: "插件管理（隐藏 / 黑名单）…", action: () => openPluginManager() },
     ],
   });
 }
@@ -91,8 +93,6 @@ export const METHOD_NAMES: Record<string, string> = {
   "render.start": "导出音频",
   "render.stems": "分轨导出", "jobs.cancel": "取消渲染",
 };
-const QUIET = new Set(["transport.seek", "transport.play", "transport.stop", "transport.toggle", "plugin.editor", "takes.audition", "takes.audition_stop",
-  "midi_takes.audition", "midi_takes.audition_stop"]);
 
 function Section({ title, right, children, defaultOpen = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -108,29 +108,91 @@ function Section({ title, right, children, defaultOpen = true }: { title: ReactN
   );
 }
 
+/** Undo history (Logic / Cubase model): one linear stack, click any row to step back or forward to it. */
 function History() {
-  const all = useStore((s) => s.activity);
-  const [onlyAi, setOnlyAi] = useState(false);
-  const items = all.filter((a) => !QUIET.has(a.method) && (!onlyAi || a.source === "ai")).slice(0, 60);
-  const time = (a: Activity) => new Date(a.at).toLocaleTimeString("zh-CN", { hour12: false });
+  const revision = useStore((s) => s.session?.revision ?? 0);
+  const project = useStore((s) => s.session?.projectPath ?? "");
+  const activity = useStore((s) => s.activity);
+  const [hist, setHist] = useState<EditHistory | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      void backend.request<EditHistory>("edit.history", {}).then((r) => { if (live && r.ok && r.result) setHist(r.result); });
+    }, 120);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [revision, project]);
+  const jump = async (method: "edit.undo" | "edit.redo", steps: number) => {
+    if (busy || steps < 1) return;
+    setBusy(true);
+    await cmd(method, { steps: Math.min(100, steps) });
+    setBusy(false);
+  };
+  // Tag steps an MCP client made: match the activity log by method and time.
+  const sourceOf = (e: EditHistoryEntry) => {
+    if (!e.at) return undefined;
+    const hit = activity.find((a) => a.ok && a.method === e.label && Math.abs(a.at - (e.at ?? 0)) < 3000);
+    return hit?.source;
+  };
+  const time = (at?: number) => at ? new Date(at).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+  const undo = hist?.undo ?? [];
+  const redo = hist?.redo ?? [];
+  const full = undo.length >= (hist?.limit ?? 100);
+  const row = (e: EditHistoryEntry, kind: "undo" | "redo") => {
+    const current = kind === "undo" && e.index === 0;
+    const steps = kind === "undo" ? e.index : e.index + 1;
+    const src = sourceOf(e);
+    return <button key={kind + e.index} type="button" disabled={busy || current}
+      className={"hrow" + (current ? " current" : "") + (kind === "redo" ? " future" : "")}
+      title={current ? "当前状态" : kind === "undo" ? `撤销 ${steps} 步，回到这一步之后` : `重做 ${steps} 步`}
+      onClick={() => void jump(kind === "undo" ? "edit.undo" : "edit.redo", steps)}>
+      <span className="dot" aria-hidden />
+      <span className="w">{historyLabel(e.label)}</span>
+      {src === "ai" && <span className="src ai">AI</span>}
+      <span className="t">{time(e.at)}</span>
+    </button>;
+  };
+  const steps = undo.length + redo.length;
   return (
-    <Section title="编辑历史" defaultOpen right={
-      <div className="seg">
-        <button className={"btn" + (!onlyAi ? " on" : "")} onClick={() => setOnlyAi(false)}>全部</button>
-        <button className={"btn" + (onlyAi ? " on" : "")} onClick={() => setOnlyAi(true)} title="只看 AI（MCP 客户端）做的修改">AI</button>
-      </div>}>
-      <div className="history">
-        {items.length === 0 && <div className="empty" style={{ padding: 12 }}>{onlyAi ? "AI 还没有修改过这个工程" : "还没有操作"}</div>}
-        {items.map((a, i) => (
-          <div key={a.at + ":" + i} className={"hrow" + (a.ok ? "" : " fail")} title={a.error ?? a.method}>
-            <span className={"src " + a.source}>{a.source === "ai" ? "AI" : "手动"}</span>
-            <span className="w">{METHOD_NAMES[a.method] ?? a.method}{a.ok ? "" : " · 失败"}</span>
-            <span className="t">{time(a)}</span>
-          </div>
-        ))}
+    <Section title="撤销历史" defaultOpen right={steps ? <span className="hist-count" title="可撤销 / 可重做的步数">{undo.length}{redo.length ? ` · +${redo.length}` : ""}</span> : null}>
+      <div className="history" aria-label="撤销历史">
+        {!hist ? <div className="empty" style={{ padding: 12 }}>正在读取…</div>
+          : steps === 0 ? <div className="empty" style={{ padding: 12 }}>还没有可撤销的操作</div>
+          : <>
+            {[...redo].reverse().map((e) => row(e, "redo"))}
+            {undo.map((e) => row(e, "undo"))}
+            <button type="button" className={"hrow origin" + (undo.length === 0 ? " current" : "")} disabled={busy || undo.length === 0}
+              title={full ? "历史只保留最近 100 步" : "撤销全部，回到打开工程时的状态"}
+              onClick={() => void jump("edit.undo", undo.length)}>
+              <span className="dot" aria-hidden /><span className="w">{full ? "更早的步骤（只保留 100 步）" : "打开工程时"}</span><span className="t" />
+            </button>
+          </>}
       </div>
     </Section>
   );
+}
+
+const HISTORY_EXTRA: Record<string, string> = {
+  Record: "录音", "Record automation": "录制自动化", "Plugin parameter": "插件参数", "MIDI learn": "MIDI 学习",
+  "MCU navigation": "控制器导航", "players.set": "AI 演奏设置", "stems.separate": "分离音轨", "track.freeze": "冻结轨道",
+  "track.bounce": "轨道并轨", "audio.slice_pads": "切片到鼓垫", "transport.count_in": "预备拍", "transport.punch": "补录设置",
+  "track.add": "新建轨道", "track.delete": "删除轨道", "track.rename": "重命名轨道", "track.color": "轨道颜色", "track.gain": "轨道音量",
+  "track.pan": "轨道声像", "track.mute": "静音", "track.solo": "独奏", "track.arm": "录音布防", "track.input": "轨道输入",
+  "track.monitor": "输入监听", "track.duplicate": "复制轨道", "track.move": "移动轨道", "track.view": "轨道高度",
+  "drum.pattern_save": "编辑鼓型", "drum.kit_from_library": "从采样库组鼓", "drum.kit_load_folder": "载入成套鼓",
+  "drum.pad_replace": "更换鼓垫采样", "chordpads.set": "和弦板设置", "midi.logical": "逻辑编辑器", "automation.set": "编辑自动化",
+  "automation.remove": "删除自动化点", "range.cut": "范围剪切", "range.delete": "范围删除", "range.paste": "范围粘贴",
+  "range.move": "范围移动", "range.insert_silence": "插入空白", "clip.gain_set": "片段增益", "midi.cc_set": "编辑控制器",
+  "midi.expression_set": "编辑音符表情", "routing.send_set": "发送", "sampler.set": "采样器设置",
+};
+function historyLabel(method: string) {
+  const hit = METHOD_NAMES[method] ?? HISTORY_EXTRA[method];
+  if (hit) return hit;
+  const ns = method.split(".")[0];
+  const NS: Record<string, string> = { track: "轨道设置", clip: "片段编辑", midi: "MIDI 编辑", plugin: "插件", automation: "自动化",
+    drum: "鼓机", sampler: "采样器", range: "范围编辑", tempo: "速度", marker: "标记", scene: "场景", routing: "路由", mix: "混音助手",
+    chordpads: "和弦板", harmony: "和声", folder: "文件夹轨", vca: "VCA", cue: "耳返", macro: "宏", modulator: "调制器" };
+  return NS[ns] ?? method;
 }
 
 function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; input?: string | null }) {
