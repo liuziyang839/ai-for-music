@@ -69,7 +69,12 @@ function describe(e: SampleEdit, sr: number) {
   const p = e.params as unknown as Loose;
   switch (e.op) {
     case "gain": return `${fmtDb(p.db ?? 0)} dB`;
-    case "normalize": return p.mode === "lufs" ? `${p.targetLufs} LUFS` : `峰值 ${fmtDb(p.targetDb ?? 0)} dB`;
+    case "normalize": {
+      if (p.mode !== "lufs") return `峰值 ${fmtDb(p.targetDb ?? 0)} dB`;
+      const r = e.result;
+      const got = r && r.kind === "lufs" && !("skipped" in r) ? ` · 实际 ${fmtDb(r.appliedGainDb)} dB${r.truePeakLimited ? "（受真峰值限制）" : ""}` : "";
+      return `${p.targetLufs} LUFS${got}`;
+    }
     case "fade_in": case "fade_out": return CURVES.find(([c]) => c === p.curve)?.[1] ?? "";
     case "insert_silence": return `${((p.samples ?? 0) / sr).toFixed(3)} 秒`;
     case "pitch_shift": return `${(p.semitones ?? 0) > 0 ? "+" : ""}${p.semitones ?? 0} 半音${p.cents ? ` ${p.cents > 0 ? "+" : ""}${p.cents} 音分` : ""}`;
@@ -347,7 +352,7 @@ function SampleEditorView({ clip, color }: { clip: Clip; color: string }) {
               <input type="checkbox" checked={e.enabled} disabled={busy} aria-label={`${e.enabled ? "关闭" : "开启"} ${OP_NAMES[e.op as SampleEditOp]}`}
                 onChange={() => void mutate("sample.update", { id: e.id, enabled: !e.enabled })} />
               <span className="n">{i + 1}</span>
-              <span className="w"><b>{OP_NAMES[e.op as SampleEditOp] ?? e.op}</b><small>{describe(e, sr)}</small></span>
+              <span className="w"><b>{OP_NAMES[e.op as SampleEditOp] ?? e.op}</b><small>{e.result && "skipped" in e.result ? "已跳过：这段在前面的步骤里被删掉了" : describe(e, sr)}</small></span>
               <span className="r" title="作用在原始音频的这一段">{e.start === 0 && e.end === info.sourceLength ? "整段" : `${fmtTime(e.start, sr)}${e.end !== e.start ? `–${fmtTime(e.end, sr)}` : ""}`}</span>
               <button type="button" className="btn flat icon small" disabled={busy} aria-label="删除这一步" onClick={() => void mutate("sample.remove", { id: e.id })}><I.X size={11} /></button>
             </li>)}</ol>}
