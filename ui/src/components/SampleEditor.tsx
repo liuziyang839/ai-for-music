@@ -1,7 +1,7 @@
 // Unified sample editor (Cubase Sample Editor + Direct Offline Processing, FL Edison):
 // sample-accurate selection, non-destructive processing list, A/B preview, measure, selection to clip / file.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditorState, SampleMeasure, SamplePeaks, SamplePlayback } from "../bridge/types";
+import type { Clip, SampleDeviceRef, SampleDeviceSource, SampleEdit, SampleEditOp, SampleEditParams, SampleEditorState, SampleMeasure, SamplePeaks, SamplePlayback } from "../bridge/types";
 import { backend, cmd, translateError, useStore } from "../store";
 import * as I from "./Icons";
 import "./sample-editor.css";
@@ -36,12 +36,13 @@ const OP_NAMES: Record<SampleEditOp | "plugin", string> = {
 };
 const CURVES: [NonNullable<SampleEditParams["curve"]>, string][] = [["linear", "线性"], ["equal_power", "等功率"], ["exponential", "指数"], ["smooth", "平滑"]];
 // Ops that need values open a card with A/B preview; the rest apply at once (every step stays in the list).
-const PARAM_OPS = new Set<SampleEditOp>(["gain", "normalize", "fade_in", "fade_out", "insert_silence", "pitch_shift", "time_stretch"]);
+const PARAM_OPS = new Set<SampleEditOp>(["gain", "normalize", "fade_in", "fade_out", "insert_silence", "pitch_shift", "time_stretch", "plugin"]);
 const GROUPS: [string, SampleEditOp[]][] = [
   ["电平", ["gain", "normalize", "fade_in", "fade_out", "silence"]],
   ["波形", ["reverse", "invert", "dc_remove"]],
   ["剪辑", ["delete", "crop", "insert_silence"]],
   ["时间与音高", ["pitch_shift", "time_stretch"]],
+  ["效果器", ["plugin"]],
 ];
 const DEFAULTS: Partial<Record<SampleEditOp, SampleEditParams>> = {
   gain: { db: 3 }, normalize: { mode: "peak", targetDb: -1, targetLufs: -14, truePeakDb: -1 } as unknown as SampleEditParams,
@@ -80,6 +81,7 @@ function describe(e: SampleEdit, sr: number) {
     case "pitch_shift": return `${(p.semitones ?? 0) > 0 ? "+" : ""}${p.semitones ?? 0} 半音${p.cents ? ` ${p.cents > 0 ? "+" : ""}${p.cents} 音分` : ""}`;
     case "time_stretch": return `${Math.round((p.ratio ?? 1) * 100)}% 长度`;
     case "paste": return p.mode === "overwrite" ? "覆盖" : "插入";
+    case "plugin": return (e.deviceName ?? "") + (e.result && e.result.kind === "plugin" && !("skipped" in e.result) && e.result.tailSeconds > 0 ? ` · 尾音 ${e.result.tailSeconds.toFixed(1)} 秒` : "");
     default: return "";
   }
 }
@@ -338,7 +340,7 @@ function SampleEditorView({ clip, color }: { clip: Clip; color: string }) {
               <button type="button" className="smp-op" disabled={!clipboard || busy} onClick={() => paste(true)} title="从光标处覆盖（Ctrl+Shift+V）">覆盖粘贴</button>
             </div>
           </div>
-          {draft && <DraftCard draft={draft} setDraft={setDraft} sr={sr} busy={busy} previewing={playing === "preview"}
+          {draft && <DraftCard clipId={clip.id} draft={draft} setDraft={setDraft} sr={sr} busy={busy} previewing={playing === "preview"}
             onPreview={() => void preview()} onApply={() => void apply(draft.op, draft.params)} onCancel={() => { setDraft(null); if (playing === "preview") stopPlay(); }} />}
           {sharing > 0 && <label className="smp-scope"><input type="checkbox" checked={scopeAll} onChange={(e) => setScopeAll(e.target.checked)} />
             同时改另外 {sharing} 个用这段音频的片段</label>}
@@ -373,8 +375,8 @@ function SelReadout({ sel, cursor, sr }: { sel: { start: number; end: number } |
   </div>;
 }
 
-function DraftCard({ draft, setDraft, sr, busy, previewing, onPreview, onApply, onCancel }: {
-  draft: Draft; setDraft: (d: Draft) => void; sr: number; busy: boolean; previewing: boolean;
+function DraftCard({ clipId, draft, setDraft, sr, busy, previewing, onPreview, onApply, onCancel }: {
+  clipId: string; draft: Draft; setDraft: (d: Draft) => void; sr: number; busy: boolean; previewing: boolean;
   onPreview: () => void; onApply: () => void; onCancel: () => void;
 }) {
   const p = draft.params as unknown as Loose;
@@ -404,8 +406,11 @@ function DraftCard({ draft, setDraft, sr, busy, previewing, onPreview, onApply, 
       <p className="smp-hint">长度不变。只处理选区，选区外不动。</p></>; break;
     case "time_stretch": body = <>{num("新长度", "ratio", p.ratio, 25, 400, 1, "%", 0.01)}
       <p className="smp-hint">音高不变。选区后面的音频跟着前移或后移。</p></>; break;
+    case "plugin": body = <DevicePicker clipId={clipId} value={draft.params.fromDevice}
+      onChange={(d) => set({ fromDevice: { trackId: d.trackId, pluginId: d.pluginId } })}
+      tail={draft.params.tailSeconds ?? null} setTail={(v) => set({ tailSeconds: v })} />; break;
   }
-  const invalid = draft.op === "insert_silence" && !(p.samples && p.samples > 0);
+  const invalid = (draft.op === "insert_silence" && !(p.samples && p.samples > 0)) || (draft.op === "plugin" && !draft.params.fromDevice);
   return <div className="smp-draft">
     <div className="smp-draft-head"><b>{OP_NAMES[draft.op]}</b><button type="button" className="btn flat icon small" aria-label="取消" onClick={onCancel}><I.X size={11} /></button></div>
     {body}
@@ -416,6 +421,40 @@ function DraftCard({ draft, setDraft, sr, busy, previewing, onPreview, onApply, 
       <button type="button" className="btn small on" disabled={busy || invalid} onClick={onApply}>应用</button>
     </div>
   </div>;
+}
+
+/** Pick a live effect on any track (Logic / Cubase: tweak it while listening, then print it into the selection). */
+function DevicePicker({ clipId, value, onChange, tail, setTail }: {
+  clipId: string; value?: SampleDeviceRef; onChange: (d: SampleDeviceSource) => void; tail: number | null; setTail: (v: number | null) => void;
+}) {
+  const [list, setList] = useState<SampleDeviceSource[] | null>(null);
+  useEffect(() => {
+    void backend.request<SampleDeviceSource[]>("sample.device_sources", { clipId }).then((r) => {
+      const l = r.ok && Array.isArray(r.result) ? r.result : [];
+      setList(l);
+      if (!value && l.length) onChange(l.find((d) => !d.bypassed) ?? l[0]);
+    });
+  }, [clipId]);
+  if (!list) return <p className="smp-hint">正在读取效果器…</p>;
+  if (!list.length) return <p className="smp-hint">工程里还没有音频效果器。先在任意轨道上插一个效果器、边听边调好，再回来把它渲染进选区。</p>;
+  const groups = new Map<string, SampleDeviceSource[]>();
+  for (const d of list) groups.set(d.trackName, [...(groups.get(d.trackName) ?? []), d]);
+  return <>
+    <div className="smp-devs" role="radiogroup" aria-label="效果器">
+      {[...groups].map(([track, ds]) => <div key={track} className="smp-dev-group">
+        <span className="smp-dev-track">{track}</span>
+        {ds.map((d) => {
+          const on = value?.trackId === d.trackId && value.pluginId === d.pluginId;
+          return <button key={d.trackId + d.pluginId} type="button" role="radio" aria-checked={on} className={"smp-dev" + (on ? " on" : "")} onClick={() => onChange(d)}>
+            <span>{d.name}</span><small>{d.kind === "builtin" ? "内置" : d.kind.toUpperCase()}{d.bypassed ? " · 已旁路" : ""}</small></button>;
+        })}
+      </div>)}
+    </div>
+    <label className="smp-field"><span>尾音</span>
+      <input className="input" type="number" min={0} max={60} step={0.5} placeholder="自动" value={tail ?? ""}
+        onChange={(e) => setTail(e.target.value === "" ? null : Math.min(60, Math.max(0, Number(e.target.value))))} /><em>秒</em></label>
+    <p className="smp-hint">用这个效果器现在的设置处理选区（旁路状态不影响）。之后再改轨道上的参数，已经处理的音频不变。混响、延迟的尾音会叠到选区后面。</p>
+  </>;
 }
 
 function FadeGlyph({ curve, out }: { curve: string; out: boolean }) {
