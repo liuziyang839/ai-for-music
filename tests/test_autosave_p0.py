@@ -7,6 +7,7 @@ import subprocess
 import time
 import uuid
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 from test_v3 import ROOT, Bridge, HostClient, pcm, rms, wait_until
 
@@ -63,10 +64,21 @@ def run(report):
         clip = host.edit("midi.add", {"trackId": track, "startBeat": 2, "lengthBeats": 8, "notes": []})["clipId"]
         notes = [{"pitch": 67, "startBeat": 1, "lengthBeats": 2, "velocity": 99}]
         host.edit("midi.set_notes", {"clipId": clip, "notes": notes})
-        wait_until(lambda: Path(settings["path"]).exists() and not host.read("recovery.status")["writing"], "No autosave")
-        assert hashes(project) == original
         snapshot = Path(settings["path"])
-        snapshot_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+
+        def snapshot_with_notes():
+            if not snapshot.is_file() or host.read("recovery.status")["writing"]:
+                return None
+            content = snapshot.read_bytes()
+            saved_clip = ElementTree.fromstring(content).find(f".//MIDICLIP[@id='{clip}']")
+            if saved_clip is not None and saved_clip.find(".//NOTE[@p='67']") is not None:
+                return content
+            return None
+
+        # An earlier timer tick can finish saving track.add before the MIDI edits.
+        saved = wait_until(snapshot_with_notes, "No autosave containing the MIDI note")
+        snapshot_hash = hashlib.sha256(saved).hexdigest()
+        assert hashes(project) == original
         # Repeated timer ticks must not rewrite an unchanged edit or change undo.
         undo = host.read()["undo"]
         time.sleep(1.5)
