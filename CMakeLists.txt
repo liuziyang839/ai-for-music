@@ -145,6 +145,7 @@ target_compile_definitions(AIForMusic PRIVATE
     TRACKTION_LOG_ENABLED=0 TRACKTION_LOG_DEVICES=0 TRACKTION_AIR_WINDOWS=0 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1)
 target_sources(AIForMusic PRIVATE src/Analysis.cpp src/AnalysisDSP.cpp src/PitchTrack.cpp src/AnalysisWorker.cpp src/LocalInference.cpp src/BasicPitch.cpp
     src/SmartTempo.cpp src/SmartTempoDSP.cpp src/SongAnalysis.cpp src/SongAnalysisDSP.cpp src/MixAssistant.cpp src/MixAssistantDSP.cpp)
+target_sources(AIForMusic PRIVATE src/ChordinoDSP.cpp third_party/chordino/chromamethods.cpp third_party/chordino/nnls.c)
 target_sources(AIForMusic PRIVATE src/AiPlayerEngine.cpp src/AiPlayerContext.cpp src/AiPlayers.cpp)
 target_sources(AIForMusic PRIVATE src/SCNetInference.cpp src/StemWorker.cpp src/StemSeparation.cpp)
 # Scope the application's test switches to stem inference and downloads.

@@ -142,9 +142,12 @@ var Session::executeAnalysis(const String& method,const var&p) {
         const auto& meter = edit->tempoSequence.getTimeSigAt(te::TimePosition::fromSeconds(a.start));
         const auto beatModel = p.hasProperty("beatModel") ? stringField(p, "beatModel") : String("beat-this-small0");
         require(beatModel == "smart-tempo" || beatModel == "beat-this-small0", "Unknown song beat model");
+        const auto chordModel = p.hasProperty("chordModel") ? stringField(p, "chordModel") : String(analysis::defaultSongChordModel);
+        require(chordModel == "chordino" || chordModel == "spectral-chroma", "Unknown song chord model");
         config.getDynamicObject()->setProperty("numerator", meter.numerator.get());
         config.getDynamicObject()->setProperty("denominator", meter.denominator.get());
         config.getDynamicObject()->setProperty("beatModel", beatModel);
+        config.getDynamicObject()->setProperty("chordModel", chordModel);
     }
     require(a.configFile.replaceWithText(JSON::toString(config)),"Cannot write analysis request");
     a.worker=std::make_unique<ChildProcess>();

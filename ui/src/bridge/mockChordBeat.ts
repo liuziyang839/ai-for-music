@@ -53,6 +53,8 @@ export function mockChordBeat(context: Context) {
       bounds(range.start, range.end, offset, offset + duration);
       const beatModel = params.beatModel ?? "beat-this-small0";
       if (beatModel !== "smart-tempo" && beatModel !== "beat-this-small0") throw new Error("Unknown song beat model");
+      const chordModel = params.chordModel ?? "chordino";
+      if (chordModel !== "chordino" && chordModel !== "spectral-chroma") throw new Error("Unknown song chord model");
       const firstBeat = beatAt(start + range.start - offset);
       const rawBeats: number[] = [];
       for (let t = range.start; t < range.end; t += [0.50, 0.52, 0.55, 0.48][Math.floor(rawBeats.length / 4) % 4])
@@ -82,7 +84,7 @@ export function mockChordBeat(context: Context) {
           stable: false, curve: rawBeats.map((t, i) => ({ t, bpm: 60 / (rawBeats[i + 1] - t || t - rawBeats[i - 1] || .5) })),
         },
         key: { root: 0, scale: "major", confidence: .83 }, chords,
-        models: { beat: beatModel, chord: "spectral-chroma" },
+        models: { beat: beatModel, chord: chordModel },
       };
       const jobId = id();
       jobs.set(jobId, { result, cancelled: false, ready: performance.now() + 250, project: session().projectPath ?? "" });

@@ -145,15 +145,7 @@ class References:
         self.btc_mean, self.btc_std = weights["mean"], weights["std"]
 
     def chordino(self, path, duration):
-        result = subprocess.run([str(self.sonic), "-d", "vamp:nnls-chroma:chordino:simplechord",
-                                 "-w", "csv", "--csv-stdout", "--csv-omit-filename", str(path)],
-                                env=dict(os.environ, VAMP_PATH=str(self.vamp)), text=True,
-                                capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        points = [(max(0., float(row[0])), chordino_label(row[-1])) for row in csv.reader(result.stdout.splitlines()) if row]
-        if not points:
-            return []
-        return [(left, right, chord) for (left, chord), right in zip(points, [t for t, _ in points[1:]] + [duration])
-                if left < right]
+        return reference_chordino(self.sonic, self.vamp, path, duration)
 
     def btc_chords(self, audio, rate):
         import librosa
@@ -209,6 +201,18 @@ class References:
         return predictions
 
 
+def reference_chordino(sonic, vamp, path, duration):
+    result = subprocess.run([str(sonic), "-d", "vamp:nnls-chroma:chordino:simplechord",
+                             "-w", "csv", "--csv-stdout", "--csv-omit-filename", str(path)],
+                            env=dict(os.environ, VAMP_PATH=str(vamp)), text=True,
+                            capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    points = [(max(0., float(row[0])), chordino_label(row[-1])) for row in csv.reader(result.stdout.splitlines()) if row]
+    if not points:
+        return []
+    return [(left, right, chord) for (left, chord), right in zip(points, [t for t, _ in points[1:]] + [duration])
+            if left < right]
+
+
 def chordino_label(raw):
     if raw == "N":
         return raw
@@ -227,10 +231,11 @@ def chordino_label(raw):
     return root + ":" + quality + bass
 
 
-def worker(exe, path, destination, *, method="analysis.song", beat_model="smart-tempo", meter=4):
+def worker(exe, path, destination, *, method="analysis.song", beat_model="smart-tempo",
+           chord_model="spectral-chroma", meter=4):
     config = destination.with_suffix(".config.json")
     destination.unlink(missing_ok=True)
-    config.write_text(json.dumps(dict(method=method, path=str(path.resolve()), beatModel=beat_model,
+    config.write_text(json.dumps(dict(method=method, path=str(path.resolve()), beatModel=beat_model, chordModel=chord_model,
         progressFile=str(destination.with_suffix(".progress.json")), cancelFile=str(destination.with_suffix(".cancel")),
         beatsPerBar=meter, beatUnit=1, numerator=meter, denominator=4)), encoding="utf8")
     try:
