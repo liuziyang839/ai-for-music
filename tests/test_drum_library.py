@@ -97,16 +97,77 @@ def run(exe, base):
                 "expectedFrequencyStrength": expected, "previousFrequencyStrength": original}
 
 
+def folder_kit(exe, base):
+    root = base / "LOOP"
+    pack = root / "Pack"
+    kit_dir = pack / "Construction Kits/Drum Kit 01"
+    files = {
+        36: "Kicks/Kick 01.wav", 38: "Snares/Snr01.wav", 42: "HiHat.wav", 46: "OpenHH.wav",
+        45: "Toms/FloorTom.wav", 47: "Toms/MidTom.wav", 50: "Toms/HighTom.wav",
+    }
+    wanted = {note: audio(kit_dir / name, 440 + note * 13) for note, name in files.items()}
+    # Keep the candidate tones well beyond the render window's ~7 Hz resolution.
+    alternate_hz = 1249
+    alternate = audio(kit_dir / "Kicks/Kick 2.wav", alternate_hz)
+    later = audio(kit_dir / "Kicks/Kick 10.wav", 1693)
+    audio(kit_dir / "Kicks/Kick 100bpm.wav")
+    audio(pack / "Drum Kit 02/Kick 00.wav", 1407)
+    audio(pack / "Drum Kit 02/Snr.wav")
+    audio(pack / "Drum Kit 02/Clap.wav")
+    audio(pack / "Incomplete/Kick.wav")
+    audio(pack / "Incomplete/Snr.wav")
+    deep = pack / "Kit Collection/Drums"
+    audio(deep / "One Shots/Kicks/Kick.wav")
+    audio(deep / "One Shots/Snares/Snare.wav")
+    audio(deep / "One Shots/Hats/Closed.wav")
+    with launch(exe, base / "Host") as host:
+        assert scan(host, folders=[str(root)])["ok"]
+        kits = {kit["folder"]: kit for kit in host.read("library.kits", {"pack": "pAcK"})}
+        assert str(pack / "Drum Kit 02") in kits and str(pack / "Incomplete") not in kits, kits
+        assert str(deep) in kits, kits
+        kit = kits[str(kit_dir)]
+        assert kit["pads"]["kick"] == str(wanted[36])
+        assert kit["candidates"]["kick"] == [str(alternate), str(later)]
+        assert kit["pads"]["tom_low"] == str(wanted[45])
+        assert host.read("library.kits", {"pack": "Missing"}) == []
+        host.edit("project.create", {"name": "Folder kit"})
+        track = host.edit("track.add", {"name": "Kit", "kind": "instrument"})["trackId"]
+        args = {"trackId": track}
+        before = stable(host.track(track))
+        loaded = host.edit("drum.kit_load_folder", {**args, "kitId": kit["id"]})
+        assert loaded["kitId"] == kit["id"] and loaded["pack"] == "Pack", loaded
+        assert {pad["note"]: pad["path"] for pad in loaded["pads"] if pad["path"]} == {
+            note: str(path) for note, path in wanted.items()}
+        assert all(not pad["fallback"] for pad in loaded["pads"]), loaded
+        installed = stable(host.track(track))
+        assert installed["drumRack"]["type"] == "afm_drum_machine"
+        host.edit("edit.undo")
+        assert stable(host.track(track)) == before
+        host.edit("edit.redo")
+        assert stable(host.track(track)) == installed
+        choices = host.read("drum.pad_candidates", {**args, "note": 36})["items"]
+        assert [row["path"] for row in choices] == [str(wanted[36]), str(alternate), str(later)]
+        host.edit("midi.add", {**args, "startBeat": 0, "lengthBeats": 2,
+                              "notes": [{"pitch": 36, "startBeat": 0, "lengthBeats": .5, "velocity": 110}]})
+        _, (rate, channels) = host.render(2)
+        samples = channels[0][round(.045 * rate):round(.18 * rate)]
+        expected = strength(samples, rate, 440 + 36 * 13)
+        incorrect = strength(samples, rate, alternate_hz)
+        assert expected > 1 and expected > 12 * incorrect, (expected, incorrect)
+        return {"assignedPads": len(wanted), "expectedStrength": expected, "otherStrength": incorrect}
+
+
 @realtime_suite()
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
     args = parser.parse_args()
     with TemporaryDirectory(dir=ROOT / ".runtime", prefix="drum-library-") as tmp:
-        result = run(args.exe, Path(tmp))
+        result = {"automatic": run(args.exe, Path(tmp) / "automatic"),
+                  "folder": folder_kit(args.exe, Path(tmp) / "folder")}
     (ROOT / ".runtime/drum-library.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     print(json.dumps(result, indent=2))
-    print("1 passed")
+    print("2 passed")
 
 
 if __name__ == "__main__":

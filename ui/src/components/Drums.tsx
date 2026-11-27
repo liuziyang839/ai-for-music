@@ -8,7 +8,7 @@ import { Group, ValueKnob } from "./device/kit";
 import { auditionDrum, DRUM_NAMES, drumName, laneColor, PatternEditor } from "./DrumSteps";
 import "./drums.css";
 import { Select } from "./Select";
-import { KitFromLibrary, PadCandidates } from "./DrumLibrary";
+import { KitFromLibrary, PadCandidates, stepPad, WheelButton } from "./DrumLibrary";
 
 const PAD_NAMES = DRUM_NAMES;
 const padName = drumName;
@@ -150,13 +150,14 @@ function PadEditor({ track, session, locked }: { track: Track; session: Session;
           const pitch = bank + offset;
           const pad = pads.find((item) => item.note === pitch);
           const state = pad?.missing ? " missing" : pad?.muted ? " muted" : pad ? " loaded" : "";
-          return <button type="button" key={pitch} className={"drum-pad" + (pitch === note ? " selected" : "") + state}
-            aria-pressed={pitch === note} title={pad?.file ? pad.file + " · 点击试听" : "空鼓垫：选中后加载采样"} style={{ ["--lane" as string]: laneColor(pitch, padName(pitch, track)) }}
+          return <WheelButton type="button" key={pitch} onStep={(dir) => { if (pad && !locked) { setNote(pitch); void stepPad(track.id, pitch, pad.libraryPath, dir); } }}
+            className={"drum-pad" + (pitch === note ? " selected" : "") + state}
+            aria-pressed={pitch === note} title={pad?.file ? pad.file + " · 点击试听 · 滚轮换同类采样" : "空鼓垫：选中后加载采样"} style={{ ["--lane" as string]: laneColor(pitch, padName(pitch, track)) }}
             onClick={() => { setNote(pitch); if (pad && !pad.missing && !pad.muted) auditionDrum(track, pitch); }}>
             <strong>{padName(pitch, track)}</strong>
             <span>{noteName(pitch)} · {pitch}</span>
             <small>{pad?.missing ? "采样缺失" : pad?.muted ? "静音" : pad ? `${pad.seconds.toFixed(2)} 秒` : "空"}</small>
-          </button>;
+          </WheelButton>;
         })}
       </div>
     </div>

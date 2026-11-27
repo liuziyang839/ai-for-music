@@ -4,18 +4,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import type { Note } from "../bridge/types";
 import { noteEvents, PATTERNS, performChords, voiceProgression, type PatternId } from "../lib/chordPerform";
+import { BASIC_FAMILY, patternInfo, resolvePattern, usePatternCatalog } from "../lib/patternCatalog";
+import type { AccompPattern } from "../lib/accompPatterns";
 import { symbol, type Chord } from "../lib/chordSuggest";
 import { barAt } from "../lib/music";
 import { backend, cmd, refreshSession, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { Select } from "./Select";
 
-type Prefs = { pattern: PatternId; chordBars: 0.5 | 1 | 2; bpm: number | null };
+type Prefs = { pattern: string; chordBars: 0.5 | 1 | 2; bpm: number | null };
 const useChordMidi = create<{ chords: Chord[] | null; prefs: Prefs | null }>(() => ({ chords: null, prefs: null }));
 export const openChordMidi = (chords: Chord[], prefs: Prefs) => useChordMidi.setState({ chords, prefs });
 
 const SAVED = "afm.chordmidi";
-type Saved = { pattern: PatternId; chordBars: 0.5 | 1 | 2; dynamics: number; humanize: number; octave: number; bass: boolean; repeat: number; at: "playhead" | "start" };
+type Saved = { pattern: string; chordBars: 0.5 | 1 | 2; dynamics: number; humanize: number; octave: number; bass: boolean; repeat: number; at: "playhead" | "start" };
 const load = (): Partial<Saved> => { try { return JSON.parse(localStorage.getItem(SAVED) ?? "{}"); } catch { return {}; } };
 const keep = (v: Saved) => { try { localStorage.setItem(SAVED, JSON.stringify(v)); } catch { /* storage blocked */ } };
 const NEW_TRACK = "__new__";
@@ -30,7 +32,10 @@ function Dialog({ chords, prefs }: { chords: Chord[]; prefs: Prefs }) {
   const session = useStore((s) => s.session)!;
   const selectedTrackId = useStore((s) => s.selectedTrackId);
   const saved = useMemo(load, []);
-  const [pattern, setPattern] = useState<PatternId>(prefs.pattern ?? saved.pattern ?? "block");
+  const [pattern, setPattern] = useState<string>(prefs.pattern ?? saved.pattern ?? "block");
+  const catalog = usePatternCatalog();
+  const [family, setFamily] = useState<string>(() => patternInfo(prefs.pattern ?? saved.pattern ?? "block").family);
+  const resolved = resolvePattern(pattern);
   const [chordBars, setChordBars] = useState<0.5 | 1 | 2>(prefs.chordBars ?? saved.chordBars ?? 1);
   const [dynamics, setDynamics] = useState(saved.dynamics ?? 0.55);
   const [humanize, setHumanize] = useState(saved.humanize ?? 0.35);
@@ -49,7 +54,7 @@ function Dialog({ chords, prefs }: { chords: Chord[]; prefs: Prefs }) {
   const chordBeats = bar * chordBars;
   const all = useMemo(() => Array.from({ length: repeat }, () => chords).flat(), [chords, repeat]);
   const notes = useMemo(() => performChords(voiceProgression(all, { octave, bass }),
-    { pattern, chordBeats, barBeats: bar, bpm: session.bpm, dynamics, humanize, seed: 11 }), [all, octave, bass, pattern, chordBeats, bar, session.bpm, dynamics, humanize]);
+    { pattern: resolved, chordBeats, barBeats: bar, bpm: session.bpm, dynamics, humanize, seed: 11 }), [all, octave, bass, resolved, chordBeats, bar, session.bpm, dynamics, humanize]);
   const length = all.length * chordBeats;
 
   function stop() {
@@ -121,11 +126,23 @@ function Dialog({ chords, prefs }: { chords: Chord[]; prefs: Prefs }) {
       <div className="cm-body">
         <section>
           <div className="cm-label">伴奏型</div>
-          <div className="cm-patterns" role="radiogroup" aria-label="伴奏型">
+          <div className="cm-families" role="tablist" aria-label="风格">
+            {[BASIC_FAMILY, ...catalog.families.map((f) => f.family)].map((f) => <button key={f} type="button" role="tab" aria-selected={family === f}
+              className={family === f ? "on" : ""} onClick={() => setFamily(f)}>{f}</button>)}
+          </div>
+          {family === BASIC_FAMILY ? <div className="cm-patterns" role="radiogroup" aria-label="伴奏型">
             {PATTERNS.map((p) => <button key={p.id} type="button" role="radio" aria-checked={pattern === p.id}
               className={"cm-pattern" + (pattern === p.id ? " on" : "")} onClick={() => setPattern(p.id)}>
               <PatternGlyph id={p.id} /><b>{p.label}</b><small>{p.tip}</small></button>)}
-          </div>
+          </div> : catalog.families.filter((f) => f.family === family).flatMap((f) => f.styles).map((st) => <div key={st.style} className="cm-style">
+            <div className="cm-style-label">{st.label}</div>
+            <div className="cm-patterns" role="radiogroup" aria-label={st.label}>
+              {st.patterns.map((p) => <button key={p.id} type="button" role="radio" aria-checked={pattern === p.id} title={p.tip}
+                className={"cm-pattern" + (pattern === p.id ? " on" : "")} onClick={() => setPattern(p.id)}>
+                <AccompGlyph p={p} /><b>{p.name}</b><small>{p.meter[0]}/{p.meter[1]} · {p.source === "POP909" ? "POP909" : "乐理"}</small></button>)}
+            </div>
+          </div>)}
+          {family !== BASIC_FAMILY && !catalog.loaded && <p className="cm-note">正在载入风格库…</p>}
         </section>
         <section className="cm-roll-wrap">
           <Roll notes={notes} length={length} bar={bar} chordBeats={chordBeats} chords={all} />
@@ -181,6 +198,15 @@ function Roll({ notes, length, bar, chordBeats, chords }: { notes: Note[]; lengt
     {chords.map((c, i) => <text key={i} x={x(i * chordBeats) + 3} y={10} className="cm-roll-chord">{symbol(c)}</text>)}
     {notes.map((n, i) => <rect key={i} x={x(n.startBeat)} y={y(n.pitch)} width={Math.max(1.5, x(n.lengthBeats) - 0.8)} height={rowH} rx={1}
       className="cm-roll-note" style={{ opacity: 0.35 + (n.velocity / 127) * 0.65 }} />)}
+  </svg>;
+}
+
+/** Mini picture of a style pattern: chord hits on top, single tones in the middle, bass at the bottom. */
+function AccompGlyph({ p }: { p: AccompPattern }) {
+  const bar = p.meter[0] * 4 / p.meter[1];
+  const row = (h: AccompPattern["hits"][number]) => h.role === "chord" ? 0 : h.role === "tone" && h.register !== "bass" ? 1 : 2;
+  return <svg viewBox="0 0 16 12" width="40" height="30" className="cm-glyph" aria-hidden>
+    {p.hits.map((h, i) => <rect key={i} x={(h.at / bar) * 16} y={1 + row(h) * 3.6} width={Math.max(0.6, (h.len / bar) * 16 - 0.3)} height={2.6} rx={0.8} opacity={0.45 + h.velocity * 0.55} />)}
   </svg>;
 }
 

@@ -6,10 +6,7 @@
   --hub-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
   position: fixed; inset: 0; z-index: 80; display: grid; grid-template-columns: 240px minmax(0, 1fr);
   color: var(--text); font-family: var(--font); animation: hub-in .18s ease-out;
-  background:
-    radial-gradient(1200px 600px at 85% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
-    radial-gradient(900px 500px at 10% 110%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%),
-    var(--app);
+  background: var(--app);
 }
 .hub.creating { grid-template-columns: 240px minmax(0, 1fr) min(420px, 40vw); }
 @keyframes hub-in { from { opacity: 0; transform: scale(.996); } to { opacity: 1; transform: none; } }
@@ -20,7 +17,7 @@
   border-right: 1px solid var(--hub-hair); }
 .hub-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 16px; }
 .hub-brand .mark { width: 32px; height: 32px; border-radius: 9px; flex: none; display: grid; place-items: center; color: #fff;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, #000));
+  background: var(--accent);
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--accent) 80%, transparent), inset 0 0.5px 0 rgba(255,255,255,.35); }
 .hub-brand b { display: block; font-size: 13.5px; font-weight: 650; letter-spacing: -.005em; }
 .hub-brand span { display: block; font-size: 11px; color: var(--text-3); margin-top: 1px; }
@@ -132,10 +129,7 @@
 
 /* covers: track lanes over a colour wash from the project's own track colours */
 .hub-cover { position: relative; width: 100%; height: 100%; overflow: hidden;
-  background:
-    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--wa) 34%, transparent), transparent 60%),
-    radial-gradient(120% 100% at 100% 100%, color-mix(in srgb, var(--wb) 30%, transparent), transparent 62%),
-    linear-gradient(160deg, color-mix(in srgb, var(--wc) 14%, var(--inset)), var(--inset)); }
+  background: color-mix(in srgb, var(--wa) 10%, var(--inset)); }
 .hub-cover svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .hub-cover-grid { stroke: color-mix(in srgb, var(--text) 6%, transparent); stroke-width: .6; }
 .hub-cover-clip { opacity: .95; }
@@ -191,11 +185,7 @@
 /* hero */
 .hub-hero { position: relative; display: grid; grid-template-columns: minmax(280px, 560px) minmax(260px, 1fr); gap: 30px; padding: 22px; border-radius: 20px; overflow: hidden;
   background: var(--panel); box-shadow: 0 0 0 0.5px var(--hub-hair), 0 20px 50px -32px rgba(0,0,0,.7); }
-.hub-hero-wash { position: absolute; inset: 0; pointer-events: none;
-  background:
-    radial-gradient(70% 120% at 0% 0%, color-mix(in srgb, var(--wa) 30%, transparent), transparent 65%),
-    radial-gradient(60% 110% at 100% 100%, color-mix(in srgb, var(--wb) 24%, transparent), transparent 70%),
-    radial-gradient(50% 80% at 70% 0%, color-mix(in srgb, var(--wc) 16%, transparent), transparent 70%); }
+.hub-hero-wash { display: none; }
 .hub-hero > :not(.hub-hero-wash) { position: relative; }
 .hub-hero-cover { border-radius: 14px; overflow: hidden; aspect-ratio: 32 / 15; cursor: pointer; box-shadow: 0 0 0 0.5px var(--hub-hair), 0 18px 40px -22px rgba(0,0,0,.7);
   transition: transform .16s ease; }
@@ -218,7 +208,7 @@
 .hub-welcome h2 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
 .hub-welcome p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; line-height: 1.6; max-width: 520px; }
 .hub-welcome-art { width: 92px; height: 92px; flex: none; border-radius: 22px; display: grid; place-items: center; color: #fff;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent) 60%, color-mix(in srgb, var(--accent) 65%, #000)); }
+  background: var(--accent); }
 
 /* templates */
 .hub-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 12px; }
@@ -228,7 +218,7 @@
 .hub-template:hover { background: var(--panel-2); transform: translateY(-1px); box-shadow: 0 0 0 0.5px var(--hub-hair), 0 10px 22px -16px rgba(0,0,0,.6); }
 .hub-template.on { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); }
 .hub-art { width: 66px; height: 46px; flex: none; border-radius: 10px; display: grid; place-items: center; overflow: hidden;
-  background: linear-gradient(140deg, var(--ta), var(--tb)); box-shadow: inset 0 0.5px 0 rgba(255,255,255,.3), 0 4px 10px -6px rgba(0,0,0,.5); }
+  background: var(--ta); box-shadow: inset 0 0.5px 0 rgba(255,255,255,.3), 0 4px 10px -6px rgba(0,0,0,.5); }
 .hub-art svg { width: 100%; height: 100%; fill: rgba(255,255,255,.82); stroke: rgba(255,255,255,.9); }
 .hub-art rect { stroke: none; }
 .hub-template-text { min-width: 0; display: grid; gap: 2px; }
@@ -291,9 +281,9 @@
 .modal.hub-alert-modal { width: 292px; }
 .hub-alert { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 22px 18px 16px; }
 .hub-alert-icon { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 12px; color: #fff;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent)); box-shadow: 0 8px 18px -8px rgba(0,0,0,.5); }
-.hub-alert-icon.warn { background: linear-gradient(145deg, #f7c65a, #e09b2d); }
-.hub-alert-icon.bad { background: linear-gradient(145deg, #ff7a7c, var(--rec)); }
+  background: var(--accent); box-shadow: 0 8px 18px -8px rgba(0,0,0,.5); }
+.hub-alert-icon.warn { background: #e0a42d; }
+.hub-alert-icon.bad { background: var(--rec); }
 .hub-alert h3 { margin: 0 0 6px; font-size: 14px; font-weight: 700; line-height: 1.35; }
 .hub-alert p { margin: 0 0 16px; font-size: 12px; color: var(--text-2); line-height: 1.55; }
 .hub-alert-buttons { display: grid; gap: 7px; width: 100%; }

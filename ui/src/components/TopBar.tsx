@@ -16,6 +16,8 @@ import { openSongMap, tempoAtPlayhead } from "./SongMap";
 import { openMixAssistant } from "./MixAssistant";
 import { openSampleLibrary } from "./SampleLibrary";
 import { openShortcuts } from "./Shortcuts";
+import { keyLabel } from "../lib/projectHub";
+import { openHarmony } from "./Harmony";
 import { WorkspaceButton, workspaceMenu } from "./Workspaces";
 import { browseAndOpenProject, closeProject, exportArchive, HomeIcon, importArchive, openHub, openMediaManager, openNewProject, openTemplateSave, openVersions, saveProject } from "./ProjectHub";
 
@@ -60,8 +62,8 @@ function Position() {
   }, []);
   return (
     <>
-      <div className="cell position-cell" title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">Bars</span></div>
-      <div className="cell position-cell" title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">Time</span></div>
+      <div className="cell position-cell bars" title="当前位置（小节.拍.十六分）"><span className="big" ref={bbt} style={{ whiteSpace: "pre" }}>1. 1. 1</span><span className="small">小节 · 拍</span></div>
+      <div className="cell position-cell time" title="当前位置（分:秒）"><span className="big" ref={time}>00:00.000</span><span className="small">时间</span></div>
     </>
   );
 }
@@ -93,7 +95,7 @@ function Tempo() {
   };
   if (variable) return <button type="button" className="cell map-sig-button" onContextMenu={menu}
     onClick={() => openSongMap({ page: "tempo" })} title="当前速度 · 打开速度图">
-    <span className="big">{v.toFixed(v % 1 ? 1 : 0)}</span><span className="small">Tempo</span>
+    <span className="big">{v.toFixed(v % 1 ? 1 : 0)}</span><span className="small">速度</span>
   </button>;
   return (
     <div className="cell drag" onPointerDown={down} onContextMenu={menu}
@@ -112,9 +114,18 @@ function Tempo() {
             if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
           }} />
       ) : <span className="big">{v.toFixed(v % 1 ? 1 : 0).padStart(3, " ")}</span>}
-      <span className="small">Tempo</span>
+      <span className="small">速度</span>
     </div>
   );
+}
+
+/** Project key (Logic shows it in the LCD); click to open the chord track and key settings. */
+function KeyCell() {
+  const key = useStore((s) => s.session?.midiEditor);
+  const label = key && key.mode !== "off" ? keyLabel(key) : "—";
+  return <button type="button" className="cell key-cell" title="工程调号 · 点击打开和弦轨与调号 (F11)" onClick={() => openHarmony()}>
+    <span className="big">{label}</span><span className="small">调号</span>
+  </button>;
 }
 
 function TimeSig() {
@@ -136,7 +147,7 @@ function TimeSig() {
     ]);
   };
   return <button type="button" className="cell map-sig-button" onClick={pick} title="从当前小节起更改拍号">
-    <span className="big">{label}</span><span className="small">Sig</span>
+    <span className="big">{label}</span><span className="small">拍号</span>
   </button>;
 }
 
@@ -321,8 +332,8 @@ export function TopBar() {
           <button key={t.id} className={tool === t.id ? "on" : ""} title={`${t.name} (${t.key}) — ${t.hint}`} onClick={() => set({ tool: t.id })}>{t.icon}</button>
         ))}
       </div>
-      <button className="btn flat icon" title="撤销 (Ctrl+Z)" disabled={!s?.canUndo} onClick={() => cmd("edit.undo")}><I.Undo /></button>
-      <button className="btn flat icon" title="重做 (Ctrl+Y)" disabled={!s?.canRedo} onClick={() => cmd("edit.redo")}><I.Redo /></button>
+      <button className="btn flat icon undo-redo" title="撤销 (Ctrl+Z)" disabled={!s?.canUndo} onClick={() => cmd("edit.undo")}><I.Undo /></button>
+      <button className="btn flat icon undo-redo" title="重做 (Ctrl+Y)" disabled={!s?.canRedo} onClick={() => cmd("edit.redo")}><I.Redo /></button>
 
       <div className="transport">
         <div className="tp">
@@ -350,6 +361,7 @@ export function TopBar() {
         <div className="lcd">
           <Position />
           <Tempo />
+          <KeyCell />
           <TimeSig />
         </div>
         {chainId && <button className="btn small on order-playing" title={`试听「${chainName}」`}
@@ -357,10 +369,10 @@ export function TopBar() {
       </div>
 
       <div className="top-right">
-        <button className={"btn" + (mappingMode ? " on" : "")} title="MIDI 映射模式 (Ctrl+Shift+M)" onClick={toggleMidiMapping}>映射模式</button>
+        <button className={"btn map-btn" + (mappingMode ? " on" : "")} title="MIDI 映射模式 (Ctrl+Shift+M)" onClick={toggleMidiMapping}><I.Midi size={14} /><span className="lbl">映射模式</span></button>
         <OutMeter />
         <span className="mcp" title={s?.aiEndpoint ? "AI 接口（MCP）在线：Claude 等客户端可以读取和编辑本工程" : "AI 接口未启动"}>
-          <span className={"led" + (s?.aiEndpoint ? " on" : "")} />MCP
+          <span className={"led" + (s?.aiEndpoint ? " on" : "")} /><span className="lbl">MCP</span>
         </span>
         <span className="vsep" />
         <WorkspaceButton />

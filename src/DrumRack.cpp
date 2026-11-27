@@ -346,14 +346,97 @@ public:
     static constexpr auto xmlTypeName = Kind == SamplerKind::drums ? drumMachineType : samplerType;
 };
 
-struct DrumCategory { int note; const char* category; };
-constexpr DrumCategory libraryPads[]{{36, "kick"}, {38, "snare"}, {39, "clap"}, {42, "hihat_closed"},
-    {46, "hihat_open"}, {45, "tom"}, {47, "tom"}, {50, "tom"}, {49, "crash"}, {51, "ride"}, {54, "perc"}, {56, "perc"}};
+struct DrumCategory { int note; const char* category; const char* key; };
+constexpr DrumCategory libraryPads[]{{36, "kick", "kick"}, {38, "snare", "snare"}, {39, "clap", "clap"},
+    {42, "hihat_closed", "hihat_closed"}, {46, "hihat_open", "hihat_open"}, {45, "tom", "tom_low"},
+    {47, "tom", "tom_mid"}, {50, "tom", "tom_high"}, {49, "crash", "crash"}, {51, "ride", "ride"},
+    {54, "perc", "perc"}, {56, "perc", "perc_aux"}};
 
 bool drumSample(const LibraryItem& item) {
     return item.kind == "oneshot" && item.channels >= 1 && item.channels <= 2
         && item.sampleRate >= 8000 && item.sampleRate <= 192000
         && item.durationSeconds <= drumPadMaxSeconds && item.durationSeconds * item.sampleRate >= drumPadMinFrames;
+}
+
+using DrumPool = std::vector<const LibraryItem*>;
+
+struct FolderKit {
+    String pack;
+    std::map<String, DrumPool> pools;
+};
+
+bool completeKit(const FolderKit& kit) {
+    return kit.pools.contains("kick") && kit.pools.contains("snare")
+        && (kit.pools.contains("hihat_closed") || kit.pools.contains("hihat_open")
+            || kit.pools.contains("clap") || kit.pools.contains("tom"));
+}
+
+std::map<String, FolderKit> folderKits(const LibraryIndex& index, const String& pack = {}) {
+    std::map<String, FolderKit> result;
+    for (const auto& [path, item] : index) {
+        if ((!pack.isEmpty() && !item.pack.equalsIgnoreCase(pack)) || !drumSample(item)
+            || std::none_of(std::begin(libraryPads), std::end(libraryPads), [&](const auto& pad) { return item.category == pad.category; }))
+            continue;
+        const File root(item.folder);
+        const File packRoot = File(path).getParentDirectory() == root ? root : root.getChildFile(item.pack);
+        auto folder = File(path).getParentDirectory();
+        for (int depth = 0; folder == packRoot || folder.isAChildOf(packRoot); ++depth) {
+            const auto words = StringArray::fromTokens(folder.getFileName().toLowerCase(), " _-.", "");
+            if (depth <= 1 || words.contains("drums") || words.contains("drum")) {
+                auto& kit = result[folder.getFullPathName()];
+                kit.pack = item.pack;
+                kit.pools[item.category].push_back(&item);
+            }
+            if (folder == packRoot) break;
+            folder = folder.getParentDirectory();
+        }
+    }
+    std::erase_if(result, [](const auto& row) { return !completeKit(row.second); });
+    return result;
+}
+
+DrumPool padPool(const FolderKit& kit, const DrumCategory& pad) {
+    const auto found = kit.pools.find(pad.category);
+    if (found == kit.pools.end()) return {};
+    auto pool = found->second;
+    const auto tomRank = [](const LibraryItem& item) {
+        const auto source = File(item.path);
+        const auto matches = [&](const String& word) {
+            const auto stem = source.getFileNameWithoutExtension().toLowerCase();
+            const auto parent = source.getParentDirectory().getFileName().toLowerCase();
+            return stem.contains(word) || parent.contains(word);
+        };
+        if (matches("floor") || matches("low")) return 45;
+        if (matches("mid")) return 47;
+        if (matches("high")) return 50;
+        return 0;
+    };
+    if (String(pad.category) == "tom") {
+        const bool explicitSlot = std::any_of(pool.begin(), pool.end(), [&](auto* item) { return tomRank(*item) == pad.note; });
+        std::erase_if(pool, [&](auto* item) {
+            return tomRank(*item) != (explicitSlot ? pad.note : 0);
+        });
+    }
+    std::sort(pool.begin(), pool.end(), [](auto* a, auto* b) {
+        const auto order = a->filename.compareNatural(b->filename, false);
+        return order == 0 ? a->path < b->path : order < 0;
+    });
+    return pool;
+}
+
+using KitSelection = std::vector<std::pair<DrumCategory, const LibraryItem*>>;
+
+KitSelection selectFolderKit(const FolderKit& kit) {
+    KitSelection selected;
+    std::set<String> used;
+    for (const auto& pad : libraryPads) {
+        const auto pool = padPool(kit, pad);
+        const auto found = std::find_if(pool.begin(), pool.end(), [&](auto* item) { return !used.contains(item->path); });
+        const auto* source = found == pool.end() ? nullptr : *found;
+        if (source) used.insert(source->path);
+        selected.emplace_back(pad, source);
+    }
+    return selected;
 }
 
 DrumRack* rackOn(te::AudioTrack& track) {
@@ -511,6 +594,24 @@ void setPad(DrumRack& rack, File project, int note, const var& p, ValueTree prev
     for (const auto& [parameter, value] : updates) parameter->setParameter(value, sendNotification);
     rack.setKit(destination, replacing ? std::move(sample) : nullptr);
 }
+}
+
+var SampleLibrary::kits(const var& params) const {
+    Array<var> rows;
+    for (const auto& [folder, kit] : folderKits(*index, params.hasProperty("pack") ? stringField(params, "pack") : String())) {
+        auto pads = object({});
+        auto candidates = object({});
+        for (const auto& [pad, item] : selectFolderKit(kit)) if (item) {
+            pads.getDynamicObject()->setProperty(pad.key, item->path);
+            Array<var> paths;
+            for (const auto* option : padPool(kit, pad))
+                if (option != item) paths.add(option->path);
+            candidates.getDynamicObject()->setProperty(pad.key, paths);
+        }
+        rows.add(object({{"id", folder}, {"name", File(folder).getFileName()}, {"pack", kit.pack},
+            {"folder", folder}, {"pads", pads}, {"candidates", candidates}}));
+    }
+    return rows;
 }
 
 void registerDrumRack(te::Engine& engine) {
@@ -900,7 +1001,8 @@ var Session::executeDrumRack(const String& method, const var& p) {
     }
     auto* target = track(stringField(p, "trackId"));
     auto* rack = rackOn(*target);
-    if (method == "drum.kit_from_library" || method == "drum.pad_candidates" || method == "drum.pad_replace") {
+    if (method == "drum.kit_from_library" || method == "drum.kit_load_folder"
+        || method == "drum.pad_candidates" || method == "drum.pad_replace") {
         auto& library = sampleLibrary();
         const auto requestedPack = p.hasProperty("pack") ? stringField(p, "pack") : String();
         const auto trackId = target->itemID.toString();
@@ -914,6 +1016,18 @@ var Session::executeDrumRack(const String& method, const var& p) {
             const auto priority = requestedPack.isNotEmpty() ? requestedPack : previous.getProperty("AFM_LIBRARY_PACK").toString();
             const int limit = p.hasProperty("limit") ? integerField(p, "limit", 1, 1000) : 50;
             Array<var> items;
+            const auto kitId = rack ? rack->state["AFM_LIBRARY_KIT"].toString() : String();
+            if (kitId.isNotEmpty() && requestedPack.isEmpty()) {
+                const auto kits = folderKits(*library.index, previous.getProperty("AFM_LIBRARY_PACK").toString());
+                const auto kit = kits.find(kitId);
+                if (kit != kits.end()) {
+                    for (const auto& pad : libraryPads) if (pad.note == note && category == pad.category) {
+                        for (const auto* item : padPool(kit->second, pad))
+                            if (items.size() < limit) items.add(library.item(*item));
+                        return object({{"trackId", trackId}, {"note", note}, {"category", category}, {"items", items}});
+                    }
+                }
+            }
             for (bool preferred : {true, false}) {
                 for (const auto& [path, item] : *library.index) if (items.size() < limit &&
                     item.category == category && drumSample(item) && (item.pack.equalsIgnoreCase(priority) == preferred))
@@ -939,51 +1053,62 @@ var Session::executeDrumRack(const String& method, const var& p) {
             return padsSnapshot(*rack);
         }
 
-        const auto style = p.hasProperty("style") ? stringField(p, "style") : String();
-        const auto seed = p.hasProperty("seed") ? integerField(p, "seed", 0, std::numeric_limits<int>::max()) : 0;
-        const auto styleMatch = [&](const LibraryItem& item) {
-            if (style.isEmpty()) return false;
-            if (item.pack.containsIgnoreCase(style) || item.filename.containsIgnoreCase(style)) return true;
-            const auto flags = library.annotations.getDynamicObject()->getProperty(Identifier(item.path));
-            if (const auto* tags = flags["tags"].getArray())
-                for (const auto& tag : *tags) if (tag.toString().containsIgnoreCase(style)) return true;
-            return false;
-        };
-        std::map<String, std::vector<const LibraryItem*>> candidates;
-        std::map<String, std::set<String>> packCoverage;
-        std::set<String> stylePacks;
-        for (const auto& [path, item] : *library.index) {
-            if (!drumSample(item) || std::none_of(std::begin(libraryPads), std::end(libraryPads),
-                    [&](const auto& slot) { return item.category == slot.category; })) continue;
-            candidates[item.category].push_back(&item);
-            packCoverage[item.pack].insert(item.category);
-            if (styleMatch(item)) stylePacks.insert(item.pack);
-        }
-        require(!candidates.empty(), "Scan a sample pack containing drum one-shots first");
         String pack = requestedPack;
-        if (pack.isEmpty()) {
-            require(!packCoverage.empty(), "No drum sample packs found");
-            const auto best = std::max_element(packCoverage.begin(), packCoverage.end(), [&](const auto& a, const auto& b) {
-                if (stylePacks.contains(a.first) != stylePacks.contains(b.first)) return stylePacks.contains(b.first);
-                return a.second.size() < b.second.size();
-            });
-            pack = best->first;
-        }
-        std::vector<std::pair<DrumCategory, const LibraryItem*>> selected;
-        std::set<String> used;
-        for (const auto& mapping : libraryPads) {
-            auto pool = candidates[mapping.category];
-            if (pool.empty()) { selected.emplace_back(mapping, nullptr); continue; }
-            const auto priority = [&](const LibraryItem* item) {
-                return 4 * item->pack.equalsIgnoreCase(pack) + 2 * !used.contains(item->path) + styleMatch(*item);
+        String kitId;
+        int seed = 0;
+        KitSelection selected;
+        if (method == "drum.kit_load_folder") {
+            kitId = stringField(p, "kitId");
+            const auto kits = folderKits(*library.index);
+            const auto kit = kits.find(kitId);
+            require(kit != kits.end(), "Drum kit is not in the sample library");
+            pack = kit->second.pack;
+            selected = selectFolderKit(kit->second);
+        } else {
+            const auto style = p.hasProperty("style") ? stringField(p, "style") : String();
+            seed = p.hasProperty("seed") ? integerField(p, "seed", 0, std::numeric_limits<int>::max()) : 0;
+            const auto styleMatch = [&](const LibraryItem& item) {
+                if (style.isEmpty()) return false;
+                if (item.pack.containsIgnoreCase(style) || item.filename.containsIgnoreCase(style)) return true;
+                const auto flags = library.annotations.getDynamicObject()->getProperty(Identifier(item.path));
+                if (const auto* tags = flags["tags"].getArray())
+                    for (const auto& tag : *tags) if (tag.toString().containsIgnoreCase(style)) return true;
+                return false;
             };
-            const auto best = priority(*std::max_element(pool.begin(), pool.end(), [&](auto* a, auto* b) {
-                return priority(a) < priority(b);
-            }));
-            std::erase_if(pool, [&](auto* item) { return priority(item) != best; });
-            const auto* choice = pool[((size_t)seed + (size_t)mapping.note) % pool.size()];
-            selected.emplace_back(mapping, choice);
-            used.insert(choice->path);
+            std::map<String, std::vector<const LibraryItem*>> candidates;
+            std::map<String, std::set<String>> packCoverage;
+            std::set<String> stylePacks;
+            for (const auto& [path, item] : *library.index) {
+                if (!drumSample(item) || std::none_of(std::begin(libraryPads), std::end(libraryPads),
+                        [&](const auto& slot) { return item.category == slot.category; })) continue;
+                candidates[item.category].push_back(&item);
+                packCoverage[item.pack].insert(item.category);
+                if (styleMatch(item)) stylePacks.insert(item.pack);
+            }
+            require(!candidates.empty(), "Scan a sample pack containing drum one-shots first");
+            if (pack.isEmpty()) {
+                require(!packCoverage.empty(), "No drum sample packs found");
+                const auto best = std::max_element(packCoverage.begin(), packCoverage.end(), [&](const auto& a, const auto& b) {
+                    if (stylePacks.contains(a.first) != stylePacks.contains(b.first)) return stylePacks.contains(b.first);
+                    return a.second.size() < b.second.size();
+                });
+                pack = best->first;
+            }
+            std::set<String> used;
+            for (const auto& mapping : libraryPads) {
+                auto pool = candidates[mapping.category];
+                if (pool.empty()) { selected.emplace_back(mapping, nullptr); continue; }
+                const auto priority = [&](const LibraryItem* item) {
+                    return 4 * item->pack.equalsIgnoreCase(pack) + 2 * !used.contains(item->path) + styleMatch(*item);
+                };
+                const auto best = priority(*std::max_element(pool.begin(), pool.end(), [&](auto* a, auto* b) {
+                    return priority(a) < priority(b);
+                }));
+                std::erase_if(pool, [&](auto* item) { return priority(item) != best; });
+                const auto* choice = pool[((size_t)seed + (size_t)mapping.note) % pool.size()];
+                selected.emplace_back(mapping, choice);
+                used.insert(choice->path);
+            }
         }
         if (!rack || !rack->drums()) {
             const auto slots = userPlugins(target->pluginList);
@@ -1002,6 +1127,8 @@ var Session::executeDrumRack(const String& method, const var& p) {
         for (int index = rack->state.getNumChildren(); --index >= 0;)
             if (rack->state.getChild(index).hasType(drumPadType)) rack->state.removeChild(index, undo);
         rack->state.removeProperty("AFM_FACTORY_KIT", undo);
+        if (kitId.isEmpty()) rack->state.removeProperty("AFM_LIBRARY_KIT", undo);
+        else rack->state.setProperty("AFM_LIBRARY_KIT", kitId, undo);
         rack->setKit();
         Array<var> assignments;
         Array<File> copied;
@@ -1018,7 +1145,9 @@ var Session::executeDrumRack(const String& method, const var& p) {
             for (const auto& file : copied) file.deleteFile();
             throw;
         }
-        return object({{"trackId", trackId}, {"instanceId", rack->itemID.toString()}, {"pack", pack}, {"seed", seed}, {"pads", assignments}});
+        auto result = object({{"trackId", trackId}, {"instanceId", rack->itemID.toString()}, {"pack", pack}, {"seed", seed}, {"pads", assignments}});
+        if (kitId.isNotEmpty()) result.getDynamicObject()->setProperty("kitId", kitId);
+        return result;
     }
     require(rack, "This track has no drum rack");
     if (method == "drum.rack_get") return padsSnapshot(*rack);
@@ -1034,6 +1163,7 @@ var Session::executeDrumRack(const String& method, const var& p) {
         rack->setKit();
         for (const auto& sound : sounds) setPad(*rack, projectFolder, sound.note,
             object({{"path", sound.file.getFullPathName()}, {"name", sound.name}, {"choke", sound.choke}}), {});
+        rack->state.removeProperty("AFM_LIBRARY_KIT", rack->getUndoManager());
         rack->state.setProperty("AFM_FACTORY_KIT", style, rack->getUndoManager());
         return padsSnapshot(*rack);
     }

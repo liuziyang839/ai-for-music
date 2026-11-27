@@ -489,10 +489,11 @@ select.input { padding: 0 4px; }
 .roll-main { flex: 1; min-height: 0; display: flex; position: relative; }
 .roll-keys { width: 70px; flex: none; position: relative; border-right: 1px solid var(--seam); }
 .roll-grid { flex: 1; position: relative; min-width: 0; }
-.roll-vel { height: 76px; flex: none; display: flex; border-top: 1px solid var(--seam); }
-.roll-vel .lbl { width: 70px; flex: none; border-right: 1px solid var(--seam); display: flex; align-items: center; justify-content: center; background: var(--panel); }
+.roll-vel { height: 96px; flex: none; display: flex; border-top: 1px solid var(--seam); }
+.roll-vel .lbl { width: 112px; flex: none; border-right: 1px solid var(--seam); display: flex; align-items: center; justify-content: center; background: var(--panel); }
 .roll-vel .area { flex: 1; position: relative; }
-.roll-vel .roll-lanes { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 4px 6px; }
+.roll-vel .roll-lanes { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 2px; padding: 4px 6px; }
+.roll-lanes button.wide { grid-column: 1 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .roll-lanes button { height: 20px; border: 0; border-radius: 3px; background: none; color: var(--text-3); font: inherit; font-size: 11px; cursor: pointer; }
 .roll-lanes button:hover { color: var(--text); background: var(--hover); }
 .roll-lanes button[aria-selected="true"] { color: var(--text); background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
@@ -1283,3 +1284,29 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 .track-head .main { position: relative; }
 .track-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 4; touch-action: none; }
 .track-resize:hover, .resizing-rows .track-resize:active { background: linear-gradient(transparent 2px, var(--accent) 2px 3px, transparent 3px); }
+
+/* ---------- top bar: Logic-style LCD and width-aware collapsing ---------- */
+.topbar { overflow: hidden; }
+.lcd { height: 36px; border-radius: 8px; background: var(--inset);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.28), 0 0 0 0.5px color-mix(in srgb, var(--text) 10%, transparent); }
+.lcd .cell { padding: 0 13px; align-items: center; border: 0; background: transparent; color: inherit; font: inherit; cursor: default; }
+.lcd button.cell, .lcd .cell.drag { cursor: pointer; }
+.lcd button.cell:hover, .lcd .cell.drag:hover { background: var(--hover); }
+.lcd .cell + .cell::before { top: 8px; bottom: 8px; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.lcd .big { font: 600 16px/1 var(--mono); letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+.lcd .bars .big { font-size: 18px; color: var(--accent); }
+.lcd .position-cell.bars { min-width: 118px; }
+.lcd .position-cell.time { min-width: 104px; }
+.lcd .time .big { font-size: 14px; color: var(--text-2); }
+.lcd .key-cell .big { font: 600 13.5px/1 var(--font); white-space: nowrap; }
+.lcd .small { font-size: 9.5px; letter-spacing: .04em; text-transform: none; font-weight: 600; margin-top: 4px; }
+.map-btn { gap: 5px; }
+.mcp { gap: 5px; }
+@media (max-width: 1680px) { .outmeter { width: 70px; } }
+@media (max-width: 1520px) { .mcp .lbl, .map-btn .lbl { display: none; } .mcp { padding: 0 7px; } .topbar .project-name { max-width: 130px; } }
+@media (max-width: 1500px) { .lcd .position-cell.time { display: none; } }
+@media (max-width: 1340px) { .topbar .undo-redo, .tp .cycle-mode { display: none; } .outmeter { display: none; } }
+@media (max-width: 1320px) { .lcd .key-cell { display: none; } }
+@media (max-width: 1240px) { .topbar .project-name { max-width: 96px; } .tools button { width: 24px; } }
+@media (max-width: 1140px) { .topbar .project-name { display: none; } .menubar .mbtn { padding: 0 5px; } .mcp { display: none; } }
+@media (max-width: 1040px) { .tools { display: none; } }

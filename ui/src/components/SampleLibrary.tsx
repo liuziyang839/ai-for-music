@@ -2,7 +2,7 @@
 // filter by category, pack, tempo and key, audition (optionally in tempo) and drag into the project.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
-import type { LibraryCategory, LibraryItem } from "../bridge/types";
+import type { LibraryCategory, LibraryItem, LibraryTreeNode } from "../bridge/types";
 import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
 import { Select } from "./Select";
@@ -13,6 +13,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   kick: "底鼓", snare: "军鼓", clap: "拍手", hihat_closed: "闭镲", hihat_open: "开镲", tom: "通鼓", crash: "强音镲", ride: "叮叮镲",
   cymbal: "镲片", perc: "打击乐", "808": "808", bass: "贝斯", synth: "合成器", keys: "键盘", guitar: "吉他", vocal: "人声", fx: "音效",
   fill: "加花", loop_drum: "鼓 Loop", loop_melodic: "旋律 Loop", other: "其他",
+  brass: "铜管", strings: "弦乐", woodwind: "木管", drum: "鼓（其他）", melodic: "旋律", ambience: "氛围 / 自然音", pad: "铺底", lead: "主音",
 };
 export const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 const KINDS: { id: "" | LibraryItem["kind"]; label: string }[] = [{ id: "", label: "全部" }, { id: "oneshot", label: "单发" }, { id: "loop", label: "Loop" }, { id: "midi", label: "MIDI" }];
@@ -75,6 +76,20 @@ export function SampleBrowser() {
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState(-1);
+  // Folder view (Splice / MediaBay style): browse the packs' own folder structure.
+  const [view, setView] = useState<"cats" | "folders">(() => { try { return (localStorage.getItem("afm.lib.view") as "cats" | "folders") || "folders"; } catch { return "folders"; } });
+  const [folder, setFolder] = useState<string | null>(null);
+  const [crumbs, setCrumbs] = useState<{ path: string; name: string }[]>([]);
+  const [children, setChildren] = useState<LibraryTreeNode[]>([]);
+  const setViewKept = (v: "cats" | "folders") => { setView(v); try { localStorage.setItem("afm.lib.view", v); } catch { /* storage blocked */ } };
+  useEffect(() => {
+    if (view !== "folders") return;
+    let live = true;
+    void backend.request<{ folders: LibraryTreeNode[] }>("library.tree", folder ? { folder } : {}).then((r) => { if (live) setChildren(r.ok && r.result ? r.result.folders : []); });
+    return () => { live = false; };
+  }, [view, folder, version]);
+  const enter = (node: LibraryTreeNode) => { setFolder(node.path); setCrumbs((c) => [...c, { path: node.path, name: node.name }]); setCategory(""); };
+  const goTo = (index: number) => { if (index < 0) { setFolder(null); setCrumbs([]); } else { setFolder(crumbs[index].path); setCrumbs(crumbs.slice(0, index + 1)); } };
   const categories = useCategories(version);
   const packs = useMemo(() => [...new Set(categories.flatMap((c) => c.packs))].sort((a, b) => a.localeCompare(b)), [categories]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -83,14 +98,14 @@ export function SampleBrowser() {
   const search = useCallback(async (offset: number) => {
     const r = await backend.request<{ total: number; items: LibraryItem[] }>("library.search", {
       ...(query.trim() ? { query: query.trim() } : {}), ...(kind ? { kind } : {}), ...(category ? { category } : {}),
-      ...(favorites ? { favorites: true } : {}), ...(pack ? { pack } : {}), limit: PAGE, offset,
+      ...(favorites ? { favorites: true } : {}), ...(pack && view === "cats" ? { pack } : {}), ...(view === "folders" && folder ? { folder, recursive: true } : {}), limit: PAGE, offset,
     });
     if (!r.ok || !r.result) return;
     const result = r.result;
     setTotal(result.total);
     setItems((prev) => offset ? [...prev, ...result.items] : result.items);
     if (!offset) setCursor(-1);
-  }, [query, kind, category, favorites, pack]);
+  }, [query, kind, category, favorites, pack, view, folder]);
   useEffect(() => { const t = setTimeout(() => void search(0), query ? 140 : 0); return () => clearTimeout(t); }, [search, version, query]);
   useEffect(() => () => { void stopPreview(); }, []);
 
@@ -159,12 +174,32 @@ export function SampleBrowser() {
       <button type="button" className={"btn small icon" + (favorites ? " on" : "")} title="只看收藏" aria-pressed={favorites} onClick={() => setFavorites(!favorites)}>★</button>
       <button type="button" className={"btn small" + (sync ? " on" : "")} title="Loop 按工程速度试听（不改音高）" aria-pressed={sync} onClick={() => setSync(!sync)}><I.Metronome size={12} />同步</button>
     </div>
+    <div className="seg lib-view" role="radiogroup" aria-label="浏览方式">
+      <button type="button" role="radio" aria-checked={view === "folders"} className={"btn" + (view === "folders" ? " on" : "")} onClick={() => setViewKept("folders")}><I.Folder size={12} />文件夹</button>
+      <button type="button" role="radio" aria-checked={view === "cats"} className={"btn" + (view === "cats" ? " on" : "")} onClick={() => setViewKept("cats")}>分类</button>
+    </div>
+    {view === "folders" && <div className="lib-tree">
+      <div className="lib-crumbs">
+        <button type="button" className={!crumbs.length ? "on" : ""} onClick={() => goTo(-1)}>全部</button>
+        {crumbs.map((c, i) => <span key={c.path}><i>›</i><button type="button" className={i === crumbs.length - 1 ? "on" : ""} title={c.path} onClick={() => goTo(i)}>{c.name}</button></span>)}
+      </div>
+      {children.length > 0 && <div className="lib-folders">
+        {children.map((node) => {
+          const top = Object.entries(node.categories).sort((a, b) => b[1] - a[1]).slice(0, 3);
+          return <button key={node.path} type="button" className="lib-folder" title={node.path} onClick={() => enter(node)}>
+            <I.Folder size={13} /><span className="lib-folder-name">{node.name}</span>
+            <span className="lib-folder-tags">{top.map(([c]) => categoryLabel(c)).join(" · ")}</span>
+            <em>{node.count}</em>
+          </button>;
+        })}
+      </div>}
+    </div>}
     <div className="lib-cats">
       <button type="button" className={"lib-cat" + (!category ? " on" : "")} onClick={() => setCategory("")}>全部</button>
       {catTop.map((c) => <button key={c.category} type="button" className={"lib-cat" + (category === c.category ? " on" : "")}
         onClick={() => setCategory(category === c.category ? "" : c.category)}>{categoryLabel(c.category)}<em>{c.count}</em></button>)}
     </div>
-    {packs.length > 1 && <Select className="input lib-pack" aria-label="音色包" value={pack} onChange={(e) => setPack(e.target.value)}>
+    {view === "cats" && packs.length > 1 && <Select className="input lib-pack" aria-label="音色包" value={pack} onChange={(e) => setPack(e.target.value)}>
       <option value="">所有音色包</option>
       {packs.map((p) => <option key={p} value={p}>{p}</option>)}
     </Select>}

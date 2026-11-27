@@ -41,7 +41,7 @@
 .lib-empty strong { font-size: 13px; }
 .lib-empty span { font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
 .lib-empty-art { width: 56px; height: 56px; border-radius: 15px; display: grid; place-items: center; color: #fff; margin-bottom: 4px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent)); }
+  background: var(--accent); }
 
 /* ---------- Drum kit from library ---------- */
 .kit-lib { position: relative; display: inline-flex; }
@@ -67,3 +67,33 @@
 .pad-cand-row:hover { background: var(--hover); }
 .pad-cand-row.current { background: var(--accent-soft); }
 .pad-cand-now { font-size: 10.5px; font-weight: 600; color: var(--accent); padding: 0 6px; }
+
+/* folder view */
+.lib-view { margin: 0 8px 6px; display: flex; }
+.lib-view .btn { flex: 1; gap: 4px; font-size: 11.5px; }
+.lib-tree { display: flex; flex-direction: column; min-height: 0; max-height: 42%; margin-bottom: 6px; }
+.lib-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; padding: 0 8px 4px; font-size: 11px; }
+.lib-crumbs span { display: inline-flex; align-items: center; }
+.lib-crumbs i { font-style: normal; color: var(--text-3); padding: 0 2px; }
+.lib-crumbs button { border: 0; background: transparent; color: var(--text-2); font: inherit; padding: 2px 5px; border-radius: 4px; cursor: pointer; max-width: 140px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-crumbs button:hover { background: var(--hover); color: var(--text); }
+.lib-crumbs button.on { color: var(--text); font-weight: 600; }
+.lib-folders { overflow: auto; padding: 0 4px; display: grid; gap: 1px; }
+.lib-folder { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 7px; align-items: center; text-align: left;
+  padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+.lib-folder:hover { background: var(--hover); }
+.lib-folder svg { grid-row: 1 / 3; color: #c9a25c; }
+.lib-folder-name { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-folder-tags { grid-column: 2; font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-folder em { grid-row: 1 / 3; grid-column: 3; font-style: normal; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.kit-tabs { display: flex; --hub-fill: color-mix(in srgb, var(--text) 7%, var(--panel)); --hub-hair: color-mix(in srgb, var(--text) 10%, transparent); }
+.kit-tabs button { flex: 1; }
+.kit-list { display: grid; gap: 3px; max-height: 280px; overflow: auto; }
+.kit-item { display: grid; gap: 2px; text-align: left; padding: 7px 9px; border: 0; border-radius: 8px; background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.kit-item:hover { background: var(--accent-soft); }
+.kit-item b { font-size: 12.5px; font-weight: 600; }
+.kit-item small { font-size: 10.5px; color: var(--text-3); }
+.kit-item-pads { display: flex; flex-wrap: wrap; gap: 3px; }
+.kit-item-pads i { font-style: normal; font-size: 10px; padding: 0 5px; border-radius: 7px; background: var(--inset); color: var(--text-2); }
