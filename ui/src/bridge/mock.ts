@@ -1048,7 +1048,8 @@ export function createMockBackend(): Backend {
     }),
   });
   Object.assign(write, modulators.write);
-  const sampleEditor = mockSampleEditorHandlers({ state: () => s, findClip, findTrack, timeAt, beatAt, uid });
+  const sampleEditor = mockSampleEditorHandlers({ state: () => s,
+    plugins: () => read["plugins.list"]({}) as AvailablePlugin[], findClip, findTrack, timeAt, beatAt, uid });
   Object.assign(read, sampleEditor.read);
   Object.assign(write, sampleEditor.write);
   const chordPads = mockChordPadHandlers({ state: () => s });

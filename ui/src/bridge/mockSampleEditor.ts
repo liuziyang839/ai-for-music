@@ -1,15 +1,22 @@
 import type {
-  Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditorInfo, SampleEditorState, SamplePeaks, Session, Track,
+  AvailablePlugin, Clip, SampleEdit, SampleEditOp, SampleEditParams, SampleEditorInfo, SampleEditorState, SamplePeaks,
+  SamplePluginTargets, SampleStepResult, Session, Track,
 } from "./types";
 
 const rate = 48000;
 const gain = (db: number) => 10 ** (db / 20);
 const db = (value: number) => Math.max(-120, 20 * Math.log10(value));
+const builtinTargets = [
+  ["gain", "Gain"], ["eq", "EQ"], ["reverb", "Reverb"], ["delay", "Delay"], ["compressor", "Compressor"],
+  ["chorus", "Chorus"], ["afm_spectral_eq", "Spectral EQ"], ["afm_limiter", "Limiter"], ["afm_gate", "Gate"],
+  ["afm_saturator", "Saturator"], ["afm_multiband", "Multiband Compressor"],
+].map(([builtin, name]) => ({ builtin, name }));
 type Span = { start: number; end: number };
 type Splice = { start: number; removed: number; inserted: number };
 type Audio = Float32Array[];
 interface Context {
   state: () => Session;
+  plugins: () => AvailablePlugin[];
   findClip: (id: string) => [Track, Clip];
   findTrack: (id: string) => Track;
   timeAt: (beat: number) => number;
@@ -38,6 +45,25 @@ function renderPath(key: string) {
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
   return `media/edits/${(hash >>> 0).toString(16)}.wav`;
+}
+
+function mergeEditParams(edit: SampleEdit, patch: SampleEditParams = {}): SampleEditParams {
+  const next = { ...edit.params };
+  if (edit.op === "normalize" && patch.mode === "lufs") delete next.targetDb;
+  if (edit.op === "normalize" && patch.mode === "peak") {
+    delete next.targetLufs;
+    delete next.truePeakDb;
+  }
+  if (edit.op === "plugin" && !!patch.builtin !== !!patch.pluginId) {
+    if ((patch.builtin ?? patch.pluginId) !== (next.builtin ?? next.pluginId) && patch.state === undefined)
+      throw new Error("Supply state when changing the sample plugin");
+    if (patch.builtin) delete next.pluginId;
+    else delete next.builtin;
+  }
+  Object.assign(next, patch);
+  if (patch.truePeakDb === null) delete next.truePeakDb;
+  if (patch.tailSeconds === null) delete next.tailSeconds;
+  return next;
 }
 
 function span(start: unknown, end: unknown, length: number, point = false): Span {
@@ -82,10 +108,13 @@ function resample(input: Float32Array, frames: number, rateRatio: number, wrap =
   });
 }
 
-export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, beatAt, uid }: Context) {
+export function mockSampleEditorHandlers({ state, plugins, findClip, findTrack, timeAt, beatAt, uid }: Context) {
   const sources = new Map<string, { length: number; channels: number }>();
   const materialised = new Map<string, Audio>();
-  const renders = new Map<string, { audio: Audio; splices: Splice[] }>();
+  const renders = new Map<string, { audio: Audio; splices: Splice[]; diagnostics: (SampleStepResult | undefined)[] }>();
+  const targets = (): SamplePluginTargets => ({ builtins: builtinTargets, plugins: plugins().filter(p => !p.instrument)
+    .map(p => ({ pluginId: p.id, name: p.name, manufacturer: p.manufacturer,
+      format: p.format === "VST2" ? "VST2" : "VST3", isolation: "worker" })) });
 
   const info = (clip: Clip): SampleEditorInfo => {
     if (clip.sampleEditor) return clip.sampleEditor;
@@ -119,9 +148,11 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
     const cached = renders.get(key);
     if (cached) return cached;
     const splices: Splice[] = [];
+    const diagnostics: (SampleStepResult | undefined)[] = [];
     let audio = original(path);
     for (const { op, enabled, start, end, params, pasteSourcePath } of edits) {
       if (!enabled) continue;
+      const resultIndex = diagnostics.push(undefined) - 1;
       const first = Math.round(map(start, splices, true));
       const last = Math.max(first, Math.round(map(end, splices)));
       const frames = audio[0].length;
@@ -138,6 +169,18 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
         const removed = params.mode === "overwrite" ? Math.min(section[0].length, frames - first) : 0;
         audio = splice(audio, { start: first, removed, inserted: section[0].length }, section);
         if (section[0].length !== removed) splices.push({ start: first + removed, removed: 0, inserted: section[0].length - removed });
+      } else if (op === "plugin" && count) {
+        const state = params.builtin && params.state ? JSON.parse(atob(params.state)) : {};
+        const multiplier = params.builtin === "gain" ? gain(state.gainDb ?? 0) : .75;
+        const tailSeconds = params.tailSeconds ?? 0;
+        const tail = Math.min(Math.round(tailSeconds * rate), last === frames ? 33554432 - frames : frames - last);
+        if (last === frames && tail) change({ start: frames, removed: 0, inserted: tail });
+        for (const channel of audio) {
+          for (let i = first; i < last; i++) channel[i] *= multiplier;
+          const level = channel[last - 1] * .25;
+          for (let i = 0; i < tail; i++) channel[last + i] += level * (1 - i / tail);
+        }
+        diagnostics[resultIndex] = { kind: "plugin", tailSeconds, tailFrames: tail, latencyFrames: 0, isolation: "worker" };
       } else if (count) {
         if (op === "time_stretch" || op === "pitch_shift") {
           const length = op === "time_stretch" ? Math.max(1, Math.round(count * (params.ratio ?? 1))) : count;
@@ -148,9 +191,20 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
         }
         let multiplier = op === "gain" ? gain(params.db ?? 0) : 1;
         if (op === "normalize") {
-          let peak = 0;
-          for (const channel of audio) for (let i = first; i < last; i++) peak = Math.max(peak, Math.abs(channel[i]));
-          if (peak) multiplier = gain(params.targetDb ?? 0) / peak;
+          let peak = 0, squares = 0;
+          for (const channel of audio) for (let i = first; i < last; i++) {
+            peak = Math.max(peak, Math.abs(channel[i]));
+            squares += channel[i] ** 2;
+          }
+          if (params.mode === "lufs") {
+            const measuredLufs = db(Math.sqrt(squares / (count * audio.length))) - .691;
+            if (count < .4 * rate || measuredLufs < -70) throw new Error("Choose at least 400 ms of audio above the loudness gate");
+            const measuredTruePeakDb = db(peak);
+            const desired = (params.targetLufs ?? -14) - measuredLufs;
+            const appliedGainDb = Math.min(desired, params.truePeakDb == null ? desired : params.truePeakDb - measuredTruePeakDb);
+            multiplier = gain(appliedGainDb);
+            diagnostics[resultIndex] = { kind: "lufs", measuredLufs, measuredTruePeakDb, appliedGainDb, truePeakLimited: appliedGainDb < desired };
+          } else if (peak) multiplier = gain(params.targetDb ?? 0) / peak;
         }
         for (const channel of audio) {
           if (op === "reverse") { channel.subarray(first, last).reverse(); continue; }
@@ -164,9 +218,11 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
             } else channel[i] = (channel[i] - mean) * multiplier;
           }
         }
+      } else if (op === "plugin" || (op === "normalize" && params.mode === "lufs")) {
+        diagnostics[resultIndex] = { kind: op === "plugin" ? "plugin" : "lufs", skipped: true };
       }
     }
-    const result = { audio, splices };
+    const result = { audio, splices, diagnostics };
     if (renders.size >= 6) renders.delete(renders.keys().next().value!);
     renders.set(key, result);
     return result;
@@ -176,7 +232,24 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
     const step = { ...range, id, op, enabled: true, params: { ...params } };
     switch (op) {
       case "gain": number(params.db, -120, 48, "dB"); return step;
-      case "normalize": number(params.targetDb, -100, 0, "target dB"); return step;
+      case "normalize":
+        if (params.mode === "lufs") {
+          if (params.targetDb !== undefined) throw new Error("Use targetLufs for LUFS normalization");
+          step.params = { mode: "lufs", targetLufs: number(params.targetLufs, -70, 0, "target LUFS") };
+          if (params.truePeakDb !== undefined) step.params.truePeakDb = number(params.truePeakDb, -120, 0, "true peak dB");
+        } else {
+          if (params.mode !== undefined && params.mode !== "peak") throw new Error("Normalize mode must be peak or lufs");
+          if (params.targetLufs !== undefined || params.truePeakDb !== undefined) throw new Error("LUFS options require mode:lufs");
+          step.params = { targetDb: number(params.targetDb, -100, 0, "target dB") };
+        }
+        return step;
+      case "plugin":
+        if (!!params.builtin === !!params.pluginId || typeof params.state !== "string") throw new Error("Choose a sample plugin and state");
+        if (params.builtin && !builtinTargets.some(p => p.builtin === params.builtin)) throw new Error("Unknown built-in sample effect");
+        if (params.pluginId && !targets().plugins.some(p => p.pluginId === params.pluginId)) throw new Error("Sample plugin is unavailable");
+        if (params.state.length > 1048576 || btoa(atob(params.state)) !== params.state) throw new Error("Invalid sample plugin base64 state");
+        if (params.tailSeconds !== undefined) number(params.tailSeconds, 0, 60, "tail seconds");
+        return step;
       case "pitch_shift":
         number(params.semitones ?? 0, -24, 24, "semitones");
         number(params.cents ?? 0, -100, 100, "cents");
@@ -200,7 +273,7 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
   const prepare = (clip: Clip, edits: SampleEdit[]) => {
     if (edits.length > 128) throw new Error("A sample edit list can contain at most 128 steps");
     const metadata = info(clip);
-    const { audio, splices } = plan(clip, edits);
+    const { audio, splices, diagnostics } = plan(clip, edits);
     const former = plan(clip, clip.sampleEdits ?? []).splices;
     const inverse = [...former].reverse().map(({ start, removed, inserted }) => ({ start, removed: inserted, inserted: removed }));
     const originalLength = metadata.sourceLength;
@@ -212,8 +285,10 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
       : map(offset + trackLength, inverse, true), splices, true);
     if (last <= first) throw new Error("Sample edit would leave an empty clip");
     const rendered = edits.some(edit => edit.enabled) ? renderPath(renderKey(metadata.sourcePath, edits)) : metadata.sourcePath;
+    let i = 0;
+    const renderedSteps = edits.map(edit => ({ ...edit, result: edit.enabled ? diagnostics[i++] : undefined }));
     return () => {
-      clip.sampleEdits = edits;
+      clip.sampleEdits = renderedSteps;
       clip.sampleEditor = { ...metadata, renderLength: length, renderPath: rendered };
       clip.file = rendered;
       clip.offsetBeats = beatAt(timeAt(clip.startBeat) + first / rate) - clip.startBeat;
@@ -240,7 +315,7 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
     const old = existing.find(edit => edit.id === p.id);
     if (!old) throw new Error("Sample edit ID not found");
     const next = method === "remove" ? existing.filter(edit => edit !== old) : existing.map(edit => edit === old
-      ? { ...makeEdit(clip, edit.op, edit.start, edit.end, { ...edit.params, ...p.params }, edit.id, edit.pasteSourcePath),
+      ? { ...makeEdit(clip, edit.op, edit.start, edit.end, mergeEditParams(edit, p.params), edit.id, edit.pasteSourcePath),
         enabled: p.enabled ?? edit.enabled } : edit);
     prepare(clip, next)();
     return { ...describe(clip), updatedClipIds: [clip.id] };
@@ -260,6 +335,7 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
       return session;
     },
     read: {
+      "sample.plugin_targets": targets,
       "sample.get": (p: any) => describe(audioClip(p.clipId)[1]),
       "sample.peaks": (p: any): SamplePeaks => {
         const { audio } = current(p.clipId);
@@ -312,10 +388,13 @@ export function mockSampleEditorHandlers({ state, findClip, findTrack, timeAt, b
       "sample.preview": (p: any) => {
         const { clip, audio, splices } = current(p.clipId);
         const step = makeEdit(clip, p.op, p.start, p.end, p.params ?? {});
-        const next = plan(clip, [...(clip.sampleEdits ?? []), step]).splices.slice(splices.length);
+        const preview = plan(clip, [...(clip.sampleEdits ?? []), step]);
+        const next = preview.splices.slice(splices.length);
+        const result = preview.diagnostics.at(-1);
+        const tail = result?.kind === "plugin" && "tailFrames" in result ? result.tailFrames : 0;
         const first = Math.max(0, Math.round(map(step.start, splices, true)) - rate / 2);
-        const last = Math.min(audio[0].length, Math.round(map(step.end, splices)) + rate / 2);
-        return { clipId: clip.id, playing: true, frames: Math.round(map(last, next, true) - map(first, next)) };
+        const last = Math.min(audio[0].length, Math.round(map(step.end, splices)) + tail + rate / 2);
+        return { clipId: clip.id, playing: true, frames: Math.round(map(last, next, true) - map(first, next)), result };
       },
       "sample.preview_stop": () => true,
       "sample.export": (p: any) => {
