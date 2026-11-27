@@ -1,4 +1,5 @@
 #include "SampleEditorDSP.h"
+#include "SampleEditorPlugin.h"
 #include "BuiltinAnalysisDSP.h"
 #include "PitchTypes.h"
 #include <limits>
@@ -21,6 +22,47 @@ float db(double amplitude) {
     return Decibels::gainToDecibels((float)amplitude, -120.0f);
 }
 
+class SelectionLoudness {
+public:
+    explicit SelectionLoudness(double rate) { silence.clear(); meter.prepare(rate); }
+
+    void process(const AudioBuffer<float>& audio, int first, int count) {
+        const auto* left = audio.getReadPointer(0, first);
+        const auto* right = audio.getNumChannels() == 2 ? audio.getReadPointer(1, first) : silence.getReadPointer(0);
+        meter.process(left, right, left, right, count);
+        meter.drain();
+    }
+
+    builtin::LoudnessReading finish() {
+        const auto* zero = silence.getReadPointer(0);
+        auto reading = meter.loudness();
+        // Flush the true-peak filter without contributing padded samples to LUFS.
+        meter.setRunning(false);
+        meter.process(zero, zero, zero, zero, blockSize);
+        meter.drain();
+        reading.truePeak = meter.loudness().truePeak;
+        return reading;
+    }
+
+private:
+    builtin::AnalysisPipeline meter{true};
+    AudioBuffer<float> silence{1, blockSize};
+};
+
+builtin::LoudnessReading measureLoudness(const AudioBuffer<float>& audio, double rate, Range range, const Progress& progress) {
+    SelectionLoudness meter(rate);
+    for (int at = range.start; at < range.end; at += blockSize) {
+        const int frames = std::min(blockSize, range.end - at);
+        meter.process(audio, at, frames);
+        if (progress) progress((double)(at + frames - range.start) / range.length());
+    }
+    return meter.finish();
+}
+
+bool needsDiagnostics(const Step& step) {
+    return step.enabled && (step.op == "plugin" || (step.op == "normalize" && step.params["mode"].toString() == "lufs"));
+}
+
 Range mappedRange(const Step& step, const Splices& splices) {
     const auto first = (int)std::llround(mapPosition(splices, step.range.start, true));
     const auto end = (int)std::llround(mapPosition(splices, step.range.end));
@@ -32,6 +74,10 @@ int pasteOverwrite(const Step& step, int start, int frames) {
 }
 
 Splices stepSplices(const Step& step, Range range, int frames) {
+    if (step.op == "plugin" && range.length() > 0 && range.end == frames && step.result.hasProperty("tailFrames")) {
+        const auto tail = integerField(step.result, "tailFrames", 0, maxFrames - frames);
+        if (tail > 0) return {{frames, 0, tail}};
+    }
     if (step.op == "crop") {
         require(range.length() > 0, "Crop selection was removed by an earlier edit");
         return {{range.end, frames - range.end, 0}, {0, range.start, 0}};
@@ -92,8 +138,8 @@ te::AudioFadeCurve::Type fadeCurve(const String& curve) {
     return te::AudioFadeCurve::linear;
 }
 
-void applyStep(AudioBuffer<float>& audio, double rate, const Step& step, Range range,
-               const Splices& splices, const Progress& progress) {
+void applyStep(AudioBuffer<float>& audio, double rate, Step& step, Range range,
+               const Splices& splices, const File& scratch, const Progress& progress) {
     const auto& op = step.op;
     if (op == "paste") {
         auto reader = readerFor(step.pasteFile);
@@ -117,7 +163,23 @@ void applyStep(AudioBuffer<float>& audio, double rate, const Step& step, Range r
         return;
     }
     const int count = range.length();
-    if (count == 0) return;
+    if (count == 0) {
+        if (needsDiagnostics(step)) step.result = object({{"kind", op == "plugin" ? "plugin" : "lufs"}, {"skipped", true}});
+        return;
+    }
+    if (op == "plugin") {
+        const auto rendered = processOfflinePlugin(audio, rate, range, step, scratch, progress);
+        const auto tail = rendered.getNumSamples() - count;
+        if (tail == 0 || range.end == audio.getNumSamples()) {
+            replace(audio, {range.start, count, count + tail}, &rendered);
+        } else {
+            for (int ch = 0; ch < audio.getNumChannels(); ++ch) {
+                audio.copyFrom(ch, range.start, rendered, ch, 0, count);
+                audio.addFrom(ch, range.end, rendered, ch, count, tail);
+            }
+        }
+        return;
+    }
     if (op == "pitch_shift" || op == "time_stretch") {
         pitch::RenderOptions options;
         options.engine = "rubberband";
@@ -133,6 +195,40 @@ void applyStep(AudioBuffer<float>& audio, double rate, const Step& step, Range r
     } else if (op == "gain") {
         audio.applyGain(range.start, count, Decibels::decibelsToGain((float)step.params["db"], -121.0f));
     } else if (op == "normalize") {
+        if (step.params["mode"].toString() == "lufs") {
+            require(count >= .4 * rate, "LUFS normalization needs at least 400 ms of audio above the loudness gate");
+            const bool hasCeiling = step.params.hasProperty("truePeakDb");
+            const auto reading = measureLoudness(audio, rate, range, [&](double fraction) {
+                if (progress) progress(hasCeiling ? .5 * fraction : fraction);
+            });
+            require(reading.integrated > -120., "LUFS normalization needs at least 400 ms of audio above the loudness gate");
+            const double desired = (double)step.params["targetLufs"] - reading.integrated;
+            const double peakGain = hasCeiling
+                ? (double)step.params["truePeakDb"] - reading.truePeak : desired;
+            bool limited = peakGain < desired;
+            const auto scale = (float)std::pow(10., std::min(peakGain, desired) / 20.);
+            double applied = scale;
+            audio.applyGain(range.start, count, scale);
+            if (hasCeiling) {
+                const double ceiling = step.params["truePeakDb"];
+                // The meter's float interpolation can round upward after a
+                // legal scalar gain. Check the actual samples before publication.
+                for (int attempt = 0;; ++attempt) {
+                    const auto truePeak = measureLoudness(audio, rate, range, [&](double fraction) {
+                        if (progress) progress(.5 + (attempt + fraction) / 6);
+                    }).truePeak;
+                    if (truePeak <= ceiling) break;
+                    require(attempt < 2, "Could not meet the sample true-peak ceiling");
+                    const auto correction = std::nextafter((float)std::pow(10., (ceiling - truePeak - 0.000002) / 20.), 0.0f);
+                    audio.applyGain(range.start, count, correction);
+                    applied *= correction;
+                    limited = true;
+                }
+            }
+            step.result = object({{"kind", "lufs"}, {"measuredLufs", reading.integrated}, {"measuredTruePeakDb", reading.truePeak},
+                {"appliedGainDb", 20. * std::log10(applied)}, {"truePeakLimited", limited}});
+            return;
+        }
         float peak = 0;
         for (int c = 0; c < audio.getNumChannels(); ++c)
             peak = std::max(peak, audio.getMagnitude(c, range.start, count));
@@ -159,20 +255,23 @@ void applyStep(AudioBuffer<float>& audio, double rate, const Step& step, Range r
     }
 }
 
-AudioBuffer<float> render(const Source& source, const Steps& steps, const Progress& progress) {
+AudioBuffer<float> render(const Source& source, Steps& steps, const File& scratch, const Progress& progress) {
     auto reader = readerFor(source.file);
     require(reader->lengthInSamples == source.frames && reader->sampleRate == source.rate
         && (int)reader->numChannels == source.channels, "Original audio changed during sample rendering");
     auto audio = readAudio(*reader, {0, source.frames});
     Splices splices;
     for (size_t i = 0; i < steps.size(); ++i) {
-        const auto& step = steps[i];
+        auto& step = steps[i];
+        step.result = var();
         if (!step.enabled) continue;
         const auto range = mappedRange(step, splices);
-        const auto changes = stepSplices(step, range, audio.getNumSamples());
-        applyStep(audio, source.rate, step, range, changes, [&](double amount) {
+        const auto before = audio.getNumSamples();
+        auto changes = stepSplices(step, range, before);
+        applyStep(audio, source.rate, step, range, changes, scratch, [&](double amount) {
             if (progress) progress(.1 + .75 * (i + amount) / steps.size());
         });
+        if (step.op == "plugin") changes = stepSplices(step, range, before);
         splices.insert(splices.end(), changes.begin(), changes.end());
         if (progress) progress(.1 + .75 * (i + 1) / steps.size());
     }
@@ -198,7 +297,7 @@ Steps readStoredSteps(const ValueTree& state, const File& folder) {
         require(result.size() < 128 && first >= 0 && last >= first && last <= maxFrames && pasted >= 0 && pasted <= maxFrames,
             "Invalid stored sample range");
         result.push_back({step["id"].toString(), step["op"].toString(), {first, last},
-            params, (bool)step["enabled"], resolve(folder, step[pasteProperty]), pasted});
+            params, (bool)step["enabled"], resolve(folder, step[pasteProperty]), pasted, JSON::parse(step["result"].toString())});
     }
     return result;
 }
@@ -248,7 +347,19 @@ Step readStep(String id, String op, Range range, const var& p, File pasteFile, d
     var params = object({});
     int pasted = 0;
     if (op == "gain") params = object({{"db", numberField(p, "db", -120, 48)}});
-    else if (op == "normalize") params = object({{"targetDb", numberField(p, "targetDb", -100, 0)}});
+    else if (op == "normalize") {
+        const auto mode = p.hasProperty("mode") ? stringField(p, "mode") : String("peak");
+        require(mode == "peak" || mode == "lufs", "Normalize mode must be peak or lufs");
+        if (mode == "lufs") {
+            require(!p.hasProperty("targetDb"), "Use targetLufs for LUFS normalization");
+            params = object({{"mode", "lufs"}, {"targetLufs", numberField(p, "targetLufs", -70, 0)}});
+            if (p.hasProperty("truePeakDb"))
+                params.getDynamicObject()->setProperty("truePeakDb", numberField(p, "truePeakDb", -120, 0));
+        } else {
+            require(!p.hasProperty("targetLufs") && !p.hasProperty("truePeakDb"), "LUFS options require mode:lufs");
+            params = object({{"targetDb", numberField(p, "targetDb", -100, 0)}});
+        }
+    }
     else if (op == "fade_in" || op == "fade_out") {
         const auto curve = p.hasProperty("curve") ? stringField(p, "curve") : String("linear");
         fadeCurve(curve);
@@ -266,14 +377,17 @@ Step readStep(String id, String op, Range range, const var& p, File pasteFile, d
         params = object({{"semitones", p.hasProperty("semitones") ? numberField(p, "semitones", -24, 24) : 0.0},
             {"cents", p.hasProperty("cents") ? numberField(p, "cents", -100, 100) : 0.0}});
     } else if (op == "time_stretch") params = object({{"ratio", numberField(p, "ratio", .25, 4)}});
+    else if (op == "plugin") params = offlinePluginParams(p);
     else require(op == "silence" || op == "reverse" || op == "invert" || op == "dc_remove"
         || op == "delete" || op == "crop", "Unknown sample edit operation");
     return {id, op, range, params, true, pasteFile, pasted};
 }
 
 var describeStep(const Step& step) {
-    return object({{"id", step.id}, {"op", step.op}, {"start", step.range.start}, {"end", step.range.end},
+    auto item = object({{"id", step.id}, {"op", step.op}, {"start", step.range.start}, {"end", step.range.end},
         {"params", step.params}, {"enabled", step.enabled}});
+    if (step.result.isObject()) item.getDynamicObject()->setProperty("result", step.result);
+    return item;
 }
 
 Splices plan(const Steps& steps, int frames) {
@@ -307,38 +421,72 @@ String mediaPath(const File& file, const File& folder) {
     return file.isAChildOf(folder) ? file.getRelativePathFrom(folder).replaceCharacter('\\', '/') : file.getFullPathName();
 }
 
-File cachedRender(const Source& source, const Steps& steps, const File& folder, const Progress& progress) {
+File renderMetadataFile(const File& audio, const Steps& steps) {
+    return std::any_of(steps.begin(), steps.end(), needsDiagnostics) ? audio.withFileExtension(".json") : File();
+}
+
+File cachedRender(const Source& source, Steps& steps, const File& folder, const Progress& progress) {
     if (std::none_of(steps.begin(), steps.end(), [](const auto& step) { return step.enabled; })) return source.file;
-    const auto frames = outputFrames(source.frames, plan(steps, source.frames));
     auto key = "sample-editor-v1:" + digest(source.file);
     for (const auto& step : steps) if (step.enabled) {
         key += ":" + step.op + ":" + String(step.range.start) + ":" + String(step.range.end) + ":" + JSON::toString(step.params, true);
         if (step.pasteFile != File()) key += ":" + digest(step.pasteFile);
+        if (step.plugin) {
+            key += ":" + step.plugin->version + ":" + String(step.plugin->lastFileModTime.toMilliseconds());
+            const File module(step.plugin->fileOrIdentifier);
+            key += ":" + String(module.getLastModificationTime().toMilliseconds());
+        }
     }
     const auto utf8 = key.toRawUTF8();
     const auto filename = SHA256(utf8, key.getNumBytesAsUTF8()).toHexString() + ".wav";
     const auto output = folder.getChildFile(filename);
-    if (output.existsAsFile()) {
+    const auto metadata = renderMetadataFile(output, steps);
+    if (output.existsAsFile() && (metadata == File() || metadata.existsAsFile())) {
+        if (metadata != File()) {
+            const auto saved = JSON::parse(metadata);
+            const auto* results = saved.getArray();
+            require(results != nullptr, "Invalid cached sample diagnostics");
+            int i = 0;
+            for (auto& step : steps) {
+                step.result = var();
+                if (needsDiagnostics(step)) {
+                    require(i < results->size() && (*results)[i].isObject(), "Missing cached sample diagnostics");
+                    step.result = (*results)[i++];
+                }
+            }
+            require(i == results->size(), "Unexpected cached sample diagnostics");
+        }
+        const auto frames = outputFrames(source.frames, plan(steps, source.frames));
         const auto cached = inspect(output);
         require(cached.rate == source.rate && cached.channels == source.channels
             && cached.frames == frames, "Sample cache has unexpected audio metadata");
         return output;
     }
     if (progress) progress(.1);
-    const auto audio = render(source, steps, progress);
+    const auto audio = render(source, steps, folder, progress);
+    require(audio.getNumSamples() == outputFrames(source.frames, plan(steps, source.frames)), "Unexpected rendered sample length");
     writeWav(output, audio, source.rate);
+    if (metadata != File()) {
+        Array<var> results;
+        for (const auto& step : steps) if (needsDiagnostics(step)) results.add(step.result);
+        require(metadata.replaceWithText(JSON::toString(results, true)), "Cannot write sample render diagnostics");
+    }
     if (progress) progress(.99);
     return output;
 }
 
-void rebuildMissing(const ValueTree& state, const File& folder) {
+void rebuildMissing(const ValueTree& state, const File& folder, te::Engine& engine) {
     const auto visit = [&](const auto& self, ValueTree item) -> void {
         const auto stack = item.getChildWithName(stackType);
         const auto output = resolve(folder, stack[cacheProperty]);
-        if (output.isAChildOf(folder.getChildFile("media/edits")) && !output.existsAsFile()) {
+        const auto metadata = resolve(folder, stack["AFM_SAMPLE_META"]);
+        if (output.isAChildOf(folder.getChildFile("media/edits"))
+            && (!output.existsAsFile() || (metadata != File() && !metadata.existsAsFile()))) {
             try {
                 const auto source = inspect(resolve(folder, stack[sourceProperty]));
-                cachedRender(source, readStoredSteps(stack, folder), output.getParentDirectory());
+                auto steps = readStoredSteps(stack, folder);
+                for (auto& step : steps) resolveOfflinePlugin(step, engine);
+                cachedRender(source, steps, output.getParentDirectory());
             } catch (const std::exception&) {
                 // The saved stack survives. sample.get reports an unavailable rendered file.
             }
@@ -348,16 +496,20 @@ void rebuildMissing(const ValueTree& state, const File& folder) {
     visit(visit, state);
 }
 
-AudioSelection preview(const Source& source, const Steps& current, const Step& step, const Progress& progress) {
+AudioSelection preview(const Source& source, const File& currentFile, const Steps& current, Step& step,
+                       const File& scratch, const Progress& progress) {
     const auto previous = plan(current, source.frames);
     const auto range = mappedRange(step, previous);
-    auto next = current;
-    next.push_back(step);
-    const auto proposed = plan(next, source.frames);
-    const Splices changes(proposed.begin() + previous.size(), proposed.end());
+    const auto frames = outputFrames(source.frames, previous);
+    auto reader = readerFor(currentFile);
+    require(reader->lengthInSamples == frames && reader->sampleRate == source.rate
+        && (int)reader->numChannels == source.channels, "Current sample render is unavailable");
+    auto full = readAudio(*reader, {0, frames});
+    auto changes = stepSplices(step, range, frames);
+    applyStep(full, source.rate, step, range, changes, scratch, progress);
+    if (step.op == "plugin") changes = stepSplices(step, range, frames);
     const auto before = std::max(0, (int)std::llround(range.start - source.rate * .5));
-    const auto after = std::min(outputFrames(source.frames, previous), (int)std::llround(range.end + source.rate * .5));
-    const auto full = render(source, next, progress);
+    const auto after = std::min(frames, (int)std::llround(range.end + (int)step.result["tailFrames"] + source.rate * .5));
     const auto first = (int)std::llround(mapPosition(changes, before));
     const auto last = (int)std::llround(mapPosition(changes, after, true));
     require(last > first, "Preview selection has no audible frames");
@@ -400,12 +552,9 @@ void writeWav(const File& file, const AudioBuffer<float>& audio, double rate) {
 
 var measureSelection(AudioFormatReader& reader, Range range) {
     require(range.length() > 0, "Choose a nonempty sample selection");
-    builtin::AnalysisPipeline meter(true);
-    meter.prepare(reader.sampleRate);
+    SelectionLoudness meter(reader.sampleRate);
     std::array<double, 2> sums{};
     double peak = 0, energy = 0;
-    AudioBuffer<float> silence(2, blockSize);
-    silence.clear();
     for (int frame = range.start; frame < range.end; frame += blockSize) {
         const auto audio = readAudio(reader, {frame, std::min(frame + blockSize, range.end)});
         for (int c = 0; c < audio.getNumChannels(); ++c) {
@@ -417,20 +566,14 @@ var measureSelection(AudioFormatReader& reader, Range range) {
                 sums[(size_t)c] += value;
             }
         }
-        const auto* left = audio.getReadPointer(0);
-        const auto* right = audio.getNumChannels() == 2 ? audio.getReadPointer(1) : silence.getReadPointer(0);
-        meter.process(left, right, left, right, audio.getNumSamples());
-        meter.drain();
+        meter.process(audio, 0, audio.getNumSamples());
     }
-    const auto integrated = meter.loudness().integrated;
-    meter.setRunning(false);
-    meter.process(silence.getReadPointer(0), silence.getReadPointer(1), silence.getReadPointer(0), silence.getReadPointer(1), blockSize);
-    meter.drain();
+    const auto loudness = meter.finish();
     Array<var> dc;
     for (unsigned c = 0; c < reader.numChannels; ++c) dc.add(sums[c] / range.length());
     const auto rms = std::sqrt(energy / (reader.numChannels * (double)range.length()));
-    return object({{"peak", peak}, {"peakDb", db(peak)}, {"truePeakDb", meter.loudness().truePeak},
-        {"rms", rms}, {"rmsDb", db(rms)}, {"integratedLufs", integrated}, {"dcOffset", dc}});
+    return object({{"peak", peak}, {"peakDb", db(peak)}, {"truePeakDb", loudness.truePeak},
+        {"rms", rms}, {"rmsDb", db(rms)}, {"integratedLufs", loudness.integrated}, {"dcOffset", dc}});
 }
 
 var exportSelection(AudioFormatReader& reader, Range range, const File& file, const AudioExportFormat& format) {

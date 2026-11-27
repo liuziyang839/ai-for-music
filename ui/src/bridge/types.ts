@@ -105,20 +105,34 @@ export interface Clip {
 }
 
 export type SampleEditOp = "gain" | "normalize" | "fade_in" | "fade_out" | "silence" | "reverse" | "invert"
-  | "dc_remove" | "delete" | "crop" | "insert_silence" | "paste" | "pitch_shift" | "time_stretch";
+  | "dc_remove" | "delete" | "crop" | "insert_silence" | "paste" | "pitch_shift" | "time_stretch" | "plugin";
 export type SampleFadeCurve = FadeCurve | "exponential";
 export interface SampleEditParams {
   db?: number;
   targetDb?: number;
+  targetLufs?: number;
+  truePeakDb?: number | null;
+  builtin?: string;
+  pluginId?: string;
+  state?: string;
+  tailSeconds?: number | null;
   curve?: SampleFadeCurve;
   samples?: number;
   sourceClipId?: string;
   sourceStart?: number;
   sourceEnd?: number;
-  mode?: "insert" | "overwrite";
+  mode?: "insert" | "overwrite" | "peak" | "lufs";
   semitones?: number;
   cents?: number;
   ratio?: number;
+}
+export type SampleStepResult =
+  | { kind: "lufs"; measuredLufs: number; measuredTruePeakDb: number; appliedGainDb: number; truePeakLimited: boolean }
+  | { kind: "plugin"; tailSeconds: number; tailFrames: number; latencyFrames: number; isolation: "worker" }
+  | { kind: "lufs" | "plugin"; skipped: true };
+export interface SamplePluginTargets {
+  builtins: { builtin: string; name: string }[];
+  plugins: { pluginId: string; name: string; manufacturer: string; format: "VST2" | "VST3"; isolation: "worker" }[];
 }
 export interface SampleEdit {
   id: string;
@@ -128,6 +142,7 @@ export interface SampleEdit {
   params: SampleEditParams;
   enabled: boolean;
   pasteSourcePath?: string;
+  result?: SampleStepResult;
 }
 export interface SampleEditorInfo {
   sourcePath: string;
@@ -154,6 +169,7 @@ export interface SamplePlayback {
   playing: boolean;
   frames: number;
   loop?: boolean;
+  result?: SampleStepResult;
 }
 export interface SampleZeroCrossing {
   sample: number | null;

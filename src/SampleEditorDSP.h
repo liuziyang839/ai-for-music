@@ -34,6 +34,8 @@ struct Step {
     bool enabled = true;
     File pasteFile;
     int pasteFrames = 0;
+    var result;
+    std::optional<juce::PluginDescription> plugin;
 };
 using Steps = std::vector<Step>;
 using Progress = std::function<void(double)>;
@@ -48,14 +50,15 @@ int outputFrames(int frames, const Splices&);
 File originalFile(const te::WaveAudioClip&);
 Steps readStack(const ValueTree&, const te::Edit&);
 String mediaPath(const File&, const File& project);
-File cachedRender(const Source&, const Steps&, const File& folder, const Progress& = {});
-void rebuildMissing(const ValueTree&, const File& projectFolder);
+File renderMetadataFile(const File&, const Steps&);
+File cachedRender(const Source&, Steps&, const File& folder, const Progress& = {});
+void rebuildMissing(const ValueTree&, const File& projectFolder, te::Engine&);
 
 struct AudioSelection {
     AudioBuffer<float> audio;
     double rate;
 };
-AudioSelection preview(const Source&, const Steps&, const Step&, const Progress& = {});
+AudioSelection preview(const Source&, const File& current, const Steps&, Step&, const File& scratch, const Progress& = {});
 AudioBuffer<float> readAudio(AudioFormatReader&, Range);
 void writeWav(const File&, const AudioBuffer<float>&, double rate);
 var measureSelection(AudioFormatReader&, Range);

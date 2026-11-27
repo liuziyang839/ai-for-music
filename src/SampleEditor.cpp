@@ -1,4 +1,5 @@
 #include "SampleEditor.h"
+#include "SampleEditorPlugin.h"
 #include "SampleEditorTimeline.h"
 #include "FollowActions.h"
 #include "ProjectRecovery.h"
@@ -52,34 +53,59 @@ File pasteSource(Session& session, const var& params, const File& existing = {})
     return originalFile(individual(session.clip(stringField(params, "sourceClipId"))));
 }
 
-var mergedParams(const var& previous, const var& patch) {
+bool needsOfflineProcessing(const Step& step) {
+    return step.enabled && (step.op == "pitch_shift" || step.op == "time_stretch" || step.op == "plugin"
+        || step.pasteFrames > syncFrames);
+}
+
+var mergedParams(const Step& step, const var& patch) {
     require(patch.isObject(), "Sample edit params must be an object");
     auto merged = object({});
     auto* fields = merged.getDynamicObject();
-    for (const auto& entry : previous.getDynamicObject()->getProperties()) fields->setProperty(entry.name, entry.value);
-    for (const auto& entry : patch.getDynamicObject()->getProperties()) fields->setProperty(entry.name, entry.value);
+    for (const auto& entry : step.params.getDynamicObject()->getProperties()) fields->setProperty(entry.name, entry.value);
+    if (step.op == "normalize" && patch.hasProperty("mode")) {
+        if (patch["mode"].toString() == "lufs") fields->removeProperty("targetDb");
+        else {
+            fields->removeProperty("targetLufs");
+            fields->removeProperty("truePeakDb");
+        }
+    }
+    if (step.op == "plugin" && (patch.hasProperty("builtin") != patch.hasProperty("pluginId"))) {
+        const Identifier key(patch.hasProperty("builtin") ? "builtin" : "pluginId");
+        if (patch[key] != step.params[key])
+            require(patch.hasProperty("state"), "Supply state when changing the sample plugin");
+        fields->removeProperty(key == Identifier("builtin") ? "pluginId" : "builtin");
+    }
+    for (const auto& entry : patch.getDynamicObject()->getProperties()) {
+        const bool removable = (step.op == "plugin" && entry.name == Identifier("tailSeconds"))
+            || (step.op == "normalize" && entry.name == Identifier("truePeakDb"));
+        if (removable && (entry.value.isVoid() || entry.value.isUndefined())) fields->removeProperty(entry.name);
+        else fields->setProperty(entry.name, entry.value);
+    }
     return merged;
 }
 
 bool needsWorker(const Target& target) {
     if (target.source.frames > syncFrames) return true;
-    return std::any_of(target.after.begin(), target.after.end(), [](const auto& step) {
-        return step.enabled && (step.op == "pitch_shift" || step.op == "time_stretch" || step.pasteFrames > syncFrames);
-    });
+    return std::any_of(target.after.begin(), target.after.end(), needsOfflineProcessing);
 }
 
 ValueTree makeStack(const Target& target, const File& folder) {
     ValueTree stack(stackType);
     stack.setProperty(sourceProperty, mediaPath(target.source.file, folder), nullptr);
     if (target.output != target.source.file) stack.setProperty(cacheProperty, mediaPath(target.output, folder), nullptr);
+    if (const auto metadata = renderMetadataFile(target.output, target.after); metadata != File())
+        stack.setProperty("AFM_SAMPLE_META", mediaPath(metadata, folder), nullptr);
     stack.setProperty("rate", target.source.rate, nullptr);
     stack.setProperty("sourceFrames", target.source.frames, nullptr);
     stack.setProperty("renderFrames", outputFrames(target.source.frames, plan(target.after, target.source.frames)), nullptr);
     for (const auto& step : target.after) {
         ValueTree state(stepType);
         const auto description = describeStep(step);
-        for (const auto& field : description.getDynamicObject()->getProperties())
-            state.setProperty(field.name, field.name == Identifier("params") ? var(JSON::toString(field.value, true)) : field.value, nullptr);
+        for (const auto& field : description.getDynamicObject()->getProperties()) {
+            const bool structured = field.name == Identifier("params") || field.name == Identifier("result");
+            state.setProperty(field.name, structured ? var(JSON::toString(field.value, true)) : field.value, nullptr);
+        }
         if (step.pasteFile != File()) {
             state.setProperty(pasteProperty, mediaPath(step.pasteFile, folder), nullptr);
             state.setProperty("pasteFrames", step.pasteFrames, nullptr);
@@ -175,6 +201,7 @@ var describeClip(te::WaveAudioClip& clip, const Session* session) {
             {"params", JSON::parse(step["params"].toString())}, {"enabled", (bool)step["enabled"]}});
         if (step.hasProperty(pasteProperty)) item.getDynamicObject()->setProperty("pasteSourcePath",
             te::SourceFileReference::findFileFromString(clip.edit, step[pasteProperty].toString()).getFullPathName());
+        if (step.hasProperty("result")) item.getDynamicObject()->setProperty("result", JSON::parse(step["result"].toString()));
         steps.add(item);
     }
     auto result = object({{"clipId", clip.itemID.toString()}, {"sampleEdits", steps}, {"sourcePath", original.getFullPathName()},
@@ -186,8 +213,14 @@ var describeClip(te::WaveAudioClip& clip, const Session* session) {
 
 void RenderJob::render() {
     if (previewStep) {
+        // Repeated requests cancel earlier previews. Hold a single decode buffer
+        // and child at a time even before the cancelled worker has returned.
+        static std::mutex previewWorker;
+        const std::scoped_lock guard(previewWorker);
+        require(!cancelled.load(), "Sample preview cancelled");
         const auto& target = targets.front();
-        const auto audio = preview(target.source, target.before, *previewStep, [&](double value) {
+        const auto audio = preview(target.source, target.current, target.before, *previewStep, previewFile.getParentDirectory(),
+            [&](double value) {
             require(!cancelled.load(), "Sample preview cancelled");
             progress.store(value);
         });
@@ -279,6 +312,8 @@ void Session::updateSampleJob(Job& job) {
             const auto length = (int)reader->lengthInSamples;
             startSamplePlayback(std::move(reader), 0, length, false, data.previewFile);
             job.result = object({{"ok", true}, {"clipId", data.clipId}, {"playing", true}, {"frames", length}});
+            if (data.previewStep->result.isObject())
+                job.result.getDynamicObject()->setProperty("result", data.previewStep->result);
         } else {
             auto& undo = edit->getUndoManager();
             undo.beginNewTransaction(data.method);
@@ -316,6 +351,7 @@ void Session::updateSampleJob(Job& job) {
 
 var Session::executeSampleEditor(const String& method, const var& p) {
     using namespace sampleEditor;
+    if (method == "sample.plugin_targets") return offlinePluginTargets(engine);
     if (method == "sample.preview_stop") {
         for (auto& job : jobs) if (job->sampleRender && job->sampleRender->previewStep && !job->collected)
             job->sampleRender->cancelled.store(true);
@@ -346,9 +382,10 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         bool background = false;
         if (isPreview) {
             data->previewStep = makeEdit({});
+            resolveOfflinePlugin(*data->previewStep, engine);
             const auto& target = data->targets.front();
             const auto& step = *data->previewStep;
-            background = needsWorker(target) || step.op == "pitch_shift" || step.op == "time_stretch" || step.pasteFrames > syncFrames;
+            background = target.source.frames > syncFrames || needsOfflineProcessing(step);
             data->previewFile = root.getChildFile(".runtime/sample-previews").getChildFile(Uuid().toString() + ".wav");
         } else if (method == "sample.edit") {
             const auto scope = p.hasProperty("scope") ? stringField(p, "scope") : String("clip");
@@ -377,7 +414,7 @@ var Session::executeSampleEditor(const String& method, const var& p) {
                 else {
                     require(p.hasProperty("params") || p.hasProperty("enabled"), "Supply sample params or enabled");
                     if (p.hasProperty("params")) {
-                        const auto params = mergedParams(first->params, p["params"]);
+                        const auto params = mergedParams(*first, p["params"]);
                         auto next = readStep(first->id, first->op, first->range, params,
                             first->op == "paste" ? pasteSource(*this, params, first->pasteFile) : File(), source.rate);
                         next.enabled = first->enabled;
@@ -390,7 +427,9 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         if (!isPreview) {
             int64 totalFrames = 0;
             for (auto& target : data->targets) {
-                plan(target.after, target.source.frames);
+                for (auto& step : target.after) resolveOfflinePlugin(step, engine);
+                if (std::none_of(target.after.begin(), target.after.end(), [](const auto& step) { return step.enabled && step.op == "plugin"; }))
+                    plan(target.after, target.source.frames);
                 background |= needsWorker(target);
                 totalFrames += target.source.frames;
             }
@@ -424,7 +463,9 @@ var Session::executeSampleEditor(const String& method, const var& p) {
         const auto length = (int)reader->lengthInSamples;
         startSamplePlayback(std::move(reader), 0, length, false, data->previewFile);
         playing = true;
-        return object({{"clipId", id}, {"playing", true}, {"frames", length}});
+        auto response = object({{"clipId", id}, {"playing", true}, {"frames", length}});
+        if (data->previewStep->result.isObject()) response.getDynamicObject()->setProperty("result", data->previewStep->result);
+        return response;
     }
     if (method == "sample.peaks") {
         const auto start = integerField(p, "startSample", 0, 33554432);
