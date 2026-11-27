@@ -43,32 +43,46 @@ def record(exe, bars, start, numerator=4, changing_tempo=False):
         started = time.monotonic()
         host.edit("transport.record")
         snapshot = host.read()
-        assert snapshot["recording"] and snapshot["countIn"]["active"] == bool(bars), snapshot["countIn"]
+        assert snapshot["recording"], snapshot["countIn"]
+        status = snapshot["countIn"]
+        assert status["bars"] == bars, status
         if bars:
-            assert snapshot["countIn"]["remainingBeats"] == bars * numerator, snapshot["countIn"]
-            assert snapshot["countIn"]["currentBeat"] == 1, snapshot["countIn"]
-            if start == 0:
-                assert snapshot["positionSeconds"] == 0
-            assert not host.track(track)["clips"] and not host.track(audio)["clips"]
+            expected_beats = bars * numerator
+            if status["active"]:
+                remaining = status["remainingBeats"]
+                assert 1 <= remaining <= expected_beats, status
+                assert status["currentBeat"] == (expected_beats - remaining) % numerator + 1, status
+                if start == 0:
+                    assert snapshot["positionSeconds"] == 0
+                assert not host.track(track)["clips"] and not host.track(audio)["clips"]
+            else:
+                assert snapshot["positionSeconds"] >= start_seconds and not status["remainingBeats"], status
             wait_until(lambda: not host.read()["countIn"]["active"], "Count-in did not reach the original start")
-            min_duration = (bars * numerator * 60 / 180 if not changing_tempo else 4.0) - .15
-            assert time.monotonic() - started >= min_duration
+            expected_duration = expected_beats * 60 / 180 if not changing_tempo else 4.0
+            assert time.monotonic() - started >= expected_duration - .15
             wait_until(lambda: metrics(host)["capturedFrames"] > first_frame + 24000, "Output capture stalled")
             before_midi = [block for block in capture_blocks(host, first_frame)
                            if block[3] and block[1] / 48000 < start_seconds - .80]
             peak = max((max(abs(sample) for sample in block[4:]) for block in before_midi), default=0)
             assert peak > .0001, ("Count-in click was silent before the first MIDI input", peak, len(before_midi))
-        settled = wait_until(lambda: (state := host.read())["positionSeconds"] >= start_seconds + .58 and state,
-                             "Record pass did not advance")
+            # A request can be serviced after the first click. Verify the start
+            # on the hosted audio clock, with room for one 480-sample block.
+            actual_start = before_midi[0][1] / 48000
+            expected_start = start_seconds - expected_duration
+            assert abs(actual_start - expected_start) <= .0101, (actual_start, expected_start, snapshot["countIn"])
+        else:
+            assert not status["active"] and status["remainingBeats"] == status["currentBeat"] == 0, status
+        wait_until(lambda: host.read()["positionSeconds"] >= start_seconds + .58, "Record pass did not advance")
         host.edit("transport.stop")
+        duration = host.read()["positionSeconds"] - start_seconds
         midi_clip, = host.track(track)["clips"]
         audio_clip, = host.track(audio)["clips"]
         assert abs(midi_clip["startBeat"] - start) < 1e-5, midi_clip
         assert abs(audio_clip["startBeat"] - start) < .04, audio_clip
         assert [row["pitch"] for row in midi_clip["notes"]] == [72], midi_clip
-        assert abs(audio_clip["lengthSeconds"] - (settled["positionSeconds"] - start_seconds)) < .12, audio_clip
-        duration = midi_clip["lengthBeats"] * 60 / (90 if changing_tempo else 180)
-        assert .48 < duration < .80, midi_clip
+        assert abs(audio_clip["lengthSeconds"] - duration) < .04, (duration, audio_clip)
+        midi_duration = midi_clip["lengthBeats"] * 60 / (90 if changing_tempo else 180)
+        assert abs(midi_duration - duration) < .04, (duration, midi_clip)
 
 
 def cancel_and_persist(exe):
