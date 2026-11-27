@@ -192,7 +192,7 @@ function Timeline({ result, picked, setPicked, pickAlt, clipId }: {
   const chord = picked != null ? result.chords[picked] : null;
   return <div className="song-an-tl-wrap">
     <div className="song-an-tl-tools">
-      <span>和弦与小节</span><small>自动识别的和弦是草稿，真实录音上大约一半准确，写入前请过一遍。把握低的颜色较淡，点一段看候选</small><span className="smp-spacer" />
+      <span>和弦与小节</span><small>自动识别的和弦是草稿，写入前请过一遍。虚线框是把握不到一半的段，多半要换；点一段看候选</small><span className="smp-spacer" />
       <button type="button" className="btn flat icon small" onClick={() => setZoom((z) => Math.max(1, z / 1.5))} aria-label="缩小">−</button>
       <button type="button" className="btn flat icon small" onClick={() => setZoom((z) => Math.min(16, z * 1.5))} aria-label="放大">+</button>
     </div>

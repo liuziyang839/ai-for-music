@@ -37,7 +37,7 @@
   color: var(--text); text-align: left; cursor: pointer; font: 12px var(--font); }
 .song-an-chord b { font-weight: 650; white-space: nowrap; }
 .song-an-chord small { font: 9.5px var(--mono); color: var(--text-3); white-space: nowrap; }
-.song-an-chord.unsure { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent); }
+.song-an-chord.unsure { background: transparent; box-shadow: none; outline: 1px dashed color-mix(in srgb, var(--text) 40%, transparent); outline-offset: -1px; }
 .song-an-chord:hover { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .song-an-chord.on { background: var(--accent); color: var(--accent-text); opacity: 1 !important; }
 .song-an-chord.on small { color: inherit; opacity: .75; }
