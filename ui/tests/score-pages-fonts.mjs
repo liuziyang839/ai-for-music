@@ -64,6 +64,52 @@ for (const [mode, name] of [["en", "Violin II"], ["zh", "小提琴 II"], ["track
   const settings = { layout: { instrumentNames: mode }, tracks: {}, order: [] };
   assert.ok(A.projectScoreToMusicXml(A.buildProjectScore(one, { settings })).includes("<part-name>" + name + "</part-name>"));
 }
+
+const genericNames = [
+  ["cn", "合成主奏", "合成主奏", "合成"],
+  ["en", "Nebula Rise", "Nebula Rise", "Nebu."],
+  ["full", "Echo Pad", "North & West", "Echo."],
+  ["short", "星云伴奏", "星云伴奏", "星伴"],
+];
+const generic = session("Generic tracks", genericNames.map(([id, trackName]) =>
+  track(id, trackName, [clip(id, 0, 8, [note(64, 0), note(65, 4)])])), 8, {
+  score: { layout: { barsPerSystem: 1 }, tracks: { full: { name: "North & West" }, short: { abbreviation: "星伴" } }, order: [] },
+});
+const staffLabels = node => node.nodeName === "text" && Number(node.attrs.x) < 0
+  ? [node.textContent] : node.children.flatMap(staffLabels);
+const exportCalls = [];
+const saveBackend = { request: async (method, params) => { exportCalls.push({ method, params }); return { ok: true }; } };
+for (const mode of ["zh", "en", "track"]) {
+  const settings = { ...generic.score, layout: { ...generic.score.layout, instrumentNames: mode } };
+  const total = engine.build(generic, { settings });
+  assert.ok(total.score.parts.every(part => part.instrument.id === "treble"));
+  const names = genericNames.map(([, , name]) => name);
+  const shortNames = genericNames.map(([id, trackName, , short]) => mode === "track" && id !== "short" ? trackName : short);
+  const drawings = total.pages.flatMap(page => page.drawing.slice(1));
+  assert.equal(drawings.length, 2);
+  assert.deepEqual(staffLabels(drawings[0].root), names, mode + " full staff labels");
+  assert.deepEqual(staffLabels(drawings[1].root), shortNames, mode + " later-system staff labels");
+
+  const xml = A.projectScoreToMusicXml(total.score);
+  for (const [i, name] of names.entries()) {
+    const escaped = name.replaceAll("&", "&amp;");
+    assert.ok(xml.includes("<part-name>" + escaped + "</part-name><part-abbreviation>" + shortNames[i] + "</part-abbreviation>"));
+  }
+  const regular = A.collectScoreText(generic, settings).regular;
+  assert.ok([..."合成主奏星云伴奏"].every(ch => regular.includes(cp(ch))));
+
+  await A.saveScoreSet(saveBackend, generic, "musicxml", { settings });
+  const batch = exportCalls.at(-1);
+  assert.equal(batch.method, "file.save_score_batch");
+  assert.deepEqual(batch.params.files.map(file => file.suggestedName),
+    ["Generic tracks", ...names.map(name => "Generic tracks - " + name)]);
+  assert.match(batch.params.files[1].text, /<part-name>合成主奏<\/part-name>/);
+  const view = { kind: "part", trackId: "en" };
+  await A.saveScorePages(saveBackend, engine.build(generic, { view, settings }), "pdf");
+  assert.equal(exportCalls.at(-1).method, "file.save_binary");
+  assert.equal(exportCalls.at(-1).params.suggestedName, "Generic tracks - Nebula Rise");
+}
+
 const old = { document: globalThis.document, setInterval: globalThis.setInterval };
 try {
   globalThis.document = { documentElement: { style: { setProperty() {} } } };
