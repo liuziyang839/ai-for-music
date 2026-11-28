@@ -2,9 +2,21 @@ import type { ScorePageLayout, ScoreTrackSettings } from "../bridge/types";
 import type { ScoreInstrument } from "./scoreInstruments";
 import type { ScoreMark } from "./scoreModel";
 
+function abbreviateGenericTrackName(name: string) {
+  const han = name.match(/\p{Script=Han}/gu);
+  if (han) return han.slice(0, 2).join("");
+  const latin = name.match(/(?:\p{Script=Latin}\p{M}*){1,4}/u);
+  return latin ? latin[0] + "." : name;
+}
+
 export function scoreInstrumentNames(trackName: string, settings: Pick<ScoreTrackSettings, "name" | "abbreviation">,
   instrument: ScoreInstrument, mode: ScorePageLayout["instrumentNames"]) {
-  const useTrack = (mode === "track" || instrument.id === "treble") && !!trackName;
+  if (trackName && (mode === "track" || instrument.id === "treble")) {
+    return {
+      name: settings.name ?? trackName,
+      abbreviation: settings.abbreviation ?? (mode === "track" ? trackName : abbreviateGenericTrackName(trackName)),
+    };
+  }
   const useChinese = mode === "zh";
   const full = useChinese ? instrument.nameZh : instrument.name;
   const short = useChinese ? instrument.abbreviationZh : instrument.abbreviation;
@@ -13,8 +25,7 @@ export function scoreInstrumentNames(trackName: string, settings: Pick<ScoreTrac
   const matchingName = [instrument.name, instrument.nameZh].find(name => trackName.startsWith(name)
     && suffix.test(trackName.slice(name.length)));
   const section = matchingName ? trackName.slice(matchingName.length) : "";
-  return { name: settings.name ?? (useTrack ? trackName : full + section),
-    abbreviation: settings.abbreviation ?? (useTrack ? trackName : short + section) };
+  return { name: settings.name ?? full + section, abbreviation: settings.abbreviation ?? short + section };
 }
 
 export function scoreHeaderText(layout: ScorePageLayout, partName?: string) {
