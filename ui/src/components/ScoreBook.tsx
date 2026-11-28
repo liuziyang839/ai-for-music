@@ -8,6 +8,7 @@ import type { ScoreInstrumentId, ScorePageLayout, ScoreTrackSettings } from "../
 import { createScorePageEngine, DEFAULT_SCORE_LAYOUT, getScoreTracks, SCORE_INSTRUMENTS, type ScorePage, type ScorePages, type ScoreRect, type ScoreView } from "../lib/scorePages";
 import { saveScorePages, saveScoreSet, type ScoreExportFormat } from "../lib/scoreExport";
 import { TICKS_PER_BEAT } from "../lib/notation";
+import { prepareScoreGlyphs } from "../lib/scoreFonts";
 import { backend, cmd, useStore } from "../store";
 import * as I from "./Icons";
 import { Select } from "./Select";
@@ -16,12 +17,7 @@ import "./score-book.css";
 const useBook = create<{ open: boolean }>(() => ({ open: false }));
 export const openScoreBook = () => useBook.setState({ open: true });
 
-const INSTR_ZH: Record<ScoreInstrumentId, string> = {
-  treble: "通用（高音谱表）", piano: "钢琴", violin: "小提琴", viola: "中提琴", cello: "大提琴", bass: "低音提琴",
-  flute: "长笛", oboe: "双簧管", bassoon: "大管", "clarinet-bb": "降 B 单簧管", "trumpet-bb": "降 B 小号", "horn-f": "F 调圆号",
-  "alto-sax-eb": "降 E 中音萨克斯", "tenor-sax-bb": "降 B 次中音萨克斯", trombone: "长号", guitar: "吉他", "bass-guitar": "电贝斯",
-  drums: "架子鼓", voice: "人声",
-};
+const INSTR_ZH = { ...Object.fromEntries(SCORE_INSTRUMENTS.map((ins) => [ins.id, ins.nameZh])), treble: "通用（高音谱表）" } as Record<ScoreInstrumentId, string>;
 const MM = 96 / 25.4;
 const PREFS = "afm.scoreBook";
 type Prefs = { zoom: number; spread: boolean };
@@ -56,6 +52,7 @@ function ScoreBookDialog({ close }: { close: () => void }) {
   const [pages, setPages] = useState<ScorePages | null>(null);
   const [error, setError] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
+  const [missing, setMissing] = useState<number[]>([]);
   const [panel, setPanel] = useState<"" | "layout" | "export">("");
   const [focusTrack, setFocusTrack] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -72,11 +69,17 @@ function ScoreBookDialog({ close }: { close: () => void }) {
   // Engrave off the input event: the cold layout of a long project can take a second.
   useEffect(() => {
     if (!session) return;
-    const id = window.setTimeout(() => {
-      try { setPages(engine.current.build(session, { settings: session.score, view })); setError(""); }
-      catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    // Fetch outlines for Chinese (and other non-Latin) text first, so no page shows a stand-in glyph.
+    let live = true;
+    const id = window.setTimeout(async () => {
+      try {
+        const left = await prepareScoreGlyphs(backend, session, session.score, [view]).catch(() => null);
+        if (!live) return;
+        setMissing(left ? [...new Set([...left.regular, ...left.bold])] : []);
+        setPages(engine.current.build(session, { settings: session.score, view })); setError("");
+      } catch (e) { if (live) setError(e instanceof Error ? e.message : String(e)); }
     }, 0);
-    return () => window.clearTimeout(id);
+    return () => { live = false; window.clearTimeout(id); };
   }, [session, view]);
   useEffect(() => setPick(null), [view]);
 
@@ -215,6 +218,9 @@ function ScoreBookDialog({ close }: { close: () => void }) {
                   <label><span>乐器</span><Select className="input" aria-label="乐器" value={settings.instrument} onChange={(e) => setTrack(track.id, { instrument: e.target.value })}>
                     {SCORE_INSTRUMENTS.map((ins) => <option key={ins.id} value={ins.id}>{INSTR_ZH[ins.id]}</option>)}
                   </Select></label>
+                  <label title="谱上和分谱文件名用的名字；留空用乐器名"><span>显示名</span><input className="input" key={"n" + (settings.name ?? "")} defaultValue={settings.name ?? ""} placeholder={INSTR_ZH[settings.instrument]}
+                    onBlur={(e) => { const v = e.target.value.trim(); if (v !== (settings.name ?? "")) setTrack(track.id, { name: v || null, abbreviation: !v ? null : /^[ -~]+$/.test(v) ? v.split(/\s+/)[0].slice(0, 4) + "." : v.slice(0, 2) }); }}
+                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} /></label>
                   <label><span>括号</span><div className="song-an-seg sm">
                     {([["none", "无"], ["bracket", "方括号"], ["brace", "大括号"]] as const).map(([id, l]) =>
                       <button type="button" key={id} className={settings.groupSymbol === id ? "on" : ""} onClick={() => setTrack(track.id, { groupSymbol: id })}>{l}</button>)}
@@ -257,6 +263,7 @@ function ScoreBookDialog({ close }: { close: () => void }) {
         {pick ? <span>{pick.label}<em>{pick.kind === "note" ? "双击在片段乐谱里编辑" : "双击把播放头移到这里"}</em></span>
           : <span>点音符或小节查看 · 双击音符去编辑 · Ctrl +/− 缩放</span>}
         <span className="sbook-fill" />
+        {missing.length > 0 && <span className="sbook-warn" title="系统字体里也没有这些字，谱上会显示成替代符号">缺字：{String.fromCodePoint(...missing.slice(0, 12))}{missing.length > 12 ? " …" : ""}</span>}
         {pages && <span>{bars} 小节 · {pageCount} 页{view.kind === "part" && layout.multiMeasureRests ? " · 空小节已合并" : ""}</span>}
       </div>
     </div>
@@ -287,6 +294,7 @@ function LayoutPanel({ layout, set }: { layout: ScorePageLayout; set: (p: Partia
       <input className="input" type="number" min={1} max={16} placeholder="自动" key={"b" + layout.barsPerSystem} defaultValue={layout.barsPerSystem ?? ""}
         onBlur={(e) => { const raw = e.target.value.trim(); const v = Math.round(Number(raw));
           if (!raw) { if (layout.barsPerSystem !== undefined) set({ barsPerSystem: null }); } else if (v >= 1 && v <= 16 && v !== layout.barsPerSystem) set({ barsPerSystem: v }); }} /><em>最多</em></label>
+    <div className="sbook-f" title="谱表左边写什么"><span>乐器名</span>{seg("instrumentNames", [["zh", "中文"], ["en", "英文"], ["track", "轨道名"]] as const)}</div>
     <label className="sbook-f"><span>小节号</span><Select className="input" aria-label="小节号" value={String(layout.barNumbers)} onChange={(e) => set({ barNumbers: Number(e.target.value) })}>
       <option value="-1">每行开头</option><option value="1">每小节</option><option value="5">每 5 小节</option><option value="10">每 10 小节</option><option value="0">不显示</option>
     </Select></label>
