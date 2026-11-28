@@ -750,7 +750,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "projects.list" || method == "projects.trash_list" || method == "templates.list"
         || method == "startup.get" || method == "project.versions" || method == "project.media_report"
         || method == "project.reveal") return true;
-    if (method == "file.save_text" || method == "file.save_binary" || method == "file.save_score_batch" || method == "score.get") return true;
+    if (method == "file.save_text" || method == "file.save_binary" || method == "file.save_score_batch" || method == "score.get" || method == "font.outlines") return true;
     if (method == "logical.presets") return true;
     if (method == "cue.get" || method == "track.view" || method == "drum.pad_candidates") return true;
     if (method.startsWith("library.")) return true;

@@ -5,6 +5,8 @@ export interface ScoreInstrument {
   id: ScoreInstrumentId;
   name: string;
   abbreviation: string;
+  nameZh: string;
+  abbreviationZh: string;
   clefs: readonly ScoreClef[];
   /** Written pitch plus this interval gives sounding pitch. */
   chromatic: number;
@@ -13,25 +15,25 @@ export interface ScoreInstrument {
 }
 
 const instruments: ScoreInstrument[] = [
-  { id: "treble", name: "Instrument", abbreviation: "Inst.", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [0, 127] },
-  { id: "piano", name: "Piano", abbreviation: "Pno.", clefs: ["treble", "bass"], chromatic: 0, diatonic: 0, range: [21, 108] },
-  { id: "violin", name: "Violin", abbreviation: "Vln.", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [55, 103] },
-  { id: "viola", name: "Viola", abbreviation: "Vla.", clefs: ["alto"], chromatic: 0, diatonic: 0, range: [48, 91] },
-  { id: "cello", name: "Cello", abbreviation: "Vc.", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [36, 81] },
-  { id: "bass", name: "Double Bass", abbreviation: "D.B.", clefs: ["bass"], chromatic: -12, diatonic: -7, range: [28, 67] },
-  { id: "flute", name: "Flute", abbreviation: "Fl.", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [60, 96] },
-  { id: "oboe", name: "Oboe", abbreviation: "Ob.", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [58, 91] },
-  { id: "bassoon", name: "Bassoon", abbreviation: "Bsn.", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [34, 75] },
-  { id: "clarinet-bb", name: "B♭ Clarinet", abbreviation: "Cl.", clefs: ["treble"], chromatic: -2, diatonic: -1, range: [50, 94] },
-  { id: "trumpet-bb", name: "B♭ Trumpet", abbreviation: "Tpt.", clefs: ["treble"], chromatic: -2, diatonic: -1, range: [52, 82] },
-  { id: "horn-f", name: "F Horn", abbreviation: "Hn.", clefs: ["treble"], chromatic: -7, diatonic: -4, range: [34, 77] },
-  { id: "alto-sax-eb", name: "E♭ Alto Saxophone", abbreviation: "A. Sax", clefs: ["treble"], chromatic: -9, diatonic: -5, range: [49, 80] },
-  { id: "tenor-sax-bb", name: "B♭ Tenor Saxophone", abbreviation: "T. Sax", clefs: ["treble"], chromatic: -14, diatonic: -8, range: [44, 75] },
-  { id: "trombone", name: "Trombone", abbreviation: "Tbn.", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [40, 72] },
-  { id: "guitar", name: "Guitar", abbreviation: "Gtr.", clefs: ["treble"], chromatic: -12, diatonic: -7, range: [40, 88] },
-  { id: "bass-guitar", name: "Bass Guitar", abbreviation: "Bass", clefs: ["bass"], chromatic: -12, diatonic: -7, range: [28, 67] },
-  { id: "drums", name: "Drum Set", abbreviation: "Dr.", clefs: ["percussion"], chromatic: 0, diatonic: 0, range: [35, 81] },
-  { id: "voice", name: "Voice", abbreviation: "V.", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [48, 84] },
+  { id: "treble", name: "Instrument", abbreviation: "Inst.", nameZh: "乐器", abbreviationZh: "乐器", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [0, 127] },
+  { id: "piano", name: "Piano", abbreviation: "Pno.", nameZh: "钢琴", abbreviationZh: "钢琴", clefs: ["treble", "bass"], chromatic: 0, diatonic: 0, range: [21, 108] },
+  { id: "violin", name: "Violin", abbreviation: "Vln.", nameZh: "小提琴", abbreviationZh: "小提", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [55, 103] },
+  { id: "viola", name: "Viola", abbreviation: "Vla.", nameZh: "中提琴", abbreviationZh: "中提", clefs: ["alto"], chromatic: 0, diatonic: 0, range: [48, 91] },
+  { id: "cello", name: "Cello", abbreviation: "Vc.", nameZh: "大提琴", abbreviationZh: "大提", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [36, 81] },
+  { id: "bass", name: "Double Bass", abbreviation: "D.B.", nameZh: "低音提琴", abbreviationZh: "低音提", clefs: ["bass"], chromatic: -12, diatonic: -7, range: [28, 67] },
+  { id: "flute", name: "Flute", abbreviation: "Fl.", nameZh: "长笛", abbreviationZh: "长笛", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [60, 96] },
+  { id: "oboe", name: "Oboe", abbreviation: "Ob.", nameZh: "双簧管", abbreviationZh: "双簧", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [58, 91] },
+  { id: "bassoon", name: "Bassoon", abbreviation: "Bsn.", nameZh: "巴松管", abbreviationZh: "巴松", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [34, 75] },
+  { id: "clarinet-bb", name: "B♭ Clarinet", abbreviation: "Cl.", nameZh: "降 B 单簧管", abbreviationZh: "单簧", clefs: ["treble"], chromatic: -2, diatonic: -1, range: [50, 94] },
+  { id: "trumpet-bb", name: "B♭ Trumpet", abbreviation: "Tpt.", nameZh: "降 B 小号", abbreviationZh: "小号", clefs: ["treble"], chromatic: -2, diatonic: -1, range: [52, 82] },
+  { id: "horn-f", name: "F Horn", abbreviation: "Hn.", nameZh: "F 调圆号", abbreviationZh: "圆号", clefs: ["treble"], chromatic: -7, diatonic: -4, range: [34, 77] },
+  { id: "alto-sax-eb", name: "E♭ Alto Saxophone", abbreviation: "A. Sax", nameZh: "降 E 中音萨克斯", abbreviationZh: "中萨", clefs: ["treble"], chromatic: -9, diatonic: -5, range: [49, 80] },
+  { id: "tenor-sax-bb", name: "B♭ Tenor Saxophone", abbreviation: "T. Sax", nameZh: "降 B 次中音萨克斯", abbreviationZh: "次萨", clefs: ["treble"], chromatic: -14, diatonic: -8, range: [44, 75] },
+  { id: "trombone", name: "Trombone", abbreviation: "Tbn.", nameZh: "长号", abbreviationZh: "长号", clefs: ["bass"], chromatic: 0, diatonic: 0, range: [40, 72] },
+  { id: "guitar", name: "Guitar", abbreviation: "Gtr.", nameZh: "吉他", abbreviationZh: "吉他", clefs: ["treble"], chromatic: -12, diatonic: -7, range: [40, 88] },
+  { id: "bass-guitar", name: "Bass Guitar", abbreviation: "Bass", nameZh: "电贝斯", abbreviationZh: "贝斯", clefs: ["bass"], chromatic: -12, diatonic: -7, range: [28, 67] },
+  { id: "drums", name: "Drum Set", abbreviation: "Dr.", nameZh: "架子鼓", abbreviationZh: "鼓组", clefs: ["percussion"], chromatic: 0, diatonic: 0, range: [35, 81] },
+  { id: "voice", name: "Voice", abbreviation: "V.", nameZh: "人声", abbreviationZh: "人声", clefs: ["treble"], chromatic: 0, diatonic: 0, range: [48, 84] },
 ];
 export const SCORE_INSTRUMENTS: readonly ScoreInstrument[] = instruments;
 export const SCORE_INSTRUMENT_BY_ID = Object.fromEntries(instruments.map(instrument => [instrument.id, instrument])) as Record<ScoreInstrumentId, ScoreInstrument>;

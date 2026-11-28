@@ -1,8 +1,9 @@
-import type { Session } from "./types";
+import type { ScoreOutlineFace, Session } from "./types";
 
 const layoutFields: Record<string, (v: unknown) => boolean> = {
   title: text(256), subtitle: text(256), composer: text(256), arranger: text(256),
   paper: choice("a4", "letter"), orientation: choice("portrait", "landscape"), pitch: choice("concert", "written"),
+  instrumentNames: choice("en", "zh", "track"),
   staffSizeMm: number(3, 10), firstSystemIndentMm: number(0, 35),
   barsPerSystem: number(1, 32, true), barNumbers: number(-1, 32, true),
   showChords: bool, showRehearsal: bool, showTempo: bool, multiMeasureRests: bool,
@@ -12,6 +13,7 @@ const trackFields: Record<string, (v: unknown) => boolean> = {
   instrument: choice("treble", "piano", "violin", "viola", "cello", "bass", "flute", "oboe", "bassoon",
     "clarinet-bb", "trumpet-bb", "horn-f", "alto-sax-eb", "tenor-sax-bb", "trombone", "guitar", "bass-guitar", "drums", "voice"),
   included: bool, group: text(80), groupSymbol: choice("none", "bracket", "brace"), connectBarlines: bool,
+  name: text(128), abbreviation: text(64),
   grid: choice("auto", "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T"),
   splitPitch: number(0, 127, true), voiceThresholdBeats: number(0, 1),
   partLayout: record,
@@ -39,6 +41,21 @@ function merge<T>(before: T, patch: unknown, validators: typeof layoutFields): T
   return after as T;
 }
 
+function mockFontOutlines(p: Record<string, unknown>): ScoreOutlineFace {
+  if (typeof p.text !== "string") throw new Error("font.outlines requires text");
+  if (Object.hasOwn(p, "family") && (typeof p.family !== "string" || !p.family.trim() || [...p.family.trim()].length > 128))
+    throw new Error("Invalid font family");
+  if (Object.hasOwn(p, "weight") && p.weight !== "regular" && p.weight !== "bold") throw new Error("Invalid font weight");
+  const points = new Set(p.text);
+  if (points.size > 4096) throw new Error("font.outlines accepts at most 4096 distinct code points");
+  for (const char of points) {
+    const cp = char.codePointAt(0)!;
+    if (cp >= 0xd800 && cp <= 0xdfff) throw new Error("font.outlines requires Unicode scalars");
+  }
+  // Browser preview has no access to installed font outlines. Keep its bundle small.
+  return { units: 2048, ascent: 1638, descent: -410, glyphs: {} };
+}
+
 export function mockScoreHandlers(state: () => Session) {
   const get = () => structuredClone(state().score ?? { layout: {}, tracks: {}, order: [] });
   const track = (id: unknown) => {
@@ -46,7 +63,7 @@ export function mockScoreHandlers(state: () => Session) {
     return id;
   };
   return {
-    read: { "score.get": get },
+    read: { "score.get": get, "font.outlines": mockFontOutlines },
     write: {
       "score.set_layout": ({ patch }: { patch: unknown }) => {
         const settings = get();
