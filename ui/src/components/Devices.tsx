@@ -24,6 +24,7 @@ import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsola
 import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
 import { SamplerPanel, isSamplerType } from "./Sampler";
 import { DynamicsPanel, DYNAMICS_WIDTH, isDynamicsType } from "./device/DynamicsPanels";
+import { PitchTunePanel, PITCH_TUNE_WIDTH } from "./device/PitchTunePanel";
 import type { DeviceContext } from "./device/kit";
 import { Select } from "./Select";
 
@@ -79,6 +80,11 @@ function useBuiltinTelemetry(plugin: Plugin) {
 }
 
 function BuiltinPanel({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
+  if (ctx.plugin.builtinType === "afm_pitch_tune") return <PitchTunePanel ctx={ctx} params={params} />;
+  return <DynamicsBuiltinPanel ctx={ctx} params={params} />;
+}
+
+function DynamicsBuiltinPanel({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
   const telemetry = useBuiltinTelemetry(ctx.plugin);
   return <DynamicsPanel ctx={ctx} params={params} telemetry={telemetry} />;
 }
@@ -142,7 +148,8 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   };
   const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
-  const dynamics = isDynamicsType(p.builtinType);
+  const pitchTune = p.builtinType === "afm_pitch_tune";
+  const dynamics = isDynamicsType(p.builtinType) || pitchTune;
   const analysis = isAnalysisType(p.builtinType);
   const [allParams, showAllParams] = useState(false);
   const designed = dynamics && !allParams && p.ready && !p.error && !fault;
@@ -164,7 +171,7 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
     } },
   ]);
   const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
-  const width = detached ? "100%" : dynamics && !allParams ? DYNAMICS_WIDTH[p.builtinType!]
+  const width = detached ? "100%" : dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
     : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
   return (
     <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
