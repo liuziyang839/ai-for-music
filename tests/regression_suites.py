@@ -57,6 +57,7 @@ SUITES.extend(('ui_' + stem, ['node', str(Path('ui/tests') / f'{stem}.mjs')], No
 CASE_NAMES = {
     'ara': 'sdk ordinary reference_audio reference_regions_history reference_persistence reference_render_edit_stress production_ui real_plugins',
     'pitch_edit': 'detection_edits quantization modulation_formants routing_consonants time rubberband_curves host cache_recovery realtime production_ui',
+    'pitch_tune': 'state timing consistency synthetic controls cpu',
     'analysis': 'contracts melody rhythm key foundation application stretch polyphony poly_application sensitivity ui',
     'fader': 'undo realtime automation targets benchmark',
     'automation': 'contract off read touch latch write loop audio vst3 vst2 in_process_vst3 in_process_vst2 quality targets restrictions short delayed_vst3 delayed_vst2 stop_vst3 stop_vst2 fixture_trigger',
@@ -93,6 +94,7 @@ QUICK = {
     'ara': ('sdk', 'ordinary', 'reference_audio', 'real_plugins'),
     'pitch_engines': ('a-115-equivalent-48000',),
     'pitch_edit': ('detection_edits', 'host'),
+    'pitch_tune': ('state', 'timing', 'synthetic'),
     'analysis': ('contracts', 'melody', 'poly_application'),
     'polyphony_short': ('0', '8', '16', '24'),
     'isolation': ('integration.py',),
@@ -117,6 +119,7 @@ QUICK = {
 REALTIME = {
     'pitch_engines': ('*',),
     'pitch_edit': ('realtime',),
+    'pitch_tune': ('timing', 'consistency', 'cpu'),
     'analysis': ('foundation',),
     'webhost': ('*',),
     'pdc': ('*',),
@@ -138,6 +141,7 @@ REALTIME = {
 # Full defaults are exactly the starting HEAD's P1 list. P2 can also be selected
 # explicitly in full, and is always included in quick.
 EXTRA_SUITES = [
+    ('pitch_tune', [sys.executable, 'tests/test_pitch_tune.py'], 'pitch-tune-acceptance.json'),
     ('stems', [sys.executable, 'tests/test_stems.py', '--separation', '--stage', 'integration'],
      'stems-integration.json'),
     ('ai_players', [sys.executable, 'tests/test_ai_players.py', '--stage', 'C'],
@@ -158,7 +162,7 @@ REPORTS = {'sync': 'sync-native-verification.json', 'webhost': 'webhost-verifica
            'mcu': 'midi-learn.json', 'presets': 'presets-verification.json',
            'sync_ui': 'sync-large-ui-verification.json', 'ai_players': 'ai-players.json',
            'smart_tempo': 'smart-tempo.json', 'mix_assistant': 'mix-assistant.json'}
-CONTAINERS = {'builtin_dynamics': ('acceptance',), 'builtin_eq_meters': ('stageB', 'acceptance'),
+CONTAINERS = {'builtin_dynamics': ('acceptance',), 'builtin_eq_meters': ('stageB', 'acceptance'), 'pitch_tune': ('cases',),
               'sampler_drums': ('stageC', 'acceptance'), 'midi_tools': ('acceptance',),
               'midi_learn': ('stageA', 'cases'), 'mcu': ('stageB', 'cases'), 'basic': ('groups',),
               'ai_players': ('stageC', 'cases')}

@@ -268,3 +268,14 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Real-time Pitch Tune evaluation
+
+| Component | License and provenance |
+|---|---|
+| Vocadito | CC BY 4.0. Rachel M. Bittner, Katherine Pasalo, Juan José Bosch, Gabriel Meseguer-Brocal and David Rubinstein. The 40 released recordings and F0 annotations are used for offline evaluation. The archive has MD5 `dea40fd18f14d899643c4ba221b33a46`. [Dataset](https://doi.org/10.5281/zenodo.5578807), [paper](https://arxiv.org/abs/2110.05580), [license](https://creativecommons.org/licenses/by/4.0/) |
+| NumPy, SoundFile and libsndfile | Local offline evaluation only. [NumPy BSD-3-Clause](https://github.com/numpy/numpy/blob/main/LICENSE.txt), [SoundFile BSD-3-Clause](https://github.com/bastibe/python-soundfile/blob/master/LICENSE), [libsndfile LGPL-2.1-or-later](https://github.com/libsndfile/libsndfile/blob/master/COPYING) |
+
+The native detector and shifter are original code informed by the published
+YIN and pitch-synchronous waveform processing methods. [YIN paper](https://doi.org/10.1121/1.1458024),
+[PSOLA paper](https://doi.org/10.1016/0167-6393(90)90021-Z).

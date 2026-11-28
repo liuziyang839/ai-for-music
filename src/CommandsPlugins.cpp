@@ -3,6 +3,7 @@
 #include "Modulators.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
 #include "ParallelRacks.h"
@@ -185,6 +186,7 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == samplerType) xmlType = samplerType;
             else if (type == drumMachineType) xmlType = drumMachineType;
             else if (isBuiltinAnalysisType(type)) xmlType = builtinAnalysisType(type);
+            else if (type == pitchTuneType) xmlType = pitchTuneType;
             else if (isBuiltinDynamicsType(type)) {
                 for (auto kind : {builtin::DynamicsKind::limiter, builtin::DynamicsKind::gate,
                         builtin::DynamicsKind::saturator, builtin::DynamicsKind::multiband})
@@ -454,12 +456,17 @@ var Session::executePlugins(const String& method, const var& p) {
     auto* parentRack = parallelRackForPlugin(*plug);
     auto* rack = parallelRack(*plug);
     if ((parentRack || rack) && method != "plugin.parameters" && method != "plugin.telemetry"
-        && method != "plugin.analysis_subscribe" && method != "plugin.analysis_reset") {
+        && method != "plugin.analysis_subscribe" && method != "plugin.analysis_reset" && method != "plugin.pitch_tune_get") {
         if (auto* owner = deviceOwnerTrack(*plug))
             require(!isFreezing(*owner) && !isFrozenTrack(*owner), "Unfreeze the track before changing parallel racks");
         require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
     }
-    if (method == "plugin.telemetry") return isBuiltinAnalysis(*plug) ? builtinAnalysisStatistics(*plug) : builtinDynamicsStatistics(*plug);
+    if (method == "plugin.telemetry") {
+        if (isPitchTune(*plug)) return pitchTuneTelemetry(*plug, p);
+        return isBuiltinAnalysis(*plug) ? builtinAnalysisStatistics(*plug) : builtinDynamicsStatistics(*plug);
+    }
+    if (method == "plugin.pitch_tune_get" || method == "plugin.pitch_tune_set_midi_source")
+        return pitchTuneMidiSource(*plug, p, method == "plugin.pitch_tune_set_midi_source");
     if (method == "plugin.analysis_subscribe") return subscribeBuiltinAnalysis(*plug, p);
     if (method == "plugin.analysis_reset") return resetBuiltinAnalysis(*plug);
     if (method == "plugin.parameters") {
@@ -470,6 +477,7 @@ var Session::executePlugins(const String& method, const var& p) {
                 {"normalized", ap->getCurrentNormalisedValue()}, {"text", ap->getCurrentValueAsString()}, {"automated", ap->hasAutomationPoints()}});
             addBuiltinDynamicsParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addBuiltinAnalysisParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addPitchTuneParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addSamplerParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
@@ -570,7 +578,8 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
-        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isModernSampler(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
+        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isPitchTune(*plug) || isModernSampler(*plug))
+            return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");
         if (auto* owner = deviceOwnerTrack(*plug))
