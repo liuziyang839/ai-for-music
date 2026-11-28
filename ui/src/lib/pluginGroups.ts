@@ -19,6 +19,7 @@ const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:afm_gate", builtin: "afm_gate", name: "门限", manufacturer: "内置", category: "门限与齿音", instrument: false },
   { key: "builtin:afm_saturator", builtin: "afm_saturator", name: "饱和", manufacturer: "内置", category: "失真与饱和", instrument: false },
   { key: "builtin:afm_multiband", builtin: "afm_multiband", name: "多段压缩", manufacturer: "内置", category: "动态处理", instrument: false },
+  { key: "builtin:afm_pitch_tune", builtin: "afm_pitch_tune", name: "音高修正", manufacturer: "内置", category: "音高校正与检测", instrument: false },
   { key: "builtin:afm_spectral_eq", builtin: "afm_spectral_eq", name: "均衡器（频谱）", manufacturer: "内置", category: "均衡与滤波", instrument: false },
   { key: "builtin:afm_lufs", builtin: "afm_lufs", name: "LUFS 响度表", manufacturer: "内置", category: "分析与测量", instrument: false },
   { key: "builtin:afm_spectrum", builtin: "afm_spectrum", name: "频谱仪", manufacturer: "内置", category: "分析与测量", instrument: false },
