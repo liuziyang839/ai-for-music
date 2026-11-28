@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "BuiltinDynamics.h"
+#include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "DrumRack.h"
 #include "SamplerDSP.h"
@@ -29,7 +30,7 @@ String externalKey(const PluginDescription& desc) {
 }
 
 bool supportedBuiltin(const String& type) {
-    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || isModernSamplerType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
+    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == pitchTuneType || isModernSamplerType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
 }
@@ -280,6 +281,7 @@ ValueTree captureSound(te::Plugin& plugin) {
             properties.setProperty(property.name, property.value, nullptr);
         sound.addChild(properties, -1, nullptr);
         if (isModernSampler(plugin)) sound.addChild(captureSamplerAssets(plugin), -1, nullptr);
+        if (isPitchTune(plugin)) storePitchTunePresetRouting(plugin, sound);
     }
     ValueTree parameters("HOST_PARAMETERS");
     auto* ownerTrack = deviceOwnerTrack(plugin);
@@ -371,6 +373,7 @@ void applySound(te::Plugin& plugin, const ValueTree& sound, bool currentInstance
         }
         setBuiltinStateProperties(plugin, values, &undo);
         if (isModernSampler(plugin)) restoreSamplerAssets(plugin, sound.getChildWithName("SAMPLER_ASSETS"), project);
+        if (isPitchTune(plugin)) restorePitchTunePresetRouting(plugin, sound, undo);
     }
     plugin.setEnabled((bool)sound[te::IDs::enabled]);
     for (const auto& value : sound.getChildWithName("HOST_PARAMETERS")) {

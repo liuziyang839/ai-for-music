@@ -47,7 +47,7 @@ if ($AnalysisTests) {
     if ($LASTEXITCODE -ne 0) { throw 'Basic Pitch decoder test build failed.' }
 }
 if ($PitchTests) {
-    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMPitchEngineBench --parallel $Jobs
+    & $cmakeExe --build (Join-Path $projectRoot 'build') --target AFMPitchEngineBench AFMPitchTuneTest AFMPitchTuneNeuralTest --parallel $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'Pitch engine comparison build failed.' }
 }
 if ($AraTests) {

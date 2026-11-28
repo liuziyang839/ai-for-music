@@ -134,7 +134,7 @@ target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/Mess
     src/CommandsInstrument.cpp src/Jobs.cpp src/ExportAudio.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/SampleEditor.cpp src/SampleEditorDSP.cpp src/SampleEditorTimeline.cpp src/SampleEditorPlugin.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/FollowActions.cpp src/Harmony.cpp
     src/DrumRack.cpp src/DrumPattern.cpp src/MultiPattern.cpp src/SamplerDSP.cpp src/SyntheticDrums.cpp src/BuiltinDynamics.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinContinuity.cpp
-    src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/Modulators.cpp src/ParallelRacks.cpp src/RackZones.cpp
+    src/BuiltinAnalysis.cpp src/BuiltinAnalysisDSP.cpp src/PitchTune.cpp src/PitchTuneDSP.cpp src/Groove.cpp src/MidiTakes.cpp src/MidiRecall.cpp src/TrackVersions.cpp src/TrackMacros.cpp src/Modulators.cpp src/ParallelRacks.cpp src/RackZones.cpp
     src/Articulations.cpp src/ProjectRecovery.cpp src/Autosave.cpp src/MidiExchange.cpp src/MidiTools.cpp src/MidiExpressionEdits.cpp src/LogicalEditor.cpp src/Arpeggiator.cpp src/ChordPads.cpp
     tests/RecordingTestDevice.cpp tests/BuiltinHostBenchmark.cpp tests/isolation/EngineGate.cpp src/RemotePluginInstance.cpp src/PluginHost.cpp src/PluginIsolation.cpp
     src/PluginManagement.cpp)
@@ -229,6 +229,14 @@ target_link_libraries(AFMBuiltinDSPTest PRIVATE juce::juce_dsp juce::juce_audio_
 target_compile_definitions(AFMBuiltinDSPTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 if(MSVC)
     target_compile_options(AFMBuiltinDSPTest PRIVATE /utf-8 /W3)
+endif()
+add_executable(AFMPitchTuneTest EXCLUDE_FROM_ALL tests/PitchTuneDSPTest.cpp src/PitchTuneDSP.cpp)
+if(MSVC)
+    target_compile_options(AFMPitchTuneTest PRIVATE /utf-8 /W3)
+endif()
+if(WIN32)
+    add_executable(AFMPitchTuneNeuralTest EXCLUDE_FROM_ALL tests/eval/PitchTuneNeuralTest.cpp)
+    target_include_directories(AFMPitchTuneNeuralTest PRIVATE .deps/onnxruntime-win-x64-1.23.2/include)
 endif()
 juce_add_console_app(AFMMixAssistantTest PRODUCT_NAME "AFM Mix Assistant Test")
 target_sources(AFMMixAssistantTest PRIVATE tests/MixAssistantDSPTest.cpp src/MixAssistantDSP.cpp src/BuiltinDynamicsDSP.cpp src/BuiltinAnalysisDSP.cpp)

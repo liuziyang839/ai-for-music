@@ -14,6 +14,7 @@
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
 #include "Articulations.h"
@@ -295,6 +296,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerDrumRack(engine);
     registerBuiltinDynamics(engine);
     registerBuiltinAnalysis(engine);
+    registerPitchTune(engine);
     registerCueMix(engine);
     registerVcaEnvelopes(engine);
     registerRackMidiZone(engine);
@@ -765,7 +767,8 @@ bool Session::isReadOnly(const String& method) {
     if (method == "stems.models_status" || method == "stems.model_download") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_") && method != "analysis.song_apply") return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
-    if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset") return true;
+    if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset"
+        || method == "plugin.pitch_tune_get") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
