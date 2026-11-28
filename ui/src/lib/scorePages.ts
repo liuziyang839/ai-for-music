@@ -40,6 +40,7 @@ export interface ScoreHit {
   measureCount?: number; pitch?: number; notes?: ScoreNoteRef[];
 }
 
+const staffHeight = 40; // Four 10-unit spaces between the five staff lines.
 const keys = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
 const accidental: Record<number, string> = { [-2]: "bb", [-1]: "b", 0: "n", 1: "#", 2: "##" };
 const head = { normal: "", x: "/X2", diamond: "/D2", triangle: "/T2" };
@@ -144,7 +145,7 @@ function staffInk(staff: Staff, span: ScoreMeasureSpan) {
   for (const voice of measure.voices) for (const event of voice.events) for (const note of event.notes) {
     const { step, octave } = displayed(note, staff);
     const height = 5 * (lineIndex(step, octave) - clefBottom[staff.staff.clef]);
-    ink.above = Math.max(ink.above, height - 40 + 43);
+    ink.above = Math.max(ink.above, height - staffHeight + 43);
     ink.below = Math.max(ink.below, -height + 43);
   }
   variants.set(key, ink);
@@ -179,7 +180,7 @@ function systemPlans(score: ProjectScore, staves: Staff[], usableW: number, usab
     let y = railCount * 23 + (score.layout.barNumbers ? 15 : 0) + 6;
     const staffYs = staffBoxes.map(box => {
       const top = y + box.above;
-      y = top + 40 + box.below + 5;
+      y = top + staffHeight + box.below + 5;
       return top;
     });
     const scale = Math.min(1, room / used, (usableH - 8) / y);
@@ -320,7 +321,7 @@ function engrave(score: ProjectScore, staves: Staff[], plan: SystemPlan): Engrav
   const notes: ScorePageNote[] = [];
   const staffBoxes: ScorePageStaff[] = staves.map(({ part, staff, staffIndex }, s) => ({
     x: 0, y: plan.staffYs[s] - plan.staffInk[s].above, width: plan.width,
-    height: 40 + plan.staffInk[s].above + plan.staffInk[s].below,
+    height: staffHeight + plan.staffInk[s].above + plan.staffInk[s].below,
     trackId: part.trackId, staff: staffIndex, clef: staff.clef, measures: [],
   }));
   const visible = markKinds.filter(kind => plan.spans.some(span => score.bars[span.start].marks.some(mark => mark.kind === kind)));
@@ -407,7 +408,7 @@ function engrave(score: ProjectScore, staves: Staff[], plan: SystemPlan): Engrav
 function dimensions(layout: ProjectScore["layout"]) {
   let [widthMm, heightMm] = layout.paper === "letter" ? [215.9, 279.4] : [210, 297];
   if (layout.orientation === "landscape") [widthMm, heightMm] = [heightMm, widthMm];
-  const mm = 40 / layout.staffSizeMm;
+  const mm = staffHeight / layout.staffSizeMm;
   const width = widthMm * mm, height = heightMm * mm;
   const margins = { top: layout.marginsMm.top * mm, right: layout.marginsMm.right * mm,
     bottom: layout.marginsMm.bottom * mm, left: layout.marginsMm.left * mm };
@@ -415,7 +416,9 @@ function dimensions(layout: ProjectScore["layout"]) {
     usableW: width - margins.left - margins.right, usableH: height - margins.top - margins.bottom };
 }
 
-const systemGap = 20;
+const systemGap = staffHeight / 2;
+const maxSystemGapExpansion = 2 * staffHeight;
+const minJustifiedPageFill = .6;
 function titleArea(score: ProjectScore, usableH: number) {
   const layout = score.layout;
   const part = score.view.kind === "part" ? score.parts[0] : undefined;
@@ -485,15 +488,19 @@ export function createScorePageEngine() {
       const pages: ScorePage[] = [], pageCache: CachedPage[] = [];
       for (let i = 0; i < plans.length || !pages.length;) {
         const index = pages.length, from = i, reserve = index === 0 ? title.height : 0;
+        const capacity = size.usableH - reserve;
         let occupied = 0;
         while (i < plans.length) {
           const next = plans[i].height * plans[i].scale;
-          if (occupied + next + (i > from ? systemGap : 0) > size.usableH - reserve
+          if (occupied + next + (i > from ? systemGap : 0) > capacity
             && (i > from || reserve)) break;
           occupied += next + (i > from ? systemGap : 0); i++;
         }
-        const remainder = size.usableH - reserve - occupied;
-        const gap = systemGap + (i < plans.length && i - from > 1 ? remainder / (i - from - 1) : 0);
+        // Keep the page breaks picked at normal spacing. Any undistributed
+        // space stays below the last system.
+        const gaps = i - from - 1;
+        const justify = i < plans.length && gaps > 0 && occupied >= minJustifiedPageFill * capacity;
+        const gap = systemGap + (justify ? Math.min(maxSystemGapExpansion, (capacity - occupied) / gaps) : 0);
         let y = size.margins.top + reserve;
         const drawing: ScorePage["drawing"][number][] = [];
         const geometry = [];
