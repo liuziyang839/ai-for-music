@@ -103,6 +103,27 @@ def accuracy(frames, targets):
                 medianCents=float(np.median(errors)) if len(errors) else None)
 
 
+def stable_reference(times, truth):
+    annotated = midi(truth[:, 1])
+    interp = lambda delta: np.interp(times + delta, truth[:, 0], annotated, left=-1, right=-1)
+    reference = interp(0)
+    neighbors = np.stack([interp(delta) for delta in np.arange(-.06, .061, .01)])
+    # A stable note stays within a 25-cent range over 120 ms and on the same
+    # side of a chromatic boundary as its center.
+    stable = (neighbors.min(axis=0) > 0) & (np.ptp(neighbors, axis=0) <= .25)
+    stable &= np.all(np.rint(neighbors) == np.rint(reference), axis=0)
+    return np.where(stable, np.rint(reference), np.nan)
+
+
+def corpus_track(archive, name):
+    audio, rate = sf.read(io.BytesIO(archive.read(f'Audio/{name}.wav')), always_2d=True, dtype='float32')
+    audio = audio.mean(axis=1)
+    if rate != RATE:
+        audio = np.interp(np.arange(int(len(audio) * RATE / rate)) / RATE, np.arange(len(audio)) / rate, audio)
+    truth = np.loadtxt(io.BytesIO(archive.read(f'Annotations/F0/{name}_f0.csv')), delimiter=',')
+    return audio, truth
+
+
 def synthetic_accuracy(directory):
     audio, stable, boundaries = synthetic()
     result = {}
@@ -172,9 +193,11 @@ def controls(directory):
 
 def cpu(directory):
     audio = vowel(57.42 + .19 * np.sin(2 * np.pi * 5 * np.arange(2 * RATE) / RATE))
-    return {f'{mode}/{shift}': fixture(directory, audio, trace=False, retuneMs=0, latencyMode=mode,
-                                       transpose=5, formantShift=shift, repeat=35)[2]
-            for mode in (0, 1) for shift in (0, 5)}
+    cases = [(mode, shift, 5, f'{mode}/{shift}') for mode in (0, 1) for shift in (0, 5)]
+    cases.extend((mode, 0, 0, f'{mode}/correction') for mode in (0, 1))
+    return {name: fixture(directory, audio, trace=False, retuneMs=0, latencyMode=mode,
+                          transpose=transpose, formantShift=shift, repeat=35)[2]
+            for mode, shift, transpose, name in cases}
 
 
 def checked_archive(path, download):
@@ -196,11 +219,7 @@ def vocadito(directory, path, *, download=False, corrected=True):
     with checked_archive(path, download) as archive:
         for index in range(1, 41):
             name = f'vocadito_{index}'
-            audio, rate = sf.read(io.BytesIO(archive.read(f'Audio/{name}.wav')), always_2d=True, dtype='float32')
-            audio = audio.mean(axis=1)
-            if rate != RATE:
-                audio = np.interp(np.arange(int(len(audio) * RATE / rate)) / RATE, np.arange(len(audio)) / rate, audio)
-            truth = np.loadtxt(io.BytesIO(archive.read(f'Annotations/F0/{name}_f0.csv')), delimiter=',')
+            audio, truth = corpus_track(archive, name)
             modes = {}
             for mode in (0, 1):
                 output, trace, info = fixture(directory, audio, retuneMs=0, latencyMode=mode)
@@ -217,14 +236,7 @@ def vocadito(directory, path, *, download=False, corrected=True):
                             falseVoiced=int((~annotated & detected).sum()), referenceUnvoiced=int((~annotated).sum()))
                 if corrected:
                     frames = pyin(directory, output[info['latencySamples']:])
-                    interp = lambda delta: np.interp(frames[:, 0] + delta, truth[:, 0], midi(truth[:, 1]), left=-1, right=-1)
-                    reference = interp(0)
-                    neighbors = np.stack([interp(delta) for delta in np.arange(-.06, .061, .01)])
-                    # A stable note stays within a 25-cent range over 120 ms and on
-                    # the same side of a chromatic boundary as its center.
-                    stable = (neighbors.min(axis=0) > 0) & (np.ptp(neighbors, axis=0) <= .25)
-                    stable &= np.all(np.rint(neighbors) == np.rint(reference), axis=0)
-                    data['correction'] = accuracy(frames, np.where(stable, np.rint(reference), np.nan))
+                    data['correction'] = accuracy(frames, stable_reference(frames[:, 0], truth))
                 modes['quality' if mode else 'low'] = data
             tracks.append(dict(name=name, modes=modes))
     aggregate = {}

@@ -126,6 +126,15 @@ float DSP::SlopeGuard::process(float dry, float proposed, int64_t sample, int wi
     return previousOutput;
 }
 
+float DSP::LevelFollower::match(float dry, float wet, float step) noexcept {
+    dryPower += step * (dry * dry - dryPower);
+    wetPower += step * (wet * wet - wetPower);
+    // A rapidly changing LPC model can amplify a few periods. Follow the
+    // aligned source level so those transients cannot mask quiet voiced tails.
+    const float ceiling = 1.08f * dryPower + 1.e-9f;
+    return wetPower > ceiling ? wet * std::sqrt(ceiling / wetPower) : wet;
+}
+
 void DSP::prepare(double sampleRate) noexcept {
     rate = sampleRate;
     decimation = std::max(1, rounded(float(rate / 12000)));
@@ -144,14 +153,16 @@ void DSP::reset(int64_t timelineSample) noexcept {
     decimationCount = gridPhase(decimation);
     detectIn = (detectionHop - gridPhase(detectionHop)) % detectionHop + 1;
     publishIn = telemetryHop - gridPhase(telemetryHop);
-    note = -1;
+    note = pendingNote = -1;
+    pendingFrames = harmonicHold = 0;
     inputMidi = centre = targetMidi = -1;
     previousInput = lowpass = lowpass2 = filtered = hz = certainty = correction = phase = 0;
-    hzForShift = deltaHz = deltaTarget = wetGain = 0;
+    hzForShift = deltaHz = deltaTarget = wetGain = sourcePhase = grainMix = 0;
     activeNotes = 0;
     inverse.fill(0);
     envelope.fill(0);
     synthesis = {};
+    levels = {};
     for (auto& slope : slopes) slope.reset();
     envelopeGain = 1;
 }
@@ -200,8 +211,11 @@ void DSP::detect(const Values& v) noexcept {
     for (int j = 0; j < window; ++j) energy += x[j] * x[j];
     if (window >= int(analysisRate * .005) && first <= last && energy > window * 1.e-8f) {
         float accumulated = 0;
-        int chosen = 0, best = 0;
-        float chosenScore = 1;
+        int chosen = 0, best = 0, nearPrevious = 0;
+        float chosenScore = 1, previousScore = 1;
+        const int prior = hz > 0 && voicedFrames >= 2 ? rounded(float(analysisRate) / hz) : 0;
+        const int priorRadius = std::max(2, prior / 12);
+        const int priorEnd = std::min(last, prior + priorRadius);
         const auto troughScore = [&](int lag) {
             const float a = difference[size_t(lag-1)], b = difference[size_t(lag)], c = difference[size_t(lag+1)];
             const float curvature = a - 2*b + c;
@@ -222,16 +236,21 @@ void DSP::detect(const Values& v) noexcept {
             accumulated += error;
             difference[size_t(lag)] = accumulated > 1.e-12f ? error * float(lag) / accumulated : 1;
             const int trough = lag - 1;
-            if (chosen && trough > chosen * 4 + 3) break;
+            if (chosen && (trough > std::max(chosen * 4 + 3, priorEnd)
+                || (chosenScore < .022f && trough > priorEnd))) break;
             if (trough < first || difference[size_t(trough)] >= difference[size_t(trough-1)]
                 || difference[size_t(trough)] > difference[size_t(lag)]) continue;
             if (best == 0 || difference[size_t(trough)] < difference[size_t(best)]) best = trough;
             const auto score = troughScore(trough);
+            if (prior && std::abs(trough - prior) <= priorRadius && score < previousScore) {
+                previousScore = score;
+                nearPrevious = trough;
+            }
             if (!chosen && score < .18f) {
                 chosen = trough;
                 chosenScore = score;
-                if (score < .022f) break;
-            } else if (chosen) {
+                if (score < .022f && trough >= priorEnd) break;
+            } else if (chosen && chosenScore >= .022f && trough > chosen) {
                 // Strong overtones can create an early trough at half or a
                 // third of the period. Require a substantial improvement at
                 // the first integer multiple before preferring the longer lag.
@@ -239,11 +258,27 @@ void DSP::detect(const Values& v) noexcept {
                 if (harmonic >= 2 && harmonic <= 4 && std::abs(trough - harmonic * chosen) <= std::max(2, chosen / 8)
                     && score < chosenScore * .58f && chosenScore - score > .019f) {
                     chosen = trough;
-                    break;
+                    chosenScore = score;
+                    if (trough >= priorEnd) break;
                 }
             }
+            if (chosen && chosenScore < .022f && trough >= priorEnd) break;
         }
-        if (!chosen && best && difference[size_t(best)] < (voicedFrames ? .38f : .30f)) chosen = best;
+        if (!chosen && best && difference[size_t(best)] < (voicedFrames ? .38f : .30f)) {
+            chosen = best;
+            chosenScore = troughScore(best);
+        }
+        if (chosen && nearPrevious && nearPrevious != chosen) {
+            const float ratio = float(std::max(chosen, nearPrevious)) / float(std::min(chosen, nearPrevious));
+            const auto relation = rounded(ratio);
+            if (relation >= 2 && relation <= 4 && std::abs(ratio - relation) < .16f
+                && previousScore < .28f && previousScore < chosenScore + .12f) {
+                // A brief harmonic flip should not restart a mostly steady
+                // vowel. Accept a sustained change after two detection hops.
+                if (harmonicHold++ < 2) chosen = nearPrevious;
+                else harmonicHold = 0;
+            } else harmonicHold = 0;
+        } else harmonicHold = 0;
         if (chosen) {
             const float a = difference[size_t(chosen-1)], b = difference[size_t(chosen)], c = difference[size_t(chosen+1)];
             const float bend = a - 2*b + c;
@@ -260,6 +295,7 @@ void DSP::detect(const Values& v) noexcept {
         hz = 0;
         inputMidi = centre = -1;
         voicedFrames = held = 0;
+        harmonicHold = 0;
         note = -1;
     }
 }
@@ -342,10 +378,23 @@ void DSP::selectTarget(const Values& v, const Targets& targets) noexcept {
         const float hysteresis = .015f + .155f * std::min(1.0f, v[retuneMs] / 25);
         if (allowed(note) && best >= 0 && std::abs(float(note) - inputMidi) <= std::abs(float(best) - inputMidi) + hysteresis)
             best = note;
+        // Confirm a neighboring note near a boundary. A new harmony or MIDI
+        // restriction can invalidate the old target immediately.
+        if (held >= 3 && allowed(note) && best >= 0 && std::abs(best - note) == 1
+            && std::abs(inputMidi - .5f * float(best + note)) < .24f) {
+            if (pendingNote == best) ++pendingFrames;
+            else { pendingNote = best; pendingFrames = 1; }
+            if (pendingFrames < 3) best = note;
+        } else {
+            pendingNote = -1;
+            pendingFrames = 0;
+        }
     }
     if (best < 0) {
         targetMidi = -1;
         note = -1;
+        pendingNote = -1;
+        pendingFrames = 0;
         correction = deltaTarget = 0;
         held = 0;
         return;
@@ -368,6 +417,7 @@ void DSP::process(float* left, float* right, int count, const Values& v, const T
     const int delay = latencySamples(rate, v[latencyMode] >= .5f);
     const float inverseRate = float(1 / rate);
     const float wetStep = std::min(1.0f, 250 * inverseRate);
+    const float levelStep = std::min(1.0f, 125 * inverseRate);
     const float fullMix = v[mix] * .01f;
     const bool keepFormants = v[formant] >= .5f;
     const float formantSemitones = keepFormants ? v[formantShift] : 0;
@@ -395,11 +445,14 @@ void DSP::process(float* left, float* right, int count, const Values& v, const T
         if (shifted && hz > 0) hzForShift += .015f * (hz - hzForShift);
         deltaHz += .04f * (deltaTarget - deltaHz);
         float a = 0, b = 0, blend = 1;
+        float grainA = 0, grainB = 0, grainBlend = 0;
         float pitchGain = 1;
         if (shifted) {
             const float period = float(rate) / hzForShift;
             phase += deltaHz * inverseRate;
             phase -= std::floor(phase);
+            sourcePhase += hzForShift * inverseRate;
+            sourcePhase -= std::floor(sourcePhase);
             const float ceiling = std::min(period, float(delay - 2));
             a = (phase - std::ceil(phase - ceiling / period)) * period;
             b = a - period;
@@ -407,8 +460,27 @@ void DSP::process(float* left, float* right, int count, const Values& v, const T
             // Resampling up makes waveform slopes steeper. Apply proportional
             // headroom before the slew guard so harmonic peaks keep their shape.
             if (deltaHz > 0) pitchGain = hzForShift / (hzForShift + deltaHz);
+            const float ratio = (hzForShift + deltaHz) / hzForShift;
+            // For ordinary correction, keep the wave inside each grain at
+            // its original speed and place grain centres on the output period.
+            // Extreme shifts still use the LPC synthesis path.
+            const float wanted = keepFormants && std::abs(formantSemitones) < .01f
+                ? 1 - smooth(std::clamp((std::abs(ratio - 1) - .065f) * 15, 0.0f, 1.0f)) : 0;
+            grainMix += wetStep * (wanted - grainMix);
+            if (grainMix > 1.e-4f) {
+                const float combined = sourcePhase + phase;
+                const float outputPhase = combined - std::floor(combined);
+                const auto readAt = [&](float relativeCycle) {
+                    const float position = sourcePhase + relativeCycle / std::max(.1f, ratio);
+                    const float offset = (std::round(position) - position) * period;
+                    return offset <= ceiling ? offset : offset - period;
+                };
+                grainA = readAt(-outputPhase);
+                grainB = readAt(1 - outputPhase);
+                grainBlend = smooth(outputPhase);
+            }
         } else if (!active) {
-            phase = 0;
+            phase = sourcePhase = grainMix = 0;
             hzForShift = hz;
         }
         for (int channel = 0; channel < 2; ++channel) {
@@ -433,7 +505,13 @@ void DSP::process(float* left, float* right, int count, const Values& v, const T
                 }
             }
             synthesis[c][size_t(cursor) & (lpcOrder-1)] = wet;
-            const float output = slopes[c].process(dry, dry + wetGain * (pitchGain * wet - dry), cursor, slewWindow);
+            if (shifted && grainMix > 1.e-4f) {
+                const float first = interpolate(input[c], delay, grainA), second = interpolate(input[c], delay, grainB);
+                const float grains = first + grainBlend * (second - first);
+                wet += grainMix * (grains - wet);
+            }
+            const float matched = levels[c].match(dry, pitchGain * wet, levelStep);
+            const float output = slopes[c].process(dry, dry + wetGain * (matched - dry), cursor, slewWindow);
             if (channel == 0) left[i] = output;
             else if (right) right[i] = output;
         }

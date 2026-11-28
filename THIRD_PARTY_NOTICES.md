@@ -178,6 +178,7 @@ See `third_party/lame/LAME-LICENSE.txt` and `third_party/lame/LAME-LGPL.txt`.
 | Component | License and provenance |
 |---|---|
 | Vocadito | CC BY 4.0. Rachel M. Bittner, Katherine Pasalo, Juan José Bosch, Gabriel Meseguer-Brocal and David Rubinstein. The 40 released recordings and F0 annotations are used for offline evaluation. The archive has MD5 `dea40fd18f14d899643c4ba221b33a46`. [Dataset](https://doi.org/10.5281/zenodo.5578807), [paper](https://arxiv.org/abs/2110.05580), [license](https://creativecommons.org/licenses/by/4.0/) |
+| SwiftF0 0.3.0 | MIT, Copyright (c) 2025-2026 Lars Nieradzik. The upstream ONNX graph (135,090 bytes, SHA-256 `6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22`) is extracted from the pinned PyPI wheel to `.runtime/` for independent offline measurement and native bounded-lookahead trials. [Official release and license](https://github.com/lars76/swift-f0/tree/v0.3.0), [published wheel](https://pypi.org/project/swift-f0/0.3.0/#files) |
 | NumPy, SoundFile and libsndfile | Local offline evaluation only. [NumPy BSD-3-Clause](https://github.com/numpy/numpy/blob/main/LICENSE.txt), [SoundFile BSD-3-Clause](https://github.com/bastibe/python-soundfile/blob/master/LICENSE), [libsndfile LGPL-2.1-or-later](https://github.com/libsndfile/libsndfile/blob/master/COPYING) |
 
 The native detector and shifter are original code informed by the published

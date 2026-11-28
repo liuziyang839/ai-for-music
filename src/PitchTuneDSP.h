@@ -80,9 +80,14 @@ private:
         float process(float dry, float proposed, int64_t sample, int window) noexcept;
         void reset() noexcept;
     };
+    struct LevelFollower {
+        float dryPower = 0, wetPower = 0;
+        float match(float dry, float wet, float step) noexcept;
+    };
     std::array<Ring, 2> input{}, residual{};
     std::array<FilterState, 2> synthesis{};
     std::array<SlopeGuard, 2> slopes;
+    std::array<LevelFollower, 2> levels{};
     std::array<float, analysisSize * 2> analysis{};
     std::array<float, analysisSize / 2> difference{};
     Coefficients inverse{}, envelope{};
@@ -90,11 +95,12 @@ private:
     int64_t cursor = 0;
     int analysisAt = 0, analysisCount = 0, decimation = 4, decimationCount = 0;
     int detectionHop = 240, telemetryHop = 480, detectIn = 0, publishIn = 0, slopeWindow = 48;
-    int held = 0, note = -1, voicedFrames = 0, missedFrames = 0;
+    int held = 0, note = -1, pendingNote = -1, pendingFrames = 0, voicedFrames = 0, missedFrames = 0;
+    int harmonicHold = 0;
     double rate = 48000, analysisRate = 12000;
     float previousInput = 0, lowpass = 0, lowpass2 = 0, filtered = 0, lowpassStep = .3f;
     float hz = 0, inputMidi = -1, certainty = 0, centre = -1, correction = 0, phase = 0;
-    float hzForShift = 0, deltaHz = 0, deltaTarget = 0, wetGain = 0;
+    float hzForShift = 0, deltaHz = 0, deltaTarget = 0, wetGain = 0, sourcePhase = 0, grainMix = 0;
     float envelopeGain = 1;
     uint16_t activeNotes = 0;
     float targetMidi = -1;
