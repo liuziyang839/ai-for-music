@@ -8,6 +8,7 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+#include "ScoreFileSave.h"
 
 namespace juce { void setWebView2ZoomFactor(double); } // defined by cmake/juce-webview-zoom.patch
 
@@ -109,6 +110,9 @@ WebBrowserComponent::Options WebHost::options() {
         .withNativeFunction("afm_request", [this](const Array<var>& args, Completion complete) {
             const auto request = args.size() == 1 ? args[0] : var();
             if (request["method"].toString() == "file.save_text") { saveText(request, std::move(complete)); return; }
+            if (request["method"].toString() == "file.save_binary" || request["method"].toString() == "file.save_score_batch") {
+                saveScoreFiles(request, request["method"].toString() == "file.save_score_batch", std::move(complete)); return;
+            }
             if (request["method"].toString() == "session.sync") incrementalState = true;
             const auto response = session.request(request, Session::Source::ui);
             // A module script can complete the initial handshake before the page's
@@ -189,6 +193,31 @@ void WebHost::saveText(const var& request, Completion complete) {
                 MessageManager::callAsync([safe] { if (safe) safe->chooser.reset(); });
             });
     } catch (const std::exception& e) { reply(false, var(), e.what()); }
+}
+void WebHost::saveScoreFiles(const var& request, bool batch, Completion complete) {
+    auto reply = [this, request, complete](bool ok, const var& result, const String& error = {}) {
+        complete(object({{"id", request["id"]}, {"ok", ok}, {"revision", session.revision}, {"result", result}, {"error", error}}));
+    };
+    try {
+        require(!chooser, "Another file dialog is open");
+        auto files = batch ? scoreFiles::decodeBatch(request["params"])
+            : std::vector<scoreFiles::Export>{ scoreFiles::decode(request["params"], true) };
+        chooser = std::make_unique<FileChooser>(batch ? "Choose score export folder" : "Save PDF score",
+            batch ? session.projectFolder : session.projectFolder.getChildFile(scoreFiles::filename(files.front())), batch ? "*" : "*.pdf");
+        const int flags = batch ? FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories
+            : FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting;
+        SafePointer<WebHost> safe(this);
+        chooser->launchAsync(flags, [safe, batch, files = std::move(files), reply](const FileChooser& fc) {
+            if (!safe) return;
+            try {
+                const auto file = fc.getResult();
+                reply(true, file == File() ? object({{"cancelled", true}}) : batch
+                    ? scoreFiles::saveBatch(safe->session, files, file, true)
+                    : scoreFiles::save(safe->session, files.front(), file, true));
+            } catch (const std::exception& error) { reply(false, var(), error.what()); }
+            MessageManager::callAsync([safe] { if (safe) safe->chooser.reset(); });
+        });
+    } catch (const std::exception& error) { reply(false, var(), error.what()); }
 }
 void WebHost::dialog(const Array<var>& args, Completion complete) {
     if (args.size() != 1 || chooser) { complete(var()); return; }

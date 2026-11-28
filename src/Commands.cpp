@@ -2,6 +2,8 @@
 #include "Commands.h"
 #include "ProjectLifecycle.h"
 #include "TextSave.h"
+#include "ScoreSettings.h"
+#include "ScoreFileSave.h"
 #include "CueMix.h"
 #include "BuiltinContinuity.h"
 #include "MultiPattern.h"
@@ -47,6 +49,15 @@ var Session::execute(const String& method, const var& p) {
         require(File::isAbsolutePath(path), "Test path must be absolute");
         return saveTextFile(*this, p, File(path));
     }
+    if (method == "file.save_binary" || method == "file.save_score_batch") {
+        require(JUCEApplicationBase::getCommandLineParameterArray().contains("--test-inputs"), "Score export requires the desktop save dialog");
+        if (!p.hasProperty("testPath") || p["testPath"].toString().isEmpty()) return object({{"cancelled", true}});
+        const auto path = stringField(p, "testPath");
+        require(File::isAbsolutePath(path), "Test path must be absolute");
+        return method == "file.save_binary" ? scoreFiles::save(*this, scoreFiles::decode(p, true), File(path), false)
+            : scoreFiles::saveBatch(*this, scoreFiles::decodeBatch(p), File(path), false);
+    }
+    if (method.startsWith("score.")) return scoreSettings::command(*this, method, p);
     if (method.startsWith("mix.")) return executeMixAssistant(method, p);
     if (method.startsWith("players.")) return aiPlayers->command(method, p);
     if (method.startsWith("stems.")) return executeSeparation(method, p);

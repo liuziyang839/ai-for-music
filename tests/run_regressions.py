@@ -19,7 +19,7 @@ import zipfile
 from acceptance_results import summarize_results
 from realtime_lock import RealtimeLock, default_lock_path
 from regression_flakiness import investigate
-from regression_suites import (SUITES, EXTRA_SUITES, CASE_NAMES, QUICK, REALTIME, REPORTS,
+from regression_suites import (SUITES, EXTRA_SUITES, SPECIALIZED_SUITES, CASE_NAMES, QUICK, REALTIME, REPORTS,
                                CONTAINERS, case_rows, selected_cases, is_realtime)
 from regression_worker import SuiteWorkspace
 
@@ -98,7 +98,7 @@ def suite_groups(name, command, tier):
 
 
 def select_suites(tier, only, skip):
-    catalog = SUITES + EXTRA_SUITES
+    catalog = SUITES + EXTRA_SUITES + SPECIALIZED_SUITES
     known = {name for name, _, _ in catalog}
     only_names = {value for item in (only or []) for value in item.split(',') if value}
     skip_names = {value for item in (skip or []) for value in item.split(',') if value}
@@ -107,7 +107,7 @@ def select_suites(tier, only, skip):
         raise ValueError('Unknown suites: ' + ', '.join(sorted(unknown)))
     if only_names & skip_names:
         raise ValueError('Suites occur in both --only and --skip')
-    defaults = SUITES if tier == 'full' else catalog
+    defaults = SUITES if tier == 'full' else SUITES + EXTRA_SUITES
     selected = [suite for suite in (catalog if only_names else defaults)
                 if (not only_names or suite[0] in only_names) and suite[0] not in skip_names]
     if not selected:

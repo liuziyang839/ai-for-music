@@ -148,9 +148,14 @@ audio datasets are outside the application bundle.
 
 The score editor draws notation with VexFlow 5.2.0 (`vexflow` on npm, pinned exactly in
 `ui/package.json`), MIT License; the full text is in [third_party/vexflow/LICENSE](third_party/vexflow/LICENSE).
-The `vexflow/bravura` entry embeds two fonts as data URIs: Bravura (Steinberg Media
-Technologies GmbH) and Academico (VexFlow's text font), both under the SIL Open Font
-License 1.1. The fonts are used unmodified and are only loaded when the score tab opens.
+The `vexflow/bravura` entry embeds Bravura, Academico and Academico Bold. Bravura is
+copyright © 2019 Steinberg Media Technologies GmbH with Reserved Font Name "Bravura".
+Academico is copyright © 2022 Steinberg Media Technologies GmbH with Reserved Font Name
+"Academico". Both faces are under the SIL Open Font License 1.1 reproduced below.
+Project score pages also use selected metrics and SVG path outlines from those same
+bundled faces in `ui/src/lib/scoreGlyphs.ts`. These outlines are drawing data shared by SVG
+and PDF export. [Bravura license](https://github.com/vexflow/vexflow-fonts/blob/main/bravura/LICENSE.txt),
+[Academico license](https://github.com/vexflow/vexflow-fonts/blob/main/academico/LICENSE.txt).
 
 ## LAME 3.100
 
@@ -172,3 +177,94 @@ See `third_party/lame/LAME-LICENSE.txt` and `third_party/lame/LAME-LGPL.txt`.
 | GuitarSet 1.1.0 | CC BY 4.0. Qingyang Xi, Rachel M. Bittner, Johan Pauwels, Xuzhou Ye and Juan P. Bello. Evaluation uses the released mono microphone recordings and timing/chord annotations. [Zenodo 3371780](https://zenodo.org/records/3371780) |
 | POP909 | The source repository carries MIT. Arrangements are based on existing compositions whose underlying rights are separate. MIDI excerpts and annotations are used for local offline rendering and metrics. [Dataset repository](https://github.com/music-x-lab/POP909-Dataset), [dataset paper](https://arxiv.org/abs/2008.07142) |
 | mir_eval, PyTorch, TorchAudio, librosa | Offline metric, export and reference tools. [mir_eval MIT](https://github.com/mir-evaluation/mir_eval/blob/0.8.2/LICENSE), [PyTorch BSD-3-Clause](https://github.com/pytorch/pytorch/blob/v2.6.0/LICENSE), [TorchAudio BSD-2-Clause](https://github.com/pytorch/audio/blob/v2.6.0/LICENSE), [librosa ISC](https://github.com/librosa/librosa/blob/0.11.0/LICENSE.md) |
+
+## SIL Open Font License for the score engraving fonts
+
+```
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
