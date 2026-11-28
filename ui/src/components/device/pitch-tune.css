@@ -1,0 +1,36 @@
+.ptune { gap: 9px; }
+.ptune-top { display: flex; gap: 10px; min-height: 150px; flex: 1; }
+.ptune-graph { min-height: 150px; }
+.ptune-now { width: 148px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border-radius: var(--dev-r); background: var(--dev-display); box-shadow: inset 0 0 0 1px var(--dev-display-edge); padding: 8px 10px; }
+.ptune-note { font: 650 30px/1 var(--font); color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.ptune-cents { position: relative; width: 100%; height: 22px; margin-top: 4px; }
+.ptune-cents::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--dev-warn) 0%, var(--dev-grid-strong) 30%, var(--dev-ok) 40%, var(--dev-ok) 60%, var(--dev-grid-strong) 70%, var(--dev-warn) 100%); opacity: .55; }
+.ptune-cents-zero { position: absolute; left: 50%; top: 2px; width: 1px; height: 12px; background: var(--text-2); }
+.ptune-cents b { position: absolute; top: 1px; width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: var(--dev-warn); transition: left 60ms linear; }
+.ptune-cents b.ok { background: var(--dev-ok); }
+.ptune-cents span { position: absolute; top: 14px; font: 8.5px var(--mono); color: var(--dev-axis); transform: translateX(-50%); }
+.ptune-cents span:nth-of-type(1) { left: 6%; } .ptune-cents span:nth-of-type(2) { left: 50%; } .ptune-cents span:nth-of-type(3) { left: 94%; }
+.ptune-now small { font: 10px var(--mono); color: var(--text-3); white-space: nowrap; }
+
+.ptune-scale { display: flex; align-items: center; gap: 12px; flex: none; }
+.ptune-keys { position: relative; width: 216px; height: 44px; flex: none; }
+.ptune-key { position: absolute; top: 0; width: 30px; height: 44px; margin: 0; padding: 0 0 4px; border: 0; border-radius: 0 0 4px 4px;
+  display: flex; align-items: flex-end; justify-content: center;
+  background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 0 0 0 1px var(--dev-display-edge);
+  color: var(--text-3); font: 9.5px var(--font); cursor: pointer; }
+.ptune-key.black { z-index: 1; width: 22px; height: 28px; background: var(--dev-display); color: var(--dev-axis); font-size: 8.5px; }
+.ptune-key.in { background: color-mix(in srgb, var(--accent) 30%, var(--panel)); color: var(--text); }
+.ptune-key.black.in { background: color-mix(in srgb, var(--accent) 55%, var(--dev-display)); color: var(--text); }
+.ptune-key.byp { background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--text) 22%, transparent) 4px 5px); color: var(--text-3); text-decoration: line-through; }
+.ptune-key.live { box-shadow: inset 0 0 0 2px var(--accent), 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ptune-key:hover { filter: brightness(1.15); }
+.ptune-scale-hint { font-size: 10.5px; color: var(--text-3); }
+
+.ptune-controls { flex-wrap: wrap; row-gap: 8px; }
+.ptune-src { min-width: 250px; }
+.ptune-row { align-items: center; gap: 6px; }
+.ptune-row .input { height: 24px; min-width: 96px; font-size: 11.5px; }
+.ptune-note-line { font-size: 10.5px; color: var(--text-3); line-height: 1.4; max-width: 230px; }
+.ptune-input .dev-seg button { padding: 0 6px; }
