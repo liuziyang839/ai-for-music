@@ -13,6 +13,7 @@ import { backend, cmd, findSceneCell, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import { Select } from "./Select";
 import { ScoreLookPicker } from "./ScoreLook";
+import { openScoreBook } from "./ScoreBook";
 import { useTheme } from "../lib/theme";
 import "./score.css";
 import { VexFlow } from "vexflow/bravura";
@@ -68,7 +69,7 @@ export default function Score() {
   const found = all.find(({ clip }) => clip.type === "midi" && (clip.id === selection[0] || (!selection.length && clip.id === editClipId)))
     ?? (cell?.clip.type === "midi" ? { clip: cell.clip, track: session?.tracks.find((t) => t.id === cell.trackId) } : undefined);
   if (!session) return null;
-  if (!found?.clip || !found.track) return <div className="score-empty"><I.Note size={22} /><strong>选择一个 MIDI 片段</strong><span>乐谱会显示它的音符，可以直接在谱上修改，并导出 MusicXML。</span></div>;
+  if (!found?.clip || !found.track) return <div className="score-empty"><I.Note size={22} /><strong>选择一个 MIDI 片段</strong><span>乐谱会显示它的音符，可以直接在谱上修改，并导出 MusicXML。</span><button type="button" className="btn small" onClick={openScoreBook}>整工程总谱和分谱…</button></div>;
   if (found.clip.looped) return <div className="score-empty"><strong>这是一个循环片段</strong><span>请选择未循环的 MIDI 片段来显示乐谱。</span></div>;
   return <ScoreEditor key={found.clip.id} clip={found.clip} trackId={found.track.id} trackName={found.track.name} session={session} scene={!!cell} />;
 }
@@ -419,6 +420,7 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
       <button type="button" ref={lookButton} className={"btn flat icon small" + (lookOpen ? " on" : "")} aria-label="乐谱配色" aria-expanded={lookOpen} title="乐谱配色：跟随主题、白纸或自定义"
         onClick={() => setLookOpen((v) => !v)}><I.Palette size={13} /></button>
       <button type="button" className="btn small" title="导出 MusicXML，可在 MuseScore、Sibelius、Dorico 等打谱软件中打开" onClick={() => void exportXml()}><I.Export size={12} />导出 MusicXML</button>
+      <button type="button" className="btn small" title="把整个工程排成总谱和分谱，导出 PDF 或 MusicXML" onClick={openScoreBook}><I.Note size={12} />总谱 / 分谱</button>
     </div>
     {lookOpen && <div className="score-look-pop" ref={lookPop} role="dialog" aria-label="乐谱配色">
       <div className="score-look-title">乐谱配色<button type="button" className="btn flat icon small" aria-label="关闭" onClick={() => setLookOpen(false)}><I.X size={11} /></button></div>
