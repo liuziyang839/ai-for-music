@@ -129,7 +129,7 @@ juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Mus
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
 target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/MessageThreadDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
-    src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/TrackFolders.cpp src/VcaControls.cpp src/CueMix.cpp
+    src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/FontOutlines.cpp src/TrackFolders.cpp src/VcaControls.cpp src/CueMix.cpp
     src/CommandsClips.cpp src/RangeEdits.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp src/SampleLibrary.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/ExportAudio.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/SampleEditor.cpp src/SampleEditorDSP.cpp src/SampleEditorTimeline.cpp src/SampleEditorPlugin.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/FollowActions.cpp src/Harmony.cpp
@@ -162,7 +162,7 @@ set_source_files_properties(.deps/rubberband-4.0.0/single/RubberBandSingle.cpp P
 set_source_files_properties(src/LocalInference.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/.deps/onnxruntime-win-x64-1.23.2/include")
 target_link_libraries(AIForMusic PRIVATE bcrypt tracktion::tracktion_engine tracktion::tracktion_graph
     tracktion::tracktion_core juce::juce_audio_utils juce::juce_audio_processors
-    juce::juce_gui_extra juce::juce_dsp juce::juce_cryptography juce_ara_sdk avrt psapi dbghelp dxgi d3d12)
+    juce::juce_gui_extra juce::juce_dsp juce::juce_cryptography juce_ara_sdk avrt psapi dbghelp dxgi d3d12 dwrite)
 if(MSVC)
     target_compile_options(AIForMusic PRIVATE /utf-8 /bigobj /W3 /Zi)
     target_link_options(AIForMusic PRIVATE /DEBUG /OPT:REF /OPT:ICF)

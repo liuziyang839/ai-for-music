@@ -3,6 +3,7 @@ import { keyFifths, spellPitch } from "./notation";
 import { drumDisplayPitch, scoreDrum } from "./scoreInstruments";
 import { scoreMeasureSpans } from "./scoreModel";
 import type { ProjectScore, ProjectScorePart, ScoreMark } from "./scoreModel";
+import { scoreInstrumentNames } from "./scoreTextContent";
 
 const chordKinds: Record<string, string> = {
   major: "major", minor: "minor", diminished: "diminished", augmented: "augmented",
@@ -41,13 +42,16 @@ function markXml(mark: ScoreMark, offset: number, fifths: number, transpose: num
   }
   if (mark.kind === "rehearsal") return '<direction placement="above"><direction-type><rehearsal>'
     + xml(mark.name) + "</rehearsal></direction-type>" + position + "</direction>";
-  return '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>'
+  return '<direction placement="above">'
+    + (mark.text ? "<direction-type><words>" + xml(mark.text) + "</words></direction-type>" : "")
+    + '<direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>'
     + mark.bpm + "</per-minute></metronome></direction-type>" + position + '<sound tempo="' + mark.bpm + '"/></direction>';
 }
 
 const drumInstrument = (id: string, pitch: number) => id + "-D" + pitch;
-function scorePartDefinition(part: ProjectScorePart, id: string) {
+function scorePartDefinition(part: ProjectScorePart, id: string, mode: ProjectScore["layout"]["instrumentNames"]) {
   const instrumentName = part.instrument.id === "treble" ? part.trackName : part.instrument.name;
+  const display = scoreInstrumentNames(part.trackName, part.settings, part.instrument, mode);
   let instruments = "", midi = "";
   if (part.instrument.id === "drums") {
     const pitches = new Set<number>();
@@ -61,8 +65,8 @@ function scorePartDefinition(part: ProjectScorePart, id: string) {
   } else {
     instruments = '<score-instrument id="' + id + '-I1"><instrument-name>' + xml(instrumentName) + "</instrument-name></score-instrument>";
   }
-  return '<score-part id="' + id + '"><part-name>' + xml(part.trackName || instrumentName) + "</part-name><part-abbreviation>"
-    + xml(part.instrument.abbreviation) + "</part-abbreviation>" + instruments + midi + "</score-part>";
+  return '<score-part id="' + id + '"><part-name>' + xml(display.name) + "</part-name><part-abbreviation>"
+    + xml(display.abbreviation) + "</part-abbreviation>" + instruments + midi + "</score-part>";
 }
 
 function partList(score: ProjectScore) {
@@ -76,7 +80,7 @@ function partList(score: ProjectScore) {
       result += '<part-group number="1" type="start"><group-name>' + xml(settings.group) + "</group-name><group-symbol>"
         + settings.groupSymbol + "</group-symbol><group-barline>" + (settings.connectBarlines ? "yes" : "no") + "</group-barline></part-group>";
     }
-    for (; i < end; i++) result += scorePartDefinition(score.parts[i], "P" + (i + 1));
+    for (; i < end; i++) result += scorePartDefinition(score.parts[i], "P" + (i + 1), score.layout.instrumentNames);
     if (grouped) result += '<part-group number="1" type="stop"/>';
   }
   return result + "</part-list>";

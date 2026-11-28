@@ -11,7 +11,7 @@ export type ScoreView = { kind: "score" } | { kind: "part"; trackId: string };
 export type ScoreRange = { startBeat: number; endBeat: number };
 export type ScoreNoteRef = { trackId: string; clipId: string; noteIndex: number; noteKey: string; sourceIndex?: number };
 export type ScoreMark =
-  | { kind: "tempo"; tick: number; bpm: number }
+  | { kind: "tempo"; tick: number; bpm: number; text?: string }
   | { kind: "rehearsal"; tick: number; name: string }
   | { kind: "chord"; tick: number; chord: HarmonyChord };
 export interface ProjectScoreBar {
@@ -48,7 +48,7 @@ export const DEFAULT_SCORE_LAYOUT: ScorePageLayout = {
   title: "", subtitle: "", composer: "", arranger: "",
   paper: "a4", orientation: "portrait", marginsMm: { top: 13, bottom: 13, left: 13, right: 13 },
   staffSizeMm: 5.5, firstSystemIndentMm: 4, barNumbers: -1,
-  pitch: "written", showChords: true, showRehearsal: true, showTempo: true, multiMeasureRests: true,
+  pitch: "written", instrumentNames: "zh", showChords: true, showRehearsal: true, showTempo: true, multiMeasureRests: true,
 };
 
 export function getScoreTracks(session: ScoreSession, settings = session.score ?? EMPTY_SCORE_SETTINGS) {
@@ -62,6 +62,13 @@ export function getScoreTracks(session: ScoreSession, settings = session.score ?
       splitPitch: 60, voiceThresholdBeats: 0, ...settings.tracks[track.id],
     } satisfies ScoreTrackSettings,
   })).sort((a, b) => (order.get(a.track.id) ?? Infinity) - (order.get(b.track.id) ?? Infinity));
+}
+
+export function scoreViewSettings(session: ScoreSession, settings: ScoreSettings, view: ScoreView,
+  tracks = getScoreTracks(session, settings)) {
+  const active = tracks.filter(t => t.settings.included && (view.kind === "score" || view.trackId === t.track.id));
+  const override = view.kind === "part" ? active[0]?.settings.partLayout : undefined;
+  return { active, layout: { ...DEFAULT_SCORE_LAYOUT, title: session.projectName, ...settings.layout, ...override } };
 }
 
 const ticks = (beat: number) => Math.round(beat * TICKS_PER_BEAT);
@@ -110,10 +117,7 @@ export function createScoreModelCache(): ScoreModelCache {
   return {
     clear() { cache.clear(); lastBars = []; },
     build(session, { settings = session.score ?? EMPTY_SCORE_SETTINGS, view = { kind: "score" } as const, range } = {}) {
-      const tracks = getScoreTracks(session, settings);
-      const active = tracks.filter(t => t.settings.included && (view.kind === "score" || view.trackId === t.track.id));
-      const override = view.kind === "part" ? active[0]?.settings.partLayout : undefined;
-      const layout = { ...DEFAULT_SCORE_LAYOUT, title: session.projectName, ...settings.layout, ...override };
+      const { active, layout } = scoreViewSettings(session, settings, view);
       const projectEnd = session.tracks.reduce((end, t) => t.clips.reduce((m, c) => Math.max(m, c.startBeat + c.lengthBeats), end), session.lengthBeats);
       if (range && (!Number.isFinite(range.startBeat) || !Number.isFinite(range.endBeat) || range.startBeat < 0 || range.endBeat <= range.startBeat))
         throw new RangeError("Invalid score range");
@@ -132,9 +136,9 @@ export function createScoreModelCache(): ScoreModelCache {
       const marks: ScoreMark[] = [];
       if (layout.showTempo) {
         const initial = atOrBefore(tempos, offsetTick / TICKS_PER_BEAT, t => t.beat);
-        marks.push({ kind: "tempo", tick: 0, bpm: initial?.bpm ?? session.bpm });
+        marks.push({ kind: "tempo", tick: 0, bpm: initial?.bpm ?? session.bpm, text: initial?.text });
         for (const tempo of tempos) if (ticks(tempo.beat) > offsetTick)
-          marks.push({ kind: "tempo", tick: ticks(tempo.beat) - offsetTick, bpm: tempo.bpm });
+          marks.push({ kind: "tempo", tick: ticks(tempo.beat) - offsetTick, bpm: tempo.bpm, text: tempo.text });
       }
       if (layout.showRehearsal) for (const marker of session.markers ?? [])
         marks.push({ kind: "rehearsal", tick: ticks(marker.startBeat) - offsetTick, name: marker.name });

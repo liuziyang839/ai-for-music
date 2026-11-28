@@ -4,10 +4,13 @@ import type { ScoreEvent, ScoreMeasure } from "./notation";
 import { drumDisplayPitch, scoreDrum } from "./scoreInstruments";
 import type { ScoreClef } from "./scoreInstruments";
 import { createScoreModelCache, scoreMeasureSpans } from "./scoreModel";
-import type { ProjectScore, ProjectScorePart, ProjectScoreStaff, ScoreBuildOptions, ScoreMark, ScoreMeasureSpan, ScoreNoteRef, ScoreSession } from "./scoreModel";
-import { ScoreVectorContext, scoreSvg, scoreText, scoreTextWidth, withScoreMetrics } from "./scoreVector";
+import type { ProjectScore, ProjectScorePart, ProjectScoreStaff, ScoreBuildOptions, ScoreMeasureSpan, ScoreNoteRef, ScoreSession } from "./scoreModel";
+import { ScoreVectorContext, scoreSvg, scoreText, scoreTextWidth, scoreGlyphVersion, withScoreMetrics } from "./scoreVector";
 import type { ScoreVectorNode } from "./scoreVector";
+import { scoreHeaderText, scoreInstrumentNames, scoreMarkText } from "./scoreTextContent";
 
+export { collectScoreText, ensureScoreGlyphs, prepareScoreGlyphs } from "./scoreFonts";
+export type { ScoreTextCodepoints } from "./scoreFonts";
 export { buildProjectScore, createScoreModelCache, DEFAULT_SCORE_LAYOUT, EMPTY_SCORE_SETTINGS, getScoreTracks, scoreMeasureSpans } from "./scoreModel";
 export type { ProjectScore, ScoreBuildOptions, ScoreNoteRef, ScoreRange, ScoreSession, ScoreView } from "./scoreModel";
 export { GM_SCORE_DRUMS, SCORE_INSTRUMENTS, registerScoreFallbackFont };
@@ -53,7 +56,7 @@ interface SystemPlan {
 }
 interface Engraved { drawing: ScoreVectorNode; geometry: ScorePageSystem }
 type CachedSystem = { key: string; engraved: Engraved };
-type CachedPage = { key: string; svg: string };
+type CachedPage = { key: string; svg: string; header: ScoreVectorNode };
 const idFor = new WeakMap<object, number>();
 let nextObjectId = 0;
 function objectId(value: object) {
@@ -113,22 +116,11 @@ function inlineSignatures(score: ProjectScore, staves: Staff[], bar: number) {
   });
 }
 
-function chordText(chord: Extract<ScoreMark, { kind: "chord" }>["chord"], transpose: number) {
-  if (!transpose) return chord.symbol;
-  const names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-  const name = (pitch: number) => names[((pitch - transpose) % 12 + 12) % 12];
-  const quality = chord.symbol.replace(/^[A-G][#b♯♭]?/, "").replace(/\/[A-G][#b♯♭]?$/, "");
-  return name(chord.root) + quality + (chord.bass === null ? "" : "/" + name(chord.bass));
-}
-const markText = (mark: ScoreMark, transpose: number) => mark.kind === "tempo" ? "♩ = " + Math.round(mark.bpm * 10) / 10
-  : mark.kind === "chord" ? chordText(mark.chord, transpose) : mark.name;
 const markKinds = ["rehearsal", "tempo", "chord"] as const;
 const markTranspose = (score: ProjectScore) => score.view.kind === "part" ? score.parts[0]?.transpose.chromatic ?? 0 : 0;
-function partLabel(part: ProjectScorePart, full: boolean) {
-  const name = part.trackName || part.instrument.name;
-  if (full || part.instrument.id === "treble") return name;
-  return name.startsWith(part.instrument.name)
-    ? part.instrument.abbreviation + name.slice(part.instrument.name.length) : part.instrument.abbreviation;
+function partLabel(score: ProjectScore, part: ProjectScorePart, full: boolean) {
+  const names = scoreInstrumentNames(part.trackName, part.settings, part.instrument, score.layout.instrumentNames);
+  return full ? names.name : names.abbreviation;
 }
 
 function spanWidth(score: ProjectScore, staves: Staff[], span: ScoreMeasureSpan) {
@@ -137,7 +129,7 @@ function spanWidth(score: ProjectScore, staves: Staff[], span: ScoreMeasureSpan)
   const width = staves.reduce((w, s) => Math.max(w, contentWidth(s.staff.measures[start], s.staff.clef === "percussion")), 70)
     + inlineSignatures(score, staves, start).reduce((sum, sig) => sum + sig.width, 0);
   return Math.max(width, ...markKinds.map(kind => 18 + score.bars[start].marks.filter(m => m.kind === kind)
-    .reduce((sum, mark) => sum + 12 + Math.min(240, scoreTextWidth(markText(mark, markTranspose(score)), 16, true)), 0)));
+    .reduce((sum, mark) => sum + 12 + Math.min(240, scoreTextWidth(scoreMarkText(mark, markTranspose(score)), 16, true)), 0)));
 }
 
 const inkCache = new WeakMap<ScoreMeasure, Map<string, StaffInk>>();
@@ -162,8 +154,8 @@ function staffInk(staff: Staff, span: ScoreMeasureSpan) {
 function systemPlans(score: ProjectScore, staves: Staff[], usableW: number, usableH: number, mm: number): SystemPlan[] {
   const spans = scoreMeasureSpans(score);
   const widths = spans.map(span => spanWidth(score, staves, span));
-  const labels = score.view.kind === "score" && staves.length > 1;
-  const labelW = labels ? bound(Math.max(...score.parts.map(p => scoreTextWidth(partLabel(p, true), 16))), 44, 190) + 30 : 15;
+  const labels = score.view.kind === "score" && staves.length > 0;
+  const labelW = labels ? bound(Math.max(...score.parts.map(p => scoreTextWidth(partLabel(score, p, true), 16))), 44, 190) + 30 : 15;
   const systems: SystemPlan[] = [];
   for (let i = 0; i < spans.length && staves.length;) {
     const start = i;
@@ -283,7 +275,7 @@ function fittedText(ctx: ScoreVectorContext, text: string, x: number, y: number,
 function drawMarks(score: ProjectScore, plan: SystemPlan, ctx: ScoreVectorContext, span: ScoreMeasureSpan, x: number, width: number, noteX: number, visible: readonly (typeof markKinds[number])[]) {
   const bar = score.bars[span.start];
   for (const [row, kind] of visible.entries()) {
-    const marks = bar.marks.filter(m => m.kind === kind).map(mark => markText(mark, markTranspose(score)));
+    const marks = bar.marks.filter(m => m.kind === kind).map(mark => scoreMarkText(mark, markTranspose(score)));
     const local = bar.marks.filter(m => m.kind === kind);
     const sizes = marks.map(text => Math.min(240, scoreTextWidth(text, 16, true)) + 10);
     let cursor = x + 4;
@@ -405,7 +397,7 @@ function engrave(score: ProjectScore, staves: Staff[], plan: SystemPlan): Engrav
   }
   for (const tie of pending.values()) drawTie(ctx, tie.x, tie.y, x - 2, tie.y, tie.up);
   if (plan.labelX < 0) staves.forEach(({ part, staffIndex }, s) => {
-    if (!staffIndex) fittedText(ctx, partLabel(part, firstSpan === 0),
+    if (!staffIndex) fittedText(ctx, partLabel(score, part, firstSpan === 0),
     plan.labelX, plan.staffYs[s] + 26, 16, Math.max(20, plan.x - 20), "right");
   });
   return { drawing: ctx.vector, geometry: { x: 0, y: 0, width: plan.width, height: plan.height,
@@ -426,8 +418,8 @@ function dimensions(layout: ProjectScore["layout"]) {
 const systemGap = 20;
 function titleArea(score: ProjectScore, usableH: number) {
   const layout = score.layout;
-  const texts = [layout.title, layout.subtitle || (score.view.kind === "part" ? score.parts[0]?.trackName : ""),
-    [layout.composer, layout.arranger ? "Arr. " + layout.arranger : ""].filter(Boolean).join(" · ")];
+  const part = score.view.kind === "part" ? score.parts[0] : undefined;
+  const texts = scoreHeaderText(layout, part ? partLabel(score, part, true) : undefined);
   const lines = texts.filter(Boolean).length;
   return { texts, height: Math.min(usableH * .24, 22 + lines * 27) };
 }
@@ -458,7 +450,11 @@ function placeGeometry(system: ScorePageSystem, x: number, y: number, scale: num
 function systemKey(score: ProjectScore, staves: Staff[], plan: SystemPlan) {
   const first = plan.spans[0].start;
   const bars = plan.spans.map(s => s.start);
-  return JSON.stringify([plan, score.layout.barNumbers, markTranspose(score), first ? objectId(score.bars[first - 1]) : null,
+  const transpose = markTranspose(score);
+  const labels = plan.labelX < 0 ? score.parts.map(part => partLabel(score, part, !first)) : [];
+  const markings = bars.flatMap(i => score.bars[i].marks.map(mark => scoreMarkText(mark, transpose)));
+  const glyphs = [scoreGlyphVersion(labels.join(""), "regular"), scoreGlyphVersion(markings.join(""), "bold")];
+  return JSON.stringify([plan, labels, glyphs, score.layout.barNumbers, transpose, first ? objectId(score.bars[first - 1]) : null,
     score.bars.length, bars.map(i => objectId(score.bars[i])), staves.map(({ staff, part, staffIndex }) =>
       [staff.clef, staffIndex, part.trackId, part.trackName, part.instrument.id, part.settings.group,
         part.settings.groupSymbol, part.settings.connectBarlines, part.settings.drumMap, finalFifths(part, first - 1),
@@ -499,7 +495,7 @@ export function createScorePageEngine() {
         const remainder = size.usableH - reserve - occupied;
         const gap = systemGap + (i < plans.length && i - from > 1 ? remainder / (i - from - 1) : 0);
         let y = size.margins.top + reserve;
-        const drawing: ScorePage["drawing"][number][] = [{ root: pageText(score, size, title, index), x: 0, y: 0 }];
+        const drawing: ScorePage["drawing"][number][] = [];
         const geometry = [];
         const placements = [];
         for (let j = from; j < i; j++) {
@@ -510,8 +506,13 @@ export function createScorePageEngine() {
           placements.push([systems[j].key, x, y, plan.scale]);
           y += plan.height * plan.scale + gap;
         }
-        const key = JSON.stringify([size, index, title, score.layout.title, placements]);
-        let svg = old?.pages[index]?.key === key ? old.pages[index].svg : "";
+        const headerKey = index === 0 ? [title, scoreGlyphVersion(title.texts[0], "bold"),
+          scoreGlyphVersion(title.texts.slice(1).join(""), "regular"), !score.parts.length] : null;
+        const key = JSON.stringify([size, index, headerKey, score.layout.title, placements]);
+        const previous = old?.pages[index]?.key === key ? old.pages[index] : undefined;
+        const header = previous?.header ?? pageText(score, size, title, index);
+        drawing.unshift({ root: header, x: 0, y: 0 });
+        let svg = previous?.svg ?? "";
         if (!svg) {
           redrawnPages++;
           // IDs within inline SVG can be resolved document-wide. The font
@@ -520,7 +521,7 @@ export function createScorePageEngine() {
         }
         pages.push({ index, width: size.width, height: size.height, widthMm: size.widthMm, heightMm: size.heightMm,
           margins: size.margins, svg, systems: geometry, drawing, sources });
-        pageCache.push({ key, svg });
+        pageCache.push({ key, svg, header });
       }
       cache.set(view, { systems, pages: pageCache });
       return { score, pages, stats: { totalSystems: systems.length, redrawnSystems, redrawnPages } };

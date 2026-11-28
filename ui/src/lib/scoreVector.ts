@@ -1,22 +1,46 @@
 import { Element, Font, SVGContext } from "vexflow/bravura";
 import { SCORE_OUTLINES } from "./scoreGlyphs";
+import type { ScoreFontWeight, ScoreGlyphOutline, ScoreOutlineFace } from "../bridge/types";
 
-type GlyphOutline = readonly [advance: number, minX: number | null, minY: number | null, maxX: number | null, maxY: number | null, path: string];
-export interface ScoreOutlineFace {
-  units: number;
-  ascent: number;
-  descent: number;
-  glyphs: Readonly<Record<number, GlyphOutline>>;
-}
+export type { ScoreOutlineFace } from "../bridge/types";
 
 const metricsCache = new Map<string, TextRun>();
-const fallbackFonts: { key: string; font: ScoreOutlineFace }[] = [];
+const supplemental = { regular: new Map<number, SupplementalGlyph>(), bold: new Map<number, SupplementalGlyph>() };
+let revision = 0;
+type SupplementalGlyph = { glyph: ScoreGlyphOutline; units: number; revision: number };
 
-/** Register additional outline coverage before constructing score pages. */
-export function registerScoreFallbackFont(font: ScoreOutlineFace) {
-  fallbackFonts.push({ key: "fallback" + fallbackFonts.length, font });
+export function hasBuiltInScoreGlyph(codepoint: number, weight: ScoreFontWeight) {
+  return !!(SCORE_OUTLINES[weight].glyphs[codepoint] ?? SCORE_OUTLINES.music.glyphs[codepoint]);
+}
+
+export function hasScoreGlyph(codepoint: number, weight: ScoreFontWeight) {
+  return hasBuiltInScoreGlyph(codepoint, weight) || supplemental[weight].has(codepoint);
+}
+
+/** Cache dependency for only the text a system or page header actually uses. */
+export function scoreGlyphVersion(text: string, weight: ScoreFontWeight) {
+  let newest = 0;
+  if (!supplemental[weight].size) return newest;
+  for (const char of text) newest = Math.max(newest, supplemental[weight].get(char.codePointAt(0)!)?.revision ?? 0);
+  return newest;
+}
+
+/** Merge complementary glyphs into one registry per weight. An unweighted face serves both weights. */
+export function registerScoreFallbackFont(font: ScoreOutlineFace, weight?: ScoreFontWeight) {
+  if (!Number.isFinite(font.units) || font.units <= 0) throw new RangeError("Invalid score font units");
+  const version = revision + 1;
+  let added = false;
+  for (const w of weight ? [weight] : ["regular", "bold"] as const) {
+    for (const [key, glyph] of Object.entries(font.glyphs)) {
+      const cp = Number(key);
+      if (hasScoreGlyph(cp, w)) continue;
+      supplemental[w].set(cp, { glyph, units: font.units, revision: version });
+      added = true;
+    }
+  }
+  if (!added) return;
+  revision = version;
   metricsCache.clear();
-  Element.clearTextMeasurementCache();
 }
 
 interface OutlinedGlyph { key: string; path: string; x: number; y: number; scale: number }
@@ -40,28 +64,36 @@ function textRun(text: string, css: string): TextRun {
   const size = Font.convertSizeToPixelValue(fontSize);
   const regular = /\b(?:bold|[7-9]00)\b/.test(prefix) ? "bold" : "regular";
   const order = family.includes("Bravura") ? ["music", regular] as const : [regular, "music"] as const;
-  const candidates = [...order.map(key => ({ key, font: SCORE_OUTLINES[key] })), ...fallbackFonts];
+  const [primary, secondary] = order;
   const run: TextRun = {
     glyphs: [], width: 0, actualBoundingBoxAscent: 0, actualBoundingBoxDescent: 0,
     actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0,
-    fontBoundingBoxAscent: candidates[0].font.ascent / candidates[0].font.units * size,
-    fontBoundingBoxDescent: -candidates[0].font.descent / candidates[0].font.units * size,
+    fontBoundingBoxAscent: SCORE_OUTLINES[primary].ascent / SCORE_OUTLINES[primary].units * size,
+    fontBoundingBoxDescent: -SCORE_OUTLINES[primary].descent / SCORE_OUTLINES[primary].units * size,
   };
+  let inkLeft = Infinity, inkRight = -Infinity;
   for (const char of text) {
     const cp = char.codePointAt(0)!;
-    const face = candidates.find(item => item.font.glyphs[cp]) ?? candidates[0];
-    const glyph = face.font.glyphs[cp] ?? SCORE_OUTLINES.regular.glyphs[63];
+    const face = SCORE_OUTLINES[primary].glyphs[cp] ? primary : secondary;
+    const builtIn = SCORE_OUTLINES[face].glyphs[cp];
+    const extra = !builtIn ? supplemental[regular].get(cp) : undefined;
+    const glyph = builtIn ?? extra?.glyph ?? SCORE_OUTLINES.regular.glyphs[63];
     const [advance, minX, minY, maxX, maxY, path] = glyph;
-    const scale = size / (face.font.glyphs[cp] ? face.font.units : SCORE_OUTLINES.regular.units);
+    const scale = size / (builtIn ? SCORE_OUTLINES[face].units : extra?.units ?? SCORE_OUTLINES.regular.units);
     const x = run.width;
     if (path && minX !== null && minY !== null && maxX !== null && maxY !== null) {
-      run.glyphs.push({ key: face.key + "-" + (face.font.glyphs[cp] ? cp : 63), path, x, y: 0, scale });
+      const key = builtIn ? face + "-" + cp : extra ? "supplement-" + regular + "-" + cp : "regular-63";
+      run.glyphs.push({ key, path, x, y: 0, scale });
       run.actualBoundingBoxAscent = Math.max(run.actualBoundingBoxAscent, maxY * scale);
       run.actualBoundingBoxDescent = Math.max(run.actualBoundingBoxDescent, -minY * scale);
-      run.actualBoundingBoxLeft = Math.max(run.actualBoundingBoxLeft, -(x + minX * scale));
-      run.actualBoundingBoxRight = Math.max(run.actualBoundingBoxRight, x + maxX * scale);
+      inkLeft = Math.min(inkLeft, x + minX * scale);
+      inkRight = Math.max(inkRight, x + maxX * scale);
     }
     run.width += advance * scale;
+  }
+  if (inkLeft !== Infinity) {
+    run.actualBoundingBoxLeft = -inkLeft;
+    run.actualBoundingBoxRight = inkRight;
   }
   if (metricsCache.size >= 8192) metricsCache.clear();
   metricsCache.set(cacheKey, run);
@@ -125,17 +157,29 @@ export const vectorNumber = (n: number) => String(Math.round(n * 1000) / 1000);
 function inherited(node: ScoreVectorNode, parent: Record<string, string>) {
   return { ...parent, ...node.attrs };
 }
-function vectorText(style: Record<string, string>, text: string) {
+// A drawn text node is a snapshot. Exporting an older page still uses the
+// glyphs and metrics with which its positions were engraved.
+const drawnText = new WeakMap<ScoreVectorNode, TextRun>();
+function vectorText(style: Record<string, string>, node: ScoreVectorNode) {
+  const cached = drawnText.get(node);
+  if (cached) return cached;
   const css = [style["font-style"], style["font-weight"],
     style["font-size"] ?? "10pt", style["font-family"] ?? "Academico"].filter(Boolean).join(" ");
-  return textRun(text, css);
+  const run = textRun(node.textContent, css);
+  drawnText.set(node, run);
+  return run;
 }
+const labelRun = (text: string, size: number, bold: boolean) => textRun(text, (bold ? "bold " : "") + size + "px Academico");
 export function scoreTextWidth(text: string, size: number, bold = false) {
-  return textRun(text, (bold ? "bold " : "") + size + "px Academico").width;
+  const run = labelRun(text, size, bold);
+  return Math.max(run.width, run.actualBoundingBoxLeft + run.actualBoundingBoxRight);
 }
 export function scoreText(ctx: ScoreVectorContext, text: string, x: number, y: number, size: number, align: "left" | "center" | "right" = "left", bold = false) {
-  const width = align === "left" ? 0 : scoreTextWidth(text, size, bold);
-  ctx.setFont("Academico", size + "px", bold ? "bold" : "normal").fillText(text, x - (align === "center" ? width / 2 : width), y);
+  if (align !== "left") {
+    const run = labelRun(text, size, bold);
+    x -= align === "center" ? (run.actualBoundingBoxRight - run.actualBoundingBoxLeft) / 2 : run.actualBoundingBoxRight;
+  }
+  ctx.setFont("Academico", size + "px", bold ? "bold" : "normal").fillText(text, x, y);
 }
 
 type VectorPlacement = { root: ScoreVectorNode; x: number; y: number; scale?: number };
@@ -147,7 +191,7 @@ export function scoreSvg(width: number, height: number, placements: readonly Vec
     const kind = node.nodeName;
     const style = inherited(node, parent);
     if (kind === "text") {
-      const run = vectorText(style, node.textContent);
+      const run = vectorText(style, node);
       const x = +(node.attrs.x ?? 0), y = +(node.attrs.y ?? 0);
       for (const item of run.glyphs) {
         const id = namespace + "-" + item.key;
@@ -226,7 +270,7 @@ export function scorePdfStream(pageHeightPt: number, unitPt: number, placements:
     const style = inherited(node, parent);
     const x = +(node.attrs.x ?? 0), y = +(node.attrs.y ?? 0);
     if (node.nodeName === "text") {
-      for (const item of vectorText(style, node.textContent).glyphs) {
+      for (const item of vectorText(style, node).glyphs) {
         let path = glyphPaths.get(item.key);
         if (path === undefined) {
           path = pdfPath(item.path);

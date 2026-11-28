@@ -1893,6 +1893,14 @@ The three setters follow the normal revision rules and create undo steps. A patc
 
 `ScoreTrackPatch` supports `instrument` from the built-in instrument IDs in `ui/src/bridge/types.ts`, `included`, `group` (up to 80 characters), `groupSymbol` (none, bracket or brace), `connectBarlines`, `grid` (auto, 1/4, 1/8, 1/16, 1/32, 1/8T or 1/16T), `splitPitch` (0–127), `voiceThresholdBeats` (0–1), `partLayout`, and `drumMap`. A drum map is keyed by MIDI pitch (0–127). Each value has `{ position, head }`. Position counts half spaces from the bottom line (-6 through 14) and head is normal, x, diamond or triangle.
 
+The layout field `instrumentNames` selects Chinese instrument names (`zh`, the default), English instrument names (`en`), or track names (`track`). A track's optional `name` (up to 128 characters) and `abbreviation` (up to 64) take precedence for that label. The full name is also used for the part.
+
+### `font.outlines`
+
+`{ text: string, family?: string, weight?: "regular" | "bold" }` returns `{ units, ascent, descent, glyphs }`. Keys in `glyphs` are decimal Unicode code points. A glyph is `[advance, minX, minY, maxX, maxY, path]` in font units, with positive y above the baseline. A space can have a positive advance, null bounds and an empty path. The Windows host returns 2,048 units per em. Each request accepts up to 4,096 distinct Unicode scalars. Unavailable code points are omitted.
+
+When `family` is omitted, the host tries Microsoft YaHei UI, Microsoft YaHei, SimSun and Segoe UI Symbol in order, then uses Windows system font fallback. An explicit family (up to 128 characters) limits lookup to that family. The default weight is regular. Lookups are cached by family, weight and code point and preserve project revision and history. The browser mock validates the request and returns an empty glyph dictionary.
+
 ### `file.save_binary` and `file.save_score_batch`
 
 `file.save_binary { suggestedName, extension: "pdf", base64 }` opens a native save chooser and returns `{ path }` or `{ cancelled: true }`. It validates PDF data and limits decoded files to 32 MiB. `file.save_score_batch { files }` opens one native folder chooser. Each entry is a binary PDF payload or a MusicXML payload with `{ suggestedName, extension: "musicxml", text }`. A batch accepts 1–128 files, up to 64 MiB decoded in total, with a 16 MiB limit per MusicXML file.

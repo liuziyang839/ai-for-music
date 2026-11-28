@@ -150,6 +150,8 @@ EXTRA_SUITES = [
 SPECIALIZED_SUITES = [
     ('score_pages', [sys.executable, 'tests/test_score_pages.py', '--xsd',
                      str(ROOT / '.runtime/score-pages/xsd')], None),
+    ('score_unicode', [sys.executable, 'tests/test_score_unicode.py', '--xsd',
+                       str(ROOT / '.runtime/score-pages/xsd')], None),
 ]
 EXTRA_SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
                     for p in sorted((ROOT/'ui/tests').glob('*.mjs'))

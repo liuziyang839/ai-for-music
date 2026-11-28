@@ -27,6 +27,7 @@
 
 namespace afm {
 using namespace juce;
+var fontOutlines(const var&);
 
 var Session::execute(const String& method, const var& p) {
     if (edit && isScratch() && !isReadOnly(method) && !projectHub::handles(method)
@@ -57,6 +58,7 @@ var Session::execute(const String& method, const var& p) {
         return method == "file.save_binary" ? scoreFiles::save(*this, scoreFiles::decode(p, true), File(path), false)
             : scoreFiles::saveBatch(*this, scoreFiles::decodeBatch(p), File(path), false);
     }
+    if (method == "font.outlines") return fontOutlines(p);
     if (method.startsWith("score.")) return scoreSettings::command(*this, method, p);
     if (method.startsWith("mix.")) return executeMixAssistant(method, p);
     if (method.startsWith("players.")) return aiPlayers->command(method, p);

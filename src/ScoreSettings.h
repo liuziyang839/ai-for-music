@@ -33,6 +33,7 @@ inline void layoutField(const var& p, const juce::Identifier& field) {
     else if (field == juce::Identifier("paper")) choice(p, field, {"a4", "letter"});
     else if (field == juce::Identifier("orientation")) choice(p, field, {"portrait", "landscape"});
     else if (field == juce::Identifier("pitch")) choice(p, field, {"concert", "written"});
+    else if (field == juce::Identifier("instrumentNames")) choice(p, field, {"en", "zh", "track"});
     else if (field == juce::Identifier("staffSizeMm")) numberField(p, field, 3, 10);
     else if (field == juce::Identifier("firstSystemIndentMm")) numberField(p, field, 0, 35);
     else if (field == juce::Identifier("barsPerSystem")) integerField(p, field, 1, 32);
@@ -71,6 +72,8 @@ inline var trackPatch(var current, const var& patch) {
             "trombone", "guitar", "bass-guitar", "drums", "voice"});
         else if (field == juce::Identifier("included") || field == juce::Identifier("connectBarlines")) boolField(p, field);
         else if (field == juce::Identifier("group")) text(p, field, 80);
+        else if (field == juce::Identifier("name")) text(p, field, 128);
+        else if (field == juce::Identifier("abbreviation")) text(p, field, 64);
         else if (field == juce::Identifier("groupSymbol")) choice(p, field, {"none", "bracket", "brace"});
         else if (field == juce::Identifier("grid")) choice(p, field, {"auto", "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T"});
         else if (field == juce::Identifier("splitPitch")) integerField(p, field, 0, 127);

@@ -949,6 +949,8 @@ export interface TempoPoint {
   seconds: number;
   transition: "step" | "linear" | "custom";
   endBpm?: number;
+  /** Optional tempo inscription supplied with the point. */
+  text?: string;
 }
 
 export interface SessionInput {
@@ -1026,6 +1028,17 @@ export type ScoreInstrumentId = "treble" | "piano" | "violin" | "viola" | "cello
   | "tenor-sax-bb" | "trombone" | "guitar" | "bass-guitar" | "drums" | "voice";
 export type DrumHead = "normal" | "x" | "diamond" | "triangle";
 export interface ScoreDrum { position: number; head: DrumHead }
+export type ScoreFontWeight = "regular" | "bold";
+export type ScoreGlyphOutline = readonly [advance: number, minX: number | null, minY: number | null,
+  maxX: number | null, maxY: number | null, path: string];
+export interface ScoreOutlineFace {
+  units: number;
+  ascent: number;
+  descent: number;
+  /** Unavailable code points are omitted. Browser mock always returns an empty dictionary. */
+  glyphs: Readonly<Record<number, ScoreGlyphOutline>>;
+}
+export interface FontOutlinesParams { text: string; family?: string; weight?: ScoreFontWeight }
 export interface ScorePageLayout {
   title: string; subtitle: string; composer: string; arranger: string;
   paper: "a4" | "letter"; orientation: "portrait" | "landscape";
@@ -1034,10 +1047,12 @@ export interface ScorePageLayout {
   /** -1 for system starts, 0 to hide, positive to number every N bars. */
   barNumbers: number;
   pitch: "concert" | "written";
+  instrumentNames: "en" | "zh" | "track";
   showChords: boolean; showRehearsal: boolean; showTempo: boolean; multiMeasureRests: boolean;
 }
 export interface ScoreTrackSettings {
   instrument: ScoreInstrumentId; included: boolean; group: string;
+  name?: string; abbreviation?: string;
   groupSymbol: "none" | "bracket" | "brace"; connectBarlines: boolean;
   grid: "auto" | "1/4" | "1/8" | "1/16" | "1/32" | "1/8T" | "1/16T";
   splitPitch: number; voiceThresholdBeats: number;
