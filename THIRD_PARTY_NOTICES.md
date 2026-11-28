@@ -172,3 +172,14 @@ See `third_party/lame/LAME-LICENSE.txt` and `third_party/lame/LAME-LGPL.txt`.
 | GuitarSet 1.1.0 | CC BY 4.0. Qingyang Xi, Rachel M. Bittner, Johan Pauwels, Xuzhou Ye and Juan P. Bello. Evaluation uses the released mono microphone recordings and timing/chord annotations. [Zenodo 3371780](https://zenodo.org/records/3371780) |
 | POP909 | The source repository carries MIT. Arrangements are based on existing compositions whose underlying rights are separate. MIDI excerpts and annotations are used for local offline rendering and metrics. [Dataset repository](https://github.com/music-x-lab/POP909-Dataset), [dataset paper](https://arxiv.org/abs/2008.07142) |
 | mir_eval, PyTorch, TorchAudio, librosa | Offline metric, export and reference tools. [mir_eval MIT](https://github.com/mir-evaluation/mir_eval/blob/0.8.2/LICENSE), [PyTorch BSD-3-Clause](https://github.com/pytorch/pytorch/blob/v2.6.0/LICENSE), [TorchAudio BSD-2-Clause](https://github.com/pytorch/audio/blob/v2.6.0/LICENSE), [librosa ISC](https://github.com/librosa/librosa/blob/0.11.0/LICENSE.md) |
+
+## Real-time Pitch Tune evaluation
+
+| Component | License and provenance |
+|---|---|
+| Vocadito | CC BY 4.0. Rachel M. Bittner, Katherine Pasalo, Juan José Bosch, Gabriel Meseguer-Brocal and David Rubinstein. The 40 released recordings and F0 annotations are used for offline evaluation. The archive has MD5 `dea40fd18f14d899643c4ba221b33a46`. [Dataset](https://doi.org/10.5281/zenodo.5578807), [paper](https://arxiv.org/abs/2110.05580), [license](https://creativecommons.org/licenses/by/4.0/) |
+| NumPy, SoundFile and libsndfile | Local offline evaluation only. [NumPy BSD-3-Clause](https://github.com/numpy/numpy/blob/main/LICENSE.txt), [SoundFile BSD-3-Clause](https://github.com/bastibe/python-soundfile/blob/master/LICENSE), [libsndfile LGPL-2.1-or-later](https://github.com/libsndfile/libsndfile/blob/master/COPYING) |
+
+The native detector and shifter are original code informed by the published
+YIN and pitch-synchronous waveform processing methods. [YIN paper](https://doi.org/10.1121/1.1458024),
+[PSOLA paper](https://doi.org/10.1016/0167-6393(90)90021-Z).

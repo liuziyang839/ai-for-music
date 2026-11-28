@@ -360,6 +360,16 @@ Stage B passes all 14 feature groups and 28 P1 regression groups. PDC aligns 42/
 
 Read-only `plugin.telemetry {instanceId}` returns `{instanceId,type,sampleRate,latencySamples,gainReductionDb,upwardGainDb}` for dynamics devices. Gain arrays have four entries, with inactive bands at zero. `afm_meters` additionally carries `plugins`, a record keyed by plugin instance ID with these telemetry objects, sampled on the message thread at the existing 30 Hz rate. Audio callbacks publish fixed-size atomic meter values. Analysis devices return their loudness and spectrum fields through the same telemetry entry point.
 
+### Pitch Tune
+
+Insert `afm_pitch_tune` (音高修正) using `plugin.builtin`. Use `plugin.parameters` for parameter IDs, raw ranges and choice order. `plugin.parameter_set` takes a normalized value. Track inserts expose the same IDs to automation as `<instanceId>:<parameterId>`. `plugin.editor` reports `embedded`.
+
+`plugin.pitch_tune_get {instanceId}` reads the assigned MIDI track. `plugin.pitch_tune_set_midi_source {instanceId,trackId}` sets it, with `null` clearing the assignment. Both return `{instanceId,trackId}`. The assignment is undoable and stored with the insert. MIDI targets are absolute note numbers from the assigned track's arranged MIDI clips, including clip offsets and loops. Empty MIDI target intervals pass the latency-aligned dry signal. Project and chord modes read the timeline harmony map. [Pitch Tune parameters and fallback rules](pitch-tune.md)
+
+`plugin.telemetry {instanceId,afterSequence?}` returns `{instanceId,type,sampleRate,latencySamples,sequence,seconds,inputMidi,confidence,targetMidi,correctionCents,activeNotes,nextSequence,truncated,history}`. Each history row contains `{sequence,seconds,inputMidi,confidence,targetMidi,correctionCents,activeNotes}`. Pitch is fractional MIDI in the configured A4 reference. Undetected input and unavailable targets are `null`. `activeNotes` is a sorted set of pitch classes, with `0` for C. `seconds` is the plugin's PDC-adjusted project position and may jump on seeks or loops. The monotonically increasing sequence is per plugin instance lifetime.
+
+Poll at about 30 Hz and pass the previous `nextSequence` as `afterSequence`. Omit the cursor for the available history. History has one point per 10 ms and up to 400 points. `truncated` indicates that a nonzero cursor was older than the history or belonged to an earlier instance lifetime. The top-level readings are the latest published point. Each poll reads atomic snapshots of the audio thread's bounded ring.
+
 `routing.sidechain_set` accepts the new gate and multiband instances. The main stereo pair stays on inputs 0–1 and the detector uses inputs 2–3. The gate exposes detector filters, listen and ducking as ordinary parameters. Gate default lookahead is zero, limiter lookahead is 0.5–5 ms, and saturation oversampling is off/2x/4x with 2x as default. Exact active delay can be read from telemetry and participates in PDC.
 
 `preset.list {includeFactory?:false}` retains the existing user-library query. With `includeFactory:true` it also generates and includes Chinese factory presets stored in `Presets/Factory` with the existing payload format. `preset.apply`, `preset.update` and `preset.save` use the normal mechanisms. The device browser includes factory presets.

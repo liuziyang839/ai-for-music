@@ -502,7 +502,7 @@ export interface Plugin {
   manufacturer: string;
   type: "instrument" | "effect";
   builtin: boolean;
-  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine";
+  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -1518,6 +1518,28 @@ export interface BuiltinTelemetry {
     channels: { name: string; averageDb: number[]; peakHoldDb: number[]; peakFrequencyHz: number; peakLevelDbFS: number }[] };
   response?: { frequenciesHz: number[]; leftDb: number[]; rightDb: number[]; midDb: number[]; sideDb: number[];
     bands?: Record<string, number>[] };
+}
+
+export interface PitchTunePoint {
+  sequence: number;
+  seconds: number;
+  inputMidi: number | null;
+  confidence: number;
+  targetMidi: number | null;
+  correctionCents: number;
+  activeNotes: number[];
+}
+
+export interface PitchTuneTelemetry extends BuiltinTelemetry, PitchTunePoint {
+  type: "afm_pitch_tune";
+  nextSequence: number;
+  truncated: boolean;
+  history: PitchTunePoint[];
+}
+
+export interface PitchTuneMidiSource {
+  instanceId: string;
+  trackId: string | null;
 }
 
 export interface Activity {

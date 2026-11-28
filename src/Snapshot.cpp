@@ -17,6 +17,7 @@
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
 #include "BuiltinAnalysis.h"
+#include "PitchTune.h"
 #include "DrumPattern.h"
 #include "MultiPattern.h"
 #include "Groove.h"
@@ -51,7 +52,7 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
             ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
     if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
     if (blocked) result.getDynamicObject()->setProperty("errorCode", "plugin_blocked");
-    if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isModernSampler(device)) {
+    if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isPitchTune(device) || isModernSampler(device)) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
         if (isModernSampler(device)) result.getDynamicObject()->setProperty("sampler", samplerSnapshot(device));

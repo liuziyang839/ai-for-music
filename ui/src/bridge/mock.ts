@@ -22,6 +22,7 @@ import { MockSampleRangeUnmappable, mockSampleEditorHandlers } from "./mockSampl
 import { mockChordPadHandlers } from "./mockChordPads";
 import { mockChordBeat } from "./mockChordBeat";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
+import { createPitchTuneMock, mockPitchTuneMidiSource, mockPitchTuneParameters, mockPitchTuneSet, pitchTuneName, pitchTuneType } from "./mockPitchTune";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 class MockPluginBlocked extends Error {}
@@ -448,6 +449,7 @@ export function createMockBackend(): Backend {
     { name: "DirectSound", outputs: ["Primary Sound Driver", "UGREEN (NVIDIA High Definition Audio)"], inputs: ["Primary Sound Capture Driver"] },
   ];
   const stateSnapshot = () => sampleEditor.snapshot(clone(s));
+  const pitchTuneTelemetry = createPitchTuneMock();
   const read: Record<string, Handler> = {
     "note.preview": () => ({ played: false }),
     "mix.get_plan": () => ({ available: false, audition: s.mixAudition ?? null }),
@@ -471,10 +473,13 @@ export function createMockBackend(): Backend {
     },
     "plugin.telemetry": (p) => {
       const [, found] = findPlugin(p.instanceId);
+      if (found.builtinType === pitchTuneType) return pitchTuneTelemetry(found, s, timeAt(position), beatAt, p.afterSequence);
       return mockBuiltinTelemetry(found.builtinType ?? "", found.id, builtinValues(found.id));
     },
+    "plugin.pitch_tune_get": (p) => mockPitchTuneMidiSource(findPlugin(p.instanceId)[1], s),
     "plugin.parameters": (p) => {
       const [, found] = findPlugin(p.instanceId);
+      if (found.builtinType === pitchTuneType) return mockPitchTuneParameters(found);
       if (found.builtinType && MOCK_BUILTINS[found.builtinType]) return mockBuiltinParameters(found.builtinType, builtinValues(found.id));
       return Object.entries(pluginParams(p.instanceId)).map(([id, v]) => ({ id, name: PARAM_NAMES.find((n) => n.toLowerCase() === id)!, label: "", normalized: v, text: fmt(id, v) }));
     },
@@ -482,7 +487,15 @@ export function createMockBackend(): Backend {
       const t = findTrack(p.trackId);
       const list = [{ param: "volume", name: "音量", value: Math.pow(10, t.gainDb / 40) * 0.77 }, { param: "pan", name: "声像", value: (t.pan + 1) / 2 }];
       for (const send of t.sends ?? []) list.push({ param: `send:${send.id}`, name: `发送到 ${findTrack(send.returnId).name}`, value: Math.exp((send.db - 6) / 20) });
-      for (const pl of t.plugins) for (const [id, v] of Object.entries(pluginParams(pl.id))) list.push({ param: `${pl.id}:${id}`, name: `${pl.name} · ${PARAM_NAMES.find((n) => n.toLowerCase() === id)}`, value: v });
+      for (const pl of t.plugins) {
+        if (pl.builtinType === pitchTuneType) {
+          for (const { id, name, normalized } of mockPitchTuneParameters(pl))
+            list.push({ param: `${pl.id}:${id}`, name: `${pl.name} · ${name}`, value: normalized });
+        } else {
+          for (const [id, v] of Object.entries(pluginParams(pl.id)))
+            list.push({ param: `${pl.id}:${id}`, name: `${pl.name} · ${PARAM_NAMES.find((n) => n.toLowerCase() === id)}`, value: v });
+        }
+      }
       return list;
     },
     "audio.peaks": (p) => {
@@ -835,6 +848,12 @@ export function createMockBackend(): Backend {
       return insertPlugin(p, plugin(d.name, d.instrument ? "instrument" : "effect", false, d.manufacturer));
     },
     "plugin.builtin": (p) => {
+      if (p.type === pitchTuneType) {
+        const created = plugin(pitchTuneName, "effect", true, "AI for Music");
+        created.builtinType = pitchTuneType;
+        created.presetKey = `builtin:${pitchTuneType}`;
+        return insertPlugin(p, created);
+      }
       const device = MOCK_BUILTINS[p.type];
       if (device) {
         const created = plugin(device.name, device.instrument ? "instrument" : "effect", true, "内置");
@@ -854,6 +873,7 @@ export function createMockBackend(): Backend {
     "plugin.move": (p) => { const [list, pl] = findPlugin(p.instanceId); list.splice(list.indexOf(pl), 1); list.splice(p.index, 0, pl); },
     "plugin.parameter_set": (p) => {
       const [, found] = findPlugin(p.instanceId);
+      if (found.builtinType === pitchTuneType) return mockPitchTuneSet(found, p.parameterId, p.normalized);
       if (found.builtinType && MOCK_BUILTINS[found.builtinType]) {
         builtinValues(found.id)[p.parameterId] = p.normalized;
         return { normalized: p.normalized, text: mockBuiltinText(found.builtinType, p.parameterId, p.normalized) };
@@ -862,6 +882,7 @@ export function createMockBackend(): Backend {
       vals[p.parameterId] = p.normalized;
       return { normalized: p.normalized, text: fmt(p.parameterId, p.normalized) };
     },
+    "plugin.pitch_tune_set_midi_source": (p) => mockPitchTuneMidiSource(findPlugin(p.instanceId)[1], s, p),
     "automation.set": (p) => {
       const t = findTrack(p.trackId);
       if (!Array.isArray(p.points) || p.points.length > 10000)
