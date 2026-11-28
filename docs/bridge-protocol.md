@@ -1876,6 +1876,29 @@ and deterministic illustrative waveforms; it does not decode/render audio assets
 ### `file.save_text`
 `{ suggestedName: string, extension: string, text: string }` opens an asynchronous desktop save dialog and returns `{ path }` or `{ cancelled: true }` in the normal response envelope. Export does not modify session revision/history. Extension is 1–16 alphanumeric characters (optional leading dot); UTF-8 text is limited to 16 MiB. The suffix is enforced. Existing project files may be replaced after dialog confirmation; outside the project, only new files in Documents/Desktop/Music are allowed. Canonical paths are checked to prevent junction traversal to system locations. Browser mock downloads a Blob. Headless `--test-inputs` supports an absolute `testPath` (empty/omitted means cancel); ordinary API callers cannot bypass the dialog.
 
+## Project score and parts
+
+The `score` field in `session.get` and incremental state contains `{ layout, tracks, order }`. Layout and track values are overrides. A project with no score preferences has `{ layout: {}, tracks: {}, order: [] }`. The score library resolves instrument guesses and defaults against the session.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `score.get` | `{}` | Current score settings |
+| `score.set_layout` | `{ patch: ScoreLayoutPatch }` | Updated score settings |
+| `score.set_track` | `{ trackId, patch: ScoreTrackPatch \| null }` | Updated score settings |
+| `score.reorder` | `{ trackIds: string[] }` in score order | Updated score settings |
+
+The three setters follow the normal revision rules and create undo steps. A patch preserves absent fields and clears fields supplied as null. A null track patch clears the entire track override. `partLayout` is itself a layout patch. An empty order uses session order. Tracks omitted from an explicit order follow the listed tracks in session order. Track IDs in write requests must exist and order entries must be unique.
+
+`ScoreLayoutPatch` supports `title`, `subtitle`, `composer`, and `arranger` up to 256 characters, `paper` (a4 or letter), `orientation` (portrait or landscape), all four `marginsMm` (5–40 mm), `staffSizeMm` (3–10 mm), `firstSystemIndentMm` (0–35 mm), `barsPerSystem` (1–32), `barNumbers` (-1 for system starts, 0 to hide, or 1–32 for every N bars), `pitch` (concert or written), and the booleans `showChords`, `showRehearsal`, `showTempo`, and `multiMeasureRests`.
+
+`ScoreTrackPatch` supports `instrument` from the built-in instrument IDs in `ui/src/bridge/types.ts`, `included`, `group` (up to 80 characters), `groupSymbol` (none, bracket or brace), `connectBarlines`, `grid` (auto, 1/4, 1/8, 1/16, 1/32, 1/8T or 1/16T), `splitPitch` (0–127), `voiceThresholdBeats` (0–1), `partLayout`, and `drumMap`. A drum map is keyed by MIDI pitch (0–127). Each value has `{ position, head }`. Position counts half spaces from the bottom line (-6 through 14) and head is normal, x, diamond or triangle.
+
+### `file.save_binary` and `file.save_score_batch`
+
+`file.save_binary { suggestedName, extension: "pdf", base64 }` opens a native save chooser and returns `{ path }` or `{ cancelled: true }`. It validates PDF data and limits decoded files to 32 MiB. `file.save_score_batch { files }` opens one native folder chooser. Each entry is a binary PDF payload or a MusicXML payload with `{ suggestedName, extension: "musicxml", text }`. A batch accepts 1–128 files, up to 64 MiB decoded in total, with a 16 MiB limit per MusicXML file.
+
+Batch filenames are sanitized and given authoritative suffixes. When a path already exists the writer tries ` (2)`, ` (3)` and subsequent suffixes. The result is `{ paths: string[] }` or `{ cancelled: true }`. If publication fails after staging, `{ paths, error }` identifies any completed files. Both commands preserve revision and history. Browser preview uses a Blob download for a single PDF and the File System Access directory picker for a batch. Headless `--test-inputs` accepts an absolute `testPath` inside its project. Ordinary API callers use the chooser through the UI bridge.
+
 ## Sample library and drum kits
 
 Library commands operate on the workspace catalog. They leave the project revision, dirty state and undo history unchanged.

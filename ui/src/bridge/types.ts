@@ -1021,7 +1021,40 @@ export interface ProjectMedia {
 }
 export interface QuitRequested { errorCode: "unsaved_changes"; projectName: string }
 
+export type ScoreInstrumentId = "treble" | "piano" | "violin" | "viola" | "cello" | "bass"
+  | "flute" | "oboe" | "bassoon" | "clarinet-bb" | "trumpet-bb" | "horn-f" | "alto-sax-eb"
+  | "tenor-sax-bb" | "trombone" | "guitar" | "bass-guitar" | "drums" | "voice";
+export type DrumHead = "normal" | "x" | "diamond" | "triangle";
+export interface ScoreDrum { position: number; head: DrumHead }
+export interface ScorePageLayout {
+  title: string; subtitle: string; composer: string; arranger: string;
+  paper: "a4" | "letter"; orientation: "portrait" | "landscape";
+  marginsMm: { top: number; right: number; bottom: number; left: number };
+  staffSizeMm: number; firstSystemIndentMm: number; barsPerSystem?: number;
+  /** -1 for system starts, 0 to hide, positive to number every N bars. */
+  barNumbers: number;
+  pitch: "concert" | "written";
+  showChords: boolean; showRehearsal: boolean; showTempo: boolean; multiMeasureRests: boolean;
+}
+export interface ScoreTrackSettings {
+  instrument: ScoreInstrumentId; included: boolean; group: string;
+  groupSymbol: "none" | "bracket" | "brace"; connectBarlines: boolean;
+  grid: "auto" | "1/4" | "1/8" | "1/16" | "1/32" | "1/8T" | "1/16T";
+  splitPitch: number; voiceThresholdBeats: number;
+  drumMap?: Record<number, ScoreDrum>;
+  partLayout?: Partial<ScorePageLayout>;
+}
+export interface ScoreSettings {
+  layout: Partial<ScorePageLayout>;
+  tracks: Record<string, Partial<ScoreTrackSettings>>;
+  order: string[];
+}
+export type ScoreLayoutPatch = { [K in keyof ScorePageLayout]?: ScorePageLayout[K] | null };
+export type ScoreTrackPatch = { [K in keyof ScoreTrackSettings]?: K extends "partLayout"
+  ? ScoreLayoutPatch | null : ScoreTrackSettings[K] | null };
+
 export interface Session {
+  score?: ScoreSettings;
   project?: ProjectState;
   midiEditor?: MidiEditorSettings;
   syncRevision?: number;
@@ -1641,6 +1674,9 @@ export type StemModelDownloadJob = StemModelProgress & Job & {
 /** file.save_text parameters. The native host always asks for the destination. */
 export interface SaveTextParams { suggestedName: string; extension: string; text: string }
 export type SaveTextResult = { path: string } | { cancelled: true };
+export interface SaveBinaryParams { suggestedName: string; extension: "pdf"; base64: string }
+export type ScoreExportFile = SaveBinaryParams | (SaveTextParams & { extension: "musicxml" });
+export type SaveScoreBatchResult = { paths: string[]; error?: string } | { cancelled: true };
 
 export interface LibraryItem {
   path: string;

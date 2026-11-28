@@ -750,7 +750,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "projects.list" || method == "projects.trash_list" || method == "templates.list"
         || method == "startup.get" || method == "project.versions" || method == "project.media_report"
         || method == "project.reveal") return true;
-    if (method == "file.save_text") return true;
+    if (method == "file.save_text" || method == "file.save_binary" || method == "file.save_score_batch" || method == "score.get") return true;
     if (method == "logical.presets") return true;
     if (method == "cue.get" || method == "track.view" || method == "drum.pad_candidates") return true;
     if (method.startsWith("library.")) return true;
@@ -1283,8 +1283,9 @@ var Session::request(const var& envelope, Source source) {
         if (!readOnly && !engineOnly && !queuedSampleRender) {
             // Tracktion clears its loading dirty flag on a delayed timer. Keep
             // command edits made immediately after open/recovery dirty as well.
-            if (liveCommit || (method == "recovery.choose" && args["version"].toString() == "autosave")) workingDirty = true;
-            if (recovery && (liveCommit || editsMusicalState(method) || method == "scene.follow_set" || method == "scene.follow_seed"
+            const bool scoreEdit = method.startsWith("score.");
+            if (liveCommit || scoreEdit || (method == "recovery.choose" && args["version"].toString() == "autosave")) workingDirty = true;
+            if (recovery && (liveCommit || scoreEdit || editsMusicalState(method) || method == "scene.follow_set" || method == "scene.follow_seed"
                 || method == "edit.undo" || method == "edit.redo"
                 || (method == "recovery.choose" && envelope["params"]["version"].toString() == "autosave")))
                 recovery->edited = true;

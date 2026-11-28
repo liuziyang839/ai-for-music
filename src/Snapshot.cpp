@@ -28,6 +28,7 @@
 #include "AiPlayers.h"
 #include "FollowActions.h"
 #include "SampleEditor.h"
+#include "ScoreSettings.h"
 
 namespace afm {
 using namespace juce;
@@ -282,6 +283,7 @@ var Session::snapshotHeader(double length, bool incremental) {
         {"scenePlayback", scenePlaybackSnapshot()},
         {"midiEditor", globals ? midiEditorSettings(*edit) : syncHeader["midiEditor"]},
         {"harmony", globals ? var(harmonySnapshot(*edit)) : syncHeader["harmony"]},
+        {"score", globals ? scoreSettings::snapshot(*this) : syncHeader["score"]},
         {"drumPatterns", globals ? var(drumPatternsSnapshot(*edit)) : syncHeader["drumPatterns"]},
         {"patterns", globals ? var(patternsSnapshot(*edit)) : syncHeader["patterns"]},
         {"grooves", globals ? var(grooveSummaries(*edit)) : syncHeader["grooves"]},

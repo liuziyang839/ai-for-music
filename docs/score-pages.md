@@ -1,0 +1,59 @@
+# Project score pages
+
+The score library engraves the MIDI on the project timeline, with a full score and a part for each included track. Display quantization applies to a notation copy. Notes in saved clips retain their original pitch, position and length.
+
+## Component API
+
+Use `ui/src/lib/scorePages.ts` from the score panel.
+
+```ts
+const engine = createScorePageEngine();
+const score = engine.build(session); // full score
+const part = engine.build(session, {
+  view: { kind: "part", trackId },
+  range: { startBeat: 16, endBeat: 48 },
+});
+const page = part.pages[0];
+const hit = hitTestScorePage(page, viewBoxX, viewBoxY);
+```
+
+- Keep one engine for the lifetime of the score panel. Pass immutable bridge snapshots. `engine.clear()` releases the current score cache. `buildProjectScore(session, options)` and `layoutScorePages(model)` provide one-shot equivalents.
+- Call `getScoreTracks(session, settings?)` for effective inclusion, order, and inferred instrument settings. `SCORE_INSTRUMENTS` and `GM_SCORE_DRUMS` populate the instrument and percussion controls. Settings default to `session.score` and can be supplied explicitly during a layout preview.
+- `ScorePage.svg` is a portable monochrome SVG with an explicit viewBox. Insert it as markup or use a Blob URL. Each page also supplies physical dimensions, margins, systems, staves, measure spans and individual note boxes. Geometry uses viewBox coordinates. Convert display coordinates before calling `hitTestScorePage`.
+- A hit includes the page and the system, track, staff and bar when applicable. Note hits include a list of source references. `noteIndex` indexes `clip.notes`. For a loop occurrence it is `-1` and `sourceIndex` indexes `clip.sourceNotes`. `noteKey` uses the native note ID when present and the original pitch and beat otherwise. Written pitch is supplied for the glyph. Use the source reference for edits.
+- `scoreMeasureSpans(model)` describes printed measure spans. For a multi-measure rest, the hit provides the first bar and the number of bars.
+- Select a part with `{ kind: "part", trackId }`. The part inherits full score settings and applies its `partLayout` override. The selection includes every intersected measure and trims notes to the requested beat interval. The original bar numbers and absolute start ticks remain available.
+
+## Settings and project storage
+
+`score.get` and `session.score` return a layout override, a dictionary of track overrides and a score order. Existing projects start with empty overrides. Defaults include instrument and MIDI tracks, use A4 portrait, written pitch, 13 mm margins and 5.5 mm staves. The track name, instrument plugin names and drum rack inform instrument selection. Instrument definitions specify written staff clefs, sounding MIDI range, and the interval from written to sounding pitch.
+
+Use `score.set_layout` with `{ patch }`, `score.set_track` with `{ trackId, patch }`, and `score.reorder` with `{ trackIds }`. Each edit is an undo transaction. Null fields restore inheritance. A null track patch removes that track's override. The settings are saved in the project's edit tree and follow the usual project dirty, autosave and reload behavior. Track IDs missing from the current session are ignored when arranging the score, so undoing a track deletion can restore its score settings. [Bridge protocol](bridge-protocol.md).
+
+## Measures, systems and pages
+
+Measure boundaries follow the meter map. Tracks share the same tick grid and horizontal measure width. The project model unfolds looped MIDI clips, trims hidden material, joins consecutive clip material, and fills gaps with rests. The notation engine splits sustained notes into tied values. Distinct durations and overlapping notes can use two voices per staff, controlled by `voiceThresholdBeats`. Piano pitches split across the grand staff at the selected threshold. Drum notes use the GM position and notehead table with per-track overrides.
+
+A system is filled by estimated glyph widths and the optional printed measure limit. Width estimates include accidentals, simultaneous heads, active signatures and annotation labels. A VexFlow formatter gives all staves the same horizontal note origin and timing grid. System height includes staff ink estimates for ledger lines and stems, plus separate lines for rehearsal, tempo, chord and bar information. Systems fill pages inside the physical margins. Nonfinal pages distribute surplus height between systems. An oversized system is scaled uniformly to fit. A part can combine consecutive empty measures of the same signature into a numbered multi-measure rest. The rest takes one printed measure slot. New annotations and signature changes break the run.
+
+The model caches notation by track, input settings and MIDI clip identity. When a clip changes, the affected track is recalculated and identical measures retain their identity. The page engine uses bar, staff and geometry identities to reuse engraved systems, then regenerates SVG only for pages whose contents or system placements changed. Adding dense material can change the subsequent system breaks. `ScorePages.stats` exposes the number of systems and pages redrawn. The benchmark uses 200 bars, 8 tracks and 4 quarter notes per bar per track, edits one note in an immutable session update, and includes SVG generation. Run `node ui/tests/score-pages.mjs --performance` with the lane's realtime lease.
+
+## Export
+
+`ui/src/lib/scoreExport.ts` exposes the following.
+
+- `projectScoreToMusicXml(model)` produces MusicXML 4.0 partwise. It writes one part per track, including clefs, separate voice cursors, ties, key and meter changes, tempo and rehearsal directions, harmony symbols and drum instrument IDs. Written-pitch parts encode the written-to-sounding interval. Concert-pitch exports give the original MIDI pitches. A multi-measure rest is represented by a measure-style directive while retaining the individual measure cursors.
+- `scorePagesToPdf(pages)` uses the same vector drawing and page dimensions as SVG, including outlined glyphs. `saveScorePages(backend, pages, format, suggestedName?)` opens the desktop save chooser or makes a browser download.
+- `saveScoreSet(backend, session, format, options?)` collects the score and its parts in one folder chooser. The desktop writer validates and stages the files, then publishes each with an exclusive destination name. If a filename already exists it tries ` (2)`, ` (3)` and so on. A publish error returns the completed paths and the error. Browser batch export requires the File System Access directory picker.
+
+## Current limits
+
+- The notation is a display interpretation of MIDI. Sub-grid timing and overlapping third voices follow the existing notation model. Only MIDI arrangement material enters the score. Playback effects, CCs, expressive pitch curves and audio are outside the notation model.
+- Chord, rehearsal and key changes keep their beat positions in the model and MusicXML. An inline key signature is engraved before the following note column, or at the end of a sustained bar. Printed tempo marks represent tempo-map points.
+- MusicXML encodes written octaves 0 through 9. An out-of-range written octave causes an export error. Vector text uses the bundled Academico and Bravura outlines. Unsupported characters use a fallback glyph. An application can register additional coverage through `registerScoreFallbackFont` before constructing pages.
+- PDF glyph outlines preserve shapes and printing dimensions. Text selection and extraction are unavailable in the outlined PDF.
+- music21 imports the display positions and durations of unpitched notes but ignores per-note instrument IDs. The export test checks the GM pitch at each XML note through its `midi-unpitched` instrument reference and independently checks the displayed notes read by music21.
+
+## Verification
+
+The Node suites are `ui/tests/score-pages.mjs` and `ui/tests/score-pages-export.mjs`. The native and independent export suite is `tests/test_score_pages.py` or `tests/run_regressions.py --only score_pages`. Install `lxml`, `music21` and `pypdf` in a project-local `.runtime` virtual environment. Place the three official MusicXML 4.0 schema files under `.runtime/score-pages/xsd` or pass `--xsd`. The suite accepts `--artifacts` to keep the generated fixtures. [MusicXML 4.0 schema files](https://www.w3.org/2021/06/musicxml40/listings/).

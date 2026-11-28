@@ -147,6 +147,10 @@ EXTRA_SUITES = [
     ('mix_assistant', [sys.executable, 'tests/test_mix_assistant.py'],
      'mix-assistant.json'),
 ]
+SPECIALIZED_SUITES = [
+    ('score_pages', [sys.executable, 'tests/test_score_pages.py', '--xsd',
+                     str(ROOT / '.runtime/score-pages/xsd')], None),
+]
 EXTRA_SUITES.extend(('ui_' + p.stem, ['node', str(p.relative_to(ROOT))], None)
                     for p in sorted((ROOT/'ui/tests').glob('*.mjs'))
                     if p.stem != 'fader-live' and p.stem not in P1_UI_STEMS)

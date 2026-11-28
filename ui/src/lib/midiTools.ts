@@ -70,7 +70,7 @@ export function referenceNotes(session: Session | null, current: Clip, trackId: 
 }
 
 /** A note as it sounds inside its clip (clip-local beats), with its index in clip.notes when it maps 1:1 (-1 for loop repeats). */
-export interface PlacedNote extends Note { index: number }
+export interface PlacedNote extends Note { index: number; sourceIndex?: number }
 
 /** Every note a MIDI clip plays, in clip-local beats within [0, lengthBeats): loops unrolled, notes cut at the clip end. */
 export function clipPlayedNotes(clip: Clip): PlacedNote[] {
@@ -78,14 +78,14 @@ export function clipPlayedNotes(clip: Clip): PlacedNote[] {
   const len = clip.lengthBeats;
   if (clip.looped && clip.sourceNotes && (clip.loopLengthBeats ?? 0) > 0) {
     const loop = clip.loopLengthBeats!, loopStart = clip.loopStartBeat ?? 0, offset = clip.offsetBeats ?? 0;
-    for (const note of clip.sourceNotes) {
+    for (const [sourceIndex, note] of clip.sourceNotes.entries()) {
       const onset = Math.max(0, note.startBeat - loopStart);
       const end = Math.min(loop, note.startBeat + note.lengthBeats - loopStart);
       if (end <= onset) continue;
       const first = Math.max(0, Math.floor((offset - end) / loop)), last = Math.ceil((len + offset - onset) / loop);
       for (let cycle = first; cycle < last; cycle++) {
         const s = cycle * loop + onset - offset, e = Math.min(len, s + end - onset);
-        if (e > Math.max(0, s)) out.push({ ...note, startBeat: Math.max(0, s), lengthBeats: e - Math.max(0, s), index: -1 });
+        if (e > Math.max(0, s)) out.push({ ...note, startBeat: Math.max(0, s), lengthBeats: e - Math.max(0, s), index: -1, sourceIndex });
       }
     }
     return out;

@@ -9,6 +9,7 @@ import { editNumber, mockClipSlice, mockRange, relocateMockClip, setMockClipGain
 import type { MockRangeClipboard } from "./mockEditTools";
 import { mockExportOptions, setControllerLane, setNoteExpression, setTrackMpe } from "./mockMidiExport";
 import { mockProjectHub, MockUnsavedChanges } from "./mockProjectHub";
+import { mockScoreHandlers, saveMockScoreFile } from "./mockScore";
 import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
@@ -1060,6 +1061,9 @@ export function createMockBackend(): Backend {
   const chordPads = mockChordPadHandlers({ state: () => s });
   Object.assign(read, chordPads.read, chordPads.live);
   Object.assign(write, chordPads.edit);
+  const score = mockScoreHandlers(() => s);
+  Object.assign(read, score.read);
+  Object.assign(write, score.write);
   const projectHub = mockProjectHub({
     state: () => s,
     replace(next) {
@@ -1231,6 +1235,11 @@ export function createMockBackend(): Backend {
   return {
     native: false,
     async request(method, params = {}, expectedRevision) {
+      if (method === "file.save_binary" || method === "file.save_score_batch") {
+        const id = uid(), revision = s.revision;
+        try { return { id, revision, ok: true, result: await saveMockScoreFile(method, params) }; }
+        catch (e) { return { id, revision, ok: false, error: (e as Error).message }; }
+      }
       if (method === "file.save_text") {
         const extension = String(params.extension ?? "").replace(/^\./, "");
         if (!/^[a-z0-9]{1,16}$/i.test(extension) || typeof params.text !== "string" || new TextEncoder().encode(params.text).length > 16 * 1024 * 1024) return { id: uid(), ok: false, revision: s.revision, error: "Invalid text export" };
