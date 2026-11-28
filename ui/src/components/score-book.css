@@ -1,0 +1,80 @@
+.modal.sbook { width: calc(100vw - 40px); height: calc(100vh - 40px); max-height: none; border-radius: 10px; }
+.sbook .phead { gap: 8px; }
+.sbook-sub { flex: 1; min-width: 0; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbook-zoom { display: inline-flex; align-items: center; gap: 1px; }
+.sbook-zoom-val { min-width: 44px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); font: 11px var(--mono); cursor: pointer; }
+.sbook-zoom-val:hover { background: var(--hover); color: var(--text); }
+.sbook .btn { gap: 4px; }
+
+.sbook-body { flex: 1; min-height: 0; display: flex; }
+.sbook-side { width: 268px; flex: none; overflow-y: auto; padding: 8px 10px 14px; border-right: 1px solid var(--seam); background: var(--panel); }
+.sbook-h { display: flex; align-items: baseline; gap: 8px; margin: 8px 2px 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--text-2); }
+.sbook-h small { font-weight: 400; letter-spacing: 0; color: var(--text-3); font-size: 10px; }
+.sbook-views { display: grid; gap: 1px; }
+.sbook-views button { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; padding: 0 9px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text); font: 12px var(--font); cursor: pointer; text-align: left; }
+.sbook-views button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbook-views button small { flex: none; font-size: 10px; color: var(--text-3); }
+.sbook-views button:hover { background: var(--hover); }
+.sbook-views button.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.sbook-views button:first-child { margin-bottom: 3px; }
+
+.sbook-tracks { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.sbook-tracks li { border-radius: 6px; }
+.sbook-tracks li.exp { background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
+.sbook-trow { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 4px; min-height: 32px; padding: 0 4px 0 6px; }
+.sbook-tracks li.off .sbook-tname { opacity: .5; }
+.sbook-tname { display: grid; gap: 0; min-width: 0; padding: 3px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: 12px var(--font); }
+.sbook-tname:hover { background: var(--hover); }
+.sbook-tname b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbook-tname small { font-size: 10px; color: var(--text-3); }
+.sbook-move { display: inline-flex; flex-direction: column; opacity: 0; }
+.sbook-trow:hover .sbook-move, .sbook-tracks li.exp .sbook-move { opacity: 1; }
+.sbook-move button { height: 13px; width: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); font-size: 7px; line-height: 13px; cursor: pointer; }
+.sbook-move button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.sbook-move button:disabled { opacity: .3; cursor: default; }
+.sbook-tset { display: grid; gap: 6px; padding: 4px 10px 10px 28px; }
+.sbook-tset label { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 6px; font-size: 11px; color: var(--text-2); }
+.sbook-tset .input { height: 22px; width: 100%; font-size: 11.5px; }
+.sbook-tset em { font-style: normal; font: 10px var(--mono); color: var(--text-3); }
+.sbook-check { display: inline-flex; align-items: center; gap: 5px; grid-column: 2 / -1; }
+.sbook-empty { font-size: 11px; color: var(--text-3); margin: 6px 4px; }
+
+.sbook-main { flex: 1; min-width: 0; overflow: auto; background: color-mix(in srgb, var(--inset) 85%, #000 15%); }
+.sbook-pages { display: flex; flex-direction: column; align-items: center; gap: 22px; padding: 24px; min-width: min-content; }
+.sbook-pages.spread { display: grid; grid-template-columns: repeat(2, max-content); justify-content: center; align-items: start; gap: 22px 24px; }
+.sbook-page-wrap { margin: 0; display: grid; justify-items: center; gap: 6px; }
+.sbook-page-wrap figcaption { font: 10px var(--mono); color: var(--text-3); }
+.sbook-page { position: relative; background: #fff; color: #111; box-shadow: 0 1px 3px rgba(0,0,0,.25), 0 8px 26px rgba(0,0,0,.22); cursor: default; }
+.sbook-svg, .sbook-svg svg { display: block; width: 100%; height: 100%; }
+.sbook-pick { position: absolute; pointer-events: none; border-radius: 2px; }
+.sbook-pick.note { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 1.5px var(--accent); }
+.sbook-pick.bar { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.sbook-msg { margin: 60px auto; text-align: center; font-size: 12.5px; color: var(--text-2); }
+.sbook-msg.error { color: var(--rec); }
+
+.sbook-status { display: flex; align-items: center; gap: 10px; height: 26px; padding: 0 12px; border-top: 1px solid var(--seam); font-size: 11px; color: var(--text-2); flex: none; }
+.sbook-status em { font-style: normal; margin-left: 10px; color: var(--text-3); }
+.sbook-fill { flex: 1; }
+
+.sbook-pop-anchor { position: relative; }
+.sbook-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; width: 290px; padding: 8px 10px 10px; border-radius: 9px;
+  background: var(--panel); box-shadow: var(--shadow), 0 0 0 1px var(--line); display: grid; gap: 6px; }
+.sbook-pop-h { margin-top: 4px; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--text-3); }
+.sbook-pop-h:first-child { margin-top: 0; }
+.sbook-f { display: grid; grid-template-columns: 62px 1fr auto; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); min-height: 24px; }
+.sbook-f .input { height: 24px; width: 100%; font-size: 12px; }
+.sbook-f em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.sbook-f .song-an-seg { justify-self: start; }
+.sbook-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.sbook-c { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text); }
+.sbook-note { margin: 2px 0 0; font-size: 10.5px; color: var(--text-3); }
+.sbook-export { width: 260px; gap: 2px; }
+.sbook-export button { display: grid; gap: 1px; padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; font: 600 12px var(--font); cursor: pointer; }
+.sbook-export button small { font-weight: 400; font-size: 10.5px; color: var(--text-3); }
+.sbook-export button:hover:not(:disabled) { background: var(--hover); }
+.sbook-export button:disabled { opacity: .45; cursor: default; }
+
+@media (max-width: 760px) {
+  .sbook-side { display: none; }
+}
