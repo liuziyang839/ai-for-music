@@ -1,5 +1,10 @@
 # Third-party notices
 
+## Core audio engine, framework, and research data scope
+
+- **Tracktion Engine** and **JUCE** are pinned in `dependencies.lock.json` and fetched by `scripts/bootstrap.ps1`. Tracktion Engine is available under GPLv3 or a commercial license ([Tracktion license](https://github.com/Tracktion/tracktion_engine/blob/develop/LICENSE.md)), and JUCE is governed by the [JUCE License](https://juce.com/legal/juce-9-licence/).
+- **Chord progression transition tables (`ui/src/lib/chordStats.*.ts`)**: Offline pitch-normalized Roman-numeral transition tables used by the chord assistant include statistics derived from academic/research corpora with non-commercial terms, including Chordonomicon v2 (CC BY-NC 4.0), Jazz Harmony Treebank (CC BY-NC-SA 4.0), and ChoCo research subsets (see [docs/chord-stats.md](docs/chord-stats.md)). No audio, lyrics, or copyrighted sheet melodies are stored. These tables are restricted to personal and non-commercial academic research use and must be rebuilt from commercially licensed corpora prior to any commercial distribution.
+
 ## SCNet GPU inference
 
 The optional SCNet GPU worker uses Microsoft's pinned ONNX Runtime DirectML

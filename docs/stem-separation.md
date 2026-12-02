@@ -208,5 +208,4 @@ FP16 ONNX 的最大 SDR 差为 `0.00555 dB`，原生 CPU 的最大差为 `0.0054
 无实体 MIDI/音频设备打开的专项冒烟通过。完整 P1/分离验收构建已按 SHA-256 归档，
 与恢复后的默认构建分开记录。参考 venv、检查点、原始合成语料及本轮测试工作区共
 412 个目录已清理，失败 0；语料/推理输出、参考源码和 P1 工作区证据压缩包均经过
-CRC 和 SHA-256 校验。最终汇总为 `.runtime/stems.json`，中文交付报告为
-`.runtime/codex-briefs/scnet-stems.result.md`。核心与接入提交分别为 `cdc23dd`、`9b5f30e`。
+CRC 和 SHA-256 校验。最终验收汇总记录于 `.runtime/stems.json`。核心与接入提交分别为 `cdc23dd`、`9b5f30e`。

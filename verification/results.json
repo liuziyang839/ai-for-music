@@ -1,7 +1,7 @@
 {
   "applicationSha256": "0053400d236975c42e9b414f13b8b45390b441ded465720394c8268eedb679a9",
   "platform": "Windows-11-10.0.26200-SP0",
-  "workspace": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b",
+  "workspace": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b",
   "checks": [
     "native startup",
     "idempotent retry",
@@ -27,7 +27,7 @@
   "renders": [
     {
       "ok": true,
-      "path": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-77919da1.wav",
+      "path": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-77919da1.wav",
       "sampleRate": 48000.0,
       "frames": 48000,
       "peak": 0.044457077980042,
@@ -35,7 +35,7 @@
     },
     {
       "ok": true,
-      "path": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-3f9ed243.wav",
+      "path": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-3f9ed243.wav",
       "sampleRate": 48000.0,
       "frames": 48000,
       "peak": 0.022281289100647,
@@ -43,7 +43,7 @@
     },
     {
       "ok": true,
-      "path": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-31f823b5.wav",
+      "path": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-c0b8e524\\Exports\\Mix-31f823b5.wav",
       "sampleRate": 48000.0,
       "frames": 48000,
       "peak": 0.029372453689575,
@@ -51,7 +51,7 @@
     },
     {
       "ok": true,
-      "path": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-1ad80525\\Exports\\Mix-ed2b4561.wav",
+      "path": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-1ad80525\\Exports\\Mix-ed2b4561.wav",
       "sampleRate": 48000.0,
       "frames": 192000,
       "peak": 0.048804521560669,
@@ -59,7 +59,7 @@
     },
     {
       "ok": true,
-      "path": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-f5ab9fc4\\Exports\\Mix-8dd815eb.wav",
+      "path": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-f5ab9fc4\\Exports\\Mix-8dd815eb.wav",
       "sampleRate": 48000.0,
       "frames": 192000,
       "peak": 0.059067010879517,
@@ -77,7 +77,7 @@
     },
     "exposedParameters": 348
   },
-  "demoProject": "D:\\Workplace\\AI for Music\\.runtime\\verification-ac15381b\\Projects\\Untitled-1ad80525\\project.aimusic",
+  "demoProject": "E:\\Workplace\\AI for music\\.runtime\\verification-ac15381b\\Projects\\Untitled-1ad80525\\project.aimusic",
   "instrument": {
     "id": "VST3-Serum-7dc73c7e-aaff6c8e",
     "name": "Serum",

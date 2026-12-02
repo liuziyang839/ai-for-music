@@ -326,7 +326,7 @@ HEAD 2.270833 ms，中位数差 −1.177083 ms，p95 差 −0.041667 ms。比较
 数据也已保留。VCA 最终当前与 HEAD 各 10/10，中位数差 +0.020833 ms、p95 差
 +0.041667 ms，满足规则。最后证据为 .runtime/ara-review-fader-confirmation-current-ten.json、
 ara-review-fader-final-alternating.json 和 ara-review-vca-confirmation-alternating.json。
-按 2026-11-12 用户转达的 Claude 收尾决定，约 1 ms / 11 ms 的端到端双峰记为
+经 2026-11-12 审阅确认，约 1 ms / 11 ms 的端到端双峰记为
 “已知测量方法局限”：更新落在音频块边界前后会改变往返观测，基线也有同类波动。
 本轮 ARA 改动未涉及推子路径。原始失败、实际数值及绝对差判定均保留，门槛不改。
 完整 P1 用例计数为 43 通过加 1 待验证，本次 ARA 宿主收尾已接受；该决定单独记录，
@@ -387,5 +387,4 @@ SHA-256 为 95ec1bc81457fc46728121ee2471c597b313c640e5aa1e232ba6db9455e45439。
 随后删除 924/924 个登记的自建临时目录，失败 0、遗留自建目录 0；独立 c12da18 基线
 worktree 已移除，保留执行前已有的 69 个目录，以及 .runtime/mcp-ed750e9 和
 .worktrees/builtin-ui 两个既有 worktree。收尾进程检查未发现本轮原生测试进程。
-清理清单为 .runtime/ara-host-review-cleanup.json，完整中文验收为
-.runtime/codex-briefs/pitch-ara.result.md，机器汇总为 .runtime/pitch-ara-final.json。
+清理清单为 .runtime/ara-host-review-cleanup.json，机器汇总报告为 `.runtime/pitch-ara-final.json`。

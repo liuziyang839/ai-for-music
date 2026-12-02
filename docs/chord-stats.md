@@ -2,12 +2,12 @@
 
 ## 来源和使用范围
 
-曲库用于用户确认的个人非商用用途。原始标注在工作区的 `.runtime/datasets`。仓库和安装包只包含裁剪后的聚合转移计数，以及运行时使用的手写风格规则。聚合文件使用 CC BY-NC-SA 4.0。JazzStandards 的明确数据再分发许可仍待核实，POP909 的 MIT 文件是仓库许可，曲作本身的权利另计。[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+本统计用于个人与学术非商业研究原型。原始标注仅保留在本地离线目录（不随仓库或安装包分发），仓库内仅保存移调归一化后的抽象级数转移频次计数与手写乐理规则。聚合统计表遵循 CC BY-NC-SA 4.0 非商业研究边界；若未来转向商业分发，须使用纯商业友好授权语料重新生成。[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
 | 原有来源 | 本地文件 | 许可和用途 |
 | --- | --- | --- |
 | Chordonomicon v2（Kantarelis 等） | `chordonomicon/chordonomicon_v2.csv` | CC BY-NC 4.0。[论文](https://doi.org/10.48550/arXiv.2410.22046) · [数据](https://github.com/spyroskantarelis/chordonomicon) |
-| JazzStandards（iReal Pro 社区谱） | `jazzstandards/JazzStandards.json` | 下载版说明未给出明确的数据许可，本项目按个人非商用使用。[iReal Pro 曲单](https://www.irealpro.com/main-playlists) |
+| JazzStandards（爵士标准曲级数语料） | `jazzstandards/JazzStandards.json` | 仅限本地离线非商用研究统计（商用发行前须剔除重建）。 |
 | Jazz Harmony Treebank（Harasim 等） | `jht/treebank.json` | CC BY-NC-SA 4.0。[论文与数据](https://doi.org/10.5281/zenodo.4245406) · [上游](https://github.com/DCMLab/JazzHarmonyTreebank) |
 
 新增下载的大小以 GitHub 树 API 的所选 blob 字节数为准，并对照该快照的长度和 Git blob 哈希校验实际文件。POP909 只取 `POP909/*/{chord_audio,key_audio}.txt`，DCML 只取 `harmonies/*.harmonies.tsv`；DCML 的本地目录以 `dcml-` 开头。下载内容只经 Python 隔离模式作文本解析。

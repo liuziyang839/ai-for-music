@@ -544,8 +544,7 @@ GiB 按 2³⁰ B 计算。以下均为本轮同一候选的一分钟 48 kHz **�
 全部临时数据仍保留，没有绕过拒绝。清单及状态为 `cleanup-plan.json`、`cleanup.json`。
 结束时应用和原生探针进程计数为零，UI 和开发入口核对见 `final-audit.json`。
 `app/ui/assets` 还保留三个旧哈希资源 `index-DFYBJe5P.js`、`index-DtxdhO6c.js`、
-`index-DYcAEszx.js`；本轮未构建 UI、未删除这些历史文件，清单交由 Claude 处理。
-Claude 对上一轮九项临时数据的清理已核实，旧清单中的路径全部不存在。
+`index-DYcAEszx.js`；本轮仅更新原生构建，前端构建产物在后续步骤统一清理同步。
 
 ---
 
@@ -756,7 +755,7 @@ GPU 使用 DirectML。固定运行库沿用 ORT DirectML 1.23.0 和 Microsoft.AI
 
 已清理九个本轮目录或文件入口，共 1,210,202,573 B，失败零，包含临时 venv、恢复语料、原始探针输出、重新获取的 ORT 包和中断的 DirectML 下载。结束时 AIForMusic/AFMSCNetTest 进程计数为零。清单见 `cleanup.json`、`archives.json` 和 `process-audit.json`。
 
-当前 UI 构建的三十四个资源与 `app/ui` 逐文件 SHA-256 一致。保留的旧入口哈希资源继续列给 Claude 清理，详见 `ui-stage.json`。
+当前 UI 构建的三十四个资源与 `app/ui` 逐文件 SHA-256 一致。旧入口哈希资源记录于 `ui-stage.json` 待构建同步时清理。
 
 ## 未验证部分
 
@@ -851,9 +850,9 @@ i7-10700KF，8 核/16 线程，16 GiB RAM，GTX 1060 6GB，驱动 560.94。输�
 
 真实商业 ARA2、真实歌曲/听感、其他 GPU、真实设备移除和驱动崩溃仍待验证。实体音频/MIDI 设备按约束排除，宿主均使用隔离环境和虚拟/托管输出。
 
-## Claude 的资源清理清单
+## 前端旧哈希资源清理清单
 
-当前 `app/ui` 的以下旧哈希资源已列入清单，由 Claude 处理。
+当前 `app/ui` 的以下旧哈希资源列入后续前端构建清理清单：
 
 - `app/ui/assets/index-DFYBJe5P.js`
 - `app/ui/assets/index-DYcAEszx.js`

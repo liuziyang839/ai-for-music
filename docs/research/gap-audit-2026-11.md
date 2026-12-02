@@ -13,10 +13,10 @@
 | 项目及用途 | 历史取舍与状态 | 相对当前实现的预期收益 | 本机离线与体积 | 难度 | 优先级 | 权利与伦理 |
 |---|---|---|---|---|---|---|
 | SCNet / SCNet-large、MUSDB18-HQ | 权重已是 MIT 且已经集成。训练库限研究/教育，历史未下载。 `THIRD_PARTY_NOTICES.md:108`、`docs/stem-separation.md:53`、`docs/stem-separation.md:80` | 保留四轨基线。满足用途条款时可引入研究评测集，检查串音与速度 | CPU/DirectML 已有历史记录，权重 12,900,277 / 45,082,486 B | 低 | P1 | 检查数据集用途与曲目权利，保留权重/数据两份许可 |
-| HTDemucs / htdemucs_ft 等 Demucs 权重 | MIT 代码，维护者未确认权重授权，旧决定排除。 `.runtime/codex-briefs/stems.result.md:14`、`.runtime/codex-briefs/finish-stems.result.md:27` | 与 SCNet 比较人声残留、鼓瞬态。多模型档可能更慢 | 约 80 MB/单 HT 检查点、FT 四模型约 320 MB（估），CPU 可做短段，GPU 需分块 | 高 | P1（许可明确后） | 逐个固定官方权重与条款，继续保留授权疑点 |
-| Kim MelBand RoFormer | 原模型卡 MIT，历史因双轨、体积超门槛排除。 `.runtime/codex-briefs/finish-stems.result.md:27` | 人声/伴奏专用高质量档，四轨缺口由 SCNet 覆盖 | 913,106,900 B，离线短窗候选，6GB 需测峰值，CPU 慢 | 中高 | P1 | 只处理用户有权处理的录音，保留作者与转换来源 |
-| BS-RoFormer / Viperx、UVR 的第三方 MDX/RoFormer 权重 | Viperx 权重无明确授权；UVR 自有模型声明范围有限；镜像 MIT 不能继承。 `.runtime/codex-briefs/finish-stems.result.md:27`、`docs/research/round2-catalog.md:687` | 某些权重可能提高人声/伴奏分离，亦可比较四轨变体 | 具体包待选，常见数百 MB 至约 1 GB（估），CPU 可短段；GPU 需分块 | 高 | P1（许可明确后） | 固定训练者、检查点、数据来源和哈希，未授权权重保留待核 |
-| Spleeter / ZFTurbo 训练工具链 | Spleeter 有许可，旧选择偏向 SCNet；ZFTurbo MIT 工具可用，社区 ckpt 逐个核。 `.runtime/codex-briefs/finish-stems.result.md:17`、`docs/research/round2-catalog.md:690` | Spleeter 低门槛参考；ZFTurbo 提供可控数据训练和导出对照 | Spleeter 候选 146,308,147 B；框架及导出依赖另计，本机训练规模受限 | 中高 | P2 | 区分工具与模型；自训素材取得相应授权 |
+| HTDemucs / htdemucs_ft 等 Demucs 权重 | MIT 代码，维护者未确认权重授权，旧决定排除。 `docs/stem-separation.md` | 与 SCNet 比较人声残留、鼓瞬态。多模型档可能更慢 | 约 80 MB/单 HT 检查点、FT 四模型约 320 MB（估），CPU 可做短段，GPU 需分块 | 高 | P1（许可明确后） | 逐个固定官方权重与条款，继续保留授权疑点 |
+| Kim MelBand RoFormer | 原模型卡 MIT，历史因双轨、体积超门槛排除。 `docs/stem-separation.md` | 人声/伴奏专用高质量档，四轨缺口由 SCNet 覆盖 | 913,106,900 B，离线短窗候选，6GB 需测峰值，CPU 慢 | 中高 | P1 | 只处理用户有权处理的录音，保留作者与转换来源 |
+| BS-RoFormer / Viperx、UVR 的第三方 MDX/RoFormer 权重 | Viperx 权重无明确授权；UVR 自有模型声明范围有限；镜像 MIT 不能继承。 `docs/stem-separation.md`、`docs/research/round2-catalog.md:687` | 某些权重可能提高人声/伴奏分离，亦可比较四轨变体 | 具体包待选，常见数百 MB 至约 1 GB（估），CPU 可短段；GPU 需分块 | 高 | P1（许可明确后） | 固定训练者、检查点、数据来源和哈希，未授权权重保留待核 |
+| Spleeter / ZFTurbo 训练工具链 | Spleeter 有许可，旧选择偏向 SCNet；ZFTurbo MIT 工具可用，社区 ckpt 逐个核。 `docs/stem-separation.md`、`docs/research/round2-catalog.md:690` | Spleeter 低门槛参考；ZFTurbo 提供可控数据训练和导出对照 | Spleeter 候选 146,308,147 B；框架及导出依赖另计，本机训练规模受限 | 中高 | P2 | 区分工具与模型；自训素材取得相应授权 |
 | Apollo 有损音频高频修复 | 代码/权重 CC BY-SA 4.0，因署名/共享同协议及训练来源待决策。 `docs/research/round2-catalog.md:287`、`docs/research/06-round2-musician-tools.md:165` | 增加低码率伴奏修复，SCNet 和 EQ 目前无对应重建 | 16.54M，FP32 约 66 MB（估）；CPU 批处理，DirectML/ONNX 算子待核 | 中高 | P1 | 保存原音频，标记生成的高频，试听后应用，保留署名和上游条款 |
 | FasTUSS 提示式目标分离 | 历史 AGPL 隔离决策，特定检查点未单独确认。 `docs/research/round2-catalog.md:299`、`docs/research/06-round2-musician-tools.md:168` | 从 SCNet 的 other 继续分出查询目标，类别/参考音频提示 | 7.5–8.9M，FP32 约 30–36 MB（估）；可离线分段评估，延迟待测 | 高 | P1（先核检查点） | 上游现行仓库写 AGPL-3.0-or-later，实际采用时按固定版本核；检查提示音频授权和网络条款 |
 | TheArtist 下一和弦、风格排序 | 代码 MIT，权重 CC BY-NC 4.0，历史只给研究。 `docs/chord-assistant-roadmap.md:68`、`docs/research/chord-models-2026-11.md:14` | 在现有规则＋转移计数候选上二次排序；按仅和弦指标、听评和采纳率验证 | 25.66M，FP32 约 103 MB / INT8 约 26 MB（估）；CPU 可试，交互延迟待测 | 中 | P1 | 私用、署名，避免同曲泄漏；原 F1 权重问题用修订版核 |
@@ -292,28 +292,28 @@ S1 的母带项目和移动遥控、Lv 的 Link 均按官方说明对照。 [Stu
 | 插件失败与大工程隔离 | `src/Jobs.cpp:44` 持久化已知插件，失败条目仅进入工单结果；`src/PluginHost.cpp:1348` 故障状态报 automaticReload=false。历史本机 186 实例试跑最多 120 个独立进程后遇到 MMCSS 限制，112 实例通过并保留分组对照。应给高密度工程分组选择和明确的恢复预期。 `docs/plugin-isolation.md:202` | P1 |
 | ARA 商用目标兼容性 | `src/AraEdits.cpp:126` 及编辑 UI 已接通，参考夹具有历史回归；本机安装目标只核到旧 Pro 的 ARA1，Auto-Tune/Melodyne ARA2 未验。用户自用决定不能替代二进制能力。 `THIRD_PARTY_NOTICES.md:67`、`docs/plugin-isolation.md:6` | P1 |
 | PDC 组合与可观察性 | 动态过渡的历史失配已进入新交接方案，不能据旧表称仍失败。现有验证范围依赖固定托管设备/插件，真实驱动和特定商业插件尾部仍待测，总补偿/插件延迟显示欠缺。 `cmake/tracktion-dynamic-pdc.patch:1`、`docs/latency-compensation.md:106`、`docs/latency-compensation.md:135` | P1 |
-| Stem 分离实际质量 | `src/StemSeparation.cpp:139` 和 UI 有本地四轨分离；历史 `docs/stem-separation.md:135` 明示自动化未覆盖真实歌曲/人工听感。最终提速合入的历史结果见 `.runtime/codex-briefs/stems-perf9.result.md:1`，快速与高质量的停播基线分别为 36.037、74.657 秒/音频分钟，工作集峰值 0.743、1.384 GiB。应以同一素材对比新模型的串音、速度、重建误差及 GPU 峰值 | P1 |
+| Stem 分离实际质量 | `src/StemSeparation.cpp:139` 和 UI 有本地四轨分离；历史 `docs/stem-separation.md:135` 明示自动化未覆盖真实歌曲/人工听感。最终提速合入的历史结果见 `docs/stem-performance-attempt.md`，快速与高质量的停播基线分别为 36.037、74.657 秒/音频分钟，工作集峰值 0.743、1.384 GiB。应以同一素材对比新模型的串音、速度、重建误差及 GPU 峰值 | P1 |
 | 谱面交换与响度交付 | `ui/src/components/Score.tsx:379` 按当前片段保存 MusicXML，`src/ExportFormat.h:6` 仅规定格式参数。已有符号编辑和响度表，缺整工程乐谱导出及文件级响度/真峰值目标 | P1 |
 
 ## C. 汇总
 
 ### P0 · 优先解决日常工作流
 
-- **启动 Hub、最近工程和新建模板｜Codex 后端与测试，Claude 界面。** 首屏应能继续上次工程、查看最近列表、选择模板或位置，并在工程失联时给出可处理的错误。
-- **工程保存、恢复与素材归档｜Codex 后端与测试，Claude 界面。** 显式保存选择、历史快照和可校验归档能减少误覆盖、丢素材和迁移失败。
+- **启动 Hub、最近工程和新建模板。** 首屏应能继续上次工程、查看最近列表、选择模板或位置，并在工程失联时给出可处理的错误。
+- **工程保存、恢复与素材归档。** 显式保存选择、历史快照和可校验归档能减少误覆盖、丢素材和迁移失败。
 - **录音输入监听｜Codex 实时路径与测试，Claude 界面。** 将 In / Auto / Off 与录音布防分开，才能明确控制监听、耳返与录音。
 
 ### P1 · 补齐生产能力与高收益离线模型
 
-- **范围编辑、多选、采样库和批量导入｜Claude 界面主做，Codex 负责素材索引与编辑事务。** 直接减少日常找素材、预听和跨轨剪辑的操作次数。
-- **MIDI CC、逐音表情和自动化曲线｜Codex 数据模型与往返测试，Claude 编辑器。** 补齐可编辑控制事件、逐音表达和可调曲率。
-- **导出与插件可靠性｜Codex 后端与回归，Claude 导出及诊断界面。** 优先处理长工程、响度交付、扫描黑名单，并补真实插件 ARA2 和 PDC 组合验收。
-- **TheArtist、madmom / SheetSage2 与 hFT｜Codex 离线评测与部署，Claude 候选试听和结果预览。** 用同题对照衡量和弦排序、音频和弦/拍点识别和钢琴转录，保留现有规则和 Basic Pitch 作基线。
-- **Apollo、Kim MelBand、FasTUSS 及授权明确的分离权重｜Codex 推理与资源测试，Claude 调用与 A/B 试听。** 以 SCNet 为基线增加有损修复、人声专用档或目标声源分离，FasTUSS 及权利未明的检查点先核版本和条款。
-- **SongFormer / MuQ 与本地语义检索｜Codex 本地索引与模型测试，Claude 标记确认和搜索界面。** 自动分段可接 Song Map，语义标签和相似搜索可接采样库，先实测 6GB 显存下的离线预算。
+- **范围编辑、多选、采样库和批量导入。** 直接减少日常找素材、预听和跨轨剪辑的操作次数。
+- **MIDI CC、逐音表情和自动化曲线。** 补齐可编辑控制事件、逐音表达和可调曲率。
+- **导出与插件可靠性。** 优先处理长工程、响度交付、扫描黑名单，并补真实插件 ARA2 和 PDC 组合验收。
+- **TheArtist、madmom / SheetSage2 与 hFT。** 用同题对照衡量和弦排序、音频和弦/拍点识别和钢琴转录，保留现有规则和 Basic Pitch 作基线。
+- **Apollo、Kim MelBand、FasTUSS 及授权明确的分离权重。** 以 SCNet 为基线增加有损修复、人声专用档或目标声源分离，FasTUSS 及权利未明的检查点先核版本和条款。
+- **SongFormer / MuQ 与本地语义检索。** 自动分段可接 Song Map，语义标签和相似搜索可接采样库，先实测 6GB 显存下的离线预算。
 
 ### P2 · 按实际需求扩展
 
-- **多工程标签、工作区、快捷键宏和外部同步｜Claude 交互，Codex 会话隔离与同步测试。** Hub 稳定后再扩展多工程、多屏工作流和 Ableton Link。
-- **视频、Atmos、移动遥控、MIDI 2.0 与扩展设备｜Codex 引擎和协议验证，Claude 对应界面。** 按实际配乐、空间音频或硬件需求决定投入顺序。
-- **MIDI2Score、MusicGen、7B 音频理解和获同意的换声｜Codex 许可与离线质量评估，Claude 可选工具界面。** 这些能力有专门用途，优先核实发行权利、声音同意及本机内存预算。
+- **多工程标签、工作区、快捷键宏和外部同步。** Hub 稳定后再扩展多工程、多屏工作流和 Ableton Link。
+- **视频、Atmos、移动遥控、MIDI 2.0 与扩展设备。** 按实际配乐、空间音频或硬件需求决定投入顺序。
+- **MIDI2Score、MusicGen、7B 音频理解和获同意的换声。** 这些能力有专门用途，优先核实发行权利、声音同意及本机内存预算。
