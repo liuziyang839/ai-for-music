@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 448" width="1200" height="448" role="img" aria-label="AI for Music System Architecture">
+  <defs>
+    <marker id="arrowTerracotta" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#bf5f3a" />
+    </marker>
+    <marker id="arrowInk" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5c5349" />
+    </marker>
+  </defs>
+
+  <!-- Canvas Card -->
+  <rect x="2" y="2" width="1196" height="444" rx="14" fill="#f4eee2" stroke="#cdc3b0" stroke-width="1.5" />
+
+  <!-- Top Header Bar -->
+  <text x="36" y="36" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.2" fill="#8c4327">SYSTEM ARCHITECTURE · UNIFIED COMMAND &amp; ISOLATED REAL-TIME ENGINE</text>
+  <line x1="36" y1="48" x2="1164" y2="48" stroke="#dcd3c1" stroke-width="1" />
+
+  <!-- ==================== COLUMN 1: CLIENTS ==================== -->
+  <text x="36" y="72" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">1. DUAL INTERACTION SURFACES</text>
+
+  <!-- Box 1A: React Desktop UI -->
+  <rect x="36" y="86" width="290" height="146" rx="10" fill="#eae2d2" stroke="#c5baa6" stroke-width="1.2" />
+  <rect x="36" y="86" width="290" height="6" rx="3" fill="#4f8fb8" />
+  <text x="54" y="116" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#231f1a">Desktop Editor (ui/)</text>
+  <text x="54" y="138" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#4f6d82">React 18 · TypeScript · WebView2</text>
+  <text x="54" y="162" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• Arranger, Piano Roll, Mixer &amp; Score</text>
+  <text x="54" y="183" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• Sample Editor, Pitch Tune &amp; Song Map</text>
+  <text x="54" y="204" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• 30 Hz Meters &amp; Incremental Diffs</text>
+
+  <!-- Box 1B: MCP Server & External AI -->
+  <rect x="36" y="254" width="290" height="162" rx="10" fill="#eae2d2" stroke="#c5baa6" stroke-width="1.2" />
+  <rect x="36" y="254" width="290" height="6" rx="3" fill="#bf5f3a" />
+  <text x="54" y="284" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="15.5" font-weight="700" fill="#231f1a">External AI via MCP (ai/)</text>
+  <text x="54" y="306" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#9e4625">Official Python MCP SDK · stdio</text>
+  <text x="54" y="330" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• 251 Typed Tools with Range Schemas</text>
+  <text x="54" y="351" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• 127.0.0.1 Ephemeral Port &amp; Session Token</text>
+  <text x="54" y="372" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• Auto Conflict Refresh &amp; Idempotent Retry</text>
+  <text x="54" y="393" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#4a433b">• Zero Arbitrary Code Execution</text>
+
+  <!-- ==================== ARROWS COL 1 -> COL 2 ==================== -->
+  <path d="M 326 159 L 412 195" fill="none" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrowTerracotta)" />
+  <text x="336" y="166" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">afm_request</text>
+
+  <path d="M 326 335 L 412 285" fill="none" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrowTerracotta)" />
+  <text x="333" y="332" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">Loopback RPC</text>
+
+  <!-- ==================== COLUMN 2: UNIFIED COMMAND CORE ==================== -->
+  <text x="420" y="72" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">2. SHARED NATIVE COMMAND BOUNDARY</text>
+
+  <rect x="420" y="86" width="318" height="330" rx="12" fill="#ece1ce" stroke="#bf5f3a" stroke-width="2" />
+  <text x="442" y="118" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="16.5" font-weight="800" fill="#231f1a">Session::request Core</text>
+  <text x="442" y="138" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#8c4327">C++20 · Single Source of Truth</text>
+
+  <!-- Inner Card A -->
+  <rect x="440" y="154" width="278" height="72" rx="8" fill="#f6f1e7" stroke="#d1c4ae" stroke-width="1" />
+  <text x="454" y="176" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#2d2822">Optimistic Concurrency Guard</text>
+  <text x="454" y="196" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#524a41">Validates stable object IDs &amp; project</text>
+  <text x="454" y="213" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#9e4625">expectedRevision + requestId</text>
+
+  <!-- Inner Card B -->
+  <rect x="440" y="238" width="278" height="72" rx="8" fill="#f6f1e7" stroke="#d1c4ae" stroke-width="1" />
+  <text x="454" y="260" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#2d2822">Transactional Native Undo</text>
+  <text x="454" y="280" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#524a41">UI gestures &amp; AI clip/mix edits commit</text>
+  <text x="454" y="297" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#524a41">as atomic, single-step undoable actions</text>
+
+  <!-- Inner Card C -->
+  <rect x="440" y="322" width="278" height="74" rx="8" fill="#f6f1e7" stroke="#d1c4ae" stroke-width="1" />
+  <text x="454" y="344" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#2d2822">Quarter-Note Beat Model</text>
+  <text x="454" y="364" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#524a41">Unified tempo/meter map, dirty-entity</text>
+  <text x="454" y="381" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#524a41">tracking &amp; UI/AI activity attribution</text>
+
+  <!-- ==================== ARROWS COL 2 -> COL 3 ==================== -->
+  <path d="M 738 165 L 822 142" fill="none" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrowInk)" />
+  <text x="748" y="143" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#524a41">Atomics / SPSC</text>
+
+  <path d="M 738 252 L 822 252" fill="none" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrowInk)" />
+  <text x="752" y="244" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#524a41">ValueTree</text>
+
+  <path d="M 738 338 L 822 362" fill="none" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrowInk)" />
+  <text x="750" y="368" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#524a41">Worker IPC</text>
+
+  <!-- ==================== COLUMN 3: ISOLATED EXECUTION ==================== -->
+  <text x="830" y="72" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">3. ISOLATED EXECUTION DOMAINS</text>
+
+  <!-- Box 3A: Real-Time Audio -->
+  <rect x="830" y="86" width="334" height="104" rx="10" fill="#eae2d2" stroke="#c5baa6" stroke-width="1.2" />
+  <rect x="830" y="86" width="6" height="104" rx="3" fill="#4f9c86" />
+  <text x="848" y="112" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="700" fill="#231f1a">Real-Time Audio Engine (Zero I/O)</text>
+  <text x="848" y="133" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• ASIO (Pre-Probed) &amp; WASAPI · Tracktion / JUCE</text>
+  <text x="848" y="152" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 5-Mode VST3/VST2 Process Isolation + Dynamic PDC</text>
+  <text x="848" y="171" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Built-in Sampler, 808/909, EQ, Dynamics &amp; Pitch Tune</text>
+
+  <!-- Box 3B: Persistence & Recovery -->
+  <rect x="830" y="204" width="334" height="94" rx="10" fill="#eae2d2" stroke="#c5baa6" stroke-width="1.2" />
+  <rect x="830" y="204" width="6" height="94" rx="3" fill="#7fa35a" />
+  <text x="848" y="230" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="700" fill="#231f1a">Project Hub &amp; Crash Safety</text>
+  <text x="848" y="251" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• .aimusic + .tracktionedit · Version History &amp; ZIP</text>
+  <text x="848" y="270" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Non-Destructive Background .autosave/ Snapshots</text>
+  <text x="848" y="287" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Vector PDF / MusicXML 4.0 Full Score Engraving</text>
+
+  <!-- Box 3C: Sandboxed Workers -->
+  <rect x="830" y="312" width="334" height="104" rx="10" fill="#eae2d2" stroke="#c5baa6" stroke-width="1.2" />
+  <rect x="830" y="312" width="6" height="104" rx="3" fill="#c97b4f" />
+  <text x="848" y="338" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14.5" font-weight="700" fill="#231f1a">Sandboxed Worker Subprocesses</text>
+  <text x="848" y="359" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Per-Plugin Scan · WAV / FLAC / MP3 Stem Render</text>
+  <text x="848" y="378" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Beat This! + Chordino Analysis · Basic Pitch · Smart Tempo</text>
+  <text x="848" y="397" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• SCNet / RoFormer Stems · White-Box LUFS Mix Solver</text>
+</svg>

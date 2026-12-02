@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 252" width="1280" height="252" role="img" aria-label="AI for Music — Native Windows DAW for Human-AI Co-Creation">
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="2" y="2" width="1276" height="248" rx="14" />
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f3ede1" />
+      <stop offset="65%" stop-color="#ebe3d3" />
+      <stop offset="100%" stop-color="#e2d8c5" />
+    </linearGradient>
+    <linearGradient id="fadeLeft" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ece4d4" stop-opacity="1" />
+      <stop offset="28%" stop-color="#ece4d4" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#ece4d4" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Parchment Background -->
+    <rect x="2" y="2" width="1276" height="248" fill="url(#bgGrad)" />
+
+    <!-- Right-Side Stylized DAW Arrangement Timeline Illustration -->
+    <g transform="translate(790, 22)">
+      <!-- Timeline Container -->
+      <rect x="0" y="0" width="462" height="208" rx="10" fill="#ded6c6" stroke="#c8beab" stroke-width="1" />
+      <!-- Ruler Header -->
+      <rect x="0" y="0" width="462" height="26" rx="10" fill="#d5ccb9" />
+      <rect x="0" y="16" width="462" height="10" fill="#d5ccb9" />
+      <!-- Section Marker Pill: Chorus 2 -->
+      <rect x="192" y="5" width="136" height="16" rx="4" fill="#bf5f3a" fill-opacity="0.16" stroke="#bf5f3a" stroke-width="1" />
+      <text x="202" y="16.5" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" font-weight="600" fill="#9f4726">CHORUS 2 · TARGET</text>
+
+      <!-- Bar Grid Lines -->
+      <g stroke="#cbc1ae" stroke-width="1">
+        <line x1="64" y1="26" x2="64" y2="208" />
+        <line x1="128" y1="26" x2="128" y2="208" />
+        <line x1="192" y1="26" x2="192" y2="208" stroke="#b6ab96" stroke-dasharray="3,2" />
+        <line x1="260" y1="26" x2="260" y2="208" />
+        <line x1="328" y1="26" x2="328" y2="208" stroke="#b6ab96" stroke-dasharray="3,2" />
+        <line x1="396" y1="26" x2="396" y2="208" />
+      </g>
+      <!-- Horizontal Lane Dividers -->
+      <g stroke="#cfc6b4" stroke-width="1">
+        <line x1="0" y1="71" x2="462" y2="71" />
+        <line x1="0" y1="116" x2="462" y2="116" />
+        <line x1="0" y1="161" x2="462" y2="161" />
+      </g>
+
+      <!-- Track 1: Drums (Terracotta Orange) -->
+      <rect x="14" y="33" width="172" height="31" rx="5" fill="#c97b4f" fill-opacity="0.88" />
+      <rect x="196" y="33" width="250" height="31" rx="5" fill="#c97b4f" fill-opacity="0.88" />
+      <g fill="#2d2822" fill-opacity="0.55">
+        <rect x="24" y="52" width="10" height="3" rx="1" /><rect x="52" y="45" width="10" height="3" rx="1" />
+        <rect x="80" y="52" width="10" height="3" rx="1" /><rect x="108" y="45" width="10" height="3" rx="1" />
+        <rect x="136" y="52" width="10" height="3" rx="1" /><rect x="164" y="45" width="10" height="3" rx="1" />
+        <rect x="206" y="52" width="10" height="3" rx="1" /><rect x="234" y="45" width="10" height="3" rx="1" />
+        <rect x="262" y="52" width="10" height="3" rx="1" /><rect x="290" y="45" width="10" height="3" rx="1" />
+        <rect x="318" y="52" width="10" height="3" rx="1" /><rect x="346" y="45" width="10" height="3" rx="1" />
+        <rect x="374" y="52" width="10" height="3" rx="1" /><rect x="402" y="45" width="10" height="3" rx="1" />
+      </g>
+
+      <!-- Track 2: Bassline — Highlighted MCP Scoped Edit Clip -->
+      <rect x="14" y="78" width="172" height="31" rx="5" fill="#7fa35a" fill-opacity="0.78" />
+      <rect x="194" y="77" width="132" height="33" rx="5" fill="#7fa35a" stroke="#bf5f3a" stroke-width="2" />
+      <rect x="332" y="78" width="114" height="31" rx="5" fill="#7fa35a" fill-opacity="0.78" />
+      <g fill="#1f2419" fill-opacity="0.7">
+        <rect x="24" y="94" width="22" height="3.5" rx="1" /><rect x="68" y="90" width="22" height="3.5" rx="1" />
+        <rect x="112" y="96" width="22" height="3.5" rx="1" /><rect x="152" y="90" width="20" height="3.5" rx="1" />
+        <!-- Syncopated edited notes in Chorus 2 -->
+        <rect x="203" y="95" width="14" height="4" rx="1" /><rect x="223" y="88" width="12" height="4" rx="1" />
+        <rect x="241" y="95" width="16" height="4" rx="1" /><rect x="264" y="86" width="12" height="4" rx="1" />
+        <rect x="282" y="92" width="16" height="4" rx="1" /><rect x="304" y="88" width="14" height="4" rx="1" />
+        <rect x="344" y="94" width="24" height="3.5" rx="1" /><rect x="392" y="90" width="24" height="3.5" rx="1" />
+      </g>
+
+      <!-- Track 3: Chords (Protected Harmony) -->
+      <rect x="14" y="123" width="312" height="31" rx="5" fill="#4f8fb8" fill-opacity="0.82" />
+      <g fill="#1b2833" fill-opacity="0.55">
+        <rect x="24" y="131" width="68" height="2.5" rx="1" /><rect x="24" y="137" width="68" height="2.5" rx="1" /><rect x="24" y="143" width="68" height="2.5" rx="1" />
+        <rect x="108" y="133" width="68" height="2.5" rx="1" /><rect x="108" y="139" width="68" height="2.5" rx="1" /><rect x="108" y="145" width="68" height="2.5" rx="1" />
+        <rect x="202" y="131" width="110" height="2.5" rx="1" /><rect x="202" y="137" width="110" height="2.5" rx="1" /><rect x="202" y="143" width="110" height="2.5" rx="1" />
+      </g>
+
+      <!-- Track 4: Vocal Audio Waveform -->
+      <rect x="196" y="168" width="250" height="31" rx="5" fill="#4f9c86" fill-opacity="0.78" />
+      <path d="M208 184 L214 176 L220 190 L226 173 L232 192 L238 178 L244 188 L250 175 L256 191 L262 180 L268 186 L274 174 L280 192 L286 177 L292 189 L298 182 L304 185 L314 176 L320 191 L326 174 L332 190 L338 179 L344 188 L350 177 L356 189 L362 181 L370 184 L378 176 L384 190 L390 178 L396 187 L404 183 L432 184" fill="none" stroke="#182b25" stroke-opacity="0.6" stroke-width="1.6" stroke-linejoin="round" />
+
+      <!-- Playhead Line & Cap -->
+      <line x1="194" y1="20" x2="194" y2="208" stroke="#bf5f3a" stroke-width="2" />
+      <polygon points="188,18 200,18 194,26" fill="#bf5f3a" />
+    </g>
+
+    <!-- Soft blend mask on left edge of timeline -->
+    <rect x="786" y="16" width="52" height="220" fill="url(#fadeLeft)" />
+
+    <!-- Left Brand & Typography -->
+    <g transform="translate(46, 44)">
+      <!-- Minimalist Studio Emblem + Eyebrow -->
+      <rect x="0" y="0" width="28" height="28" rx="7" fill="#bf5f3a" />
+      <rect x="6" y="14" width="3.2" height="8" rx="1.5" fill="#f7f4ec" />
+      <rect x="12.4" y="7" width="3.2" height="15" rx="1.5" fill="#f7f4ec" />
+      <rect x="18.8" y="10" width="3.2" height="12" rx="1.5" fill="#f7f4ec" />
+
+      <text x="38" y="19" font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="12" font-weight="600" letter-spacing="1.4" fill="#bf5f3a">HUMAN–AI CO-CREATIVE DAW · RESEARCH PROTOTYPE</text>
+
+      <!-- Main Title -->
+      <text x="0" y="82" font-family="'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif" font-size="50" font-weight="800" letter-spacing="-1.2" fill="#231f1a">AI for Music</text>
+
+      <!-- Subtitle -->
+      <text x="2" y="114" font-family="'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif" font-size="16.5" font-weight="500" fill="#4a433b">Native Windows audio workstation exposing 251 typed MCP tools for</text>
+      <text x="2" y="138" font-family="'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif" font-size="16.5" font-weight="500" fill="#4a433b">section-scoped, revision-safe, single-step undoable music production.</text>
+
+      <!-- Tech Stack Pills -->
+      <g transform="translate(0, 158)" font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="600" fill="#3b342c">
+        <rect x="0" y="0" width="212" height="28" rx="6" fill="#e2d9c8" stroke="#c9beaa" stroke-width="1" />
+        <text x="12" y="18">C++20 · JUCE · Tracktion</text>
+
+        <rect x="222" y="0" width="184" height="28" rx="6" fill="#e2d9c8" stroke="#c9beaa" stroke-width="1" />
+        <text x="234" y="18">React · TS · WebView2</text>
+
+        <rect x="416" y="0" width="166" height="28" rx="6" fill="#e2d9c8" stroke="#c9beaa" stroke-width="1" />
+        <text x="428" y="18">ASIO · Isolated VST</text>
+
+        <rect x="592" y="0" width="136" height="28" rx="6" fill="#bf5f3a" fill-opacity="0.14" stroke="#bf5f3a" stroke-width="1" />
+        <text x="605" y="18" fill="#9e4625">251 MCP Tools</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Crisp Outer Border -->
+  <rect x="2" y="2" width="1276" height="248" rx="14" fill="none" stroke="#c8beab" stroke-width="1.5" />
+</svg>
