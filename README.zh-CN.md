@@ -65,7 +65,7 @@
 ## 系统架构
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="AI for Music 系统架构图" width="100%" />
+  <img src="docs/assets/architecture.zh-CN.svg" alt="AI for Music 系统架构图" width="100%" />
 </p>
 
 - **UI 与 AI 同源命令层（`Session::request`）**：桌面端交互与外部 MCP 工具调用汇入同一套 C++20 原生命令实现与状态快照模型，避免手工操作与自动化接口出现逻辑分叉。

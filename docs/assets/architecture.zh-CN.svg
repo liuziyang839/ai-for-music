@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 456" width="1280" height="456" role="img" aria-label="AI for Music 系统架构图">
+  <defs>
+    <marker id="arrTerraZh" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#bf5f3a" />
+    </marker>
+    <marker id="arrInkZh" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#5c5349" />
+    </marker>
+    <clipPath id="zb1a"><rect x="32" y="88" width="288" height="148" rx="10" /></clipPath>
+    <clipPath id="zb1b"><rect x="32" y="256" width="288" height="162" rx="10" /></clipPath>
+    <clipPath id="zb3a"><rect x="916" y="88" width="332" height="100" rx="10" /></clipPath>
+    <clipPath id="zb3b"><rect x="916" y="204" width="332" height="98" rx="10" /></clipPath>
+    <clipPath id="zb3c"><rect x="916" y="318" width="332" height="100" rx="10" /></clipPath>
+  </defs>
+
+  <!-- Outer Parchment Canvas -->
+  <rect x="2" y="2" width="1276" height="452" rx="14" fill="#f4eee2" stroke="#cdc3b0" stroke-width="1.5" />
+
+  <!-- Top Header -->
+  <text x="32" y="35" font-family="'Inter', 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="12" font-weight="700" letter-spacing="1" fill="#8c4327">系统架构 · 同源工程命令总线与实时音频隔离引擎</text>
+  <line x1="32" y1="48" x2="1248" y2="48" stroke="#dcd3c1" stroke-width="1" />
+
+  <!-- Column Headers -->
+  <text x="32" y="73" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">1. 双端交互入口</text>
+  <text x="464" y="73" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">2. 统一原生工程命令层</text>
+  <text x="916" y="73" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" font-weight="700" fill="#6b6257">3. 隔离执行与持久化域</text>
+
+  <!-- ==================== COLUMN 1: CLIENTS (x=32..320) ==================== -->
+  <g clip-path="url(#zb1a)">
+    <rect x="32" y="88" width="288" height="148" fill="#eae2d2" />
+    <rect x="32" y="88" width="288" height="5" fill="#4f8fb8" />
+  </g>
+  <rect x="32" y="88" width="288" height="148" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
+  <text x="50" y="118" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="15" font-weight="700" fill="#231f1a">桌面编辑器界面 (ui/)</text>
+  <text x="50" y="139" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#3f637c">React 18 · TypeScript · WebView2</text>
+  <text x="50" y="164" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 多轨编排、钢琴卷帘、混音台与总谱</text>
+  <text x="50" y="185" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 采样编辑器、实时修音与段落管理</text>
+  <text x="50" y="206" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 30 Hz 电平表推送与增量状态同步</text>
+
+  <g clip-path="url(#zb1b)">
+    <rect x="32" y="256" width="288" height="162" fill="#eae2d2" />
+    <rect x="32" y="256" width="288" height="5" fill="#bf5f3a" />
+  </g>
+  <rect x="32" y="256" width="288" height="162" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
+  <text x="50" y="286" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="15" font-weight="700" fill="#231f1a">外部 AI 客户端接入 (ai/)</text>
+  <text x="50" y="307" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#9e4625">Official Python MCP SDK · stdio</text>
+  <text x="50" y="331" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 251 项带范围校验的类型化 MCP 工具</text>
+  <text x="50" y="351" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 127.0.0.1 随机回环端口与会话令牌</text>
+  <text x="50" y="371" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 版本冲突自动刷新与幂等重连重试</text>
+  <text x="50" y="391" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#4a433b">• 严格受控命令，无任意代码执行接口</text>
+
+  <!-- ==================== CHANNEL 1: PURE HORIZONTAL ARROWS (x=320..464) ==================== -->
+  <circle cx="320" cy="162" r="3.5" fill="#bf5f3a" />
+  <line x1="320" y1="162" x2="454" y2="162" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrTerraZh)" />
+  <rect x="336" y="132" width="108" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
+  <text x="390" y="146" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">afm_request</text>
+
+  <circle cx="320" cy="337" r="3.5" fill="#bf5f3a" />
+  <line x1="320" y1="337" x2="454" y2="337" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrTerraZh)" />
+  <rect x="334" y="307" width="112" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
+  <text x="390" y="321" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">Loopback RPC</text>
+
+  <!-- ==================== COLUMN 2: UNIFIED COMMAND CORE (x=464..772) ==================== -->
+  <rect x="464" y="88" width="308" height="330" rx="12" fill="#ece1ce" stroke="#bf5f3a" stroke-width="2" />
+  <text x="484" y="118" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="16" font-weight="800" fill="#231f1a">Session::request 核心层</text>
+  <text x="484" y="138" font-family="'JetBrains Mono', Consolas, 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#8c4327">C++20 · UI 与 AI 唯一事实来源</text>
+
+  <rect x="482" y="154" width="272" height="74" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
+  <text x="496" y="176" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">乐观并发与幂等守卫</text>
+  <text x="496" y="195" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#524a41">校验稳定对象 ID 与工程版本号</text>
+  <text x="496" y="213" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#9e4625">expectedRevision + requestId</text>
+
+  <rect x="482" y="239" width="272" height="74" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
+  <text x="496" y="261" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">事务级原生撤销栈</text>
+  <text x="496" y="280" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#524a41">界面手势与 AI 片段/混音修改统一</text>
+  <text x="496" y="297" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#524a41">作为单步原子事务进入原生撤销历史</text>
+
+  <rect x="482" y="324" width="272" height="76" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
+  <text x="496" y="346" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">四分音符拍时间模型</text>
+  <text x="496" y="365" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#524a41">统一速度/拍号图换算、脏实体增量追踪</text>
+  <text x="496" y="382" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#524a41">以及 UI / AI 操作来源审计事件</text>
+
+  <!-- ==================== CHANNEL 2: PURE HORIZONTAL ARROWS (x=772..916) ==================== -->
+  <circle cx="772" cy="138" r="3.5" fill="#5c5349" />
+  <line x1="772" y1="138" x2="906" y2="138" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInkZh)" />
+  <rect x="784" y="108" width="114" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
+  <text x="841" y="122" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">Atomics / SPSC</text>
+
+  <circle cx="772" cy="253" r="3.5" fill="#5c5349" />
+  <line x1="772" y1="253" x2="906" y2="253" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInkZh)" />
+  <rect x="790" y="223" width="102" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
+  <text x="841" y="237" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">ValueTree</text>
+
+  <circle cx="772" cy="368" r="3.5" fill="#5c5349" />
+  <line x1="772" y1="368" x2="906" y2="368" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInkZh)" />
+  <rect x="790" y="338" width="102" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
+  <text x="841" y="352" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">Worker IPC</text>
+
+  <!-- ==================== COLUMN 3: ISOLATED EXECUTION (x=916..1248) ==================== -->
+  <g clip-path="url(#zb3a)">
+    <rect x="916" y="88" width="332" height="100" fill="#eae2d2" />
+    <rect x="916" y="88" width="6" height="100" fill="#4f9c86" />
+  </g>
+  <rect x="916" y="88" width="332" height="100" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
+  <text x="934" y="113" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">实时音频引擎（零锁 · 零阻塞 I/O）</text>
+  <text x="934" y="134" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• ASIO（独立预检）与 WASAPI · Tracktion / JUCE</text>
+  <text x="934" y="153" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• 五模式 VST3/VST2 进程隔离 + 全路径动态 PDC</text>
+  <text x="934" y="172" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• 内置采样器、808/909、频谱 EQ 与 Pitch Tune</text>
+
+  <g clip-path="url(#zb3b)">
+    <rect x="916" y="204" width="332" height="98" fill="#eae2d2" />
+    <rect x="916" y="204" width="6" height="98" fill="#7fa35a" />
+  </g>
+  <rect x="916" y="204" width="332" height="98" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
+  <text x="934" y="229" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">工程中心与安全持久化</text>
+  <text x="934" y="250" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• .aimusic + .tracktionedit · 多历史版本与归档</text>
+  <text x="934" y="269" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• 后台非破坏性 .autosave/ 轮换快照与异常恢复</text>
+  <text x="934" y="288" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• 矢量 PDF 与 MusicXML 4.0 整工程总谱分谱排版</text>
+
+  <g clip-path="url(#zb3c)">
+    <rect x="916" y="318" width="332" height="100" fill="#eae2d2" />
+    <rect x="916" y="318" width="6" height="100" fill="#c97b4f" />
+  </g>
+  <rect x="916" y="318" width="332" height="100" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
+  <text x="934" y="343" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">后台沙盒工作子进程池</text>
+  <text x="934" y="364" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• 逐插件隔离扫描 · WAV / FLAC / MP3 离线分轨导出</text>
+  <text x="934" y="383" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• Beat This! + Chordino · Basic Pitch · Smart Tempo</text>
+  <text x="934" y="402" font-family="'Inter', 'Microsoft YaHei UI', sans-serif" font-size="11.5" fill="#4a433b">• SCNet / RoFormer 音轨分离 · 白盒 LUFS 混音求解</text>
+</svg>
