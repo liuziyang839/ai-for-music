@@ -45,7 +45,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ## 原生架构与桥接
 
 - **进程与桥接入口**：`src/Main.cpp` 负责进程模式分发、原生主窗口与退出保存；`WebHost.*` 承载 WebView2、原生文件对话框与增量事件推送。React 前端的 `afm_request` 与本地回环 `ControlServer` 统一进入 `Session::request`。UI 来源请求可省略 `expectedRevision`，外部 AI 请求强制校验工程 `revision` 并携带幂等请求 ID，所有修改在边界统一发布带 `ui`/`ai` 来源标记的活动事件。完整字段定义见 [原生桥接协议](docs/bridge-protocol.md)。
-- **命令与状态同步**：`Commands*.cpp` 实现工程、轨道、片段、路由与插件命令；常规编曲与混音编辑以单一事务进入原生撤销栈。`Snapshot.cpp` 以四分音符拍为单位输出工程快照；`WebHost` 追踪脏实体并以增量补丁（`session.sync`）推送前端，播放头与电平表以 30 Hz 推送。
+- **命令与状态同步**：`Commands*.cpp` 实现工程、轨道、片段、路由与插件命令；常规编曲与混音编辑作为单步操作进入原生撤销历史。`Snapshot.cpp` 以四分音符拍为单位输出工程快照；`WebHost` 记录发生变动的轨道与片段并以增量补丁（`session.sync`）推送给前端，播放头与电平表以 30 Hz 推送。
 - **异步后台作业**：`Jobs.cpp` 在消息线程管理后台子进程作业（每个 VST3/VST2 插件以独立子进程顺序扫描，单个崩溃或超时不影响整体进度；分轨导出、音频分析、音轨分离与白盒混音求解均在隔离工作进程中执行）。
 - **VST3 与原生 VST2 托管**：Windows x64 下同时支持 VST3 与 64 位原生 VST2（基于带本地 ABI 修正的 GPL-3.0 兼容头 `third_party/fst`，非 Steinberg 私有 SDK；32 位插件不予加载并明确提示）。默认优先展示 VST3，VST2 实例默认启用逐实例进程隔离（`per_instance`），并支持将旧工程中的 Ildaeil 包装状态单步可撤销地迁移为原生 VST2。详见 [VST2 接入说明](docs/vst2-hosting.md)。
 
@@ -70,7 +70,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 
 ## 连接 AI（MCP 服务）
 
-`ai/mcp_server.py` 基于官方 MCP Python SDK 通过 `stdio` 暴露 **251 项类型化工具**。本地客户端通过读取工作区 `.runtime/session.json`（仅绑定 `127.0.0.1` 的随机端口与一次性会话令牌）连接运行中的桌面宿主，无任意代码执行接口，也不内置第三方模型密钥。
+`ai/mcp_server.py` 基于官方 MCP Python SDK 通过标准输入输出（`stdio`）向 AI 客户端提供结构化工程控制接口。本地客户端通过读取工作区 `.runtime/session.json`（仅绑定 `127.0.0.1` 的随机端口与临时会话令牌）连接运行中的桌面宿主，不开放任意代码执行接口，也不内置第三方模型密钥。
 
 在仓库根目录运行 `scripts/mcp-config.ps1` 可生成适配当前路径的 `ai/mcp-config.local.json`，也可手动启动调试：
 

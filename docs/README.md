@@ -8,7 +8,7 @@ Technical design notes, native bridge specifications, evaluation reports, and re
 
 - **[Development & Engineering Guide](../DEVELOPMENT.md)** — Build setup, native/WebView2 architecture, project format, subsystem notes, and regression workflow.
 - **[Native Bridge Protocol](bridge-protocol.md)** — Typed JSON command schemas, revision/idempotency rules, and incremental state sync (`session.sync`).
-- **[MCP Server & Tool Catalog](../ai/README.md)** — Complete reference for all **251 typed MCP tools** exposed over `stdio`.
+- **[MCP Server Reference](../ai/README.md)** — Setup, musical unit conventions, concurrency/undo behavior, and structured MCP tool reference.
 - **[Regression Infrastructure](regressions.md)** — Sandboxed parallel/realtime test runner (`tests/run_regressions.py`), hardware isolation guards, and latency gates.
 
 ---

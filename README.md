@@ -1,61 +1,61 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.svg" alt="AI for Music — Native Windows DAW for Human-AI Co-Creation" width="100%" />
+  <img src="docs/assets/hero-banner.svg" alt="AI for Music — Windows DAW for Controllable Human-AI Music Production" width="100%" />
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-4f8fb8?style=flat-square&labelColor=2d2822" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Engine-C%2B%2B20%20%C2%B7%20JUCE%20%C2%B7%20Tracktion-4f9c86?style=flat-square&labelColor=2d2822" alt="C++20 JUCE Tracktion" />
-  <img src="https://img.shields.io/badge/MCP-251%20Typed%20Tools-bf5f3a?style=flat-square&labelColor=2d2822" alt="251 Typed MCP Tools" />
-  <img src="https://img.shields.io/badge/Status-Research%20Prototype-c97b4f?style=flat-square&labelColor=2d2822" alt="Research Prototype" />
+  <img src="https://img.shields.io/badge/MCP-Structure--Aware%20%26%20Undoable-bf5f3a?style=flat-square&labelColor=2d2822" alt="MCP Structure-Aware & Undoable" />
+  <img src="https://img.shields.io/badge/Status-Early%20Prototype-c97b4f?style=flat-square&labelColor=2d2822" alt="Early Prototype" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20Research%20Notice-7fa35a?style=flat-square&labelColor=2d2822" alt="License" /></a>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="#section-scoped-humanai-editing">Live Workflow</a> · <a href="#system-architecture">Architecture</a> · <a href="ai/README.md">MCP Tool Catalog</a> · <a href="docs/README.md">Documentation</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="#editing-in-place-with-ai">Live Workflow</a> · <a href="#system-architecture">Architecture</a> · <a href="ai/README.md">MCP Reference</a> · <a href="docs/README.md">Documentation</a>
 </p>
 
 ---
 
-**AI for Music** is a native Windows digital audio workstation (DAW) built to study and practice **controllable, reversible human–AI music arrangement and mixing**.
+**AI for Music** is a Windows digital audio workstation (DAW) built around a practical idea: **AI should work inside a multi-track project you can actually inspect and edit, rather than generating a finished audio file you cannot touch.**
 
-Rather than locking musicians into an opaque prompt-to-audio black box or a proprietary cloud subscription, the workstation exposes **251 typed Model Context Protocol (MCP) tools** directly over the same C++ command layer that powers its desktop interface. Users connect any MCP-capable assistant to read arrangement sections, tracks, MIDI notes, routing, and loudness telemetry—then apply localized, revision-checked edits that can be auditioned in context and reverted in a single native undo step.
+Built with C++20, JUCE, and Tracktion Engine on the backend and React + TypeScript (WebView2) on the desktop, the host connects to external AI assistants over the Model Context Protocol (MCP) without bundling a proprietary model or subscription. Because the assistant and the desktop UI share the exact same project command layer, an AI can read song sections, chord progressions, tracks, and MIDI clips, modify a specific passage in place, let you hear the result immediately in context, and step back cleanly with a single undo if it misses the mark.
 
 > [!NOTE]
-> **Early-Stage Prototype (Active Iteration)** — Initiated in November 2026 as a personal production environment and music-AI research testbed. Core audio/MIDI routing, out-of-process plugin isolation, full-path latency compensation, and the 251-tool MCP bridge are covered by automated regression suites, while several interactive editors, real-vocal workflows, and compositional models remain under active development (see [Roadmap](#research-direction--roadmap)).
+> **Early-Stage Prototype** — Started in November 2026 for personal music production and music-AI research. Core audio/MIDI routing, plugin sandboxing, latency compensation, and MCP editing workflows are covered by automated regression tests, while several editors, real-vocal workflows, and accompaniment features are still actively evolving (see [Research Question & Roadmap](#research-question--roadmap)).
 
 ---
 
-## Section-Scoped Human–AI Editing
+## Editing in Place with AI
 
 <p align="center">
-  <img src="docs/screenshots/mcp-section-edit-demo.gif" alt="Section-scoped MCP bass edit in Chorus 2 with protected surrounding clips and one-step undo" width="100%" />
+  <img src="docs/screenshots/mcp-section-edit-demo.gif" alt="Section-scoped bass edit in Chorus 2 with surrounding tracks preserved and one-step undo" width="100%" />
 </p>
 
-A representative closed-loop workflow verified on the local Release build: given an arrangement with `Chorus 1` and `Chorus 2`, an assistant calls `get_project` and `get_clip_notes` to locate the `Chorus 2` bass clip, shifts four off-beat note onsets (`[0, 1, 2, 3, 4, 5, 6, 7]` → `[0, 1.5, 2, 3.5, 4, 5.5, 6, 7.5]`) via `write_notes` while leaving `Chorus 1` and all harmony clips **100% untouched**, auditions the passage on the timeline, and restores the exact prior state in **one atomic `undo`**.
+A concrete example verified on the local Release build: in an arrangement with `Chorus 1` and `Chorus 2`, an assistant inspects the project's section markers and tracks (`get_project` / `get_clip_notes`), tightens **only** the `Chorus 2` bassline into a syncopated pattern (`[0, 1, 2, 3, 4, 5, 6, 7]` → `[0, 1.5, 2, 3.5, 4, 5.5, 6, 7.5]`) while leaving `Chorus 1` and all harmony clips untouched, plays the section back on the timeline, and restores the original notes in **one undo step**.
 
 ---
 
-## Workbench Gallery
+## Workbench Views
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <a href="docs/screenshots/workspace-overview.png"><img src="docs/screenshots/workspace-overview.png" alt="Multi-track timeline and piano roll" width="100%" /></a>
-      <p align="center"><sub><strong>Arrangement &amp; Piano Roll</strong> — Section markers, earth-toned multi-track timeline, MIDI velocity/chance lanes, and dual-channel inspector.</sub></p>
+      <p align="center"><sub><strong>Timeline &amp; Piano Roll</strong> — Section markers, multi-track arrangement, MIDI velocity/chance lanes, and dual-channel inspector.</sub></p>
     </td>
     <td width="50%" valign="top">
       <a href="docs/screenshots/mixer-overview.png"><img src="docs/screenshots/mixer-overview.png" alt="Console mixer, VCA groups, and AI mix entry" width="100%" /></a>
-      <p align="center"><sub><strong>Console Mixer &amp; Routing</strong> — Inserts, sidechain badges, VCA groups, EBU Tech 3341 LUFS metering, and white-box AI mix solver entry.</sub></p>
+      <p align="center"><sub><strong>Mixer &amp; Routing</strong> — Inserts, sidechain routing, VCA groups, LUFS loudness metering, and the white-box mix assistant.</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="docs/screenshots/song-analysis.png"><img src="docs/screenshots/song-analysis.png" alt="Beat This! and Chordino song analysis" width="100%" /></a>
-      <p align="center"><sub><strong>Audio-to-Structure Analysis</strong> — Isolated <code>Beat This!</code> tempo/beat tracking and native <code>Chordino</code> chord candidates with Roman numerals.</sub></p>
+      <p align="center"><sub><strong>Beat &amp; Chord Analysis</strong> — <code>Beat This!</code> tempo/beat tracking and native <code>Chordino</code> chord candidates with Roman numerals.</sub></p>
     </td>
     <td width="50%" valign="top">
       <a href="docs/screenshots/score-engraving.png"><img src="docs/screenshots/score-engraving.png" alt="Full-project score engraving" width="100%" /></a>
-      <p align="center"><sub><strong>Full Score &amp; Part Engraving</strong> — Real-time multi-staff page layout, transposing instruments, CJK typography, vector PDF &amp; MusicXML 4.0 export.</sub></p>
+      <p align="center"><sub><strong>Full Score &amp; Parts</strong> — Multi-staff layout, transposing instruments, CJK text rendering, and vector PDF / MusicXML 4.0 export.</sub></p>
     </td>
   </tr>
 </table>
@@ -68,66 +68,66 @@ A representative closed-loop workflow verified on the local Release build: given
   <img src="docs/assets/architecture.svg" alt="AI for Music System Architecture" width="100%" />
 </p>
 
-- **Single Source of Truth (`Session::request`)**: Desktop UI gestures (`WebView2`) and external MCP tool calls converge on the exact same native C++20 command layer and state snapshot model, eliminating behavioral drift between manual and automated editing.
-- **Optimistic Concurrency & Native Reversibility**: Every mutating AI request carries stable object IDs, an idempotent `requestId`, and an `expectedRevision` guard—preventing stale context from mutating the wrong track or bar. Standard musical and mix mutations commit as single native undo transactions.
-- **Strict Real-Time Audio Isolation**: The audio callback thread never performs network I/O, model inference, disk serialization, or plugin scanning. Heavy workloads (plugin scanning, `Beat This!` / `Chordino` / `Basic Pitch` inference, `SCNet` / `RoFormer` stem separation, white-box mix optimization, and stem rendering) execute in sandboxed worker subprocesses.
+- **Shared UI & AI Command Layer (`Session::request`)**: Mouse edits in the desktop interface and tool calls from an MCP client go through the same C++ command handlers and state model, so manual work and AI edits never drift out of sync.
+- **Version-Checked, Undoable Edits**: Every AI edit specifies stable track/clip IDs and checks the current project `revision`, preventing stale context from accidentally altering the wrong bar or track. Edits land directly in the host's native undo/redo history.
+- **Uninterrupted Real-Time Audio**: The audio callback thread never touches disk, network sockets, or model inference. Plugin scanning, audio analysis (`Beat This!`, `Chordino`, `Basic Pitch`), stem separation (`SCNet`, `RoFormer`), mix analysis, and rendering all run in separate worker processes.
 
 ---
 
-## Current Capabilities
+## What Works Today
 
 ### Arrangement, Recording & MIDI
-- **Project Hub & Timeline**: Full-window project browser, templates, rotating version history, and verified `.zip` archiving; audio, instrument, drum, and nested organizational/summing folder tracks; range-selection editing, section markers, tempo ramps, and meter changes.
-- **Piano Roll & Musical Tools**: Scale folding/snap, CC & MPE per-note expression lanes, non-destructive groove/swing quantization with original-timing recall, humanize, legato, strum, zero-latency pre-instrument arpeggiator, multi-lane patterns, and cross-clip MIDI Logical Editor.
-- **Low-Latency I/O & Hardware**: ASIO (with 8-second subprocess pre-probing and automatic WASAPI fallback), independent 3-state input monitoring, count-in, loop/punch comping takes, MIDI Learn (`CC` / `CC14` / `NRPN`), and MCU control surface support.
+- **Projects & Timeline**: Project Hub with templates, version history, and `.zip` archiving; audio, instrument, drum, and nested organizational/summing folder tracks; range selection, section markers, tempo curves, and meter changes.
+- **Piano Roll & MIDI Editing**: Scale folding/snap, CC & MPE per-note lanes, groove/swing quantization with original-timing recall, humanize, legato, strum, pre-instrument arpeggiator, multi-lane patterns, and a rule-based MIDI Logical Editor.
+- **Audio I/O & Hardware**: ASIO (pre-probed in a child process with automatic fallback to WASAPI), 3-state input monitoring, count-in, loop/punch comping takes, MIDI Learn (`CC` / `CC14` / `NRPN`), and MCU control surface support.
 
-### Audio Editing, Vocals & Notation
-- **Non-Destructive Sample Editor**: Sample-level zoom, zero-crossing snap, gain/fade/LUFS normalization, pitch/time shifting, and offline rendering of live track DSP/VST chains into waveform selections.
-- **Smart Tempo & Song Analysis**: Free-tempo audio/MIDI beat-curve detection and conform/adapt modes; integrated `Beat This! small0` beat tracking and native `Chordino` chord/key estimation with interactive candidate swapping.
-- **Vocal Processing & Full Score**: Low-latency real-time **Pitch Tune** insert corrector, TD-PSOLA / Rubber Band offline vocal blob pitch editing, Celemony ARA 2.3.0 host support, and full-project vector **PDF / MusicXML 4.0** score & part engraving.
+### Audio, Vocals & Notation
+- **Non-Destructive Sample Editor**: Sample-accurate zoom, zero-crossing snap, gain/fade/LUFS normalization, pitch/time shifting, and offline rendering of track effects into a selected waveform region.
+- **Tempo & Song Analysis**: Free-tempo audio/MIDI beat-curve detection (Smart Tempo), plus integrated `Beat This!` beat tracking and native `Chordino` chord/key recognition with interactive candidate selection.
+- **Vocals & Score Engraving**: Low-latency real-time **Pitch Tune** insert corrector, TD-PSOLA / Rubber Band offline vocal pitch editing, Celemony ARA 2.3.0 host support, and project-wide **PDF / MusicXML 4.0** score and part engraving.
 
-### Plugin Hosting, Built-In DSP & AI Toolchain
-- **Sandboxed VST3 / 64-bit VST2 & Dynamic PDC**: Five plugin process-isolation strategies (in-process, per-instance, per-track, etc.) with crash recovery and one-click state reload, plus full-path dynamic plugin delay compensation across sends, buses, sidechains, and multi-output instruments.
-- **Built-In Instruments & Metering**: 64-voice `afm_sampler`, synthesized 808/909 `afm_drum_machine`, zero-latency 8-band M/S `afm_spectral_eq`, LR4 `afm_multiband`, true-peak `afm_limiter`, sidechain `afm_gate`, ADAA oversampled `afm_saturator`, and EBU Tech 3341 `afm_lufs` & FFT spectrum analyzers.
-- **AI Co-Creation Modules**: **251 typed MCP tools** ([full catalog](ai/README.md)), deterministic rule-based **AI Session Players** (Drums, Bass, Keys across 8 styles), 3-tier **Stem Separation** (`SCNet`, `SCNet-large`, on-demand `Kim Mel-Band RoFormer`), **Chord Assistant**, and an explainable **White-Box AI Mixing & Mastering Solver** with click-free loudness-matched A/B and blind X/Y auditioning.
-
----
-
-## Research Direction & Roadmap
-
-1. **Evaluating Explicit Edit Plans for Multi-Track Arrangement**
-   Inspired by structured multi-track co-creation frameworks (such as [TOMI, ISMIR 2025](https://tomi-2025.github.io/)), this workstation serves as a controlled testbed for a concrete research question: *Given natural-language edit instructions like "tighten the bass rhythm in Chorus 2 while preserving existing harmony," does requiring an LLM to emit a structured edit plan (explicitly declaring target sections, tracks, permitted operations, and protected clips) prior to invoking MCP tools measurably reduce out-of-scope edits without degrading musical suitability?*
-2. **Offline Vocal Pitch Editor Redesign (Next Scheduled Batch)**
-   Upgrading the offline vocal editor toward Melodyne / VariAudio ergonomics: free 2D zoom, scale/chord rulers, click-to-audition blobs, direct multi-tool dragging (pitch center, drift/vibrato, formant, per-note gain & sibilance, timing), hand-drawn pitch curves, chord-track following, and real-singing evaluation benchmarks.
-3. **Melody-Conditioned Harmonization & Reranking**
-   Extending the [Chord Assistant](docs/chord-assistant-roadmap.md) with beam-search melody harmonization (weighting strong beats, long notes, and passing tones), tempo-synced in-place loop auditioning with partial bar locking, decoupled tension/surprise curves, and lightweight symbolic sequence rerankers.
-4. **Target Source Separation, Audio Restoration & Semantic Retrieval**
-   Benchmarking query-conditioned instrument separation (`FasTUSS`), low-bitrate restoration (`Apollo`), section segmentation (`SongFormer` / `MuQ`), and `CLAP` / `MuQ` "sound-alike" semantic sample search. See the full [Development Roadmap](docs/roadmap-2026-11-personal.md).
+### Plugins, Built-In DSP & AI Assistance
+- **Isolated VST3 / 64-bit VST2 & Latency Compensation**: Five plugin process-isolation modes with crash recovery and state reload, paired with full-path dynamic plugin delay compensation (PDC) across sends, buses, sidechains, and multi-output instruments.
+- **Built-In Instruments & Effects**: 64-voice sampler, synthesized 808/909 drum machine, 8-band M/S spectral EQ, multiband compressor, true-peak limiter, sidechain gate, oversampled saturator, and EBU Tech 3341 LUFS / FFT meters.
+- **AI-Assisted Workflows**: Structured MCP interface covering arrangement, harmony, MIDI, plugins, routing, and rendering ([see MCP reference](ai/README.md)); rule-based **Session Players** (Drums, Bass, Keys); 3-tier **Stem Separation** (`SCNet`, `SCNet-large`, optional `Kim Mel-Band RoFormer`); **Chord Assistant**; and a **White-Box Mix Assistant** with loudness-matched A/B and blind X/Y listening.
 
 ---
 
-## Quick Start
+## Research Question & Roadmap
 
-### Prerequisites
+1. **Do Explicit Edit Plans Reduce Out-of-Scope Edits in Multi-Track Arrangement?**
+   Motivated by structured multi-track co-creation work such as [TOMI (ISMIR 2025)](https://tomi-2025.github.io/), which organizes songs around clips, sections, tracks, and transformations, I want to use this DAW to test a concrete question on existing arrangements: *for instructions like "change only the Chorus 2 bass rhythm while keeping the original harmony," does asking a model to first write down an explicit edit plan (target section, target track, allowed edits, and clips to keep intact) before calling MCP tools reduce unintended edits to other tracks or bars compared with direct tool calls?*
+2. **Offline Vocal Pitch Editor Redesign (Next Batch)**
+   Rebuilding the offline vocal pitch workspace toward Melodyne / VariAudio usability: smooth 2D zoom, scale/chord pitch rulers, click-to-audition notes, direct dragging tools for pitch center, drift/vibrato, formant, note gain/sibilance, and timing, plus evaluation on real vocal recordings.
+3. **Melody-to-Chord Harmonization**
+   Expanding the [Chord Assistant](docs/chord-assistant-roadmap.md) to harmonize selected MIDI melodies (accounting for strong beats, note durations, and passing tones), audition progressions in sync with the project tempo map while locking chosen bars, and control harmonic tension vs. surprise independently.
+4. **Target Instrument Separation & Semantic Sample Search**
+   Evaluating query-based instrument separation (`FasTUSS`), low-bitrate audio restoration (`Apollo`), structural segmentation (`SongFormer` / `MuQ`), and `CLAP` / `MuQ` "find similar sound" sample retrieval. See the full [Roadmap](docs/roadmap-2026-11-personal.md).
+
+---
+
+## Getting Started
+
+### Requirements
 - **OS**: Windows 10 / 11 x64
-- **Toolchain**: Git, Python 3.12+, Node.js (with `npm`), and Microsoft Edge WebView2 Runtime
+- **Tools**: Git, Python 3.12+, Node.js (with `npm`), and Microsoft Edge WebView2 Runtime
 
 ### 1. Bootstrap Dependencies
-Clone the repository and run the bootstrap script to fetch the pinned Tracktion Engine / JUCE revisions, WebView2 SDK, and local CMake / Ninja / Python packages. To automatically provision a portable MSVC x64 compiler into `.tools/msvc`, review the Microsoft compiler license terms and pass `-AcceptCompilerLicense`:
+Clone the repository and run the bootstrap script to fetch pinned Tracktion Engine / JUCE revisions, the WebView2 SDK, and local build/Python packages. If you do not have a local MSVC setup, review the Microsoft compiler license terms and add `-AcceptCompilerLicense` to download a portable compiler into `.tools/msvc`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1 -AcceptCompilerLicense
 ```
 
-### 2. Build Native Host & React UI
-Compile the C++20 engine, stage ONNX runtime/models, and bundle the frontend into `app/`:
+### 2. Build
+Compile the native C++20 host, stage runtime assets, and build the React UI into `app/`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-### 3. Launch Workstation
-Double-click `Start Music.vbs` in the repository root, or launch with an explicit workspace folder:
+### 3. Run
+Double-click `Start Music.vbs` in the repository root, or start from PowerShell with a workspace folder:
 
 ```powershell
 .\app\AIForMusic.exe --workspace "E:\Workplace\AI for music"
@@ -135,16 +135,16 @@ Double-click `Start Music.vbs` in the repository root, or launch with an explici
 
 ---
 
-## Connecting an MCP Client
+## Connecting an AI Assistant (MCP)
 
-The DAW writes a loopback-only session endpoint (`.runtime/session.json` with an ephemeral `127.0.0.1` port and per-launch token) whenever it runs.
+While running, the DAW writes a local session file (`.runtime/session.json`) containing a `127.0.0.1` port and a one-time session token.
 
-1. Launch **AI for Music** and open or create a project.
-2. Generate a machine-local MCP configuration file:
+1. Start **AI for Music** and open or create a project.
+2. Generate a local MCP config file from the repository root:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\mcp-config.ps1
    ```
-3. Add the generated `ai-for-music` entry from `ai/mcp-config.local.json` to Claude Code, Codex, Cursor, or any MCP-compatible client:
+3. Add the `ai-for-music` server entry from `ai/mcp-config.local.json` to Claude Code, Codex, Cursor, or another MCP client:
    ```json
    {
      "mcpServers": {
@@ -158,25 +158,25 @@ The DAW writes a loopback-only session endpoint (`.runtime/session.json` with an
      }
    }
    ```
-4. Prompt your assistant to call `get_project` to inspect markers, tracks, and clips, then issue scoped arrangement or mix edits. Full schemas and examples are in [ai/README.md](ai/README.md).
+4. Ask the assistant to inspect the current project (`get_project`) and edit a specific section or track. Tool conventions and examples are in [ai/README.md](ai/README.md).
 
 ---
 
-## Repository Structure & Verification
+## Project Layout & Tests
 
 ```text
 AIForMusic-Dev/
-├── src/            # C++20 host, real-time audio graph, built-in DSP, command bus & loopback server
-├── ui/             # React 18 + TypeScript desktop interface (mounted via WebView2)
-├── ai/             # Official MCP Python SDK server exposing 251 typed tools
-├── scripts/        # Dependency bootstrap, incremental build, asset verification & MCP config
-├── tests/          # Sandboxed parallel & real-time regression suites
-├── docs/           # Bridge protocol, subsystem designs, evaluation reports & roadmaps
-├── DEVELOPMENT.md  # Detailed build flags, project container specification & testing rules
+├── src/            # C++20 host, real-time audio graph, built-in DSP, command layer & local RPC
+├── ui/             # React 18 + TypeScript desktop interface (WebView2)
+├── ai/             # Python MCP server & structured tool definitions
+├── scripts/        # Bootstrap, incremental build, asset checks & MCP config scripts
+├── tests/          # Sandboxed parallel & real-time audio regression suites
+├── docs/           # Bridge protocol, subsystem notes, evaluation reports & roadmaps
+├── DEVELOPMENT.md  # Build flags, project file format & testing conventions
 └── LICENSE         # GNU General Public License v3.0
 ```
 
-Run the quick layered regression suite and MCP server unit tests:
+Run the quick regression suite and MCP server tests:
 
 ```powershell
 python tests/run_regressions.py --tier quick
@@ -187,5 +187,5 @@ python -m unittest ai.test_mcp_tools -v
 
 ## License & Research Data Notice
 
-- **Source Code**: Project source code is licensed under the **[GNU General Public License v3.0](LICENSE)**, aligned with upstream GPLv3 dependencies including Tracktion Engine, Chordino, Rubber Band, and FST compatibility headers.
-- **Third-Party Components & Non-Commercial Research Assets**: Complete upstream attributions, model weight grants, font licenses (SIL OFL 1.1), and dataset restrictions are documented in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. Note that the offline pitch-normalized chord progression transition tables (`ui/src/lib/chordStats.*.ts`) incorporate statistics from academic corpora carrying non-commercial terms (`CC BY-NC 4.0` / `CC BY-NC-SA 4.0`) and are provided strictly for personal and non-commercial academic research.
+- **Source Code**: Licensed under the **[GNU General Public License v3.0](LICENSE)**, consistent with upstream GPLv3 dependencies including Tracktion Engine, Chordino, Rubber Band, and FST compatibility headers.
+- **Third-Party Notices & Research-Only Tables**: Upstream attributions, model licenses, score fonts (SIL OFL 1.1), and dataset terms are listed in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. The offline pitch-normalized chord transition tables (`ui/src/lib/chordStats.*.ts`) include statistics derived from academic corpora under non-commercial terms (`CC BY-NC 4.0` / `CC BY-NC-SA 4.0`) and are intended strictly for personal and non-commercial academic research.

@@ -13,20 +13,16 @@
     <clipPath id="b3c"><rect x="916" y="318" width="332" height="100" rx="10" /></clipPath>
   </defs>
 
-  <!-- Outer Parchment Canvas -->
   <rect x="2" y="2" width="1276" height="452" rx="14" fill="#f4eee2" stroke="#cdc3b0" stroke-width="1.5" />
 
-  <!-- Top Header -->
-  <text x="32" y="35" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#8c4327">SYSTEM ARCHITECTURE · UNIFIED COMMAND BUS &amp; ISOLATED REAL-TIME ENGINE</text>
+  <text x="32" y="35" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#8c4327">SYSTEM ARCHITECTURE · SHARED COMMAND LAYER &amp; REAL-TIME AUDIO ENGINE</text>
   <line x1="32" y1="48" x2="1248" y2="48" stroke="#dcd3c1" stroke-width="1" />
 
-  <!-- Column Headers -->
-  <text x="32" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">1. DUAL INTERACTION SURFACES</text>
-  <text x="464" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">2. SHARED NATIVE COMMAND BOUNDARY</text>
-  <text x="916" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">3. ISOLATED EXECUTION DOMAINS</text>
+  <text x="32" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">1. DESKTOP &amp; AI INTERFACES</text>
+  <text x="464" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">2. SHARED PROJECT COMMAND LAYER</text>
+  <text x="916" y="73" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#6b6257">3. AUDIO ENGINE, STORAGE &amp; WORKERS</text>
 
-  <!-- ==================== COLUMN 1: CLIENTS (x=32..320) ==================== -->
-  <!-- Box 1A: Desktop Editor -->
+  <!-- ==================== COLUMN 1 ==================== -->
   <g clip-path="url(#b1a)">
     <rect x="32" y="88" width="288" height="148" fill="#eae2d2" />
     <rect x="32" y="88" width="288" height="5" fill="#4f8fb8" />
@@ -36,107 +32,95 @@
   <text x="50" y="139" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#3f637c">React 18 · TypeScript · WebView2</text>
   <text x="50" y="164" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Arranger, Piano Roll, Mixer &amp; Score</text>
   <text x="50" y="185" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Sample Editor, Pitch Tune &amp; Song Map</text>
-  <text x="50" y="206" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 30 Hz Meters &amp; Incremental Diffs</text>
+  <text x="50" y="206" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 30 Hz Meters &amp; Incremental Sync</text>
 
-  <!-- Box 1B: External AI via MCP -->
   <g clip-path="url(#b1b)">
     <rect x="32" y="256" width="288" height="162" fill="#eae2d2" />
     <rect x="32" y="256" width="288" height="5" fill="#bf5f3a" />
   </g>
   <rect x="32" y="256" width="288" height="162" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
-  <text x="50" y="286" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#231f1a">External AI via MCP (ai/)</text>
-  <text x="50" y="307" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#9e4625">Official Python MCP SDK · stdio</text>
-  <text x="50" y="331" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 251 Typed Tools with Range Schemas</text>
-  <text x="50" y="351" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 127.0.0.1 Ephemeral Port &amp; Token</text>
-  <text x="50" y="371" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Auto Refresh &amp; Idempotent Retry</text>
-  <text x="50" y="391" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Zero Arbitrary Code Execution</text>
+  <text x="50" y="286" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#231f1a">AI Assistant via MCP (ai/)</text>
+  <text x="50" y="307" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#9e4625">Python MCP Server · stdio</text>
+  <text x="50" y="331" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Reads Sections, Harmony, Tracks &amp; Clips</text>
+  <text x="50" y="351" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Scoped MIDI, Routing &amp; Mix Edits</text>
+  <text x="50" y="371" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• 127.0.0.1 Ephemeral Port &amp; Session Token</text>
+  <text x="50" y="391" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12" fill="#4a433b">• Structured Commands Only (No Shell Eval)</text>
 
-  <!-- ==================== CHANNEL 1: PURE HORIZONTAL ARROWS (x=320..464) ==================== -->
-  <!-- Arrow 1A (y=162) -->
+  <!-- ==================== CHANNEL 1 ==================== -->
   <circle cx="320" cy="162" r="3.5" fill="#bf5f3a" />
   <line x1="320" y1="162" x2="454" y2="162" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrTerra)" />
   <rect x="336" y="132" width="108" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
   <text x="390" y="146" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">afm_request</text>
 
-  <!-- Arrow 1B (y=337) -->
   <circle cx="320" cy="337" r="3.5" fill="#bf5f3a" />
   <line x1="320" y1="337" x2="454" y2="337" stroke="#bf5f3a" stroke-width="2" marker-end="url(#arrTerra)" />
   <rect x="334" y="307" width="112" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
   <text x="390" y="321" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#8c4327">Loopback RPC</text>
 
-  <!-- ==================== COLUMN 2: UNIFIED COMMAND CORE (x=464..772) ==================== -->
+  <!-- ==================== COLUMN 2 ==================== -->
   <rect x="464" y="88" width="308" height="330" rx="12" fill="#ece1ce" stroke="#bf5f3a" stroke-width="2" />
-  <text x="484" y="118" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="800" fill="#231f1a">Session::request Core</text>
-  <text x="484" y="138" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#8c4327">C++20 · Single Source of Truth</text>
+  <text x="484" y="118" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="800" fill="#231f1a">Session::request</text>
+  <text x="484" y="138" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#8c4327">C++20 · Shared by UI &amp; AI</text>
 
-  <!-- Inner Card A -->
   <rect x="482" y="154" width="272" height="74" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
-  <text x="496" y="176" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">Optimistic Concurrency Guard</text>
-  <text x="496" y="195" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">Validates stable object IDs &amp; project</text>
+  <text x="496" y="176" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">Revision &amp; Target Check</text>
+  <text x="496" y="195" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">Verifies clip/track IDs &amp; project version</text>
   <text x="496" y="213" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#9e4625">expectedRevision + requestId</text>
 
-  <!-- Inner Card B -->
   <rect x="482" y="239" width="272" height="74" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
-  <text x="496" y="261" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">Transactional Native Undo</text>
-  <text x="496" y="280" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">UI gestures &amp; AI clip/mix edits commit</text>
-  <text x="496" y="297" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">as atomic, single-step undo actions</text>
+  <text x="496" y="261" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">One-Step Native Undo</text>
+  <text x="496" y="280" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">Manual edits &amp; AI operations share the</text>
+  <text x="496" y="297" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">same host undo / redo history</text>
 
-  <!-- Inner Card C -->
   <rect x="482" y="324" width="272" height="76" rx="8" fill="#f7f2e8" stroke="#d1c4ae" stroke-width="1" />
-  <text x="496" y="346" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">Quarter-Note Beat Model</text>
-  <text x="496" y="365" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">Unified tempo/meter map, dirty-entity</text>
-  <text x="496" y="382" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">tracking &amp; UI/AI activity attribution</text>
+  <text x="496" y="346" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#2d2822">Musical Beat Timeline</text>
+  <text x="496" y="365" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">Unified tempo/meter map, incremental</text>
+  <text x="496" y="382" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#524a41">state diffs &amp; UI/AI edit attribution</text>
 
-  <!-- ==================== CHANNEL 2: PURE HORIZONTAL ARROWS (x=772..916) ==================== -->
-  <!-- Arrow 2A (y=138) -->
+  <!-- ==================== CHANNEL 2 ==================== -->
   <circle cx="772" cy="138" r="3.5" fill="#5c5349" />
   <line x1="772" y1="138" x2="906" y2="138" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInk)" />
   <rect x="784" y="108" width="114" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
   <text x="841" y="122" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">Atomics / SPSC</text>
 
-  <!-- Arrow 2B (y=253) -->
   <circle cx="772" cy="253" r="3.5" fill="#5c5349" />
   <line x1="772" y1="253" x2="906" y2="253" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInk)" />
   <rect x="790" y="223" width="102" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
   <text x="841" y="237" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">ValueTree</text>
 
-  <!-- Arrow 2C (y=368) -->
   <circle cx="772" cy="368" r="3.5" fill="#5c5349" />
   <line x1="772" y1="368" x2="906" y2="368" stroke="#5c5349" stroke-width="1.8" marker-end="url(#arrInk)" />
   <rect x="790" y="338" width="102" height="21" rx="5" fill="#fdfaf3" stroke="#d5c7b2" stroke-width="1" />
   <text x="841" y="352" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" font-weight="600" fill="#4a433b">Worker IPC</text>
 
-  <!-- ==================== COLUMN 3: ISOLATED EXECUTION (x=916..1248) ==================== -->
-  <!-- Box 3A: Real-Time Audio -->
+  <!-- ==================== COLUMN 3 ==================== -->
   <g clip-path="url(#b3a)">
     <rect x="916" y="88" width="332" height="100" fill="#eae2d2" />
     <rect x="916" y="88" width="6" height="100" fill="#4f9c86" />
   </g>
   <rect x="916" y="88" width="332" height="100" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
-  <text x="934" y="113" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Real-Time Audio Engine (Zero I/O)</text>
+  <text x="934" y="113" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Real-Time Audio Engine (No Blocking I/O)</text>
   <text x="934" y="134" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• ASIO (Pre-Probed) &amp; WASAPI · Tracktion / JUCE</text>
   <text x="934" y="153" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• 5-Mode VST3/VST2 Isolation + Full-Path PDC</text>
   <text x="934" y="172" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Sampler, 808/909, Spectral EQ &amp; Pitch Tune</text>
 
-  <!-- Box 3B: Persistence & Recovery -->
   <g clip-path="url(#b3b)">
     <rect x="916" y="204" width="332" height="98" fill="#eae2d2" />
     <rect x="916" y="204" width="6" height="98" fill="#7fa35a" />
   </g>
   <rect x="916" y="204" width="332" height="98" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
-  <text x="934" y="229" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Project Hub &amp; Crash Safety</text>
+  <text x="934" y="229" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Project Files &amp; Auto-Recovery</text>
   <text x="934" y="250" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• .aimusic + .tracktionedit · Versions &amp; ZIP</text>
-  <text x="934" y="269" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Non-Destructive Background .autosave/ Snapshots</text>
+  <text x="934" y="269" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Background .autosave/ Snapshots</text>
   <text x="934" y="288" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Vector PDF &amp; MusicXML 4.0 Score Engraving</text>
 
-  <!-- Box 3C: Sandboxed Workers -->
   <g clip-path="url(#b3c)">
     <rect x="916" y="318" width="332" height="100" fill="#eae2d2" />
     <rect x="916" y="318" width="6" height="100" fill="#c97b4f" />
   </g>
   <rect x="916" y="318" width="332" height="100" rx="10" fill="none" stroke="#c5baa6" stroke-width="1.2" />
-  <text x="934" y="343" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Sandboxed Worker Subprocesses</text>
-  <text x="934" y="364" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Per-Plugin Scan · WAV / FLAC / MP3 Stem Render</text>
+  <text x="934" y="343" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#231f1a">Background Worker Processes</text>
+  <text x="934" y="364" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Plugin Scan · WAV / FLAC / MP3 Stem Export</text>
   <text x="934" y="383" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• Beat This! + Chordino · Basic Pitch · Smart Tempo</text>
-  <text x="934" y="402" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• SCNet / RoFormer Stems · White-Box Mix Solver</text>
+  <text x="934" y="402" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="11.5" fill="#4a433b">• SCNet / RoFormer Stems · White-Box Mix Assistant</text>
 </svg>
