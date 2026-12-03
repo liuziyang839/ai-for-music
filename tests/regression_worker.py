@@ -106,9 +106,12 @@ class SuiteWorkspace:
                 output = destination / relative
                 output.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, output)
-            # New infrastructure files can be untracked during development.
-            for path in (source / 'tests').glob('*.py'):
-                shutil.copy2(path, destination / 'tests' / path.name)
+            # New test scripts and MCP modules can be untracked during development.
+            for directory in ('tests', 'ai'):
+                for path in (source / directory).glob('*.py'):
+                    output = destination / directory / path.name
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, output)
             for relative in ('.tools', '.deps', 'build', 'ui/node_modules'):
                 origin, target = source / relative, destination / relative
                 if origin.is_dir():

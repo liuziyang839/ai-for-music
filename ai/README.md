@@ -59,6 +59,7 @@
 | **Recording, Takes, Audio Editing, Warp & Transients** | `get_inputs`, `set_track_input`, `arm_track`, `record`, `import_audio`, `set_audio_clip`, `clip_normalize`, `preview_audio_crossfade`, `apply_audio_crossfade`, `get_audio_takes`, `add_audio_take`, `choose_audio_take`, `rename_audio_take`, `set_take_crossfade`, `audition_audio_take`, `stop_take_audition`, `get_midi_takes`, `edit_midi_take`, `preview_midi_recall`, `apply_midi_recall`, `get_audio_warp`, `edit_audio_warp`, `get_audio_transients`, `preview_transient_edit`, `apply_transient_edit` |
 | **Plugins, Isolation, Telemetry, Presets & MIDI Learn** | `list_available_plugins`, `scan_plugins`, `get_plugin_scan_paths`, `set_plugin_scan_paths`, `add_plugin`, `control_plugin`, `get_plugin_parameters`, `set_plugin_parameters`, `get_plugin_state`, `set_plugin_state`, `read_plugin_isolation`, `set_plugin_isolation`, `reload_plugin`, `convert_plugin_to_native_vst2`, `get_builtin_plugin_telemetry`, `get_builtin_spectrum`, `reset_builtin_analysis`, `list_sound_presets`, `save_sound_preset`, `load_sound_preset`, `update_sound_preset`, `midi_map.list`, `midi_map.create`, `midi_map.update`, `midi_map.delete`, `midi_map.learn`, `midi_map.set_enabled` |
 | **Audio Analysis, Smart Tempo, Stem Separation, Pitch/ARA & Mix Assistant** | `analysis.audio_to_midi`, `analysis.tempo`, `analysis.key`, `get_analysis_job`, `cancel_audio_analysis`, `analysis.apply_midi`, `analysis.apply_tempo`, `analysis.apply_key`, `tempo.detect_curve`, `tempo.adapt_to_clip`, `tempo.conform_clip`, `stems.separate`, `stems.models_status`, `stems.model_download`, `stems.status`, `stems.cancel`, `export_stems`, `get_stem_export`, `cancel_stem_export`, `pitch.analyze`, `pitch.get`, `pitch.edit`, `pitch.quantize`, `pitch.split`, `pitch.merge`, `pitch.reset`, `pitch.bounce`, `pitch.render`, `pitch.cancel`, `ara.plugins`, `ara.get`, `ara.enable`, `ara.disable`, `ara.editor`, `mix.analyze`, `mix.get_plan`, `mix.audition`, `mix.apply` |
+| **Sample Library & TOMI Composition Plans** | `search_sample_library`, `get_sample_library`, `tomi_guide`, `tomi_validate`, `tomi_build`, `tomi_export` |
 
 ---
 
@@ -91,6 +92,12 @@
 - **Audio Analysis & Smart Tempo**: Start isolated background workers with `analysis.audio_to_midi`, `analysis.tempo`, `analysis.key`, or `tempo.detect_curve(clip_id)`, poll `get_analysis_job(job_id)`, then commit explicitly (`analysis.apply_midi`, `tempo.adapt_to_clip`, `tempo.conform_clip`).
 - **Stem Separation**: Call `stems.separate(clip_id, tier="fast"|"quality"|"vocals")`, poll `stems.status(job_id)`, and receive aligned child stem tracks inside an organizational folder as one undoable edit.
 - **White-Box Mix Assistant**: Run `mix.analyze(goal="balanced", ceiling_dbtp=-1.0)`, inspect explainable parameter changes with `mix.get_plan()`, toggle click-free loudness-matched A/B auditioning with `mix.audition(mode="after")`, and commit selected `change_ids` via `mix.apply()`.
+
+### 4. Whole-Song Arrangement from a TOMI Plan
+- Call `tomi_guide()` for the plan format plus the project tempo, key and sample-library categories.
+- Write a plan (Structure, Sections, Tracks, Clips, Transformations, Links) and check it with `tomi_validate(plan)`; fix every reported `errors[].path` and retry.
+- `tomi_build(plan, bpm=120, key="A minor", dry_run=True)` shows the ranked sample and instrument choices; the same call without `dry_run` builds the song as **one undo step** (markers, tracks, linked section patterns, library audio).
+- `tomi_export()` reads any project back as a TOMI plan and reports sections that share identical content. See [docs/tomi.md](../docs/tomi.md).
 
 ---
 

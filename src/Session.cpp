@@ -770,6 +770,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset"
         || method == "plugin.pitch_tune_get") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
+    if (method == "tomi.export") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"
@@ -1127,6 +1128,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
+    if (method == "batch.apply") return true;
     if (sampleEditor::changesStack(method) || method == "sample.to_clip") return true;
     if ((method.startsWith("cue.") && method != "cue.get" && method != "cue.listen") || method == "transport.metronome_target") return true;
     if (method.startsWith("pattern.") && method != "pattern.get") return true;
@@ -1243,7 +1245,9 @@ var Session::request(const var& envelope, Source source) {
             if (transaction) {
                 const bool record = method == "transport.record" || (edit->getTransport().isRecording()
                     && (method == "transport.stop" || method == "transport.toggle"));
-                edit->getUndoManager().beginNewTransaction(record ? "Record" : method);
+                const auto batchLabel = envelope["params"]["label"].toString().trim().substring(0, 100);
+                const auto label = method == "batch.apply" && batchLabel.isNotEmpty() ? batchLabel : method;
+                edit->getUndoManager().beginNewTransaction(record ? "Record" : label);
             }
         }
         te::Plugin::Ptr refreshTarget;
@@ -1274,7 +1278,7 @@ var Session::request(const var& envelope, Source source) {
         if (method == "clip.duplicate" || method == "clip.split" || method == "track.duplicate"
             || (method.startsWith("range.") && method != "range.copy")) refreshAraClips(*edit);
         if (midiMapping && (method == "edit.undo" || method == "edit.redo" || method.startsWith("macro.")
-            || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "plugin.remove"
+            || method == "track.add" || method == "track.delete" || method == "plugin.load" || method == "batch.apply" || method == "plugin.remove"
             || method.startsWith("folder.") || method.startsWith("vca.") || method == "routing.send_set" || method.startsWith("cue."))) midiControllers->refresh();
         if (!live && !readOnly) {
             syncFolderControls(*edit);

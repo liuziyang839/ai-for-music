@@ -221,6 +221,8 @@ private:
     var executePluginState(const String&, const var&);
     var executePresets(const String&, const var&);
     var executeSongMap(const String&, const var&);
+    var executeBatch(const var&);
+    var executeTomiExport(const var&);
     var executeTempo(const String&, const var&);
     var executeSmartTempo(const String&, const var&);
     void collectSmartTempo();

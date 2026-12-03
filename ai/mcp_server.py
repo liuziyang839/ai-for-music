@@ -3966,5 +3966,238 @@ def chordpads_trigger(
 
 
 
+
+# ---------------------------------------------------------------------------
+# Sample library search and TOMI composition plans.
+
+if __package__:
+    from . import tomi as _tomi
+    from . import tomi_build as _tomi_build
+else:
+    import tomi as _tomi
+    import tomi_build as _tomi_build
+
+LibraryKind = Literal["oneshot", "loop", "midi"]
+LibrarySort = Literal["name", "pack", "bpm", "duration", "recent"]
+TomiPlanInput = Annotated[dict[str, Any] | str, Field(description=(
+    "TOMI plan object with Structure, Sections, Tracks, Clips, Transformations and Links (call tomi_guide for the format)."))]
+
+
+def _library_row(item: dict[str, Any]) -> dict[str, Any]:
+    row = {key: item.get(key) for key in ("path", "filename", "pack", "category", "kind", "bpm", "key")}
+    row["duration_seconds"] = round(float(item.get("durationSeconds") or 0), 3)
+    if item.get("favorite"):
+        row["favorite"] = True
+    if item.get("tags"):
+        row["tags"] = item["tags"]
+    return row
+
+
+@_tool(annotations=READ_ONLY)
+def search_sample_library(
+        query: Annotated[str | None, Field(max_length=200, description="Words that must all appear in the filename, pack, category or tags.")] = None,
+        category: Annotated[str | None, Field(max_length=40, description="Library category such as kick, snare, hihat_closed, loop_drum, loop_melodic, bass, fx, vocal (see get_sample_library).")] = None,
+        kind: LibraryKind | None = None,
+        bpm_min: Annotated[float | None, Field(ge=0, le=999)] = None,
+        bpm_max: Annotated[float | None, Field(ge=0, le=999)] = None,
+        key: Annotated[str | None, Field(max_length=12, description="Musical key such as Am, C, F#m.")] = None,
+        pack: Annotated[str | None, Field(max_length=200, description="Exact pack (first folder level) name.")] = None,
+        folder: Annotated[str | None, Field(max_length=1024, description="Absolute folder to search inside.")] = None,
+        favorites_only: bool = False,
+        sort: LibrarySort | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 30,
+        offset: Annotated[int, Field(ge=0)] = 0) -> dict[str, Any]:
+    """Search the host's indexed sample library (audio one-shots, loops and MIDI files). Read-only. Loops report BPM and key when the filename or file carries them."""
+    if bpm_min is not None and bpm_max is not None and bpm_max < bpm_min:
+        raise ValueError("bpm_max must be at least bpm_min")
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    for name, value in (("query", query), ("category", category), ("kind", kind), ("bpmMin", bpm_min), ("bpmMax", bpm_max),
+                        ("key", key), ("pack", pack), ("folder", folder), ("sort", sort)):
+        if value is not None:
+            params[name] = value
+    if favorites_only:
+        params["favorites"] = True
+    result = _read("library.search", params)
+    return {"total": result["total"], "offset": offset, "items": [_library_row(item) for item in result["items"]]}
+
+
+@_tool(annotations=READ_ONLY)
+def get_sample_library() -> dict[str, Any]:
+    """List the configured sample folders, indexed roots with counts, and categories with counts."""
+    folders = _read("library.folders_get")["folders"]
+    tree = _read("library.tree")["folders"]
+    categories = _read("library.categories")["categories"]
+    return {"folders": folders, "roots": tree, "categories": categories}
+
+
+def _tomi_context(state: dict[str, Any], bpm: float | None, key: str | None) -> tuple[float, Any, bool]:
+    tempo = state.get("tempoMap") or []
+    current_bpm = float(tempo[0]["bpm"]) if tempo and "bpm" in tempo[0] else float(state.get("bpm") or 120)
+    keys = (state.get("harmony") or {}).get("keys") or []
+    if key:
+        root, scale = _tomi_build.parse_key(key)
+    elif keys:
+        root, scale = int(keys[0]["root"]), str(keys[0]["scale"])
+        if scale not in _tomi_build.SCALES:
+            scale = "major"
+    else:
+        root, scale = 9, "minor"
+    return (bpm or current_bpm), _tomi_build.Key(root, scale), bpm is not None and abs(bpm - current_bpm) > 1e-6
+
+
+@_tool(annotations=READ_ONLY)
+def tomi_guide() -> dict[str, Any]:
+    """Explain the TOMI plan format (He, Xia & Wang, ISMIR 2025) and report the project's tempo, key and sample library so a plan can fit them. Write a plan, check it with tomi_validate, then call tomi_build."""
+    state, _ = _snapshot()
+    bpm, key, _ = _tomi_context(state, None, None)
+    try:
+        categories = _read("library.categories")["categories"]
+    except Exception as error:  # library not configured
+        categories = {"error": str(error)}
+    return {"format": _tomi.SCHEMA_GUIDE,
+            "project": {"bpm": bpm, "key": f"{_tomi_build.PITCH_NAMES[key.root]} {key.scale}",
+                        "has_content": any(track.get("clips") for track in state.get("tracks", []))},
+            "library_categories": categories,
+            "notes": ["Audio clips are retrieved from the sample library by type, keywords, tempo (+-20 BPM) and key, then ranked.",
+                      "MIDI clips are generated from midi_type, length, groove speed and root progression in the project key.",
+                      "Each section becomes a linked multi-track pattern and a range marker; repeated section names stay linked.",
+                      "tomi_build is one undo step."]}
+
+
+@_tool(annotations=READ_ONLY)
+def tomi_validate(plan: TomiPlanInput) -> dict[str, Any]:
+    """Check a TOMI plan for syntax, references and value ranges without changing the project. Returns errors with paths and hints to fix, plus warnings."""
+    return _tomi.validate(plan)
+
+
+@_tool()
+def tomi_build(plan: TomiPlanInput,
+               bpm: Annotated[float | None, Field(ge=40, le=240, description="Set the project tempo; omit to keep it.")] = None,
+               key: Annotated[str | None, Field(max_length=20, description="Song key such as 'A minor' or 'F major'; omit to use the project key (default A minor).")] = None,
+               start_bar: Annotated[int | None, Field(ge=1, le=4000, description="Bar where the song starts; default bar 1 for an empty project, else after the existing content.")] = None,
+               dry_run: bool = False) -> dict[str, Any]:
+    """Build a whole multi-track song from a TOMI plan in ONE undo step: markers per section, tracks with instruments chosen by role, linked section patterns for MIDI and drums, and ranked library samples for audio clips. Use dry_run to see sample and instrument choices first."""
+    parsed, report = _tomi.parse(plan)
+    if parsed is None:
+        return {"ok": False, "applied": False, "errors": report.errors, "warnings": report.warnings}
+    state, _ = _snapshot()
+    if (state.get("transport") or {}).get("playing") or (state.get("transport") or {}).get("recording"):
+        raise RuntimeError("Stop playback before building a TOMI plan")
+    tempo, song_key, set_tempo = _tomi_context(state, bpm, key)
+    content_end = max((clip["startBeat"] + clip["lengthBeats"] for track in state.get("tracks", []) for clip in track.get("clips", [])),
+                      default=0.0)
+    if start_bar is not None:
+        start_beat = (start_bar - 1) * _tomi_build.BAR_BEATS
+    else:
+        start_beat = math.ceil(content_end / _tomi_build.BAR_BEATS - 1e-9) * _tomi_build.BAR_BEATS
+    harmony = state.get("harmony") or {}
+    write_chords = not harmony.get("chords") or start_beat == 0 and content_end == 0
+    write_key = not harmony.get("keys") or key is not None
+
+    def search(params: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            return _read("library.search", params)["items"]
+        except RuntimeError:
+            return []
+    samples, missing = _tomi_build.choose_samples(parsed, search, tempo, song_key)
+    try:
+        presets = _read("preset.list")["presets"]
+    except RuntimeError:
+        presets = []
+    chosen_presets = _tomi_build.choose_presets(parsed, presets)
+    ctx = _tomi_build.BuildContext(bpm=tempo, key=song_key, start_beat=start_beat, samples=samples, presets=chosen_presets,
+                                   set_tempo=set_tempo, write_chords=write_chords, write_key=write_key)
+    compiled = _tomi_build.compile_plan(parsed, ctx)
+    sample_report = {name: {"path": choice.path, "score": choice.score, "why": choice.reasons,
+                            **({"transpose": choice.transpose} if choice.transpose else {})}
+                     for name, choice in samples.items()}
+    result: dict[str, Any] = {"ok": True, "applied": False, "warnings": report.warnings + compiled["warnings"],
+                              "missing_samples": missing, "samples": sample_report, "summary": compiled["summary"],
+                              "key": f"{_tomi_build.PITCH_NAMES[song_key.root]} {song_key.scale}", "bpm": tempo,
+                              "steps": len(compiled["steps"])}
+    if dry_run:
+        return result
+    track_indices = sorted(compiled["track_steps"].values())
+    payload = {"label": "TOMI build", "steps": compiled["steps"], "results": track_indices}
+    if len(json.dumps(payload, separators=(",", ":"))) > 1_900_000:
+        raise ValueError("The plan is too large for one host request (2 MB); use fewer or shorter sections")
+    response = _mutate("batch.apply", payload)
+    native = response["result"]["results"]
+    result.update(applied=True, revision=response["revision"],
+                  track_ids={name: native[str(index)]["trackId"] for name, index in compiled["track_steps"].items()})
+    return result
+
+
+@_tool(annotations=READ_ONLY)
+def tomi_export() -> dict[str, Any]:
+    """Describe the current project as a TOMI plan: sections from markers (repeated marker names are one section), shortest repeating clips, shared clips and transformations, and links. Also reports sections with identical content and inconsistencies."""
+    result = _read("tomi.export")
+    check = _tomi.validate(result["tomi"])
+    result["validation"] = {"ok": check["ok"], "errors": check["errors"][:20], "warnings": check["warnings"][:20]}
+    return result
+
+
+
+def _phrase_type(name: str) -> str:
+    text = name.casefold().replace(" ", "").replace("-", "").replace("_", "")
+    for words, kind in ((("intro", "前奏", "引子"), "Intro"), (("prechorus", "pre", "build", "预副歌", "导歌"), "PreChorus"),
+                        (("chorus", "drop", "hook", "副歌"), "Chorus"), (("bridge", "break", "桥段", "间奏"), "Bridge"),
+                        (("outro", "ending", "尾奏", "结尾"), "Outro")):
+        if any(word in text for word in words):
+            return kind
+    return "Verse"
+
+
+@_tool()
+async def measure_structure_consistency(
+        label: Annotated[Literal["type", "name"], Field(description="Group bars by section type (verse, chorus...; the TOMI paper's phrase labels) or by exact marker name.")] = "type",
+        include_matrix: bool = False) -> dict[str, Any]:
+    """Render the marked song and score its structure with ILS from the TOMI paper: Cohen's d between same-label and different-label bar similarities (cosine, diagonal excluded) for log-mel and waveform features. Higher means repeated sections sound alike and different sections differ. Writes the full matrices to a JSON file next to the render."""
+    import soundfile
+    if __package__:
+        from . import structure_metrics as metrics
+    else:
+        import structure_metrics as metrics  # type: ignore[no-redef]
+    state, _ = await asyncio.to_thread(_snapshot)
+    markers = sorted(state.get("markers", []), key=lambda marker: marker["startBeat"])
+    if len(markers) < 2:
+        raise ValueError("Mark at least two sections first (tomi_build adds one marker per section)")
+    song_end = float(state.get("lengthBeats") or 0)
+    spans = []
+    for index, marker in enumerate(markers):
+        end = marker["endBeat"] if marker.get("endBeat") is not None else (
+            markers[index + 1]["startBeat"] if index + 1 < len(markers) else song_end)
+        if end > marker["startBeat"]:
+            spans.append((float(marker["startBeat"]), float(end), marker["name"]))
+    start, end = spans[0][0], max(span[1] for span in spans)
+    signatures = state.get("timeSignatureMap") or [{"numerator": 4, "denominator": 4}]
+    bar_beats = 4.0 * signatures[0].get("numerator", 4) / signatures[0].get("denominator", 4)
+    bar_starts = [start + index * bar_beats for index in range(int((end - start) / bar_beats + 1e-6))]
+    if len(bar_starts) < 4:
+        raise ValueError("The marked song is shorter than four bars")
+    rendered = await render_and_analyze(start_beat=start, end_beat=end)
+    seconds: list[float] = []
+    beats = bar_starts + [bar_starts[-1] + bar_beats]
+    for offset in range(0, len(beats), 64):
+        converted = await asyncio.to_thread(_read, "tempo.convert", {"beats": beats[offset:offset + 64]})
+        seconds.extend(float(item["seconds"]) for item in converted)
+    origin = seconds[0]
+    bars = [(seconds[i] - origin, seconds[i + 1] - origin) for i in range(len(bar_starts))]
+    labels: list[str | None] = []
+    for beat in bar_starts:
+        span = next((span for span in spans if span[0] - 1e-6 <= beat < span[1] - 1e-6), None)
+        labels.append(None if span is None else (_phrase_type(span[2]) if label == "type" else span[2]))
+    audio, sample_rate = await asyncio.to_thread(soundfile.read, rendered["path"], dtype="float32", always_2d=True)
+    result = await asyncio.to_thread(metrics.structure_consistency, audio, sample_rate, bars, labels, True)
+    detail_path = str(Path(rendered["path"]).with_suffix(".ils.json"))
+    Path(detail_path).write_text(json.dumps({**result, "bar_start_beats": bar_starts}, ensure_ascii=False), encoding="utf-8")
+    summary = {"render_path": rendered["path"], "detail_path": detail_path, "bars": result["bars"], "label": label,
+               "ils_ms": result["ils_ms"], "ils_wf": result["ils_wf"],
+               "reference": "TOMI paper Table 2: TOMI 0.36 (MS) and 1.14 (WF); MusicGen 0.12 and 0.09"}
+    if include_matrix:
+        summary.update(labels=result["labels"], matrix_mel=result.get("matrix_mel"), matrix_waveform=result.get("matrix_waveform"))
+    return summary
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

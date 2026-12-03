@@ -150,6 +150,7 @@ EXTRA_SUITES = [
      'smart-tempo.json'),
     ('mix_assistant', [sys.executable, 'tests/test_mix_assistant.py'],
      'mix-assistant.json'),
+    ('tomi', [sys.executable, 'tests/test_tomi.py'], None),
 ]
 SPECIALIZED_SUITES = [
     ('score_pages', [sys.executable, 'tests/test_score_pages.py', '--xsd',

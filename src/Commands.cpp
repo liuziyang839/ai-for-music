@@ -39,6 +39,8 @@ var Session::execute(const String& method, const var& p) {
         if (!anchor.existsAsFile()) require(anchor.create().wasOk(), "Cannot prepare scratch media storage");
     }
     if (projectHub::handles(method)) return projectHub::command(*this, method, p);
+    if (method == "batch.apply") return executeBatch(p);
+    if (method == "tomi.export") return executeTomiExport(p);
     if ((method.startsWith("project.") && method != "project.key") || method.startsWith("startup.")
         || method.startsWith("template.") || method == "templates.list" || method == "app.quit")
         return executeProject(method, p);
