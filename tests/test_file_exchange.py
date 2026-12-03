@@ -254,6 +254,29 @@ def live_export_check(report):
     report["midi"]["export_preserves_live_audition"] = True
 
 
+def timestretch_proxy_export_check(report):
+    """Ensure autoTempo/autoPitch clips (e.g. *_128_Em.wav) generate offline proxies without deadlocking RenderTask."""
+    with native_host(ROOT / "app/AIForMusic.exe") as host:
+        host.edit("tempo.set", {"bpm": 128})
+        loop_wav = host.workspace / "synth_loop_128_Em.wav"
+        sr = 48000
+        # 90001 frames (~1.87502s) with '_128_Em' suffix triggers Tracktion LoopInfo bpm=127.9986 -> autoTempo=1 + autoPitch=1
+        t = np.arange(90001, dtype=np.float32) / sr
+        tone = (0.4 * np.sin(2.0 * np.pi * 329.63 * t)).astype(np.float32)
+        sf.write(loop_wav, np.column_stack([tone, tone]), sr, subtype="PCM_24")
+
+        tr = host.edit("track.add", {"name": "AutoTempo Loop", "kind": "audio"})["trackId"]
+        host.edit("track.gain", {"trackId": tr, "db": 0})
+        host.edit("audio.import", {"trackId": tr, "path": str(loop_wav), "startBeat": 8})
+        job = host.edit("render.start", {"startBeat": 0, "endBeat": 12, "format": "wav", "sampleRate": 48000, "bitDepth": 24})
+        res = wait_for_job(host.client, job["jobId"])
+        rendered, r_sr = sf.read(res["path"], dtype="float32", always_2d=True)
+        # Beat 8..12 @ 128 BPM = 3.75s..5.625s -> frames 180000..270000 must contain rendered loop audio
+        tail_peak = float(np.max(np.abs(rendered[int(3.8 * r_sr):int(5.5 * r_sr)])))
+        assert tail_peak > 0.1, f"Expected stretched proxy audio in beats 8..12, got peak={tail_peak}"
+    report["audio"]["timestretch_proxy_offline_export"] = True
+
+
 def main():
     report = {"ok": False}
     try:
@@ -262,6 +285,7 @@ def main():
             midi_checks(host, report)
             audio_checks(host, report)
         live_export_check(report)
+        timestretch_proxy_export_check(report)
         report["ok"] = True
     except Exception as error:
         report["error"] = repr(error)

@@ -1113,9 +1113,10 @@ var runMixWorkerProcess(const File& configFile, const File& settingsDir) {
                     if (p->isInitialising() || (dynamic_cast<te::ExternalPlugin*>(p) && dynamic_cast<te::ExternalPlugin*>(p)->isInitialisingAsync()))
                         busy = true;
                 }
+                busy |= prepareOfflineAudioProxies(*edit);
                 if (!busy) break;
                 if (cancelFile.existsAsFile()) throw std::runtime_error("Mix analysis cancelled");
-                require(Time::getMillisecondCounterHiRes() - waitStart < 60000.0, "Plugin initialization timed out");
+                require(Time::getMillisecondCounterHiRes() - waitStart < 60000.0, "Plugin or audio proxy initialization timed out");
                 MessageManager::getInstance()->runDispatchLoopUntil(10);
             }
 

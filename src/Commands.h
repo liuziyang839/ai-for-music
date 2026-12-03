@@ -71,6 +71,7 @@ inline constexpr auto staticSendProperty = "AFM_STATIC_SEND";
 void beginParameterEdit(te::Edit&, std::function<void()> afterRefresh = {}, te::Plugin* target = nullptr);
 void endParameterEdit(te::Edit&, std::function<void()> afterRefresh = {}, te::Plugin* target = nullptr);
 void prepareTrackOutputs(te::Edit&);
+bool prepareOfflineAudioProxies(te::Edit&);
 void syncTrackOutputs(te::Edit&);
 int nextReturnBus(te::Edit&);
 void addReturnInput(te::AudioTrack&, int);

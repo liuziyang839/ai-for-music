@@ -20,6 +20,48 @@ void prepareTrackOutputs(te::Edit& edit) {
     syncTrackOutputs(edit);
 }
 
+bool prepareOfflineAudioProxies(te::Edit& edit) {
+    // Source and time-stretch proxies must finish while the message loop can dispatch
+    // AudioClipBase timers; RenderTask runs synchronously and cannot service them itself.
+    bool pending = false;
+    auto& afm = edit.engine.getAudioFileManager();
+    auto prepareClip = [&](te::Clip* item) {
+        auto* audio = dynamic_cast<te::AudioClipBase*>(item);
+        if (!audio) return;
+        if (audio->getIsReversed()) {
+            const auto before = audio->getAudioFile();
+            if (!before.getFile().existsAsFile()) afm.validateFile(before, true);
+            audio->updateSourceFile();
+            const auto ready = audio->getAudioFile();
+            if (!ready.getFile().existsAsFile() || !ready.isValid()) {
+                pending = true;
+                return;
+            }
+        }
+        if (audio->canUseProxy() && (audio->getAudioFile().isValid() || audio->requiresRenderingSource())) {
+            audio->beginRenderingNewProxyIfNeeded();
+            const auto playFile = audio->getPlaybackFile();
+            if (!playFile.isNull()) {
+                if (afm.proxyGenerator.isProxyBeingGenerated(playFile)) {
+                    pending = true;
+                    return;
+                }
+                if (!playFile.getFile().existsAsFile() || !playFile.isValid())
+                    afm.validateFile(playFile, true);
+                if ((!playFile.getFile().existsAsFile() || !playFile.isValid()) && audio->isGeneratingPlaybackFile())
+                    pending = true;
+            }
+        }
+    };
+    for (auto* track : te::getAudioTracks(edit)) {
+        for (auto* item : track->getClips()) prepareClip(item);
+        for (auto* slot : track->getClipSlotList().getClipSlots())
+            if (auto* item = slot->getClip()) prepareClip(item);
+    }
+    pending |= edit.engine.getRenderManager().getNumJobs() > 0;
+    return pending;
+}
+
 void syncTrackOutputs(te::Edit& edit) {
     const auto tracks = te::getAudioTracks(edit);
     std::map<String, te::AudioTrack*> byId;
