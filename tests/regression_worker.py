@@ -94,12 +94,12 @@ class ProcessTree:
 
 
 class SuiteWorkspace:
-    def __init__(self, source, destination, executable, tracked_files):
+    def __init__(self, source, destination, executable, source_files):
         self.root = destination
         self.links = []
         try:
             self.root.mkdir(parents=True)
-            for relative in tracked_files:
+            for relative in source_files:
                 path = source / relative
                 if not path.is_file():
                     continue

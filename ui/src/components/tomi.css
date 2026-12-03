@@ -1,0 +1,65 @@
+/* TOMI structure view. --sc is a section-type colour, --cc a clip colour. Theme tokens from styles.css. */
+.tomi { height: 100%; display: flex; min-height: 0; overflow: hidden; background: var(--panel); }
+.tomi-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.tomi-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--seam); overflow-x: auto; scrollbar-width: none; }
+.tomi-bar::-webkit-scrollbar { display: none; }
+.tomi-bar > * { flex: none; }
+.tomi-title { font-weight: 650; font-size: 12px; }
+.tomi-meta { color: var(--text-2); font-size: 11px; }
+.tomi-sep { width: 1px; height: 16px; background: var(--seam); }
+.tomi-count { font-size: 11px; color: var(--text-3); }
+.tomi-count b { color: var(--text); font-weight: 650; margin-right: 2px; font-variant-numeric: tabular-nums; }
+.tomi-fill { flex: 1 1 0 !important; }
+.tomi-bar .btn svg { margin-right: 4px; }
+
+.tomi-scroll { flex: 1; min-height: 0; overflow: auto; }
+.tomi-grid { position: relative; }
+.tomi-head { position: sticky; top: 0; z-index: 3; display: flex; background: var(--panel-2); border-bottom: 1px solid var(--seam); }
+.tomi-corner { position: sticky; left: 0; z-index: 4; flex: none; display: flex; align-items: center; padding: 0 10px; font-size: 10.5px; color: var(--text-3); background: var(--panel-2); border-right: 1px solid var(--seam); }
+.tomi-sec {
+  flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; padding: 6px 6px 5px 8px; border: 0; border-right: 1px solid var(--seam);
+  background: color-mix(in srgb, var(--sc) 14%, var(--panel-2)); color: var(--text); text-align: left; cursor: pointer; position: relative; overflow: hidden; font: inherit;
+}
+.tomi-sec::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--sc); }
+.tomi-sec:hover { background: color-mix(in srgb, var(--sc) 24%, var(--panel-2)); }
+.tomi-sec-name { font-weight: 650; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tomi-sec-name em { font-style: normal; font-weight: 500; color: var(--text-3); margin-left: 4px; font-size: 10px; }
+.tomi-sec-sub { font-size: 10px; color: var(--text-3); white-space: nowrap; }
+
+.tomi-row { display: flex; border-bottom: 1px solid var(--seam); }
+.tomi-row:nth-child(even) .tomi-cell { background: color-mix(in srgb, var(--text) 2%, var(--lane)); }
+.tomi-track { position: sticky; left: 0; z-index: 2; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); border-right: 1px solid var(--seam); }
+.tomi-track-name { font-size: 11.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tomi-badge { flex: none; font-size: 9px; font-weight: 650; letter-spacing: .04em; padding: 1px 4px; border-radius: 3px; color: var(--text-2); background: var(--inset); }
+.tomi-badge.midi { color: color-mix(in srgb, var(--accent) 80%, var(--text)); }
+.tomi-cell { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 4px 3px; border-right: 1px solid var(--seam); background: var(--lane); min-width: 0; }
+.tomi-cell.repeat { background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--text) 4%, transparent) 7px 8px); }
+.tomi-chip {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 20px; min-width: 0; padding: 0 5px 0 7px; border: 0; border-radius: 4px; cursor: pointer;
+  background: color-mix(in srgb, var(--cc) 24%, var(--panel-3)); box-shadow: inset 3px 0 0 var(--cc); color: var(--text); font: inherit; transition: opacity .12s;
+}
+.tomi-chip:hover { background: color-mix(in srgb, var(--cc) 36%, var(--panel-3)); }
+.tomi-chip.dim { opacity: .22; }
+.tomi-chip.fx-end { align-self: flex-end; width: min(100%, 92px); }
+.tomi-chip.fx-start { align-self: flex-start; width: min(100%, 92px); }
+.tomi-chip-name { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tomi-strip { flex: none; width: 32px; height: 8px; fill: currentColor; opacity: .75; }
+.tomi-strip .sus { opacity: .45; }
+.tomi-glyph { flex: none; font-size: 10px; color: var(--text-2); }
+
+.tomi-side { flex: none; width: 250px; display: flex; flex-direction: column; min-height: 0; background: var(--panel-2); border-left: 1px solid var(--seam); }
+.tomi-tabs { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--seam); flex-wrap: wrap; }
+.tomi-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.tomi-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 5px 8px 5px 12px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; cursor: pointer; position: relative; font: inherit; }
+.tomi-item::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--cc, var(--text-3)); }
+.tomi-item:hover { background: var(--panel-3); }
+.tomi-item.on { background: color-mix(in srgb, var(--cc, var(--accent)) 16%, var(--panel-3)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cc, var(--accent)) 45%, transparent); }
+.tomi-item-name { font-size: 11.5px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tomi-item-name i { font-style: normal; font-weight: 500; color: var(--text-3); margin-left: 6px; font-size: 10px; }
+.tomi-item-sub { display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-3); line-height: 1.45; }
+.tomi-notes { padding: 4px 6px; font-size: 11px; line-height: 1.6; color: var(--text-2); }
+.tomi-notes p { margin: 0 0 8px; }
+.tomi-notes .warn { color: var(--cycle); }
+.tomi-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--text-3); font-size: 12px; }
+.tomi-empty strong { color: var(--text-2); font-size: 13px; font-weight: 600; }
+.tomi-empty span { max-width: 480px; line-height: 1.6; }

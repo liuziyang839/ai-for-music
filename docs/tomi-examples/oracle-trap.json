@@ -1,0 +1,80 @@
+{
+  "options": {"name": "TOMI Oracle Trap", "bpm": 140, "key": "C minor",
+              "prompt": "Dark melodic trap, 140 BPM (half-time feel), C minor: bell melody, 808s following the chords, rolling hats."},
+  "plan": {
+    "Structure": ["Intro", "Hook", "Verse1", "Hook", "Verse2", "Bridge", "Hook", "Outro"],
+    "Sections": [
+      ["Intro", "Intro", 8], ["Hook", "Chorus", 16], ["Verse1", "Verse", 16], ["Verse2", "Verse", 16],
+      ["Bridge", "Bridge", 8], ["Outro", "Outro", 8]
+    ],
+    "Tracks": [
+      ["track_bells", "Midi"], ["track_piano", "Midi"], ["track_808", "Midi"], ["track_counter_melody", "Midi"],
+      ["track_kick", "Audio"], ["track_snare", "Audio"], ["track_hats", "Audio"], ["track_open_hat", "Audio"],
+      ["track_melody_loop", "Audio"], ["track_fx", "Audio"]
+    ],
+    "Clips": [
+      ["clip_piano_chords", "Midi", "Chord", 8, "Plain", null, [1, 6, 4, 5]],
+      ["clip_bell_melody", "Midi", "Melody", 4, "Normal", null, [1, 6, 4, 5]],
+      ["clip_bell_arp", "Midi", "Arp", 4, "Normal", null, [1, 6, 4, 5]],
+      ["clip_808", "Midi", "Bass", 8, "Normal", "clip_piano_chords", null],
+      ["clip_counter", "Midi", "Melody", 8, "Plain", null, [1, 6, 4, 5]],
+      ["clip_kick", "Audio", "Kick", ["Kick", "Trap"], false, false],
+      ["clip_snare", "Audio", "Snare", ["Snare", "Trap"], false, false],
+      ["clip_hat", "Audio", "ClosedHihat", ["Hat", "Trap"], false, false],
+      ["clip_open_hat", "Audio", "OpenHihat", ["Open", "Hat"], false, false],
+      ["clip_melody_loop", "Audio", "Melody", ["Oracle", "Melody", "Loop"], true, false],
+      ["clip_reverse", "Audio", "ReverseCymbal", ["Reverse", "Cymbal"], false, true],
+      ["clip_impact", "Audio", "Impact", ["Impact"], false, false]
+    ],
+    "Transformations": [
+      ["transform_whole", "general_transform", null],
+      ["transform_loop4", "general_transform", [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+      ["transform_loop8", "general_transform", [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+      ["transform_trap_kick", "drum_transform", [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+      ["transform_halftime_snare", "drum_transform", [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]],
+      ["transform_hat_rolls", "drum_transform", [2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2, 2, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2, 0, 2, 0]],
+      ["transform_hat_eighths", "drum_transform", [2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0]],
+      ["transform_open_hat", "drum_transform", [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0]],
+      ["transform_riser_end", "fx_transform", false],
+      ["transform_impact_start", "fx_transform", true]
+    ],
+    "Links": [
+      "Intro->transform_whole->clip_piano_chords->track_piano",
+      "Intro->transform_loop4->clip_melody_loop->track_melody_loop",
+      "Intro->transform_riser_end->clip_reverse->track_fx",
+
+      "Hook->transform_impact_start->clip_impact->track_fx",
+      "Hook->transform_loop8->clip_piano_chords->track_piano",
+      "Hook->transform_loop4->clip_bell_melody->track_bells",
+      "Hook->transform_loop8->clip_808->track_808",
+      "Hook->transform_trap_kick->clip_kick->track_kick",
+      "Hook->transform_halftime_snare->clip_snare->track_snare",
+      "Hook->transform_hat_rolls->clip_hat->track_hats",
+      "Hook->transform_open_hat->clip_open_hat->track_open_hat",
+      "Hook->transform_loop4->clip_melody_loop->track_melody_loop",
+
+      "Verse1->transform_loop8->clip_piano_chords->track_piano",
+      "Verse1->transform_loop8->clip_808->track_808",
+      "Verse1->transform_trap_kick->clip_kick->track_kick",
+      "Verse1->transform_halftime_snare->clip_snare->track_snare",
+      "Verse1->transform_hat_eighths->clip_hat->track_hats",
+      "Verse1->transform_loop4->clip_bell_arp->track_bells",
+
+      "Verse2->transform_loop8->clip_piano_chords->track_piano",
+      "Verse2->transform_loop8->clip_808->track_808",
+      "Verse2->transform_trap_kick->clip_kick->track_kick",
+      "Verse2->transform_halftime_snare->clip_snare->track_snare",
+      "Verse2->transform_hat_rolls->clip_hat->track_hats",
+      "Verse2->transform_loop8->clip_counter->track_counter_melody",
+      "Verse2->transform_loop4->clip_melody_loop->track_melody_loop",
+
+      "Bridge->transform_whole->clip_piano_chords->track_piano",
+      "Bridge->transform_loop8->clip_counter->track_counter_melody",
+      "Bridge->transform_riser_end->clip_reverse->track_fx",
+
+      "Outro->transform_whole->clip_piano_chords->track_piano",
+      "Outro->transform_loop4->clip_bell_melody->track_bells",
+      "Outro->transform_loop4->clip_melody_loop->track_melody_loop"
+    ]
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "options": {"name": "TOMI Midnight Slap", "bpm": 124, "key": "G minor",
+              "prompt": "Slap house, 124 BPM, G minor: pitched slap bass, vocal chops, short builds, punchy drop."},
+  "plan": {
+    "Structure": ["Intro", "Verse", "PreChorus", "Chorus", "Verse", "PreChorus", "Chorus", "Bridge", "Chorus", "Outro"],
+    "Sections": [
+      ["Intro", "Intro", 8], ["Verse", "Verse", 16], ["PreChorus", "PreChorus", 8], ["Chorus", "Chorus", 16],
+      ["Bridge", "Bridge", 8], ["Outro", "Outro", 8]
+    ],
+    "Tracks": [
+      ["track_keys", "Midi"], ["track_slap_bass", "Midi"], ["track_lead", "Midi"], ["track_pad", "Midi"],
+      ["track_kick", "Audio"], ["track_clap", "Audio"], ["track_hats", "Audio"], ["track_drum_loop", "Audio"],
+      ["track_vocal_chop", "Audio"], ["track_fill", "Audio"], ["track_fx", "Audio"]
+    ],
+    "Clips": [
+      ["clip_keys_chords", "Midi", "Chord", 4, "Normal", null, [1, 6, 3, 7]],
+      ["clip_pad_chords", "Midi", "Chord", 8, "Plain", null, [1, 1, 6, 6, 3, 3, 7, 7]],
+      ["clip_slap_bass", "Midi", "Bass", 4, "Fast", "clip_keys_chords", null],
+      ["clip_sub_bass", "Midi", "Bass", 8, "Plain", "clip_pad_chords", null],
+      ["clip_lead_hook", "Midi", "Melody", 4, "Normal", null, [1, 6, 3, 7]],
+      ["clip_kick", "Audio", "Kick", ["Kick", "Slap", "House"], false, false],
+      ["clip_clap", "Audio", "Clap", ["Clap", "House"], false, false],
+      ["clip_hat", "Audio", "ClosedHihat", ["Hat"], false, false],
+      ["clip_drum_loop", "Audio", "DrumFull", ["Slap", "House", "Drum", "Loop"], true, false],
+      ["clip_vocal_chop", "Audio", "Vocal", ["Vocal", "Chop"], true, false],
+      ["clip_drum_fill", "Audio", "DrumFill", ["Fill", "House"], false, false],
+      ["clip_riser", "Audio", "SweepUp", ["Sweep", "Up"], false, false],
+      ["clip_down", "Audio", "SweepDown", ["Sweep", "Down"], false, false]
+    ],
+    "Transformations": [
+      ["transform_whole", "general_transform", null],
+      ["transform_loop4", "general_transform", [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+      ["transform_loop8", "general_transform", [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+      ["transform_four_on_floor", "drum_transform", [2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0]],
+      ["transform_backbeat", "drum_transform", [0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]],
+      ["transform_offbeat_hat", "drum_transform", [0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0]],
+      ["transform_keys_skank", "general_transform", [2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1]],
+      ["transform_vocal_gate", "general_transform", [2, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0]],
+      ["transform_riser_end", "fx_transform", false],
+      ["transform_down_start", "fx_transform", true]
+    ],
+    "Links": [
+      "Intro->transform_loop8->clip_pad_chords->track_pad",
+      "Intro->transform_loop4->clip_vocal_chop->track_vocal_chop",
+      "Intro->transform_riser_end->clip_riser->track_fx",
+
+      "Verse->transform_loop4->clip_keys_chords->track_keys",
+      "Verse->transform_loop8->clip_sub_bass->track_slap_bass",
+      "Verse->transform_four_on_floor->clip_kick->track_kick",
+      "Verse->transform_offbeat_hat->clip_hat->track_hats",
+      "Verse->transform_down_start->clip_down->track_fx",
+      "Verse->transform_riser_end->clip_drum_fill->track_fill",
+
+      "PreChorus->transform_loop8->clip_pad_chords->track_pad",
+      "PreChorus->transform_vocal_gate->clip_vocal_chop->track_vocal_chop",
+      "PreChorus->transform_backbeat->clip_clap->track_clap",
+      "PreChorus->transform_riser_end->clip_riser->track_fx",
+      "PreChorus->transform_loop4->clip_keys_chords->track_keys",
+
+      "Chorus->transform_keys_skank->clip_keys_chords->track_keys",
+      "Chorus->transform_loop4->clip_slap_bass->track_slap_bass",
+      "Chorus->transform_loop4->clip_lead_hook->track_lead",
+      "Chorus->transform_four_on_floor->clip_kick->track_kick",
+      "Chorus->transform_backbeat->clip_clap->track_clap",
+      "Chorus->transform_offbeat_hat->clip_hat->track_hats",
+      "Chorus->transform_loop4->clip_drum_loop->track_drum_loop",
+      "Chorus->transform_loop4->clip_vocal_chop->track_vocal_chop",
+      "Chorus->transform_down_start->clip_down->track_fx",
+      "Chorus->transform_riser_end->clip_drum_fill->track_fill",
+
+      "Bridge->transform_loop8->clip_pad_chords->track_pad",
+      "Bridge->transform_vocal_gate->clip_vocal_chop->track_vocal_chop",
+      "Bridge->transform_loop8->clip_sub_bass->track_slap_bass",
+      "Bridge->transform_riser_end->clip_riser->track_fx",
+
+      "Outro->transform_loop4->clip_keys_chords->track_keys",
+      "Outro->transform_whole->clip_pad_chords->track_pad",
+      "Outro->transform_four_on_floor->clip_kick->track_kick",
+      "Outro->transform_loop4->clip_vocal_chop->track_vocal_chop"
+    ]
+  }
+}

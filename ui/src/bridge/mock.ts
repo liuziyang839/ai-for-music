@@ -14,6 +14,7 @@ import { barAt, isMixTrack } from "../lib/music";
 import { mockDrumHandlers, mockDrumPads, mockDrumPattern, mockPlayer } from "./mockDrums";
 import { mockSceneHandlers, mockScenes } from "./mockScenes";
 import { mockPatternHandlers } from "./mockPatterns";
+import { mockTomiExport } from "./mockTomi";
 import { MOCK_OUTPUT_CHANNELS, mockCueHandlers, mockCueMeters } from "./mockCues";
 import { mockLogicalHandlers } from "./mockLogical";
 import { mockModulatorHandlers } from "./mockModulators";
@@ -1084,6 +1085,7 @@ export function createMockBackend(): Backend {
   Object.assign(write, chordPads.edit);
   const score = mockScoreHandlers(() => s);
   Object.assign(read, score.read);
+  Object.assign(read, { "tomi.export": () => mockTomiExport() });
   Object.assign(write, score.write);
   const projectHub = mockProjectHub({
     state: () => s,

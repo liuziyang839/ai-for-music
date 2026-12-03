@@ -27,6 +27,7 @@ import { PianoRoll } from "./components/PianoRoll";
 import { Devices, FloatingBuiltinDevices } from "./components/Devices";
 import { Drums } from "./components/Drums";
 import { Patterns } from "./components/Patterns";
+import { TomiView } from "./components/TomiView";
 import { Cues } from "./components/Cues";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
 import { GrooveDialog } from "./components/Groove";
@@ -75,7 +76,7 @@ function useViewportHeight() {
 }
 
 const DOCK_NAMES: Record<string, string> = { editor: "钢琴卷帘", steps: "步进", score: "乐谱", takes: "录次", sample: "采样编辑", warp: "Warp", pitch: "人声音高", ara: "ARA",
-  mixer: "混音台", devices: "设备", scenes: "场景", drums: "鼓组", chordpads: "和弦板", patterns: "Pattern", cues: "耳返", players: "演奏员" };
+  mixer: "混音台", devices: "设备", scenes: "场景", drums: "鼓组", chordpads: "和弦板", patterns: "Pattern", cues: "耳返", players: "演奏员", tomi: "TOMI 结构" };
 
 const AUDIO_DOCKS = new Set(["sample", "warp", "pitch"]);
 const AUDIO_KEY = "afm.audioDock";
@@ -144,6 +145,7 @@ function Dock() {
           <button className={"btn" + (dock === "patterns" ? " on" : "")} onClick={() => set({ dock: "patterns" })} title="跨轨 Pattern：一块驱动几条轨"><I.Grid size={13} />Pattern</button>
           <button className={"btn" + (dock === "cues" ? " on" : "")} onClick={() => set({ dock: "cues" })} title="耳返混音：给录音的人单独一份耳机混音"><I.Headphones size={13} />耳返</button>
           <button className={"btn" + (dock === "players" ? " on" : "")} onClick={() => set({ dock: "players" })}>演奏员</button>
+          <button className={"btn" + (dock === "tomi" ? " on" : "")} onClick={() => set({ dock: "tomi" })} title="TOMI 结构：把工程读成段落 × 轨道 × 素材 × 变换（He, Xia & Wang, ISMIR 2025）"><I.Layers size={13} />TOMI</button>
         </div>
         {AUDIO_DOCKS.has(dock) && <AudioTabs />}
         <div ref={setToolbar} className="dock-toolbar" />
@@ -155,7 +157,7 @@ function Dock() {
       </div>
       <div className="dock-body"><PanelBoundary key={dock} name={dock}>{dock === "editor" ? <PianoRoll toolbar={toolbar} /> :
         dock === "steps" ? <Steps /> : dock === "score" ? <Suspense fallback={<div className="score-empty">正在载入乐谱…</div>}><Score /></Suspense> : dock === "takes" ? <Takes /> : dock === "warp" ? <Warp /> : dock === "sample" ? <SampleEditor /> : dock === "scenes" ? <Scenes /> : dock === "drums" ? <Drums /> : dock === "chordpads" ? <ChordPads /> : dock === "patterns" ? <Patterns /> : dock === "cues" ? <Cues /> :
-          dock === "players" ? <AiPlayers /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</PanelBoundary></div>
+          dock === "players" ? <AiPlayers /> : dock === "tomi" ? <TomiView /> : dock === "pitch" ? <PitchEditor /> : dock === "ara" ? <AraEditor /> : dock === "mixer" ? <Mixer /> : <Devices />}</PanelBoundary></div>
     </div>
   );
 }

@@ -152,8 +152,11 @@ class RegressionRun:
         self.cancelled = threading.Event()
         self.parts = {name: {} for name, _, _ in suites}
         self.shared_reports = {}
-        self.tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf8').split('\0')
-        self.tracked = [value for value in self.tracked if value]
+        tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT)
+        # The UI suites bundle source files, including new modules in the worktree.
+        untracked_ui = subprocess.check_output(
+            ['git', 'ls-files', '--others', '--exclude-standard', '-z', '--', 'ui/src'], cwd=ROOT)
+        self.source_files = [value for value in (tracked + untracked_ui).decode('utf8').split('\0') if value]
         self.digest = sha256(args.exe)
         self.baseline_digest = sha256(args.baseline_exe) if args.baseline_exe else None
         self.report = dict(tier=args.tier, stage=args.stage, executable=str(args.exe), executableSha256=self.digest,
@@ -202,7 +205,7 @@ class RegressionRun:
             if self.cancelled.is_set():
                 return dict(passed=False, status='failed', exitCode=130, command=command, log=str(log),
                             error='Cancelled before suite startup', selectedCases=list(cases), group=group), None
-            workspace = SuiteWorkspace(ROOT, root, executable or self.args.exe, self.tracked)
+            workspace = SuiteWorkspace(ROOT, root, executable or self.args.exe, self.source_files)
             result = workspace.run(command, log, environment=environment, timeout=self.args.timeout, cancelled=self.cancelled)
             result.update(workspace=str(root), selectedCases=list(cases), group=group)
             report_name = artifact or REPORTS.get(name)

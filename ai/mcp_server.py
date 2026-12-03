@@ -4199,5 +4199,47 @@ async def measure_structure_consistency(
     return summary
 
 
+
+@_tool()
+def melody_skeleton(clip_id: Annotated[Id, Field(description="MIDI clip holding a melody (the top voice is used).")],
+                    phrase_bars: Annotated[int, Field(ge=1, le=32, description="Phrase length when no section markers fall inside the clip.")] = 4) -> dict[str, Any]:
+    """Reduce a melody to its skeleton with Ziyu Wang's melody reduction algorithm (ICLR 2024; MIT) and write it to a new MIDI clip on a new track below, in one undo step. Uses the chord track for harmony and section markers for phrases; 3/4 or 4/4 only."""
+    if __package__:
+        from . import melody_skeleton as skeleton
+    else:
+        import melody_skeleton as skeleton  # type: ignore[no-redef]
+    state, _ = _snapshot()
+    track_index, source_track, clip = next(((index, track, item) for index, track in enumerate(state.get("tracks", []))
+                                            for item in track.get("clips", []) if item["id"] == clip_id), (None, None, None))
+    if clip is None or clip.get("type") != "midi":
+        raise ValueError(f"Clip {clip_id} is not a MIDI clip on the timeline")
+    signatures = state.get("timeSignatureMap") or [{"numerator": 4, "denominator": 4}]
+    if len(signatures) > 1:
+        raise ValueError("Melody reduction does not support time signature changes")
+    beats_per_bar = 4 * signatures[0]["numerator"] / signatures[0]["denominator"]
+    if abs(beats_per_bar - round(beats_per_bar)) > 1e-9:
+        raise ValueError("Melody reduction supports 3/4 and 4/4 only")
+    notes = [{"pitch": n["pitch"], "start": clip["startBeat"] + n["startBeat"], "length": n["lengthBeats"]}
+             for n in clip.get("notes", []) if not n.get("muted")]
+    result = skeleton.reduce_clip(notes, (state.get("harmony") or {}).get("chords", []), state.get("markers", []),
+                                  clip["startBeat"], clip["startBeat"] + clip["lengthBeats"], int(round(beats_per_bar)), phrase_bars)
+    if not result["skeleton"]:
+        raise ValueError("The reduction produced no notes")
+    start, length = result["start_beat"], result["end_beat"] - result["start_beat"]
+    steps = [
+        {"method": "track.add", "params": {"name": f"{source_track['name']} 骨干"[:128], "kind": "instrument", "index": track_index + 1}},
+        {"method": "midi.add", "params": {"trackId": "$ref:0.trackId", "startBeat": start, "lengthBeats": length, "name": "旋律骨干",
+                                          "notes": [{"pitch": n["pitch"], "startBeat": round(n["start"] - start, 6),
+                                                     "lengthBeats": round(min(n["length"], start + length - n["start"]), 6),
+                                                     "velocity": 90} for n in result["skeleton"]]}},
+    ]
+    response = _mutate("batch.apply", {"label": "旋律骨干", "steps": steps})
+    native = response["result"]["results"]
+    return _result(response, "Created the melody skeleton.", track_id=native[0]["trackId"], clip_id=native[1]["clipId"],
+                   melody_notes=result["melody_notes"], skeleton_notes=len(result["skeleton"]),
+                   reduction_rate=round(len(result["skeleton"]) / result["melody_notes"], 3), phrases=result["phrases"],
+                   start_beat=start, bars=result["bars"])
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

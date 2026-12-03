@@ -104,7 +104,7 @@ def main() -> int:
             for plan_path in args.plans:
                 spec = json.loads(plan_path.read_text(encoding="utf-8"))
                 plan, options = spec["plan"], spec.get("options", {})
-                name = options.get("name", plan_path.stem)
+                name = options.get("name", plan_path.stem) + time.strftime(" %m%d-%H%M")
                 started = time.monotonic()
                 if not args.dry_run:
                     host.call("project.create", {"name": name, "unsaved": "discard"}, edit=True)

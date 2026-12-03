@@ -249,7 +249,19 @@ var Session::executeClips(const String& method, const var& p) {
         auto c = t->insertWaveClip(source.getFileNameWithoutExtension(), destination,
             {{start, start + te::TimeDuration::fromSeconds(audio.getLength())}, {}}, false);
         require(c != nullptr, "Could not import audio clip");
-        return object({{"clipId", c->itemID.toString()}});
+        const auto clipId = c->itemID.toString();
+        // Optional timing control for scripted imports (TOMI builds): "original" keeps the
+        // file's own speed and pitch even when its name or metadata carry loop info;
+        // "warp" does the same and then follows the project tempo from sourceBpm.
+        if (p.hasProperty("timing")) {
+            const auto timing = stringField(p, "timing");
+            require(timing == "original" || timing == "warp", "timing must be original or warp");
+            if (c->getAutoPitch()) c->setAutoPitch(false);
+            if (c->getAutoTempo()) c->setAutoTempo(false);
+            if (timing == "warp")
+                executeWarp("warp.enable", object({{"clipId", clipId}, {"sourceBpm", numberField(p, "sourceBpm", 1, 1000)}}));
+        }
+        return object({{"clipId", clipId}});
     }
     if (method == "clip.delete") {
         auto* ids = p["clipIds"].getArray();

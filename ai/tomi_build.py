@@ -741,11 +741,10 @@ def compile_plan(plan: Plan, ctx: BuildContext) -> dict[str, Any]:
                 template = templates.get((clip_name, track))
                 if template is None:
                     shift = max(0.0, offset - at)
-                    imported = steps.add("audio.import", {"trackId": ref(track_steps[track], "trackId"), "path": choice.path,
-                                                          "startBeat": at - offset + shift})
                     _, source_bpm = sample_beats(choice, clip, bpm)
-                    if source_bpm:
-                        steps.add("warp.enable", {"clipId": ref(imported, "clipId"), "sourceBpm": source_bpm})
+                    timing = {"timing": "warp", "sourceBpm": source_bpm} if source_bpm else {"timing": "original"}
+                    imported = steps.add("audio.import", {"trackId": ref(track_steps[track], "trackId"), "path": choice.path,
+                                                          "startBeat": at - offset + shift, **timing})
                     settings: dict[str, Any] = {}
                     if choice.transpose and clip.audio_type in TONAL_AUDIO:
                         settings["transpose"] = choice.transpose

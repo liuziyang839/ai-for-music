@@ -150,6 +150,17 @@ def main() -> int:
             assert Path(score["detail_path"]).exists()
             report["ils"] = {"ms": round(score["ils_ms"]["ils"], 3), "wf": round(score["ils_wf"]["ils"], 3)}
 
+            # Melody skeleton (Wang et al., melody reduction) on the Chorus piano part, then undo it.
+            tracks_before = len(host.read()["tracks"])
+            with patch.object(mcp_server, "host", host.client):
+                reduced = mcp_server.melody_skeleton(clips_on(host.read(), "piano")[2]["id"])
+            assert 0 < reduced["skeleton_notes"] < reduced["melody_notes"], reduced
+            skeleton_state = host.read()
+            assert len(skeleton_state["tracks"]) == tracks_before + 1 and skeleton_state["tracks"][1]["name"] == "piano 骨干"
+            host.edit("edit.undo")
+            assert len(host.read()["tracks"]) == tracks_before
+            report["melody_skeleton"] = {k: reduced[k] for k in ("melody_notes", "skeleton_notes", "reduction_rate")}
+
             host.edit("edit.undo")
             after = host.read()
             assert not after["tracks"] and not after["markers"], (len(after["tracks"]), len(after["markers"]))
