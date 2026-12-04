@@ -46,7 +46,12 @@ class Host:
 @contextlib.contextmanager
 def launch(exe: Path, workspace: Path):
     endpoint = workspace / ".runtime/session.json"
-    endpoint.unlink(missing_ok=True)
+    if endpoint.exists():
+        try:  # a live host answers; a stale file from a terminated run does not
+            HostClient(endpoint).request("session.get", {})
+            raise RuntimeError(f"A host is already running on {workspace}; close it or use another workspace")
+        except (OSError, ValueError, KeyError):
+            endpoint.unlink(missing_ok=True)
     env = dict(os.environ, AFM_DISABLE_HARDWARE_MIDI="1")
     args = [str(exe), "--headless", "--workspace", str(workspace), "--settings-dir", str(workspace / ".runtime/settings")]
     child = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=subprocess.CREATE_NO_WINDOW)

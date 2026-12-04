@@ -437,8 +437,9 @@ export function Arranger() {
         lo -= 1; hi += 1;
         const rowH = Math.max(1.5, Math.min(4, chh / (hi - lo + 1)));
         const top = cy + (chh - (hi - lo + 1) * rowH) / 2;
+        const firstBeat = -x / p, lastBeat = (w - x) / p; // only notes inside the visible canvas
         for (const n of thumbnail) {
-          if (n.startBeat >= len) continue;
+          if (n.startBeat >= len || n.startBeat > lastBeat || n.startBeat + n.lengthBeats < firstBeat) continue;
           ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
         }
       } else if (c.type === "audio" && chh > 4) {
