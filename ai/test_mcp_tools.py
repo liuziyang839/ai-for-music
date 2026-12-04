@@ -1926,6 +1926,24 @@ class ToolTests(unittest.TestCase):
             ("plugin.parameter_set", {"instanceId": "p1", "parameterId": "cutoff", "normalized": 0.25}),
             ("plugin.parameter_set", {"instanceId": "p1", "parameterId": "gain", "normalized": 1})])
 
+    def test_parameter_values_in_units_for_builtins(self):
+        self.parameters = [{"id": "threshold", "name": "阈值", "label": "", "text": "-18.00 dB", "normalized": 0.7,
+                            "minimum": -60, "maximum": 0, "unit": "dB"},
+                           {"id": "detector", "name": "检测方式", "label": "", "text": "峰值", "normalized": 0,
+                            "minimum": 0, "maximum": 1, "unit": "", "choices": ["峰值", "RMS"]},
+                           {"id": "gain", "name": "Output Gain", "label": "dB", "text": "0 dB", "normalized": 0.5}]
+        self.tool("set_plugin_parameters", instance_id="p1", values=[
+            {"parameter_id": "threshold", "value": -24}, {"parameter_id": "detector", "value": 1},
+            {"parameter_id": "gain", "normalized": 0.25}])
+        self.assertEqual([call.args[1]["normalized"] for call in self.mutations()], [0.6, 1.0, 0.25])
+        for values in [[{"parameter_id": "threshold", "value": 6}],           # above maximum
+                       [{"parameter_id": "gain", "value": -3}],               # third-party: no unit range
+                       [{"parameter_id": "threshold", "value": -3, "normalized": 0.5}],
+                       [{"parameter_id": "threshold"}]]:
+            with self.subTest(values=values), self.assertRaises(ToolError):
+                self.tool("set_plugin_parameters", instance_id="p1", values=values)
+        self.assertEqual(len(self.mutations()), 3)
+
     def test_history_and_save_shapes(self):
         for action in ["undo", "redo"]:
             self.assertTrue(self.tool("edit_history", action=action)["applied"])

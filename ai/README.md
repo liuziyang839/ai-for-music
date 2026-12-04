@@ -85,7 +85,7 @@
 ### 2. Built-in Instruments, Effects & Loudness Telemetry
 - Insert built-in devices with `add_plugin(builtin_type=..., track_id=...)`:
   - Instruments: `4osc`, `afm_sampler`, `afm_drum_machine`, `drum_rack`
-  - Effects & Meters: `afm_spectral_eq`, `afm_multiband`, `afm_limiter`, `afm_gate`, `afm_saturator`, `afm_lufs`, `afm_spectrum`, `eq`, `compressor`, `reverb`, `delay`, `chorus`
+  - Effects & Meters: `afm_spectral_eq`, `afm_compressor`, `afm_multiband`, `afm_limiter`, `afm_gate`, `afm_deesser`, `afm_transient`, `afm_saturator`, `afm_imager`, `afm_reverb`, `afm_lufs`, `afm_spectrum`, `eq`, `compressor`, `reverb`, `delay`, `chorus`
 - Read integrated/short-term LUFS, LRA, true peak, or EQ response curves via `get_builtin_plugin_telemetry(instance_id="master")` or `get_builtin_spectrum(instance_id=...)`.
 
 ### 3. Background Analysis, Stem Separation & White-Box Mix Solver

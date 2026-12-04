@@ -24,7 +24,8 @@ Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
                              description="Stereo pan, -1 fully left, 0 center, +1 fully right.")]
 Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
 BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack",
-                      "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
+                      "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb",
+                      "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 AnalysisMode = Literal["melody", "harmony", "drums"]
 
@@ -1050,8 +1051,18 @@ PluginCommand = Annotated[RemovePlugin | EnablePlugin | OpenPluginEditor,
 
 class ParameterValue(InputModel):
     parameter_id: Annotated[str, Field(min_length=1, description="Parameter ID from get_plugin_parameters.")]
-    normalized: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False,
-                                       description="Normalized plugin value, 0..1 (not dB or Hz).")]
+    normalized: Annotated[float | None, Field(ge=0, le=1, allow_inf_nan=False,
+                                              description="Normalized plugin value, 0..1 (not dB or Hz).")] = None
+    value: Annotated[float | None, Field(allow_inf_nan=False,
+                                         description="Value in the parameter's own unit (dB, ms, Hz, %, s; a choice index for "
+                                                     "choice parameters). Only for parameters that report minimum/maximum "
+                                                     "(AI for Music built-ins). Supply exactly one of normalized or value.")] = None
+
+    @model_validator(mode="after")
+    def _one_value(self):
+        if (self.normalized is None) == (self.value is None):
+            raise ValueError("Supply exactly one of normalized or value")
+        return self
 
 
 PlayerKind = Literal["drummer", "bass", "keyboard"]

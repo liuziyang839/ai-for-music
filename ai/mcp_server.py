@@ -2407,7 +2407,8 @@ def add_plugin(track_id: MixTrackId | None = None,
         if isolation_mode is not None:
             raise ValueError("isolation_mode applies to external VST2/VST3 plugins only")
         if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband",
-                                                        "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
+                                                        "afm_compressor", "afm_deesser", "afm_transient", "afm_imager",
+                                                        "afm_reverb", "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
             raise ValueError("The bridge documents master support for external VST2/VST3s and AI for Music effects only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
@@ -2479,8 +2480,8 @@ def reset_builtin_analysis(instance_id: Id) -> dict[str, Any]:
 
 @_tool()
 def set_plugin_parameters(instance_id: Id,
-                           values: Annotated[list[ParameterValue], Field(min_length=1, max_length=10000, description="1..10000 parameter ID/value pairs; normalized values are 0..1.")]) -> dict[str, Any]:
-    """Set a batch of normalized plugin values. The bridge applies one native request/undo transaction per parameter; partial failures are reported."""
+                           values: Annotated[list[ParameterValue], Field(min_length=1, max_length=10000, description="1..10000 parameter ID/value pairs: normalized 0..1, or value in the parameter's unit for AI for Music built-ins.")]) -> dict[str, Any]:
+    """Set a batch of plugin values. Built-in AI for Music devices accept physical values (value=-18 for -18 dB) using the minimum/maximum/unit from get_plugin_parameters; third-party plugins take normalized 0..1. One native request/undo transaction per parameter; partial failures are reported."""
     ids = [value.parameter_id for value in values]
     if len(ids) != len(set(ids)):
         raise ValueError("Each parameter_id must appear only once in the batch")
@@ -2491,8 +2492,21 @@ def set_plugin_parameters(instance_id: Id,
     if mapped := [i for i in ids if available[i].get("macroId")]:
         raise ValueError(f"Parameters controlled by a track macro: {', '.join(mapped)}")
     steps = [("plugin.parameter_set", {"instanceId": instance_id, "parameterId": value.parameter_id,
-                                        "normalized": value.normalized}) for value in values]
+                                        "normalized": _normalized(available[value.parameter_id], value)}) for value in values]
     return _result(_steps(steps), f"Set {len(values)} plugin parameter(s).", instance_id=instance_id, parameter_ids=ids)
+
+
+def _normalized(parameter: dict[str, Any], value: ParameterValue) -> float:
+    """Map a unit value onto 0..1. Built-in AI for Music ranges are linear (JUCE NormalisableRange, skew 1)."""
+    if value.value is None:
+        return value.normalized
+    low, high = parameter.get("minimum"), parameter.get("maximum")
+    if low is None or high is None or high <= low:
+        raise ValueError(f"{value.parameter_id} reports no unit range; set it with normalized 0..1 instead")
+    if not low <= value.value <= high:
+        unit = parameter.get("unit") or ""
+        raise ValueError(f"{value.parameter_id} = {value.value:g} is outside {low:g}..{high:g} {unit}".rstrip())
+    return (value.value - low) / (high - low)
 
 
 async def _wait_job(job_id: str) -> dict[str, Any]:

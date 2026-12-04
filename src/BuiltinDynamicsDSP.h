@@ -2,9 +2,13 @@
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace afm::builtin {
-enum class DynamicsKind { limiter, gate, saturator, multiband };
+enum class DynamicsKind { limiter, gate, saturator, multiband, compressor, deesser, transient, imager, reverb };
+inline constexpr DynamicsKind allDynamicsKinds[]{DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator,
+    DynamicsKind::multiband, DynamicsKind::compressor, DynamicsKind::deesser, DynamicsKind::transient,
+    DynamicsKind::imager, DynamicsKind::reverb};
 
 struct ParameterSpec {
     const char* id;
@@ -19,6 +23,12 @@ enum GateParameter { threshold, hysteresis, gateAttack, hold, gateRelease, range
 enum SaturatorParameter { curve, drive, bias, mix, output, autoGain, oversampling };
 enum MultibandParameter { bandCount, crossover1, crossover2, crossover3, firstBand };
 enum BandParameter { downThreshold, downRatio, upThreshold, upRatio, bandAttack, bandRelease, bandGain, solo, bypass, bandParameterCount };
+enum CompressorParameter { compThreshold, compRatio, compKnee, compAttack, compRelease, compAutoRelease, compMakeup,
+    compAutoMakeup, compDetector, compHighpass, compLink, compMix, compListen };
+enum DeesserParameter { deFrequency, deThreshold, deRange, deRelease, deMode, deListen };
+enum TransientParameter { trAttack, trSustain, trOutput };
+enum ImagerParameter { imWidth, imMonoBelow, imOutput };
+enum ReverbParameter { rvPredelay, rvSize, rvDecay, rvDamping, rvLowCut, rvHighCut, rvModulation, rvWidth, rvMix };
 inline constexpr int parameterLimit = firstBand + 4 * bandParameterCount;
 using Values = std::array<float, parameterLimit>;
 
@@ -144,6 +154,99 @@ private:
     std::array<float, 4> gainDb{};
 };
 
+// Feed-forward log-domain compressor (Giannoulis, Massberg & Reiss, JAES 2012):
+// soft-knee gain computer, then a branching smoothed gain in dB. Auto release
+// adds a slow-charging envelope so sustained reduction releases slowly while
+// isolated transients still release at the fast time.
+class CompressorDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, const juce::AudioBuffer<float>& sidechain, int frames, const Values&) noexcept;
+    static float staticGainDb(float levelDb, float threshold, float ratio, float knee) noexcept;
+    static float autoMakeupDb(const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    juce::dsp::StateVariableTPTFilter<float> highpass;
+    std::array<float, 2> power{}, fast{}, slow{};
+};
+
+// Split-band de-esser: a 4th-order Linkwitz-Riley crossover feeds a fast peak
+// detector on the high band; only the high band is turned down (or the whole
+// signal in wideband mode). Reduction = level above threshold, capped at range.
+class DeesserDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, const juce::AudioBuffer<float>& sidechain, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    juce::dsp::LinkwitzRileyFilter<float> programme, detector;
+    float envelope = 0;
+};
+
+// Level-independent transient shaper: two envelope pairs on a 3 ms power
+// envelope. Fast-minus-slow attack (dB) marks onsets, slow-minus-fast release
+// marks tails; the gain is a percentage of each difference, clamped to ±15 dB.
+class TransientDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{}, upward{};
+private:
+    double rate = 48000;
+    float power = 0, attackFast = 0, attackSlow = 0, releaseFast = 0, releaseSlow = 0;
+};
+
+// Mid/side width with optional mono bass: side below the crossover is removed;
+// mid goes through the matching Linkwitz-Riley allpass so the bands stay in phase.
+class ImagerDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    float correlation = 1;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    juce::dsp::LinkwitzRileyFilter<float> side, mid;
+    double sumLR = 0, sumLL = 0, sumRR = 0;
+};
+
+// Eight-line feedback delay network (Jot & Chaigne 1991) with a Hadamard
+// feedback matrix, per-line one-pole absorption filters set from the low- and
+// high-frequency decay times, Catmull-Rom-interpolated slow delay modulation, input allpass diffusion
+// and pre-delay. Lossless matrix + |filter| < 1 keeps it stable at any setting.
+class ReverbDSP {
+public:
+    static constexpr int lines = 8;
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    struct Line {
+        std::vector<float> buffer;
+        int write = 0;
+        float length = 0, filterState = 0;
+        double phase = 0;
+    };
+    struct Allpass {
+        std::vector<float> buffer;
+        int position = 0;
+        float process(float x, float g) noexcept;
+    };
+    double rate = 48000;
+    std::array<Line, lines> network;
+    std::array<std::array<Allpass, 4>, 2> diffusers;
+    StereoDelay predelay;
+    juce::dsp::StateVariableTPTFilter<float> lowCut, highCut;
+    float smoothedSize = -1;
+};
+
 // The native host and offline test fixture use this exact processor.
 class DynamicsDSP {
 public:
@@ -154,12 +257,20 @@ public:
     void process(juce::AudioBuffer<float>&, const juce::AudioBuffer<float>& sidechain,
                  int frames, const Values&) noexcept;
     std::array<float, 4> gainReduction() const noexcept;
-    std::array<float, 4> upwardGain() const noexcept { return multiband.upward; }
+    std::array<float, 4> upwardGain() const noexcept {
+        return kind == DynamicsKind::transient ? transient.upward : multiband.upward;
+    }
+    float correlation() const noexcept { return imager.correlation; }
 private:
     DynamicsKind kind;
     LimiterDSP limiter;
     GateDSP gate;
     SaturatorDSP saturator;
     MultibandDSP multiband;
+    CompressorDSP compressor;
+    DeesserDSP deesser;
+    TransientDSP transient;
+    ImagerDSP imager;
+    ReverbDSP reverb;
 };
 }

@@ -1,6 +1,7 @@
-// Limiter, gate, saturator and multiband compressor panels. Each leads with a
+// Limiter, gate, saturator and multiband compressor panels (compressor, de-esser,
+// transient shaper, imager and reverb live in MixingPanels.tsx). Each leads with a
 // display that shows what the device is doing and doubles as its main control.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { BuiltinTelemetry } from "../../bridge/types";
 import { useCanvas } from "../../lib/canvas";
 import type { Param } from "../Devices";
@@ -10,12 +11,16 @@ import {
   valueOf, type DeviceContext,
 } from "./kit";
 import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
+import { latencyText, useHistory } from "./history";
+import { CompressorPanel, DeesserPanel, ImagerPanel, ReverbPanel, TransientPanel } from "./MixingPanels";
 
-type PanelProps = { ctx: DeviceContext; params: Param[]; telemetry: BuiltinTelemetry | null };
+export type PanelProps = { ctx: DeviceContext; params: Param[]; telemetry: BuiltinTelemetry | null };
 
-export const DYNAMICS_TYPES = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband"] as const;
+export const DYNAMICS_TYPES = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser",
+  "afm_transient", "afm_imager", "afm_reverb"] as const;
 export const isDynamicsType = (type?: string) => (DYNAMICS_TYPES as readonly string[]).includes(type ?? "");
-export const DYNAMICS_WIDTH: Record<string, number> = { afm_limiter: 680, afm_gate: 820, afm_saturator: 640, afm_multiband: 900 };
+export const DYNAMICS_WIDTH: Record<string, number> = { afm_limiter: 680, afm_gate: 820, afm_saturator: 640, afm_multiband: 900,
+  afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1000 };
 
 export function DynamicsPanel(props: PanelProps) {
   switch (props.ctx.plugin.builtinType) {
@@ -23,26 +28,15 @@ export function DynamicsPanel(props: PanelProps) {
     case "afm_gate": return <GatePanel {...props} />;
     case "afm_saturator": return <SaturatorPanel {...props} />;
     case "afm_multiband": return <MultibandPanel {...props} />;
+    case "afm_compressor": return <CompressorPanel {...props} />;
+    case "afm_deesser": return <DeesserPanel {...props} />;
+    case "afm_transient": return <TransientPanel {...props} />;
+    case "afm_imager": return <ImagerPanel {...props} />;
+    case "afm_reverb": return <ReverbPanel {...props} />;
     default: return null;
   }
 }
 
-/** Rolling buffer of the latest telemetry values for history displays. */
-function useHistory(value: number, length = 160) {
-  const buffer = useRef<number[]>([]);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    buffer.current.push(value);
-    if (buffer.current.length > length) buffer.current.splice(0, buffer.current.length - length);
-    tick((n) => n + 1);
-  }, [value]);
-  return buffer.current;
-}
-
-const latencyText = (telemetry: BuiltinTelemetry | null) => {
-  const samples = telemetry?.latencySamples ?? 0;
-  return samples ? `延迟 ${samples} 样本 · ${(samples / (telemetry?.sampleRate || 48000) * 1000).toFixed(2)} ms` : "零延迟";
-};
 
 // ---------------- limiter ----------------
 function LimiterPanel({ ctx, params, telemetry }: PanelProps) {

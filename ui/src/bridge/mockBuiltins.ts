@@ -24,6 +24,26 @@ const saturator: Spec[] = [
   ["bias", "偏置", -1, 1, 0], ["mix", "干湿比", 0, 1, 1], ["output", "输出", -36, 12, 0, 0, "dB"],
   ["autoGain", "自动增益", 0, 1, 1, 1, "", "关闭|开启"], ["oversampling", "过采样", 0, 2, 1, 1, "", "关闭|2 倍|4 倍"],
 ];
+const compressor: Spec[] = [
+  ["threshold", "阈值", -60, 0, -18, 0, "dB"], ["ratio", "比率", 1, 20, 4], ["knee", "拐点", 0, 24, 6, 0, "dB"],
+  ["attack", "启动", .05, 250, 10, 0, "ms"], ["release", "释放", 5, 2500, 120, 0, "ms"],
+  ["autoRelease", "自动释放", 0, 1, 0, 1, "", "关闭|开启"], ["makeup", "补偿增益", -12, 36, 0, 0, "dB"],
+  ["autoMakeup", "自动补偿", 0, 1, 0, 1, "", "关闭|开启"], ["detector", "检测方式", 0, 1, 0, 1, "", "峰值|RMS"],
+  ["highpass", "侧链高通", 20, 2000, 20, 0, "Hz"], ["link", "立体声联动", 0, 1, 1], ["mix", "干湿比", 0, 1, 1],
+  ["listen", "监听侧链", 0, 1, 0, 1, "", "关闭|开启"],
+];
+const deesser: Spec[] = [
+  ["frequency", "频率", 2000, 16000, 6000, 0, "Hz"], ["threshold", "阈值", -60, 0, -30, 0, "dB"],
+  ["range", "最大衰减", 0, 24, 8, 0, "dB"], ["release", "释放", 10, 500, 60, 0, "ms"],
+  ["mode", "模式", 0, 1, 0, 1, "", "分频|全频"], ["listen", "监听齿音", 0, 1, 0, 1, "", "关闭|开启"],
+];
+const transient: Spec[] = [["attack", "起音", -100, 100, 0, 0, "%"], ["sustain", "延音", -100, 100, 0, 0, "%"], ["output", "输出", -24, 12, 0, 0, "dB"]];
+const imager: Spec[] = [["width", "宽度", 0, 200, 100, 0, "%"], ["monoBelow", "低频单声道", 20, 500, 20, 0, "Hz"], ["output", "输出", -24, 12, 0, 0, "dB"]];
+const reverb: Spec[] = [
+  ["predelay", "预延迟", 0, 250, 20, 0, "ms"], ["size", "空间大小", 0, 1, .5], ["decay", "衰减时间", .1, 20, 2, 0, "s"],
+  ["damping", "高频衰减", 0, 1, .5], ["lowCut", "湿声低切", 20, 1000, 100, 0, "Hz"], ["highCut", "湿声高切", 1000, 20000, 12000, 0, "Hz"],
+  ["modulation", "调制", 0, 1, .3], ["width", "宽度", 0, 1, 1], ["mix", "干湿比", 0, 1, .25],
+];
 const bandLabels = ["一段", "二段", "三段", "四段"];
 const multiband: Spec[] = [
   ["bands", "频段数", 3, 4, 3, 1], ["crossover1", "低分频", 20, 20000, 120, 0, "Hz"],
@@ -82,6 +102,11 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_gate: { name: "门限", instrument: false, specs: gate },
   afm_saturator: { name: "饱和", instrument: false, specs: saturator },
   afm_multiband: { name: "多段压缩", instrument: false, specs: multiband },
+  afm_compressor: { name: "压缩器", instrument: false, specs: compressor },
+  afm_deesser: { name: "齿音消除", instrument: false, specs: deesser },
+  afm_transient: { name: "瞬态处理", instrument: false, specs: transient },
+  afm_imager: { name: "立体声宽度", instrument: false, specs: imager },
+  afm_reverb: { name: "混响", instrument: false, specs: reverb },
   afm_spectral_eq: { name: "均衡器（频谱）", instrument: false, specs: spectralEq },
   afm_lufs: { name: "响度表", instrument: false, specs: loudness },
   afm_spectrum: { name: "频谱仪", instrument: false, specs: analysis(1) },
@@ -116,7 +141,11 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   if (type === "afm_limiter") return { ...base, gainReductionDb: [Math.max(0, 7 * wobble(0) ** 3 - .4 + .8 * Math.sin(t * 9) ** 8)] };
   if (type === "afm_gate") return { ...base, gainReductionDb: [Math.sin(t * 2.1) > .3 ? 0 : 80 * Math.min(1, (.3 - Math.sin(t * 2.1)) * 4)] };
   if (type === "afm_multiband") return { ...base, gainReductionDb: [0, 1, 2, 3].map((k) => 8 * wobble(k) ** 2), upwardGainDb: [0, 1, 2, 3].map((k) => 3 * wobble(k + 4)) };
-  if (type === "afm_saturator") return base;
+  if (type === "afm_saturator" || type === "afm_reverb") return base;
+  if (type === "afm_compressor") return { ...base, gainReductionDb: [6 * wobble(1) ** 2], autoMakeupDb: 6.75 };
+  if (type === "afm_deesser") return { ...base, gainReductionDb: [Math.max(0, 8 * Math.sin(t * 3.1) ** 6)] };
+  if (type === "afm_transient") return { ...base, gainReductionDb: [3 * wobble(2) ** 4], upwardGainDb: [6 * Math.max(0, Math.sin(t * 7)) ** 8] };
+  if (type === "afm_imager") return { ...base, correlation: .55 + .35 * Math.sin(t * .8) };
   const frequenciesHz = Array.from({ length: 256 }, (_, i) => 20 * Math.pow(1000, i / 255));
   const spectrum = {
     fftSize: 4096, binWidthHz: 11.7, frequenciesHz, slopeDbPerOctave: 4.5, channelMode: "stereo",

@@ -188,8 +188,7 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (isBuiltinAnalysisType(type)) xmlType = builtinAnalysisType(type);
             else if (type == pitchTuneType) xmlType = pitchTuneType;
             else if (isBuiltinDynamicsType(type)) {
-                for (auto kind : {builtin::DynamicsKind::limiter, builtin::DynamicsKind::gate,
-                        builtin::DynamicsKind::saturator, builtin::DynamicsKind::multiband})
+                for (auto kind : builtin::allDynamicsKinds)
                     if (type == builtin::typeName(kind)) xmlType = builtin::typeName(kind);
             }
             require(xmlType != nullptr, "Unknown built-in plugin type");

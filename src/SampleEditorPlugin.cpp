@@ -26,7 +26,12 @@ const Builtin builtins[] = {
     {"afm_limiter", "Limiter", "afm_limiter"},
     {"afm_gate", "Gate", "afm_gate"},
     {"afm_saturator", "Saturator", "afm_saturator"},
-    {"afm_multiband", "Multiband Compressor", "afm_multiband"}
+    {"afm_multiband", "Multiband Compressor", "afm_multiband"},
+    {"afm_compressor", "Compressor (AI for Music)", "afm_compressor"},
+    {"afm_deesser", "De-esser", "afm_deesser"},
+    {"afm_transient", "Transient Shaper", "afm_transient"},
+    {"afm_imager", "Stereo Imager", "afm_imager"},
+    {"afm_reverb", "Reverb (AI for Music)", "afm_reverb"}
 };
 
 const Builtin& findBuiltin(const String& id) {

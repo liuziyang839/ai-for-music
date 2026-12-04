@@ -9,7 +9,7 @@ juce::var runSamplerFixture(const juce::var&);
 namespace {
 void check(bool valid, const String& message) { if (!valid) throw std::runtime_error(message.toStdString()); }
 DynamicsKind kindFor(const String& type) {
-    for (const auto kind : {DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator, DynamicsKind::multiband})
+    for (const auto kind : allDynamicsKinds)
         if (type == typeName(kind)) return kind;
     throw std::runtime_error("Unknown processor type");
 }
@@ -75,6 +75,7 @@ var runDynamics(const var& request) {
     Array<var> reductions, boosts;
     for (size_t b = 0; b < 4; ++b) { reductions.add(reduction[b]); boosts.add(upward[b]); }
     result->setProperty("gainReductionDb", reductions); result->setProperty("upwardGainDb", boosts);
+    result->setProperty("correlation", processor.correlation());
     return var(result);
 }
 var runAnalysis(const var& request) {

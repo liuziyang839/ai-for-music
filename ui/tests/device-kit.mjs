@@ -52,9 +52,19 @@ assert.equal(kit.formatDb(-130), "−∞");
 assert.equal(kit.formatDb(1.234), "+1.2");
 
 const panels = await bundle("../src/components/device/DynamicsPanels.tsx");
-for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband"]) {
+for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb"]) {
   assert.ok(panels.isDynamicsType(type), type);
   assert.ok(panels.DYNAMICS_WIDTH[type] > 0, `${type} has a docked width`);
 }
 assert.equal(panels.isDynamicsType("afm_spectral_eq"), false);
+
+// The compressor display's transfer curve must match CompressorDSP::staticGainDb.
+const mixing = await bundle("../src/components/device/MixingPanels.tsx");
+const curve = mixing.compressorGainDb;
+assert.equal(curve(-30, -18, 4, 0), 0, "below threshold: no reduction");
+assert.equal(curve(-6, -18, 4, 0), -9, "12 dB over at 4:1 leaves 3 dB");
+assert.ok(Math.abs(curve(-18, -18, 4, 6) - -.5625) < 1e-9, "soft knee at threshold: (1/R-1)(W/2)^2/(2W)");
+assert.equal(curve(-21, -18, 4, 6), 0, "knee starts W/2 below threshold");
+assert.ok(Math.abs(curve(-15, -18, 4, 6) - -2.25) < 1e-9, "knee meets the straight line W/2 above threshold");
+assert.equal(curve(0, -18, 1, 6), 0, "ratio 1 never reduces");
 console.log("Device kit formatting, log scaling, normalisation and dynamics panel registry passed");

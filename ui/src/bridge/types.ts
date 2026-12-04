@@ -502,7 +502,8 @@ export interface Plugin {
   manufacturer: string;
   type: "instrument" | "effect";
   builtin: boolean;
-  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
+  builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_compressor" | "afm_deesser"
+    | "afm_transient" | "afm_imager" | "afm_reverb" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -1557,6 +1558,10 @@ export interface BuiltinTelemetry {
   sampleRate: number;
   gainReductionDb?: number[];
   upwardGainDb?: number[];
+  /** afm_imager: output L/R correlation, -1..1 (300 ms window). */
+  correlation?: number;
+  /** afm_compressor: the makeup gain auto makeup would add, dB. */
+  autoMakeupDb?: number;
   fftFrames?: number;
   frozen?: boolean;
   targetLUFS?: number;

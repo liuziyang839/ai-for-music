@@ -27,11 +27,20 @@ public:
     String getVendor() override { return "AI for Music"; }
     String getSelectableDescription() override { return getName(); }
     bool takesAudioInput() override { return true; }
-    bool producesAudioWhenNoAudioInput() override { return false; }
+    // A reverb keeps ringing after its input stops; everything else is silent without input.
+    bool producesAudioWhenNoAudioInput() override { return kind == DynamicsKind::reverb || isAutomationNeeded(); }
+    double getTailLength() const override {
+        if (kind != DynamicsKind::reverb) return 0.0;
+        const auto settings = values();
+        return settings[rvPredelay] * .001 + settings[rvDecay] * 1.25;
+    }
     bool canBeAddedToClip() override { return false; }
     int getNumOutputChannelsGivenInputs(int) override { return 2; }
     bool canSidechain() override { return sidechainChannels() > 0; }
-    int sidechainChannels() const { return kind == DynamicsKind::gate || kind == DynamicsKind::multiband ? 2 : 0; }
+    int sidechainChannels() const {
+        return kind == DynamicsKind::gate || kind == DynamicsKind::multiband || kind == DynamicsKind::compressor
+            || kind == DynamicsKind::deesser ? 2 : 0;
+    }
     BusLayout getBusses() const override {
         auto layout = BusLayout::singleStereoInOut();
         if (sidechainChannels()) layout.inputs.push_back(te::ChannelConfiguration::stereo());
@@ -79,6 +88,7 @@ public:
                 gainReduction[b].store(reduction[b], std::memory_order_relaxed);
                 upwardGain[b].store(upward[b], std::memory_order_relaxed);
             }
+            correlation.store(dsp.correlation(), std::memory_order_relaxed);
         }
         for (int c = 2; c < channels; ++c) buffer->clear(c, context.bufferStartSample, context.bufferNumSamples);
     }
@@ -91,8 +101,13 @@ public:
             reduction.add(gainReduction[b].load(std::memory_order_relaxed));
             upward.add(upwardGain[b].load(std::memory_order_relaxed));
         }
-        return object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"latencySamples", dsp.latency(values())},
+        auto result = object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"latencySamples", dsp.latency(values())},
             {"sampleRate", preparedRate.load(std::memory_order_relaxed)}, {"gainReductionDb", reduction}, {"upwardGainDb", upward}});
+        if (kind == DynamicsKind::imager)
+            result.getDynamicObject()->setProperty("correlation", correlation.load(std::memory_order_relaxed));
+        if (kind == DynamicsKind::compressor)
+            result.getDynamicObject()->setProperty("autoMakeupDb", CompressorDSP::autoMakeupDb(values()));
+        return result;
     }
     const DynamicsKind kind;
 private:
@@ -107,6 +122,7 @@ private:
     DynamicsDSP dsp;
     AudioBuffer<float> scratch, sidechain;
     std::array<std::atomic<float>, 4> gainReduction{}, upwardGain{};
+    std::atomic<float> correlation{1};
     std::atomic<double> preparedRate{48000};
     std::atomic<bool> resetPending{false};
     int blockSize = 0, lastLatency = 0;
@@ -126,10 +142,15 @@ void registerBuiltinDynamics(te::Engine& engine) {
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::gate>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::saturator>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::multiband>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::compressor>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::deesser>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::transient>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::imager>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::reverb>>();
 }
 bool isBuiltinDynamics(const te::Plugin& plugin) { return dynamic_cast<const DynamicsPlugin*>(&plugin) != nullptr; }
 bool isBuiltinDynamicsType(const String& type) {
-    for (auto kind : {DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator, DynamicsKind::multiband})
+    for (auto kind : allDynamicsKinds)
         if (type == typeName(kind)) return true;
     return false;
 }
@@ -184,6 +205,23 @@ const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds() {
             ott[at + bandAttack] = 1; ott[at + bandRelease] = 50;
         }
         result.push_back({DynamicsKind::multiband, "OTT 风格", ott});
+        add(DynamicsKind::compressor, "人声平衡", {{compThreshold, -20}, {compRatio, 3}, {compAttack, 5}, {compRelease, 80}, {compAutoRelease, 1}, {compAutoMakeup, 1}});
+        add(DynamicsKind::compressor, "鼓组并联", {{compThreshold, -30}, {compRatio, 8}, {compAttack, 1}, {compRelease, 60}, {compAutoMakeup, 1}, {compMix, .4f}});
+        add(DynamicsKind::compressor, "总线粘合", {{compThreshold, -16}, {compRatio, 2}, {compKnee, 12}, {compAttack, 30}, {compRelease, 300}, {compAutoRelease, 1}, {compDetector, 1}, {compHighpass, 90}});
+        add(DynamicsKind::compressor, "贝斯稳定", {{compThreshold, -22}, {compRatio, 4}, {compAttack, 15}, {compRelease, 150}, {compAutoMakeup, 1}});
+        add(DynamicsKind::deesser, "女声齿音", {{deFrequency, 7500}, {deThreshold, -32}});
+        add(DynamicsKind::deesser, "男声齿音", {{deFrequency, 5500}, {deThreshold, -30}});
+        add(DynamicsKind::deesser, "镲片驯服", {{deFrequency, 9000}, {deThreshold, -28}, {deRange, 6}, {deRelease, 120}});
+        add(DynamicsKind::transient, "鼓更有冲击", {{trAttack, 50}, {trSustain, -20}});
+        add(DynamicsKind::transient, "收紧尾巴", {{trSustain, -60}});
+        add(DynamicsKind::transient, "柔化起音", {{trAttack, -50}});
+        add(DynamicsKind::imager, "低频单声道", {{imMonoBelow, 120}});
+        add(DynamicsKind::imager, "加宽", {{imWidth, 140}, {imMonoBelow, 150}});
+        add(DynamicsKind::imager, "单声道检查", {{imWidth, 0}});
+        add(DynamicsKind::reverb, "小房间", {{rvSize, .25f}, {rvDecay, .6f}, {rvPredelay, 5}, {rvDamping, .6f}});
+        add(DynamicsKind::reverb, "人声板", {{rvSize, .45f}, {rvDecay, 1.8f}, {rvPredelay, 30}, {rvDamping, .35f}, {rvLowCut, 200}});
+        add(DynamicsKind::reverb, "大厅", {{rvSize, .85f}, {rvDecay, 3.5f}, {rvPredelay, 25}, {rvDamping, .5f}});
+        add(DynamicsKind::reverb, "氛围长尾", {{rvSize, 1}, {rvDecay, 12}, {rvModulation, .6f}, {rvDamping, .4f}, {rvMix, .4f}});
         return result;
     }();
     return sounds;

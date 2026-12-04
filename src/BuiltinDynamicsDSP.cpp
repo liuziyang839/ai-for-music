@@ -54,6 +54,50 @@ constexpr ParameterSpec multibandParameters[]{
     AFM_BAND(1, "一段"), AFM_BAND(2, "二段"), AFM_BAND(3, "三段"), AFM_BAND(4, "四段"),
 };
 #undef AFM_BAND
+constexpr ParameterSpec compressorParameters[]{
+    {"threshold", "阈值", -60, 0, -18, 0, "dB"},
+    {"ratio", "比率", 1, 20, 4},
+    {"knee", "拐点", 0, 24, 6, 0, "dB"},
+    {"attack", "启动", .05f, 250, 10, 0, "ms"},
+    {"release", "释放", 5, 2500, 120, 0, "ms"},
+    {"autoRelease", "自动释放", 0, 1, 0, 1, "", "关闭|开启"},
+    {"makeup", "补偿增益", -12, 36, 0, 0, "dB"},
+    {"autoMakeup", "自动补偿", 0, 1, 0, 1, "", "关闭|开启"},
+    {"detector", "检测方式", 0, 1, 0, 1, "", "峰值|RMS"},
+    {"highpass", "侧链高通", 20, 2000, 20, 0, "Hz"},
+    {"link", "立体声联动", 0, 1, 1},
+    {"mix", "干湿比", 0, 1, 1},
+    {"listen", "监听侧链", 0, 1, 0, 1, "", "关闭|开启"},
+};
+constexpr ParameterSpec deesserParameters[]{
+    {"frequency", "频率", 2000, 16000, 6000, 0, "Hz"},
+    {"threshold", "阈值", -60, 0, -30, 0, "dB"},
+    {"range", "最大衰减", 0, 24, 8, 0, "dB"},
+    {"release", "释放", 10, 500, 60, 0, "ms"},
+    {"mode", "模式", 0, 1, 0, 1, "", "分频|全频"},
+    {"listen", "监听齿音", 0, 1, 0, 1, "", "关闭|开启"},
+};
+constexpr ParameterSpec transientParameters[]{
+    {"attack", "起音", -100, 100, 0, 0, "%"},
+    {"sustain", "延音", -100, 100, 0, 0, "%"},
+    {"output", "输出", -24, 12, 0, 0, "dB"},
+};
+constexpr ParameterSpec imagerParameters[]{
+    {"width", "宽度", 0, 200, 100, 0, "%"},
+    {"monoBelow", "低频单声道", 20, 500, 20, 0, "Hz"},
+    {"output", "输出", -24, 12, 0, 0, "dB"},
+};
+constexpr ParameterSpec reverbParameters[]{
+    {"predelay", "预延迟", 0, 250, 20, 0, "ms"},
+    {"size", "空间大小", 0, 1, .5f},
+    {"decay", "衰减时间", .1f, 20, 2, 0, "s"},  // RT60 below the damping region (checked at 100-1000 Hz)
+    {"damping", "高频衰减", 0, 1, .5f},
+    {"lowCut", "湿声低切", 20, 1000, 100, 0, "Hz"},
+    {"highCut", "湿声高切", 1000, 20000, 12000, 0, "Hz"},
+    {"modulation", "调制", 0, 1, .3f},
+    {"width", "宽度", 0, 1, 1},
+    {"mix", "干湿比", 0, 1, .25f},
+};
 
 // Numerical coefficients from ITU-R BS.1770-4 Annex 2, page 17.
 // https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf
@@ -80,6 +124,11 @@ std::span<const ParameterSpec> parameterSpecs(DynamicsKind kind) {
         case DynamicsKind::gate: return gateParameters;
         case DynamicsKind::saturator: return saturatorParameters;
         case DynamicsKind::multiband: return multibandParameters;
+        case DynamicsKind::compressor: return compressorParameters;
+        case DynamicsKind::deesser: return deesserParameters;
+        case DynamicsKind::transient: return transientParameters;
+        case DynamicsKind::imager: return imagerParameters;
+        case DynamicsKind::reverb: return reverbParameters;
     }
     return {};
 }
@@ -95,6 +144,11 @@ const char* typeName(DynamicsKind kind) {
         case DynamicsKind::gate: return "afm_gate";
         case DynamicsKind::saturator: return "afm_saturator";
         case DynamicsKind::multiband: return "afm_multiband";
+        case DynamicsKind::compressor: return "afm_compressor";
+        case DynamicsKind::deesser: return "afm_deesser";
+        case DynamicsKind::transient: return "afm_transient";
+        case DynamicsKind::imager: return "afm_imager";
+        case DynamicsKind::reverb: return "afm_reverb";
     }
     return "";
 }
@@ -104,6 +158,11 @@ const char* displayName(DynamicsKind kind) {
         case DynamicsKind::gate: return "门限";
         case DynamicsKind::saturator: return "饱和";
         case DynamicsKind::multiband: return "多段压缩";
+        case DynamicsKind::compressor: return "压缩器";
+        case DynamicsKind::deesser: return "齿音消除";
+        case DynamicsKind::transient: return "瞬态处理";
+        case DynamicsKind::imager: return "立体声宽度";
+        case DynamicsKind::reverb: return "混响";
     }
     return "";
 }
@@ -500,6 +559,11 @@ void DynamicsDSP::prepare(double rate, int blockSize) {
         case DynamicsKind::gate: gate.prepare(rate, blockSize); break;
         case DynamicsKind::saturator: saturator.prepare(rate, blockSize); break;
         case DynamicsKind::multiband: multiband.prepare(rate, blockSize); break;
+        case DynamicsKind::compressor: compressor.prepare(rate, blockSize); break;
+        case DynamicsKind::deesser: deesser.prepare(rate, blockSize); break;
+        case DynamicsKind::transient: transient.prepare(rate, blockSize); break;
+        case DynamicsKind::imager: imager.prepare(rate, blockSize); break;
+        case DynamicsKind::reverb: reverb.prepare(rate, blockSize); break;
     }
 }
 void DynamicsDSP::reset() noexcept {
@@ -508,6 +572,11 @@ void DynamicsDSP::reset() noexcept {
         case DynamicsKind::gate: gate.reset(); break;
         case DynamicsKind::saturator: saturator.reset(); break;
         case DynamicsKind::multiband: multiband.reset(); break;
+        case DynamicsKind::compressor: compressor.reset(); break;
+        case DynamicsKind::deesser: deesser.reset(); break;
+        case DynamicsKind::transient: transient.reset(); break;
+        case DynamicsKind::imager: imager.reset(); break;
+        case DynamicsKind::reverb: reverb.reset(); break;
     }
 }
 int DynamicsDSP::latency(const Values& p) const noexcept {
@@ -515,9 +584,8 @@ int DynamicsDSP::latency(const Values& p) const noexcept {
         case DynamicsKind::limiter: return limiter.latency(p);
         case DynamicsKind::gate: return gate.latency(p);
         case DynamicsKind::saturator: return saturator.latency(p);
-        case DynamicsKind::multiband: return 0;
+        default: return 0;
     }
-    return 0;
 }
 void DynamicsDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuffer<float>& sidechain,
                           int frames, const Values& p) noexcept {
@@ -527,6 +595,11 @@ void DynamicsDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuff
         case DynamicsKind::gate: gate.process(audio, sidechain, frames, p); break;
         case DynamicsKind::saturator: saturator.process(audio, frames, p); break;
         case DynamicsKind::multiband: multiband.process(audio, sidechain, frames, p); break;
+        case DynamicsKind::compressor: compressor.process(audio, sidechain, frames, p); break;
+        case DynamicsKind::deesser: deesser.process(audio, sidechain, frames, p); break;
+        case DynamicsKind::transient: transient.process(audio, frames, p); break;
+        case DynamicsKind::imager: imager.process(audio, frames, p); break;
+        case DynamicsKind::reverb: reverb.process(audio, frames, p); break;
     }
 }
 std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
@@ -535,6 +608,11 @@ std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
         case DynamicsKind::gate: return gate.reduction;
         case DynamicsKind::saturator: return saturator.reduction;
         case DynamicsKind::multiband: return multiband.reduction;
+        case DynamicsKind::compressor: return compressor.reduction;
+        case DynamicsKind::deesser: return deesser.reduction;
+        case DynamicsKind::transient: return transient.reduction;
+        case DynamicsKind::imager: return imager.reduction;
+        case DynamicsKind::reverb: return reverb.reduction;
     }
     return {};
 }
