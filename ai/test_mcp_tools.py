@@ -737,7 +737,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 263)
+        self.assertEqual(len(tools), 264)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1055,7 +1055,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 263)
+                self.assertEqual(len(tools), 264)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1621,6 +1621,17 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual((result["instance_id"], result["source_track_id"]), ("compressor", source))
         with self.assertRaises(ToolError):
             self.tool("set_plugin_sidechain", instance_id="compressor")
+
+    def test_sidechain_sources_shape(self):
+        self.tool("set_plugin_sidechain_sources", instance_id="compressor", sources=[
+            {"track_id": "kick"}, {"track_id": "snare", "gain_db": -6, "pre_fader": True}])
+        self.assert_request("routing.sidechain_set", {"instanceId": "compressor", "sources": [
+            {"trackId": "kick", "gainDb": 0, "preFader": False}, {"trackId": "snare", "gainDb": -6, "preFader": True}]})
+        self.tool("set_plugin_sidechain_sources", instance_id="compressor", sources=[])
+        self.assert_request("routing.sidechain_set", {"instanceId": "compressor", "sources": []})
+        for bad in ([{"track_id": "kick", "gain_db": 20}], [{"track_id": "k"}] * 9):
+            with self.subTest(bad=len(bad)), self.assertRaises(ToolError):
+                self.tool("set_plugin_sidechain_sources", instance_id="compressor", sources=bad)
 
     def test_instrument_output_discovery_and_selection(self):
         output = {"index": 1, "name": "Aux", "channels": 2, "enabled": True, "trackId": "out1"}
@@ -3022,7 +3033,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 263)
+                self.assertEqual(len(tools.tools), 264)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

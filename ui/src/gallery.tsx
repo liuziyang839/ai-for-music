@@ -36,6 +36,13 @@ function Gallery() {
         }
       }
       void demo;
+      // ?sidechain=N keys the device from N other tracks (alternating post/pre-fader) to preview that editor.
+      const sidechain = Number(query.get("sidechain") ?? 0);
+      if (sidechain > 0) {
+        const others = session.tracks.filter((t) => t.id !== track.id && t.kind !== "group" && t.kind !== "return").slice(0, sidechain);
+        await backend.request("routing.sidechain_set", { instanceId: added.result!.instanceId,
+          sources: others.map((t, i) => ({ trackId: t.id, gainDb: i ? -6 : 0, preFader: i % 2 === 1 })) });
+      }
       await refreshSession();
       const latest = useStore.getState().session!;
       const found = latest.tracks.flatMap((t) => t.plugins.map((p) => ({ p, t }))).find(({ p }) => p.id === added.result?.instanceId)
@@ -43,9 +50,11 @@ function Gallery() {
       if (found) setPlugin({ plugin: found.p, trackId: found.t.id });
     })();
   }, []);
+  // Follow the session, so commands issued from the panel (sidechain, presets, ...) show up here as in the app.
+  const live = useStore((s) => plugin ? s.session?.tracks.find((t) => t.id === plugin.trackId)?.plugins.find((p) => p.id === plugin.plugin.id) : undefined);
   return <div style={{ padding: 16, background: "var(--app)", minHeight: "100vh" }}>
     <div className="devices" style={{ position: "relative", height, padding: 0 }}>
-      {plugin ? <DeviceForGallery plugin={plugin.plugin} trackId={plugin.trackId} /> : <span className="label">加载中…</span>}
+      {plugin ? <DeviceForGallery plugin={live ?? plugin.plugin} trackId={plugin.trackId} /> : <span className="label">加载中…</span>}
     </div>
   </div>;
 }

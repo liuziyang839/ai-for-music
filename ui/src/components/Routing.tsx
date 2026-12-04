@@ -41,24 +41,67 @@ export function OutputPicker({ track }: { track: Track }) {
   );
 }
 
+type SidechainSource = { trackId: string; gainDb: number; preFader: boolean };
+const sendSources = (plugin: Plugin, sources: SidechainSource[]) =>
+  cmd("routing.sidechain_set", { instanceId: plugin.id, sources });
+
 export function SidechainPicker({ plugin, trackId, compact = false }: { plugin: Plugin; trackId: string; compact?: boolean }) {
   const tracks = useStore(routingTargets);
   const recording = useStore((s) => s.session?.recording);
   const sourceId = plugin.sidechainSourceId ?? "";
+  const sources: SidechainSource[] = plugin.sidechainSources ?? (sourceId ? [{ trackId: sourceId, gainDb: 0, preFader: false }] : []);
   if (!plugin.sidechainChannels && !sourceId) return null;
   const candidates = tracks?.filter((track) => track.id !== trackId && (plugin.sidechainChannels || track.id === sourceId)) ?? [];
-  const source = candidates.find((track) => track.id === sourceId);
+  const nameOf = (id: string) => candidates.find((track) => track.id === id)?.name ?? "来源不可用";
+  if (compact || sources.length <= 1 && !(sources[0]?.gainDb || sources[0]?.preFader)) {
+    const source = candidates.find((track) => track.id === sourceId);
+    return (
+      <div className={compact ? "slot-sidechain" + (sourceId ? " on" : "") : "device-sidechain"}
+        title={`侧链来源：${source?.name ?? "无"}。默认取来源轨推子后的信号；在设备面板里可以加多个来源、调增益或改为推子前。`}>
+        <span aria-hidden="true">{compact ? "SC" : "侧链来源"}</span>
+        <Select className="input" aria-label={`${plugin.name} 的侧链来源`} value={sourceId} disabled={recording}
+          onChange={(e) => cmd("routing.sidechain_set", { instanceId: plugin.id, sourceTrackId: e.target.value || null })}>
+          <option value="">无外部侧链</option>
+          {sourceId && !source && <option value={sourceId}>来源不可用</option>}
+          {candidates.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+        </Select>
+        {!compact && sourceId && <button type="button" className="btn flat small" disabled={recording || candidates.length < 2}
+          title="再加一个触发来源" onClick={() => {
+            const next = candidates.find((track) => track.id !== sourceId);
+            if (next) void sendSources(plugin, [...sources, { trackId: next.id, gainDb: 0, preFader: false }]);
+          }}>+ 来源</button>}
+      </div>
+    );
+  }
+  // Several sources: one row each with its track, gain and tap point.
+  const update = (index: number, change: Partial<SidechainSource>) =>
+    void sendSources(plugin, sources.map((source, i) => i === index ? { ...source, ...change } : source));
   return (
-    <label className={compact ? "slot-sidechain" + (sourceId ? " on" : "") : "device-sidechain"}
-      title={`侧链来源：${source?.name ?? "无"}。使用来源轨推子后的信号触发此效果器。`}>
-      <span aria-hidden="true">{compact ? "SC" : "侧链来源"}</span>
-      <Select className="input" aria-label={`${plugin.name} 的侧链来源`} value={sourceId} disabled={recording}
-        onChange={(e) => cmd("routing.sidechain_set", { instanceId: plugin.id, sourceTrackId: e.target.value || null })}>
-        <option value="">无外部侧链</option>
-        {sourceId && !source && <option value={sourceId}>来源不可用</option>}
-        {candidates.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
-      </Select>
-    </label>
+    <div className="device-sidechain multi" role="group" aria-label={`${plugin.name} 的侧链来源`}>
+      <span className="label">侧链来源（{sources.length}）</span>
+      {sources.map((source, index) => (
+        <div className="sidechain-source" key={source.trackId + (source.preFader ? ":pre" : ":post")}>
+          <Select className="input" aria-label={`第 ${index + 1} 个侧链来源`} value={source.trackId} disabled={recording}
+            onChange={(e) => update(index, { trackId: e.target.value })}>
+            {!candidates.some((track) => track.id === source.trackId) && <option value={source.trackId}>{nameOf(source.trackId)}</option>}
+            {candidates.map((track) => <option key={track.id} value={track.id}>{track.name}</option>)}
+          </Select>
+          <input type="number" className="input sidechain-gain" min={-48} max={12} step={0.5} value={source.gainDb} disabled={recording}
+            aria-label={`${nameOf(source.trackId)} 的侧链增益（dB）`} title="侧链增益（dB），只影响触发，不改变混音"
+            onChange={(e) => { const db = Number(e.target.value); if (Number.isFinite(db)) update(index, { gainDb: Math.max(-48, Math.min(12, db)) }); }} />
+          <button type="button" className={"btn flat small" + (source.preFader ? " on" : "")} aria-pressed={source.preFader} disabled={recording}
+            title={source.preFader ? "推子前：来源轨推子不影响触发" : "推子后：跟随来源轨推子"}
+            onClick={() => update(index, { preFader: !source.preFader })}>{source.preFader ? "推子前" : "推子后"}</button>
+          <button type="button" className="btn flat icon small" aria-label={`移除侧链来源 ${nameOf(source.trackId)}`} disabled={recording}
+            onClick={() => void sendSources(plugin, sources.filter((_, i) => i !== index))}><I.X size={12} /></button>
+        </div>
+      ))}
+      <button type="button" className="btn flat small" disabled={recording || sources.length >= 8 || !candidates.length}
+        onClick={() => {
+          const next = candidates.find((track) => !sources.some((source) => source.trackId === track.id)) ?? candidates[0];
+          if (next) void sendSources(plugin, [...sources, { trackId: next.id, gainDb: 0, preFader: false }]);
+        }}>+ 来源</button>
+    </div>
   );
 }
 

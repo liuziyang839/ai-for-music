@@ -668,6 +668,19 @@ export function createMockBackend(): Backend {
     "routing.sidechain_set": (p) => {
       const [list, effect] = findPlugin(p.instanceId);
       const owner = s.tracks.find((track) => track.plugins === list);
+      if (Array.isArray(p.sources)) {
+        // Extended form: several sources, each with gain and pre/post-fader tap.
+        if (p.sources.length && !effect.sidechainChannels) throw new Error("This plugin does not have a supported sidechain input");
+        for (const source of p.sources) {
+          findTrack(source.trackId);
+          if (owner && (source.trackId === owner.id || feedsInto(owner.id, source.trackId))) throw new Error("This route would create a feedback loop");
+        }
+        effect.sidechainSources = p.sources.map((source: { trackId: string; gainDb?: number; preFader?: boolean }) =>
+          ({ trackId: source.trackId, gainDb: source.gainDb ?? 0, preFader: !!source.preFader }));
+        effect.sidechainSourceId = effect.sidechainSources?.[0]?.trackId ?? null;
+        return { instanceId: effect.id, sourceTrackId: effect.sidechainSourceId, sources: effect.sidechainSources };
+      }
+      effect.sidechainSources = p.sourceTrackId ? [{ trackId: p.sourceTrackId, gainDb: 0, preFader: false }] : [];
       if (p.sourceTrackId !== null) {
         if (!effect.sidechainChannels) throw new Error("This plugin does not have a supported sidechain input");
         const source = findTrack(p.sourceTrackId);

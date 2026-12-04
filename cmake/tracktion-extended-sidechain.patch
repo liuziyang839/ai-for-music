@@ -1,0 +1,71 @@
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h
+@@ -67,6 +67,14 @@
+     static std::function<std::unique_ptr<graph::Node> (Track&, std::unique_ptr<graph::Node>, graph::PlayHeadState&, const CreateNodeParams&)> createPrePluginTrackModulatorNode;
+     static std::function<std::unique_ptr<graph::Node> (AudioTrack&, std::unique_ptr<graph::Node>, graph::PlayHeadState&, const CreateNodeParams&)> createPreFaderTrackModulatorNode;
+     static std::function<std::unique_ptr<graph::Node> (AudioTrack&, std::unique_ptr<graph::Node>, const CreateNodeParams&)> createPostMuteTrackModulatorSendNode;
++
++    /** Extended sidechain hooks installed by the host application: several source tracks per
++        plugin, each with its own gain and a pre- or post-fader tap. A plugin using them has no
++        sidechainSourceID of its own; the host builds its detector input instead. */
++    static std::function<bool (Plugin&)> usesExtendedSidechain;
++    static std::function<std::unique_ptr<graph::Node> (Plugin&, std::unique_ptr<graph::Node>)> createExtendedSidechainInputNode;
++    /** Called where the engine taps a sidechain source (after the track's plugins, before muting). */
++    static std::function<std::unique_ptr<graph::Node> (AudioTrack&, std::unique_ptr<graph::Node>)> createPostFaderSidechainSendNode;
+ };
+ 
+ //==============================================================================
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -1323,6 +1323,9 @@
+     if (isSidechainSource (track))
+         node = makeNode<SendNode> (std::move (node), getSidechainBusID (track.itemID));
+ 
++    if (EditNodeBuilder::createPostFaderSidechainSendNode)
++        node = EditNodeBuilder::createPostFaderSidechainSendNode (track, std::move (node));
++
+     node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+ 
+     if (EditNodeBuilder::createPostMuteTrackModulatorSendNode)
+@@ -1469,6 +1472,10 @@
+ 
+ std::unique_ptr<tracktion::graph::Node> createSidechainInputNodeForPlugin (Plugin& plugin, std::unique_ptr<Node> node)
+ {
++    if (EditNodeBuilder::usesExtendedSidechain && EditNodeBuilder::createExtendedSidechainInputNode
++        && ! plugin.isMissing() && EditNodeBuilder::usesExtendedSidechain (plugin))
++        return EditNodeBuilder::createExtendedSidechainInputNode (plugin, std::move (node));
++
+     const auto sidechainSourceID = plugin.getSidechainSourceID();
+     const bool usesSidechain = ! plugin.isMissing() && sidechainSourceID.isValid();
+ 
+@@ -1557,7 +1564,8 @@
+     // the wider input buffer (main + sidechain channels). The sidechain channels are
+     // then trimmed off the output below by wrapping the PluginNode in a ChannelRemappingNode.
+     int maxNumChannels = -1;
+-    const bool usesSidechain = plugin.getSidechainSourceID().isValid();
++    const bool usesSidechain = plugin.getSidechainSourceID().isValid()
++                                || (EditNodeBuilder::usesExtendedSidechain && EditNodeBuilder::usesExtendedSidechain (plugin));
+ 
+     if (! usesSidechain)
+         if (plugin.getOwnerTrack() != nullptr || plugin.getOwnerClip() != nullptr)
+@@ -1932,6 +1940,9 @@
+     if (isSidechainSource (at))
+         node = makeNode<SendNode> (std::move (node), getSidechainBusID (at.itemID));
+ 
++    if (EditNodeBuilder::createPostFaderSidechainSendNode)
++        node = EditNodeBuilder::createPostFaderSidechainSendNode (at, std::move (node));
++
+     node = makeNode<TrackMutingNode> (std::move (trackMuteState), std::move (node), false);
+ 
+     if (EditNodeBuilder::createPostMuteTrackModulatorSendNode)
+@@ -2539,5 +2550,8 @@
+ std::function<std::unique_ptr<tracktion::graph::Node> (Track&, std::unique_ptr<tracktion::graph::Node>, tracktion::graph::PlayHeadState&, const CreateNodeParams&)> EditNodeBuilder::createPrePluginTrackModulatorNode;
+ std::function<std::unique_ptr<tracktion::graph::Node> (AudioTrack&, std::unique_ptr<tracktion::graph::Node>, tracktion::graph::PlayHeadState&, const CreateNodeParams&)> EditNodeBuilder::createPreFaderTrackModulatorNode;
+ std::function<std::unique_ptr<tracktion::graph::Node> (AudioTrack&, std::unique_ptr<tracktion::graph::Node>, const CreateNodeParams&)> EditNodeBuilder::createPostMuteTrackModulatorSendNode;
++std::function<bool (Plugin&)> EditNodeBuilder::usesExtendedSidechain;
++std::function<std::unique_ptr<tracktion::graph::Node> (Plugin&, std::unique_ptr<tracktion::graph::Node>)> EditNodeBuilder::createExtendedSidechainInputNode;
++std::function<std::unique_ptr<tracktion::graph::Node> (AudioTrack&, std::unique_ptr<tracktion::graph::Node>)> EditNodeBuilder::createPostFaderSidechainSendNode;
+ 
+ } // namespace tracktion::inline engine

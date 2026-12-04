@@ -31,7 +31,7 @@ if __package__:
                               Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, LogicalAction, LogicalCondition, LogicalMode,
                               LogicalPresetBody, LogicalPresetName, LogicalTarget, MarkerCommand, MarkerId, MetronomeTargetMode,
                               MixAuditionMode, MixCeilingDbTp, MixGoal,
-                              MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
+                              MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue, SidechainSourceInput,
                               PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
                               TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
                               HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -54,7 +54,7 @@ else:
                              Gain, HostPath, Id, AnalysisSensitivity, JumpIndex, LogicalAction, LogicalCondition, LogicalMode,
                              LogicalPresetBody, LogicalPresetName, LogicalTarget, MarkerCommand, MarkerId, MetronomeTargetMode,
                              MixAuditionMode, MixCeilingDbTp, MixGoal,
-                             MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue,
+                             MixTargetLoudnessLufs, MixTrackId, MixTrackRole, Name, NoteChance, Notes, NoteVelocityRange, Pan, ParameterValue, SidechainSourceInput,
                              PluginCommand, PluginStateProperties, SceneCommand, SceneId, SceneQuantize, TimelinePositions, TrackId, TrackKind,
                              TransportCommand, WarpCommand, ChordQuality, ChordVoicing, HarmonyChordInput, HarmonyKeyInput, HarmonyPartInput,
                              HarmonySettings, HarmonyOctave, MidiVelocity, PitchClass, DrumNote, DrumPadCommand, DrumPatternCommand,
@@ -1510,6 +1510,22 @@ def set_plugin_sidechain(instance_id: Id, source_track_id: TrackId | None) -> di
     payload = {"instanceId": instance_id, "sourceTrackId": source_track_id}
     response = _mutate("routing.sidechain_set", payload)
     return _result(response, "Updated effect sidechain.", source_track_id=response["result"]["sourceTrackId"])
+
+
+
+@_tool()
+def set_plugin_sidechain_sources(instance_id: Id,
+                                 sources: Annotated[list[SidechainSourceInput], Field(max_length=8, description=(
+                                     "0..8 detector sources. Each has its own gain and a pre- or post-fader tap; "
+                                     "an empty list disconnects."))]) -> dict[str, Any]:
+    """Key an effect's sidechain from several tracks at once (e.g. kick and snare ducking a pad), each with a
+    detector gain in dB and a pre- or post-fader tap. Use set_plugin_sidechain for a single post-fader source."""
+    payload = {"instanceId": instance_id, "sources": [
+        {"trackId": source.track_id, "gainDb": source.gain_db, "preFader": source.pre_fader} for source in sources]}
+    response = _mutate("routing.sidechain_set", payload)
+    result = response.get("result") or {}
+    return _result(response, f"Keyed the effect from {len(sources)} source(s).", sources=[
+        {"track_id": row["trackId"], "gain_db": row["gainDb"], "pre_fader": row["preFader"]} for row in result.get("sources", [])])
 
 
 @_tool()

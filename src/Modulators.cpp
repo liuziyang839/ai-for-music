@@ -1486,6 +1486,8 @@ void installModulatorEngineHooks() {
             if (!node || !isTrackModulatorSidechainSource(at)) return node;
             return tracktion::graph::makeNode<te::SendNode>(std::move(node), sidechainBusIdForTrack(at.itemID));
         };
+    // Extended sidechain taps wrap the pre-fader hook above, so they are installed after it.
+    installSidechainEngineHooks();
 }
 
 juce::ReferenceCountedArray<te::Modifier> trackModulators(te::AudioTrack& track) {

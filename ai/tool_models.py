@@ -1051,6 +1051,13 @@ PluginCommand = Annotated[RemovePlugin | EnablePlugin | OpenPluginEditor,
                           Field(discriminator="action", description="One typed plugin control command.")]
 
 
+class SidechainSourceInput(InputModel):
+    track_id: Annotated[str, Field(min_length=1, description="Source track whose signal keys the effect.")]
+    gain_db: Annotated[float, Field(ge=-48, le=12, allow_inf_nan=False,
+                                    description="Detector gain for this source in dB (does not change the mix).")] = 0
+    pre_fader: Annotated[bool, Field(description="Tap before the source track's fader (true) or after it (false).")] = False
+
+
 class ParameterValue(InputModel):
     parameter_id: Annotated[str, Field(min_length=1, description="Parameter ID from get_plugin_parameters.")]
     normalized: Annotated[float | None, Field(ge=0, le=1, allow_inf_nan=False,

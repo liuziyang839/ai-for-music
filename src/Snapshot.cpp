@@ -50,7 +50,8 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
         {"ready", isPluginReady(device)}, {"error", blocked ? String::fromUTF8("已在黑名单中") : external ? external->getLoadError() : String()}, {"hasEditor", !blocked},
         {"drumRack", isDrumRack(device)}, {"presetKey", presetDeviceKey(device)},
         {"sidechainChannels", slot ? sidechainChannels(device) : 0}, {"sidechainSourceId", device.getSidechainSourceID().isValid()
-            ? var(device.getSidechainSourceID().toString()) : var()}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
+            ? var(device.getSidechainSourceID().toString()) : sidechainSourcesJson(device).isEmpty() ? var() : sidechainSourcesJson(device)[0]["trackId"]},
+        {"sidechainSources", sidechainSourcesJson(device)}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
     if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
     if (blocked) result.getDynamicObject()->setProperty("errorCode", "plugin_blocked");
     if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isPitchTune(device) || isModernSampler(device)) {

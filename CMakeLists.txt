@@ -55,7 +55,8 @@ set(AFM_ENGINE_PATCHES
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-range-automation.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-shaped-automation-playback.patch"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-midi-expression.patch"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-record-count-in.patch")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-record-count-in.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tracktion-extended-sidechain.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${AFM_ENGINE_PATCHES})
 # Later patches touch earlier hunks, so check the most recent patch first.
 list(REVERSE AFM_ENGINE_PATCHES)

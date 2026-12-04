@@ -79,6 +79,13 @@ void removeTrackRoutes(te::AudioTrack&);
 juce::Array<var> sendSnapshot(te::AudioTrack&);
 te::AudioTrack* sendDestination(te::AuxSendPlugin&);
 int sidechainChannels(te::Plugin&);
+/** Extended sidechain: several source tracks feed one effect's detector, each with its own gain
+    and a pre- or post-fader tap. Stored as AFM_SIDECHAIN/SOURCE children of the plugin state; a plugin
+    in this mode has no Tracktion sidechainSourceID (the engine hooks build its input instead). */
+struct SidechainSource { te::EditItemID track; float gainDb = 0; bool preFader = false; };
+std::vector<SidechainSource> extendedSidechainSources(const te::Plugin&);
+juce::Array<var> sidechainSourcesJson(te::Plugin&);
+void installSidechainEngineHooks();
 te::RackInstance* managedInstrumentRack(te::Plugin&);
 te::RackInstance* instrumentRackForPlugin(te::Plugin&);
 te::Plugin* displayedPlugin(te::Plugin&);

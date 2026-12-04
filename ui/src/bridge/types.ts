@@ -516,6 +516,8 @@ export interface Plugin {
   presetKey?: string;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
+  /** Every detector source (several when the extended sidechain is used), with gain and tap point. */
+  sidechainSources?: { trackId: string; gainDb: number; preFader: boolean }[];
   outputBuses?: InstrumentBus[];
   branches?: RackBranch[];
   selector?: { position: number; param: string | null; automated: boolean };

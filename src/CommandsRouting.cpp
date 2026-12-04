@@ -2,6 +2,11 @@
 #include "TrackFolders.h"
 #include "BuiltinDynamics.h"
 #include "Modulators.h"
+#include <tracktion_graph/tracktion_graph.h>
+#include <tracktion_graph/tracktion_graph/tracktion_TestUtilities.h>
+#include <tracktion_graph/tracktion_graph/tracktion_TestNodes.h>
+#include <tracktion_engine/playback/graph/tracktion_ChannelRemappingNode.h>
+#include <tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h>
 
 namespace afm {
 using namespace juce;
@@ -129,6 +134,95 @@ static void setSidechainSource(te::Plugin& plugin, te::EditItemID source) {
         compressor->useSidechainTrigger = source.isValid();
 }
 
+// ---------------- extended sidechain (several sources, gain, pre/post-fader) ----------------
+static const Identifier extendedSidechainType{"AFM_SIDECHAIN"}, extendedSourceType{"SOURCE"};
+std::vector<SidechainSource> extendedSidechainSources(const te::Plugin& plugin) {
+    std::vector<SidechainSource> sources;
+    for (const auto& child : plugin.state.getChildWithName(extendedSidechainType))
+        if (child.hasType(extendedSourceType))
+            sources.push_back({te::EditItemID::fromVar(child["track"]), (float)(double)child.getProperty("gainDb", 0.0),
+                               (bool)child.getProperty("preFader", false)});
+    return sources;
+}
+Array<var> sidechainSourcesJson(te::Plugin& plugin) {
+    Array<var> rows;
+    for (const auto& source : extendedSidechainSources(plugin))
+        rows.add(object({{"trackId", source.track.toString()}, {"gainDb", source.gainDb}, {"preFader", source.preFader}}));
+    if (rows.isEmpty() && plugin.getSidechainSourceID().isValid())
+        rows.add(object({{"trackId", plugin.getSidechainSourceID().toString()}, {"gainDb", 0.0}, {"preFader", false}}));
+    return rows;
+}
+static void setExtendedSidechain(te::Plugin& plugin, const std::vector<SidechainSource>& sources, UndoManager* undo) {
+    if (auto old = plugin.state.getChildWithName(extendedSidechainType); old.isValid()) plugin.state.removeChild(old, undo);
+    if (sources.empty()) return;
+    ValueTree tree(extendedSidechainType);
+    for (const auto& source : sources)
+        tree.appendChild(ValueTree(extendedSourceType, {{"track", source.track.toString()}, {"gainDb", source.gainDb},
+                                                        {"preFader", source.preFader}}), nullptr);
+    plugin.state.appendChild(tree, undo);
+}
+namespace {
+// Bus IDs distinct from Tracktion's own sidechain and the modulator buses.
+int extendedBusId(te::EditItemID track, bool preFader) {
+    const size_t magic = preFader ? 0x5343505245ull : 0x5343504f5354ull;   // "SCPRE" / "SCPOST"
+    auto h = magic;
+    tracktion::hash_combine(h, track.getRawID());
+    return (int)h;
+}
+bool isExtendedSource(te::AudioTrack& track, bool preFader) {
+    for (auto* plugin : track.edit.getPluginCache().getPlugins())
+        for (const auto& source : extendedSidechainSources(*plugin))
+            if (source.track == track.itemID && source.preFader == preFader) return true;
+    return false;
+}
+}
+void installSidechainEngineHooks() {
+    te::EditNodeBuilder::usesExtendedSidechain = [](te::Plugin& plugin) {
+        return plugin.state.getChildWithName(extendedSidechainType).getNumChildren() > 0;
+    };
+    te::EditNodeBuilder::createExtendedSidechainInputNode = [](te::Plugin& plugin, std::unique_ptr<tracktion::graph::Node> node)
+        -> std::unique_ptr<tracktion::graph::Node> {
+        // Same wiring rule as the engine: wires from source channels 0-1 carry the plugin's own track,
+        // higher source channels carry the detector, here the gain-weighted sum of every source.
+        te::ChannelMap direct;
+        std::vector<std::pair<int, int>> detectorWires;
+        for (int i = 0; i < plugin.getNumWires(); ++i)
+            if (auto* wire = plugin.getWire(i)) {
+                const int from = wire->sourceChannelIndex, to = wire->destChannelIndex;
+                if (from < 2) direct.entries.push_back({from, to});
+                else detectorWires.emplace_back(from - 2, to);
+            }
+        std::vector<std::unique_ptr<tracktion::graph::Node>> inputs;
+        if (node) inputs.push_back(direct.isIdentity() ? std::move(node) : tracktion::graph::makeNode<te::ChannelRemappingNode>(std::move(node), direct));
+        const auto sources = extendedSidechainSources(plugin);
+        for (size_t k = 0; k < sources.size(); ++k) {
+            auto hash = (size_t)plugin.itemID.getRawID();
+            tracktion::hash_combine(hash, k);
+            auto ret = tracktion::graph::makeNode<tracktion::graph::ReturnNode>(extendedBusId(sources[k].track, sources[k].preFader), hash);
+            te::ChannelMap map;
+            const auto gain = juce::Decibels::decibelsToGain(sources[k].gainDb);
+            for (const auto& [from, to] : detectorWires) map.entries.push_back({from, to, gain});
+            inputs.push_back(tracktion::graph::makeNode<te::ChannelRemappingNode>(std::move(ret), std::move(map)));
+        }
+        if (inputs.size() == 1) return std::move(inputs.front());
+        return tracktion::graph::makeNode<tracktion::graph::SummingNode>(std::move(inputs));
+    };
+    te::EditNodeBuilder::createPostFaderSidechainSendNode = [](te::AudioTrack& track, std::unique_ptr<tracktion::graph::Node> node)
+        -> std::unique_ptr<tracktion::graph::Node> {
+        if (!node || !isExtendedSource(track, false)) return node;
+        return tracktion::graph::makeNode<te::SendNode>(std::move(node), extendedBusId(track.itemID, false));
+    };
+    // Pre-fader taps go where the engine calls the pre-fader hook (just before the volume plugin);
+    // keep whatever the modulators installed there.
+    auto previous = te::EditNodeBuilder::createPreFaderTrackModulatorNode;
+    te::EditNodeBuilder::createPreFaderTrackModulatorNode = [previous](te::AudioTrack& track, std::unique_ptr<tracktion::graph::Node> node,
+            tracktion::graph::PlayHeadState& playHead, const te::CreateNodeParams& params) -> std::unique_ptr<tracktion::graph::Node> {
+        if (previous) node = previous(track, std::move(node), playHead, params);
+        if (!node || !isExtendedSource(track, true)) return node;
+        return tracktion::graph::makeNode<te::SendNode>(std::move(node), extendedBusId(track.itemID, true));
+    };
+}
+
 void removeTrackRoutes(te::AudioTrack& removed) {
     auto* undo = &removed.edit.getUndoManager();
     const auto id = removed.itemID.toString();
@@ -144,8 +238,14 @@ void removeTrackRoutes(te::AudioTrack& removed) {
                 send->deleteFromParent();
         }
     }
-    for (auto* plugin : te::getAllPlugins(removed.edit, true))
+    for (auto* plugin : te::getAllPlugins(removed.edit, true)) {
         if (plugin->getSidechainSourceID() == removed.itemID) setSidechainSource(*plugin, {});
+        auto extra = extendedSidechainSources(*plugin);
+        if (std::erase_if(extra, [&](const SidechainSource& s) { return s.track == removed.itemID; }) > 0) {
+            setExtendedSidechain(*plugin, extra, undo);
+            if (auto* compressor = dynamic_cast<te::CompressorPlugin*>(plugin)) compressor->useSidechainTrigger = !extra.empty();
+        }
+    }
     removeModulatorRoutesToTrack(removed);
     for (auto* track : te::getAudioTracks(removed.edit)) if (auto archive = frozenSource(*track); archive.isValid())
         for (auto child : archive)
@@ -182,8 +282,10 @@ Array<var> sendSnapshot(te::AudioTrack& track) {
 static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
     std::multimap<te::EditItemID, te::AudioTrack*> sidechains;
     for (auto* track : te::getAudioTracks(start.edit)) {
-        for (auto* plugin : track->pluginList)
+        for (auto* plugin : track->pluginList) {
             if (auto source = plugin->getSidechainSourceID(); source.isValid()) sidechains.emplace(source, track);
+            for (const auto& extra : extendedSidechainSources(*plugin)) sidechains.emplace(extra.track, track);
+        }
         if (auto archive = frozenSource(*track); archive.isValid())
             for (const auto& child : archive) if (child.hasType(te::IDs::PLUGIN))
                 if (auto source = te::EditItemID::fromVar(child[te::IDs::sidechainSourceID]); source.isValid())
@@ -218,9 +320,43 @@ var Session::executeRouting(const String& method, const var& p) {
         auto* owner = master ? nullptr : dynamic_cast<te::AudioTrack*>(effect->getOwnerTrack());
         require(isUserPlugin(effect) && !effect->isSynth() && (master || (owner && owner->pluginList.indexOf(effect) >= 0)),
             "Choose an insert effect on an audio, instrument, group, return or master channel");
+        if (p.hasProperty("sources")) {
+            // Several sources, each with gain (dB) and a pre- or post-fader tap.
+            const auto* list = p["sources"].getArray();
+            require(list != nullptr && list->size() <= 8, "sources must be a list of up to 8 {trackId, gainDb, preFader}");
+            std::vector<SidechainSource> sources;
+            for (const auto& item : *list) {
+                require(item.isObject(), "Each source must be {trackId, gainDb, preFader}");
+                auto* source = track(stringField(item, "trackId"));
+                const auto gain = item.hasProperty("gainDb") ? (double)item["gainDb"] : 0.0;
+                require(std::isfinite(gain) && gain >= -48 && gain <= 12, "gainDb must be -48..12");
+                require(!owner || source != owner, "A track cannot key its own effect");
+                require(!owner || !feedsInto(*owner, *source), "This route would create a feedback loop");
+                for (const auto& existing : sources) require(existing.track != source->itemID || existing.preFader != (bool)item.getProperty("preFader", false),
+                                                             "Each source track and tap may appear once");
+                sources.push_back({source->itemID, (float)gain, (bool)item.getProperty("preFader", false)});
+            }
+            if (!sources.empty()) {
+                const auto channels = sidechainChannels(*effect);
+                require(channels > 0, "This plugin does not have a supported sidechain input");
+                if (auto wires = effect->state.getChildWithName(te::IDs::SIDECHAINCONNECTIONS); wires.isValid())
+                    effect->state.removeChild(wires, undo);
+                effect->makeConnection(0, 0, undo);
+                effect->makeConnection(1, 1, undo);
+                effect->makeConnection(2, 2, undo);
+                effect->makeConnection(3, channels == 1 ? 2 : 3, undo);
+            }
+            setSidechainSource(*effect, {});
+            setExtendedSidechain(*effect, sources, undo);
+            if (auto* compressor = dynamic_cast<te::CompressorPlugin*>(effect)) compressor->useSidechainTrigger = !sources.empty();
+            edit->restartPlayback();
+            return object({{"instanceId", effect->itemID.toString()},
+                {"sourceTrackId", sources.empty() ? var() : var(sources.front().track.toString())}, {"sources", sidechainSourcesJson(*effect)}});
+        }
         require(p.hasProperty("sourceTrackId"), "sourceTrackId is required (use null to disconnect)");
         const auto& field = p["sourceTrackId"];
         te::AudioTrack* source = field.isVoid() ? nullptr : track(stringField(p, "sourceTrackId"));
+        setExtendedSidechain(*effect, {}, undo);   // the simple form replaces any extended routing
         if (source) {
             const auto channels = sidechainChannels(*effect);
             require(channels > 0, "This plugin does not have a supported sidechain input");
@@ -237,7 +373,8 @@ var Session::executeRouting(const String& method, const var& p) {
             }
         }
         setSidechainSource(*effect, source ? source->itemID : te::EditItemID{});
-        return object({{"instanceId", effect->itemID.toString()}, {"sourceTrackId", source ? var(source->itemID.toString()) : var()}});
+        return object({{"instanceId", effect->itemID.toString()}, {"sourceTrackId", source ? var(source->itemID.toString()) : var()},
+            {"sources", sidechainSourcesJson(*effect)}});
     }
     if (method == "routing.output_set") {
         const auto id = stringField(p, "outputId");
