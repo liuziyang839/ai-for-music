@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "BuiltinDynamics.h"
 #include <limits>
 
 namespace afm {
@@ -66,6 +67,16 @@ void setBuiltinStateProperties(te::Plugin& plugin, const NamedValueSet& requeste
 var Session::executePluginState(const String& method, const var& p) {
     te::Plugin::Ptr instance = plugin(stringField(p, "instanceId"));
     require(dynamic_cast<te::ExternalPlugin*>(instance.get()) == nullptr, "External VST3 plugins: use plugin.parameter_set");
+    if (isBuiltinConvolution(*instance)) {
+        // The convolution reverb's only state property is its impulse response file.
+        if (method == "plugin.state") return builtinImpulseState(*instance);
+        auto* requested = p["properties"].getDynamicObject();
+        require(requested != nullptr && requested->getProperties().size() == 1 && requested->hasProperty("impulse")
+            && requested->getProperty("impulse").isString(), "Set exactly one property: impulse (an absolute audio file path)");
+        const auto path = requested->getProperty("impulse").toString();
+        require(File::isAbsolutePath(path), "impulse must be an absolute file path");
+        return loadBuiltinImpulse(*instance, File(path), projectFolder, &edit->getUndoManager());
+    }
     require(dynamic_cast<te::FourOscPlugin*>(instance.get()) || dynamic_cast<te::EqualiserPlugin*>(instance.get())
         || dynamic_cast<te::CompressorPlugin*>(instance.get()) || dynamic_cast<te::ReverbPlugin*>(instance.get())
         || dynamic_cast<te::DelayPlugin*>(instance.get()) || dynamic_cast<te::ChorusPlugin*>(instance.get()),

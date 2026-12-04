@@ -15,4 +15,10 @@ struct BuiltinFactorySound {
     builtin::Values values;
 };
 const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds();
+bool isBuiltinConvolution(const te::Plugin&);
+/** The convolution reverb's loaded file, for plugin.state. */
+var builtinImpulseState(te::Plugin&);
+/** Copies `source` into <project>/Assets/Impulses (unless already inside the project), points the reverb at it
+    and selects "loaded file" as the source, in one undo transaction. */
+var loadBuiltinImpulse(te::Plugin&, const juce::File& source, const juce::File& projectFolder, juce::UndoManager*);
 }

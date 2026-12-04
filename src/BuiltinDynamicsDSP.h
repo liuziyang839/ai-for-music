@@ -3,14 +3,17 @@
 #include <array>
 #include <span>
 #include <vector>
+#include <atomic>
+#include <memory>
 
 namespace afm::builtin {
 enum class DynamicsKind { limiter, gate, saturator, multiband, compressor, deesser, transient, imager, reverb,
-    delay, modulation, utility, dynamicEq };
+    delay, modulation, utility, dynamicEq, convolution, amp, tape, autoFilter, tremolo, lofi };
 inline constexpr DynamicsKind allDynamicsKinds[]{DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator,
     DynamicsKind::multiband, DynamicsKind::compressor, DynamicsKind::deesser, DynamicsKind::transient,
     DynamicsKind::imager, DynamicsKind::reverb, DynamicsKind::delay, DynamicsKind::modulation,
-    DynamicsKind::utility, DynamicsKind::dynamicEq};
+    DynamicsKind::utility, DynamicsKind::dynamicEq, DynamicsKind::convolution, DynamicsKind::amp, DynamicsKind::tape,
+    DynamicsKind::autoFilter, DynamicsKind::tremolo, DynamicsKind::lofi};
 
 struct ParameterSpec {
     const char* id;
@@ -40,6 +43,13 @@ enum DynamicEqBandParameter { deqEnabled, deqType, deqFrequency, deqQ, deqGain, 
     deqBandParameterCount };
 inline constexpr int deqBands = 4;
 enum DynamicEqParameter { deqAttack = deqBands * deqBandParameterCount, deqRelease, deqOutput };
+enum ConvolutionParameter { cvSource, cvLength, cvReverse, cvPredelay, cvLowCut, cvHighCut, cvWidth, cvGain, cvMix };
+enum AmpParameter { ampModel, ampGain, ampBass, ampMid, ampTreble, ampPresence, ampCabinet, ampOutput, ampMix };
+enum TapeParameter { tpMode, tpDrive, tpSpeed, tpWow, tpFlutter, tpNoise, tpCrackle, tpWear, tpSeed, tpOutput, tpMix };
+enum AutoFilterParameter { afType, afCutoff, afResonance, afDrive, afRate, afSync, afDivision, afShape, afDepth, afSpread,
+    afEnvelope, afAttack, afRelease, afMix };
+enum TremoloParameter { trmMode, trmRate, trmSync, trmDivision, trmDepth, trmShape, trmSpread };
+enum LofiParameter { lfBits, lfRate, lfAntiAlias, lfDrive, lfOutput, lfMix };
 // Delay note divisions (in quarter notes), matching the "division" choice list.
 inline constexpr float delayDivisions[]{.125f, 1.f / 6, .25f, .375f, 1.f / 3, .5f, .75f, 2.f / 3, 1, 1.5f, 2, 4};
 inline constexpr int parameterLimit = firstBand + 4 * bandParameterCount;
@@ -326,6 +336,155 @@ private:
     std::array<float, deqBands> envelope{};
 };
 
+/** Transposed direct form II biquad with RBJ cookbook designs; coefficients are recomputed in place (no allocation). */
+struct Biquad {
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    std::array<float, 2> s1{}, s2{};
+    void reset() noexcept { s1 = {}; s2 = {}; }
+    float process(int channel, float x) noexcept {
+        const auto y = b0 * x + s1[(size_t)channel];
+        s1[(size_t)channel] = b1 * x - a1 * y + s2[(size_t)channel];
+        s2[(size_t)channel] = b2 * x - a2 * y;
+        return y;
+    }
+    enum Type { lowPass, highPass, peak, lowShelf, highShelf };
+    void design(Type, double sampleRate, double frequency, double q, double gainDb = 0) noexcept;
+};
+
+// Guitar amp: input gain into a 2x oversampled preamp (one stage clean, two
+// asymmetric stages crunch, three high gain), passive-style tone stack, power
+// amp soft clip, presence, then one of three speaker-cabinet filter models.
+class AmpDSP {
+public:
+    AmpDSP();
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    int latency() const noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    juce::dsp::Oversampling<float> oversampling;
+    juce::AudioBuffer<float> dry;
+    StereoDelay dryDelay;
+    Biquad tight, interstage, fizz, bass, mid, treble, presence;
+    std::array<Biquad, 4> cabinet;
+};
+
+// Tape or vinyl character: tape saturation with head bump and speed-dependent
+// high-frequency loss, wow and flutter (modulated delay), hiss; or vinyl wear
+// band-limiting, rumble, surface noise and crackle. Noise is seeded, so a
+// render is identical every time for the same seed.
+class TapeDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    int latency() const noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    std::array<std::vector<float>, 2> lines;
+    int write = 0;
+    double wowPhase = 0, flutterPhase = 0;
+    uint32_t noiseState = 1, seededWith = 0xffffffffu;
+    float rumble = 0, crackle = 0, crackleHighpass = 0, crackleInput = 0;
+    StereoDelay dryDelay;
+    Biquad headBump, rolloff, rolloff2, wearLow, wearHigh, hiss;
+};
+
+/** Shared LFO: sine, triangle, (softened) square or seeded sample-and-hold, value in [-1, 1]. */
+float lfoValue(int shape, double phase, uint32_t cycleSeed) noexcept;
+
+// Auto filter: Simper SVF (low/high/band-pass or notch) with drive; the cutoff
+// moves by LFO depth (octaves, free or tempo-synced) plus an envelope follower
+// (octaves at 0 dBFS input, nothing below -60 dBFS).
+class AutoFilterDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&, double bpm) noexcept;
+    std::array<float, 4> reduction{}, upward{};   // upward[0]: current cutoff in octaves above the set cutoff
+private:
+    double rate = 48000, phase = 0;
+    std::array<float, 2> ic1{}, ic2{};
+    float envelope = 0;
+};
+
+// Tremolo (gain dips by depth) or auto-pan (cosine balance), free or tempo-synced LFO.
+class TremoloDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&, double bpm) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000, phase = 0;
+};
+
+// Bit-depth reduction and sample-and-hold rate reduction, with optional
+// anti-alias low-pass at the target Nyquist and soft drive.
+class LofiDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000, holdPhase = 1;
+    std::array<float, 2> held{};
+    Biquad antiAlias, antiAlias2;
+};
+
+// One impulse response prepared for uniformly partitioned convolution: the
+// FFT of every 256-sample partition, plus a coarse envelope for the display.
+struct ImpulseKernel {
+    static constexpr int partition = 256;
+    int partitions = 0;
+    std::array<std::vector<float>, 2> spectra;   // per channel: partitions x (partition + 1) complex, interleaved
+    std::vector<float> envelopeDb;              // 200 points, peak level per slice, dB re the loudest slice
+    double seconds = 0;
+    juce::String signature;
+};
+
+// Uniformly partitioned overlap-save convolution (256-sample partitions, 256
+// samples of reported latency, dry path delayed to match). Kernels are built
+// off the audio thread and handed over through an atomic slot, so loading or
+// switching an impulse response never allocates on the audio thread.
+class ConvolutionDSP {
+public:
+    static constexpr int partition = ImpulseKernel::partition;
+    static constexpr double maximumSeconds = 8;
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    /** The built-in rooms (source 1..4): seeded, so every build is identical. */
+    static juce::AudioBuffer<float> syntheticImpulse(int source, double sampleRate);
+    static juce::String signature(const Values&, int fileGeneration, double sampleRate);
+    /** Builds from a file (source 0) or a built-in room; resamples, trims, reverses and normalises to unit energy. */
+    static std::unique_ptr<ImpulseKernel> build(const Values&, const juce::AudioBuffer<float>* file, double fileRate,
+                                                double sampleRate, const juce::String& signature);
+    void offer(std::unique_ptr<ImpulseKernel>) noexcept;     // any thread; picked up at the next block
+    std::unique_ptr<ImpulseKernel> takeRetired() noexcept;   // message thread frees replaced kernels
+    const ImpulseKernel* active() const noexcept { return current.get(); }
+    juce::String pendingOrActiveSignature() const noexcept;
+    double sampleRate() const noexcept { return rate; }
+    // The offline fixture builds built-in rooms synchronously; the host builds on the message thread.
+    bool offlineBuilds = true;
+    std::array<float, 4> reduction{};
+private:
+    void runPartition(int channel) noexcept;
+    double rate = 48000;
+    std::unique_ptr<ImpulseKernel> current;
+    std::atomic<ImpulseKernel*> incoming{nullptr}, retired{nullptr};
+    juce::dsp::FFT fft{9};                                   // 512 = 2 x partition
+    std::array<std::vector<float>, 2> history, output, fdl;  // fdl: maximum partitions x (partition + 1) complex
+    std::vector<float> scratch;
+    int fill = 0, fdlPosition = 0, maximumPartitions = 0;
+    StereoDelay predelay, dryDelay;
+    juce::dsp::StateVariableTPTFilter<float> lowCut, highCut;
+};
+
 // The native host and offline test fixture use this exact processor.
 class DynamicsDSP {
 public:
@@ -338,9 +497,11 @@ public:
     std::array<float, 4> gainReduction() const noexcept;
     std::array<float, 4> upwardGain() const noexcept {
         return kind == DynamicsKind::transient ? transient.upward
-            : kind == DynamicsKind::dynamicEq ? dynamicEq.upward : multiband.upward;
+            : kind == DynamicsKind::dynamicEq ? dynamicEq.upward
+            : kind == DynamicsKind::autoFilter ? autoFilter.upward : multiband.upward;
     }
     float correlation() const noexcept { return imager.correlation; }
+    ConvolutionDSP& convolver() noexcept { return convolution; }
     /** Tempo for synced devices (delay); the host sets it from the tempo map every block. */
     void setTempo(double bpm) noexcept { tempo = bpm > 0 ? bpm : 120; }
 private:
@@ -358,6 +519,12 @@ private:
     ModulationDSP modulation;
     UtilityDSP utility;
     DynamicEqDSP dynamicEq;
+    ConvolutionDSP convolution;
+    AmpDSP amp;
+    TapeDSP tape;
+    AutoFilterDSP autoFilter;
+    TremoloDSP tremolo;
+    LofiDSP lofi;
     double tempo = 120;
 };
 }

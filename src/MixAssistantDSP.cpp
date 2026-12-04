@@ -1286,6 +1286,10 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
         builtin::Values multibandValues = builtin::defaultValues(builtin::DynamicsKind::multiband);
         bool useSaturator = false;
         builtin::Values saturatorValues = builtin::defaultValues(builtin::DynamicsKind::saturator);
+        bool useCompressor = false;
+        builtin::Values compressorValues = builtin::defaultValues(builtin::DynamicsKind::compressor);
+        bool useDeesser = false;
+        builtin::Values deesserValues = builtin::defaultValues(builtin::DynamicsKind::deesser);
         std::vector<double> sendDbs;
     };
 
@@ -1362,6 +1366,32 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
                     chunk.copyFrom(0, 0, proc[t], 0, pos, cur);
                     chunk.copyFrom(1, 0, proc[t], 1, pos, cur);
                     eq.process(chunk, cur, tc.eqValues);
+                    proc[t].copyFrom(0, pos, chunk, 0, 0, cur);
+                    proc[t].copyFrom(1, pos, chunk, 1, 0, cur);
+                }
+            }
+            if (tc.useCompressor) {
+                builtin::CompressorDSP compressor;
+                compressor.prepare(out.sampleRate, block);
+                juce::AudioBuffer<float> chunk(2, block);
+                for (int pos = 0; pos < frames; pos += block) {
+                    const int cur = std::min(block, frames - pos);
+                    chunk.copyFrom(0, 0, proc[t], 0, pos, cur);
+                    chunk.copyFrom(1, 0, proc[t], 1, pos, cur);
+                    compressor.process(chunk, chunk, cur, tc.compressorValues);
+                    proc[t].copyFrom(0, pos, chunk, 0, 0, cur);
+                    proc[t].copyFrom(1, pos, chunk, 1, 0, cur);
+                }
+            }
+            if (tc.useDeesser) {
+                builtin::DeesserDSP deesser;
+                deesser.prepare(out.sampleRate, block);
+                juce::AudioBuffer<float> chunk(2, block);
+                for (int pos = 0; pos < frames; pos += block) {
+                    const int cur = std::min(block, frames - pos);
+                    chunk.copyFrom(0, 0, proc[t], 0, pos, cur);
+                    chunk.copyFrom(1, 0, proc[t], 1, pos, cur);
+                    deesser.process(chunk, chunk, cur, tc.deesserValues);
                     proc[t].copyFrom(0, pos, chunk, 0, 0, cur);
                     proc[t].copyFrom(1, pos, chunk, 1, 0, cur);
                 }
@@ -1959,8 +1989,69 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
             }
         }
 
+        // 4A2: Single-band leveling compressor for vocal / bass when the short-term range is wide.
+        // Feed-forward soft knee, threshold 6 dB under the loud short-term level, gentle ratio,
+        // auto release; makeup restores half the expected reduction so gain staging stays put.
+        const bool leveled = rep.detectedRole == TrackRole::vocal || rep.detectedRole == TrackRole::bass;
+        if (leveled && src.canInsertPlugins && src.existingCompressorId.isEmpty() && !src.compressorAutomatedOrMacro
+            && src.existingMultibandId.isEmpty() && (rep.before.lraLu > 6.0 || rep.before.crestFactorDb > 13.0) && canEval(1)) {
+            MixState cand = current;
+            cand.tracks[t].useCompressor = true;
+            auto cv = builtin::defaultValues(builtin::DynamicsKind::compressor);
+            const bool vocal = rep.detectedRole == TrackRole::vocal;
+            // Sit the threshold 6 dB under the loud phrases (short-term P95), so those come down towards the
+            // quieter ones; RMS dBFS and LUFS agree to within a dB or so for vocal/bass spectra.
+            const double threshold = juce::jlimit(-40.0, -8.0, rep.before.shortTermP95Lufs - 6.0);
+            const double ratio = vocal ? 3.0 : 4.0;
+            cv[builtin::compThreshold] = (float)std::round(threshold);
+            cv[builtin::compRatio] = (float)ratio;
+            cv[builtin::compKnee] = 6.0f;
+            cv[builtin::compAttack] = vocal ? 6.0f : 18.0f;
+            cv[builtin::compRelease] = vocal ? 120.0f : 160.0f;
+            cv[builtin::compAutoRelease] = 1.0f;
+            cv[builtin::compDetector] = 1.0f;   // RMS: levels phrases, not single transients
+            cv[builtin::compHighpass] = vocal ? 100.0f : 20.0f;
+            // Half the reduction a peak 6 dB over the threshold would get.
+            cv[builtin::compMakeup] = (float)std::round(-0.5 * builtin::CompressorDSP::staticGainDb(
+                (float)(threshold + 6.0), (float)threshold, (float)ratio, 6.0f) * 2.0) / 2.0f;
+            cand.tracks[t].compressorValues = cv;
+            const auto obj = evaluateState(cand, false);
+            if (obj.total + 0.004 < currentObj.total) {
+                current = std::move(cand);
+                currentObj = obj;
+                evidenceMap["comp:" + src.trackId] = juce::String::fromUTF8("短期响度范围偏宽（LRA ")
+                    + juce::String(rep.before.lraLu, 1) + juce::String::fromUTF8(" LU，峰值因子 ")
+                    + juce::String(rep.before.crestFactorDb, 1) + juce::String::fromUTF8(" dB），加入 ")
+                    + juce::String(ratio, 1) + juce::String::fromUTF8(":1 RMS 压缩（阈值 ")
+                    + juce::String(cv[builtin::compThreshold], 0) + juce::String::fromUTF8(" dB，自动释放）稳住句间音量");
+            }
+        }
+
+        // 4A3: De-esser for vocals whose 6-18 kHz share is high: the split band only touches the
+        // sibilance, triggered a few dB above the band's average level.
+        if (rep.detectedRole == TrackRole::vocal && src.canInsertPlugins && src.existingDeesserId.isEmpty()
+            && !src.deesserAutomatedOrMacro && rep.before.bandRelDb[5] > -16.0 && canEval(1)) {
+            MixState cand = current;
+            cand.tracks[t].useDeesser = true;
+            auto dv = builtin::defaultValues(builtin::DynamicsKind::deesser);
+            dv[builtin::deFrequency] = rep.before.spectralCentroidHz > 2500.0 ? 7000.0f : 6000.0f;
+            dv[builtin::deThreshold] = (float)std::round(juce::jlimit(-50.0, -12.0, rep.before.bandAbsDb[5] + 4.0));
+            dv[builtin::deRange] = 6.0f;
+            dv[builtin::deRelease] = 60.0f;
+            cand.tracks[t].deesserValues = dv;
+            const auto obj = evaluateState(cand, false);
+            if (obj.total + 0.003 < currentObj.total) {
+                current = std::move(cand);
+                currentObj = obj;
+                evidenceMap["deess:" + src.trackId] = juce::String::fromUTF8("人声 6–18 kHz 能量占比偏高（")
+                    + juce::String(rep.before.bandRelDb[5], 1) + juce::String::fromUTF8(" dB），加入分频齿音消除（")
+                    + juce::String(dv[builtin::deFrequency] / 1000.0f, 1) + juce::String::fromUTF8(" kHz 以上，最多压 6 dB）");
+            }
+        }
+
         // 4B: Multiband dynamic control when dynamic range / crest is unruly for vocal/bass/drums
         if (src.canInsertPlugins && src.existingMultibandId.isEmpty() && !src.multibandAutomatedOrMacro
+            && !current.tracks[t].useCompressor
             && (rep.before.crestFactorDb > 15.5 || rep.before.lraLu > 9.5) && canEval(1)) {
             MixState cand = current;
             cand.tracks[t].useMultiband = true;
@@ -2195,6 +2286,12 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
         units.push_back({id, nm, juce::String::fromUTF8("门限降噪"),
             [t](const MixState& s) { return s.tracks[t].useGate; },
             [t](MixState& s) { s.tracks[t].useGate = false; }});
+        units.push_back({id, nm, juce::String::fromUTF8("压缩器"),
+            [t](const MixState& s) { return s.tracks[t].useCompressor; },
+            [t](MixState& s) { s.tracks[t].useCompressor = false; }});
+        units.push_back({id, nm, juce::String::fromUTF8("齿音消除"),
+            [t](const MixState& s) { return s.tracks[t].useDeesser; },
+            [t](MixState& s) { s.tracks[t].useDeesser = false; }});
         units.push_back({id, nm, juce::String::fromUTF8("多段压缩"),
             [t](const MixState& s) { return s.tracks[t].useMultiband; },
             [t](MixState& s) { s.tracks[t].useMultiband = false; }});
@@ -2342,6 +2439,10 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
     const auto mbSpecs = builtin::parameterSpecs(builtin::DynamicsKind::multiband);
     const auto satSpecs = builtin::parameterSpecs(builtin::DynamicsKind::saturator);
     const auto limSpecs = builtin::parameterSpecs(builtin::DynamicsKind::limiter);
+    const auto compSpecs = builtin::parameterSpecs(builtin::DynamicsKind::compressor);
+    const auto deessSpecs = builtin::parameterSpecs(builtin::DynamicsKind::deesser);
+    const auto defaultComp = builtin::defaultValues(builtin::DynamicsKind::compressor);
+    const auto defaultDeess = builtin::defaultValues(builtin::DynamicsKind::deesser);
     const auto defaultEq = builtin::analysisDefaultValues(builtin::AnalysisKind::equaliser);
     const auto defaultGate = builtin::defaultValues(builtin::DynamicsKind::gate);
     const auto defaultMb = builtin::defaultValues(builtin::DynamicsKind::multiband);
@@ -2467,6 +2568,14 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
                                  defaultEq.data(), tc.eqValues.data(),
                                  juce::jlimit(0.60, 0.90, roleConf), evidenceMap["eq:" + src.trackId]);
             }
+        }
+        if (tc.useCompressor) {
+            emitDeviceParams(src.trackId, src.name, "dynamics", "afm_compressor", {}, compSpecs,
+                             defaultComp.data(), tc.compressorValues.data(), 0.78, evidenceMap["comp:" + src.trackId]);
+        }
+        if (tc.useDeesser) {
+            emitDeviceParams(src.trackId, src.name, "dynamics", "afm_deesser", {}, deessSpecs,
+                             defaultDeess.data(), tc.deesserValues.data(), 0.76, evidenceMap["deess:" + src.trackId]);
         }
         if (tc.useMultiband) {
             emitDeviceParams(src.trackId, src.name, "dynamics", "afm_multiband", {}, mbSpecs,

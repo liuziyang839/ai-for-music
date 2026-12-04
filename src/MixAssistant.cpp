@@ -679,8 +679,8 @@ var Session::executeMixAssistant(const String& method, const var& p) {
             const String kind = isGrp ? "group" : isInstrumentTrack(*tr) ? "instrument" : "audio";
 
             // Inspect tail built-in plugins for potential safe parameter reuse / macro / automation status
-            String existingEqId, existingGateId, existingMbId, existingSatId;
-            bool eqAuto = false, gateAuto = false, mbAuto = false, satAuto = false;
+            String existingEqId, existingGateId, existingMbId, existingSatId, existingCompId, existingDeessId;
+            bool eqAuto = false, gateAuto = false, mbAuto = false, satAuto = false, compAuto = false, deessAuto = false;
             Array<var> existingEqVals;
             auto users = userPlugins(tr->pluginList);
             for (auto* up : users) {
@@ -704,6 +704,12 @@ var Session::executeMixAssistant(const String& method, const var& p) {
                 } else if (ptype == "afm_saturator") {
                     existingSatId = up->itemID.toString();
                     satAuto = anyAutoOrMacro;
+                } else if (ptype == "afm_compressor") {
+                    existingCompId = up->itemID.toString();
+                    compAuto = anyAutoOrMacro;
+                } else if (ptype == "afm_deesser") {
+                    existingDeessId = up->itemID.toString();
+                    deessAuto = anyAutoOrMacro;
                 }
             }
 
@@ -747,6 +753,10 @@ var Session::executeMixAssistant(const String& method, const var& p) {
                 {"multibandAutomatedOrMacro", mbAuto},
                 {"existingSaturatorId", existingSatId},
                 {"saturatorAutomatedOrMacro", satAuto},
+                {"existingCompressorId", existingCompId},
+                {"compressorAutomatedOrMacro", compAuto},
+                {"existingDeesserId", existingDeessId},
+                {"deesserAutomatedOrMacro", deessAuto},
                 {"sends", sends}
             }));
         }
@@ -1213,6 +1223,10 @@ var runMixWorkerProcess(const File& configFile, const File& settingsDir) {
             ti.multibandAutomatedOrMacro = (bool)ts["multibandAutomatedOrMacro"];
             ti.existingSaturatorId = ts["existingSaturatorId"].toString();
             ti.saturatorAutomatedOrMacro = (bool)ts["saturatorAutomatedOrMacro"];
+            ti.existingCompressorId = ts["existingCompressorId"].toString();
+            ti.compressorAutomatedOrMacro = (bool)ts["compressorAutomatedOrMacro"];
+            ti.existingDeesserId = ts["existingDeesserId"].toString();
+            ti.deesserAutomatedOrMacro = (bool)ts["deesserAutomatedOrMacro"];
 
             if (const auto* sArr = ts["sends"].getArray()) {
                 for (const auto& sv : *sArr) {

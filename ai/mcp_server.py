@@ -2409,7 +2409,9 @@ def add_plugin(track_id: MixTrackId | None = None,
         if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband",
                                                         "afm_compressor", "afm_deesser", "afm_transient", "afm_imager",
                                                         "afm_reverb", "afm_delay", "afm_modulation", "afm_utility",
-                                                        "afm_dynamic_eq", "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
+                                                        "afm_dynamic_eq", "afm_convolution", "afm_amp", "afm_tape",
+                                                        "afm_auto_filter", "afm_tremolo", "afm_lofi",
+                                                        "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
             raise ValueError("The bridge documents master support for external VST2/VST3s and AI for Music effects only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:
@@ -2477,6 +2479,15 @@ def get_builtin_spectrum(instance_id: Id) -> dict[str, Any]:
 def reset_builtin_analysis(instance_id: Id) -> dict[str, Any]:
     """Reset integrated loudness, loudness range, maxima, history and spectrum peak hold. 'master' resets master loudness."""
     return _read("plugin.analysis_reset", {"instanceId": instance_id})
+
+
+@_tool()
+def load_impulse_response(instance_id: Id, path: HostPath) -> dict[str, Any]:
+    """Load a WAV/AIFF/FLAC impulse response into an afm_convolution reverb. The file is copied into the project's
+    Assets/Impulses, resampled to the session rate (up to 8 s), normalised to unit energy, and the reverb's
+    source switches to the loaded file, in one undo step."""
+    return _result(_mutate("plugin.state_set", {"instanceId": instance_id, "properties": {"impulse": path}}),
+                   "Loaded the impulse response.", instance_id=instance_id)
 
 
 @_tool()

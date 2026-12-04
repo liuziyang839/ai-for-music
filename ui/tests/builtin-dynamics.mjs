@@ -14,7 +14,7 @@ async function bundle(path, plugins = []) {
 }
 const { pluginCatalog, groupPlugins } = await bundle("../src/lib/pluginGroups.ts");
 const catalog = pluginCatalog([]);
-const types = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq"];
+const types = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq", "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi"];
 for (const type of types) {
   const entry = catalog.find((p) => p.builtin === type);
   assert.ok(entry && !entry.instrument && entry.manufacturer === "内置");

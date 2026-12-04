@@ -73,6 +73,40 @@ const dynamicEq: Spec[] = [
   ]),
   ["attack", "启动", .1, 200, 5, 0, "ms"], ["release", "释放", 5, 2000, 120, 0, "ms"], ["output", "输出", -24, 12, 0, 0, "dB"],
 ];
+const convolution: Spec[] = [
+  ["source", "脉冲响应", 0, 4, 2, 1, "", "载入的文件|小房间|中厅|大厅|板式"], ["length", "长度", 10, 100, 100, 0, "%"],
+  ["reverse", "反向", 0, 1, 0, 1, "", "关闭|开启"], ["predelay", "预延迟", 0, 250, 0, 0, "ms"],
+  ["lowCut", "湿声低切", 20, 1000, 20, 0, "Hz"], ["highCut", "湿声高切", 1000, 20000, 20000, 0, "Hz"],
+  ["width", "宽度", 0, 1, 1], ["gain", "湿声增益", -24, 12, 0, 0, "dB"], ["mix", "干湿比", 0, 1, .25],
+];
+const amp: Spec[] = [
+  ["model", "前级", 0, 2, 1, 1, "", "清音|轻失真|高增益"], ["gain", "增益", 0, 48, 18, 0, "dB"], ["bass", "低音", -12, 12, 0, 0, "dB"],
+  ["mid", "中音", -12, 12, 0, 0, "dB"], ["treble", "高音", -12, 12, 0, 0, "dB"], ["presence", "临场感", 0, 12, 3, 0, "dB"],
+  ["cabinet", "箱体", 0, 3, 2, 1, "", "关闭|1x12 开背|2x12|4x12"], ["output", "输出", -36, 12, -6, 0, "dB"], ["mix", "干湿比", 0, 1, 1],
+];
+const tape: Spec[] = [
+  ["mode", "类型", 0, 1, 0, 1, "", "磁带|黑胶"], ["drive", "驱动", 0, 24, 6, 0, "dB"], ["speed", "带速", 0, 2, 1, 1, "", "7.5 ips|15 ips|30 ips"],
+  ["wow", "抖晃（慢）", 0, 1, .2], ["flutter", "抖晃（快）", 0, 1, .2], ["noise", "底噪", -96, -30, -72, 0, "dB"],
+  ["crackle", "爆豆", 0, 1, .3], ["wear", "磨损", 0, 1, .3], ["seed", "随机种子", 0, 999, 1, 1],
+  ["output", "输出", -24, 12, 0, 0, "dB"], ["mix", "干湿比", 0, 1, 1],
+];
+const autoFilter: Spec[] = [
+  ["type", "类型", 0, 3, 0, 1, "", "低通|高通|带通|陷波"], ["cutoff", "截止频率", 20, 20000, 1000, 0, "Hz"],
+  ["resonance", "共振 Q", .5, 12, .7071], ["drive", "驱动", 0, 24, 0, 0, "dB"], ["rate", "LFO 速度", .01, 20, 1, 0, "Hz"],
+  ["sync", "LFO 同步", 0, 1, 0, 1, "", "关闭|开启"], ["division", "LFO 音符", 0, 11, 8, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"],
+  ["shape", "LFO 波形", 0, 3, 0, 1, "", "正弦|三角|方波|随机阶梯"], ["depth", "LFO 深度", 0, 4, 1, 0, "oct"],
+  ["spread", "立体声相位差", 0, 180, 0, 0, "°"], ["envelope", "包络量", -4, 4, 0, 0, "oct"],
+  ["attack", "包络启动", .1, 100, 5, 0, "ms"], ["release", "包络释放", 5, 1000, 150, 0, "ms"], ["mix", "干湿比", 0, 1, 1],
+];
+const tremolo: Spec[] = [
+  ["mode", "模式", 0, 1, 0, 1, "", "颤音|自动声像"], ["rate", "速度", .05, 20, 4, 0, "Hz"], ["sync", "同步速度", 0, 1, 0, 1, "", "关闭|开启"],
+  ["division", "音符", 0, 11, 5, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"], ["depth", "深度", 0, 1, .5],
+  ["shape", "波形", 0, 2, 0, 1, "", "正弦|三角|方波"], ["spread", "立体声相位差", 0, 180, 0, 0, "°"],
+];
+const lofi: Spec[] = [
+  ["bits", "位深", 1, 24, 8, 0, "bit"], ["rate", "采样率", 500, 48000, 11025, 0, "Hz"], ["antiAlias", "抗混叠", 0, 1, 0, 1, "", "关闭|开启"],
+  ["drive", "驱动", 0, 24, 0, 0, "dB"], ["output", "输出", -24, 12, 0, 0, "dB"], ["mix", "干湿比", 0, 1, 1],
+];
 const bandLabels = ["一段", "二段", "三段", "四段"];
 const multiband: Spec[] = [
   ["bands", "频段数", 3, 4, 3, 1], ["crossover1", "低分频", 20, 20000, 120, 0, "Hz"],
@@ -140,6 +174,12 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_modulation: { name: "调制", instrument: false, specs: modulation },
   afm_utility: { name: "工具", instrument: false, specs: utility },
   afm_dynamic_eq: { name: "动态均衡", instrument: false, specs: dynamicEq },
+  afm_convolution: { name: "卷积混响", instrument: false, specs: convolution },
+  afm_amp: { name: "吉他箱头", instrument: false, specs: amp },
+  afm_tape: { name: "磁带与黑胶", instrument: false, specs: tape },
+  afm_auto_filter: { name: "自动滤波", instrument: false, specs: autoFilter },
+  afm_tremolo: { name: "颤音与自动声像", instrument: false, specs: tremolo },
+  afm_lofi: { name: "Lo-Fi", instrument: false, specs: lofi },
   afm_spectral_eq: { name: "均衡器（频谱）", instrument: false, specs: spectralEq },
   afm_lufs: { name: "响度表", instrument: false, specs: loudness },
   afm_spectrum: { name: "频谱仪", instrument: false, specs: analysis(1) },
@@ -174,7 +214,12 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   if (type === "afm_limiter") return { ...base, gainReductionDb: [Math.max(0, 7 * wobble(0) ** 3 - .4 + .8 * Math.sin(t * 9) ** 8)] };
   if (type === "afm_gate") return { ...base, gainReductionDb: [Math.sin(t * 2.1) > .3 ? 0 : 80 * Math.min(1, (.3 - Math.sin(t * 2.1)) * 4)] };
   if (type === "afm_multiband") return { ...base, gainReductionDb: [0, 1, 2, 3].map((k) => 8 * wobble(k) ** 2), upwardGainDb: [0, 1, 2, 3].map((k) => 3 * wobble(k + 4)) };
-  if (type === "afm_saturator" || type === "afm_reverb" || type === "afm_modulation" || type === "afm_utility") return base;
+  if (type === "afm_saturator" || type === "afm_reverb" || type === "afm_modulation" || type === "afm_utility"
+    || type === "afm_amp" || type === "afm_tape" || type === "afm_lofi") return base;
+  if (type === "afm_convolution") return { ...base, latencySamples: 256, impulseSeconds: 2.1,
+    impulseEnvelopeDb: Array.from({ length: 200 }, (_, i) => Math.max(-90, -i * .42 - 2 * Math.abs(Math.sin(i * 1.7)))) } as BuiltinTelemetry;
+  if (type === "afm_auto_filter") return { ...base, upwardGainDb: [Math.sin(t * 2 * Math.PI * .5)], tempoBpm: 120 } as BuiltinTelemetry;
+  if (type === "afm_tremolo") return { ...base, tempoBpm: 120 } as BuiltinTelemetry;
   if (type === "afm_delay") return { ...base, gainReductionDb: [Math.max(0, 9 * Math.sin(t * 1.4)) ** 1.5 / 3], tempoBpm: 120 } as BuiltinTelemetry;
   if (type === "afm_dynamic_eq") return { ...base, gainReductionDb: [0, 0, 5 * wobble(3) ** 3, 0], upwardGainDb: [0, 0, 0, 0] };
   if (type === "afm_compressor") return { ...base, gainReductionDb: [6 * wobble(1) ** 2], autoMakeupDb: 6.75 };

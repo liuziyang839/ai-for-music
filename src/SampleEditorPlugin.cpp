@@ -35,7 +35,13 @@ const Builtin builtins[] = {
     {"afm_delay", "Delay (AI for Music)", "afm_delay"},
     {"afm_modulation", "Chorus / Flanger / Phaser", "afm_modulation"},
     {"afm_utility", "Utility", "afm_utility"},
-    {"afm_dynamic_eq", "Dynamic EQ", "afm_dynamic_eq"}
+    {"afm_dynamic_eq", "Dynamic EQ", "afm_dynamic_eq"},
+    {"afm_convolution", "Convolution Reverb", "afm_convolution"},
+    {"afm_amp", "Guitar Amp", "afm_amp"},
+    {"afm_tape", "Tape / Vinyl", "afm_tape"},
+    {"afm_auto_filter", "Auto Filter", "afm_auto_filter"},
+    {"afm_tremolo", "Tremolo / Auto-pan", "afm_tremolo"},
+    {"afm_lofi", "Lo-Fi", "afm_lofi"}
 };
 
 const Builtin& findBuiltin(const String& id) {

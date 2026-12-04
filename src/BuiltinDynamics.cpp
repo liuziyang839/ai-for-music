@@ -19,6 +19,8 @@ public:
                     return String(value, spec.step >= 1 ? 0 : 2) + (String(spec.unit).isEmpty() ? "" : " " + String(spec.unit));
                 });
         }
+        // Convolution kernels are built here on the message thread (and in initialise), never on the audio thread.
+        if (kind == DynamicsKind::convolution) dsp.convolver().offlineBuilds = false;
         startTimerHz(30);
     }
     ~DynamicsPlugin() override { stopTimer(); notifyListenersOfDeletion(); parameters.clear(); }
@@ -29,7 +31,8 @@ public:
     bool takesAudioInput() override { return true; }
     // A reverb keeps ringing after its input stops; everything else is silent without input.
     bool producesAudioWhenNoAudioInput() override {
-        return kind == DynamicsKind::reverb || kind == DynamicsKind::delay || isAutomationNeeded();
+        return kind == DynamicsKind::reverb || kind == DynamicsKind::delay || kind == DynamicsKind::convolution
+            || isAutomationNeeded();
     }
     double getTailLength() const override {
         const auto settings = values();
@@ -40,6 +43,7 @@ public:
             const auto repeats = feedback > .01 ? std::ceil(std::log(.001) / std::log(feedback)) : 1.0;
             return std::min(30.0, DelayDSP::delayMs(settings, tempo.load(std::memory_order_relaxed)) * .001 * (repeats + 1));
         }
+        if (kind == DynamicsKind::convolution) return settings[cvPredelay] * .001 + impulseSeconds.load(std::memory_order_relaxed);
         return 0.0;
     }
     bool canBeAddedToClip() override { return false; }
@@ -73,6 +77,7 @@ public:
         preparedRate.store(info.sampleRate, std::memory_order_relaxed);
         tempo.store(edit.tempoSequence.getBpmAt(info.startTime), std::memory_order_relaxed);
         lastLatency = dsp.latency(values());
+        if (kind == DynamicsKind::convolution) { builtSignature.clear(); refreshImpulse(); }
     }
     void deinitialise() override {}
     void reset() override { resetPending.store(true, std::memory_order_relaxed); }
@@ -119,6 +124,8 @@ public:
             result.getDynamicObject()->setProperty("correlation", correlation.load(std::memory_order_relaxed));
         if (kind == DynamicsKind::compressor)
             result.getDynamicObject()->setProperty("autoMakeupDb", CompressorDSP::autoMakeupDb(values()));
+        if (kind == DynamicsKind::autoFilter || kind == DynamicsKind::tremolo)
+            result.getDynamicObject()->setProperty("tempoBpm", edit.tempoSequence.getBpmAt(edit.getTransport().getPosition()));
         if (kind == DynamicsKind::delay) {
             // Read the tempo at the playhead here, so a stopped transport still reports the right time.
             const auto bpm = edit.tempoSequence.getBpmAt(edit.getTransport().getPosition());
@@ -126,12 +133,61 @@ public:
             result.getDynamicObject()->setProperty("tempoBpm", bpm);
             result.getDynamicObject()->setProperty("delayMs", DelayDSP::delayMs(values(), bpm));
         }
+        if (kind == DynamicsKind::convolution) {
+            const ScopedLock lock(impulseLock);
+            juce::Array<var> envelope;
+            for (const auto value : impulseEnvelope) envelope.add(value);
+            auto* row = result.getDynamicObject();
+            row->setProperty("impulseSeconds", impulseSeconds.load(std::memory_order_relaxed));
+            row->setProperty("impulseEnvelopeDb", envelope);
+            row->setProperty("impulseFile", state[impulseNameProperty].toString());
+            row->setProperty("impulseFileLoaded", fileImpulse.getNumSamples() > 0);
+        }
         return result;
+    }
+    // Project-relative (and absolute fallback) path of a loaded impulse response file.
+    static inline const Identifier impulseSourceProperty{"AFM_IR_SOURCE"}, impulseAbsoluteProperty{"AFM_IR_ABSOLUTE"},
+        impulseNameProperty{"AFM_IR_NAME"};
+    /** Reads the impulse file named in the state (if it changed) and offers a new kernel when the settings changed. */
+    void refreshImpulse() {
+        const ScopedLock lock(impulseLock);
+        const auto relative = state[impulseSourceProperty].toString(), absolute = state[impulseAbsoluteProperty].toString();
+        if (relative + "|" + absolute != loadedPath) {
+            loadedPath = relative + "|" + absolute;
+            fileImpulse.setSize(0, 0); fileRate = 0;
+            const auto editFile = edit.editFileRetriever ? edit.editFileRetriever() : File();
+            File file;
+            if (relative.isNotEmpty() && editFile != File()) file = editFile.getParentDirectory().getChildFile(relative);
+            if (!file.existsAsFile() && File::isAbsolutePath(absolute)) file = File(absolute);
+            if (file.existsAsFile()) {
+                AudioFormatManager formats;
+                formats.registerBasicFormats();
+                if (std::unique_ptr<AudioFormatReader> reader{formats.createReaderFor(file)}) {
+                    const auto frames = (int)std::min<int64>(reader->lengthInSamples, (int64)(ConvolutionDSP::maximumSeconds * reader->sampleRate));
+                    fileImpulse.setSize((int)std::min(2u, reader->numChannels), std::max(1, frames));
+                    reader->read(&fileImpulse, 0, frames, 0, true, true);
+                    fileRate = reader->sampleRate;
+                }
+            }
+            ++fileGeneration;
+        }
+        const auto rate = preparedRate.load(std::memory_order_relaxed);
+        const auto settings = values();
+        const auto signature = ConvolutionDSP::signature(settings, fileGeneration, rate);
+        if (signature != builtSignature) {
+            builtSignature = signature;
+            auto kernel = ConvolutionDSP::build(settings, fileImpulse.getNumSamples() ? &fileImpulse : nullptr, fileRate, rate, signature);
+            impulseSeconds.store(kernel->seconds, std::memory_order_relaxed);
+            impulseEnvelope = kernel->envelopeDb;
+            dsp.convolver().offer(std::move(kernel));
+        }
+        dsp.convolver().takeRetired();   // frees the kernel the audio thread replaced, here rather than there
     }
     const DynamicsKind kind;
 private:
     void timerCallback() override {
         if (blockSize == 0) return;
+        if (kind == DynamicsKind::convolution) refreshImpulse();
         const auto next = dsp.latency(values());
         if (next == lastLatency) return;
         lastLatency = next;
@@ -143,6 +199,13 @@ private:
     std::array<std::atomic<float>, 4> gainReduction{}, upwardGain{};
     std::atomic<float> correlation{1};
     std::atomic<double> tempo{120};
+    CriticalSection impulseLock;
+    AudioBuffer<float> fileImpulse;
+    double fileRate = 0;
+    int fileGeneration = 0;
+    String loadedPath = "|", builtSignature;
+    std::vector<float> impulseEnvelope;
+    std::atomic<double> impulseSeconds{0};
     std::atomic<double> preparedRate{48000};
     std::atomic<bool> resetPending{false};
     int blockSize = 0, lastLatency = 0;
@@ -171,8 +234,50 @@ void registerBuiltinDynamics(te::Engine& engine) {
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::modulation>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::utility>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::dynamicEq>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::convolution>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::amp>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::tape>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::autoFilter>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::tremolo>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::lofi>>();
 }
 bool isBuiltinDynamics(const te::Plugin& plugin) { return dynamic_cast<const DynamicsPlugin*>(&plugin) != nullptr; }
+bool isBuiltinConvolution(const te::Plugin& plugin) {
+    const auto* dynamics = dynamic_cast<const DynamicsPlugin*>(&plugin);
+    return dynamics && dynamics->kind == DynamicsKind::convolution;
+}
+var builtinImpulseState(te::Plugin& plugin) {
+    require(isBuiltinConvolution(plugin), "Choose an AI for Music convolution reverb");
+    return object({{"type", plugin.getPluginType()}, {"properties", object({
+        {"impulse", plugin.state[DynamicsPlugin::impulseAbsoluteProperty].toString()},
+        {"impulseProjectPath", plugin.state[DynamicsPlugin::impulseSourceProperty].toString()},
+        {"impulseName", plugin.state[DynamicsPlugin::impulseNameProperty].toString()}})}});
+}
+var loadBuiltinImpulse(te::Plugin& plugin, const File& source, const File& projectFolder, UndoManager* undo) {
+    auto* reverb = dynamic_cast<DynamicsPlugin*>(&plugin);
+    require(reverb && reverb->kind == DynamicsKind::convolution, "Choose an AI for Music convolution reverb");
+    require(source.existsAsFile(), "Impulse response file not found: " + source.getFullPathName());
+    AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<AudioFormatReader> reader{formats.createReaderFor(source)};
+    require(reader != nullptr && reader->lengthInSamples > 0, "Unsupported or empty audio file: " + source.getFileName());
+    auto stored = source;
+    if (projectFolder != File() && !source.isAChildOf(projectFolder)) {
+        const auto folder = projectFolder.getChildFile("Assets/Impulses");
+        require(folder.createDirectory().wasOk(), "Could not create Assets/Impulses");
+        stored = folder.getNonexistentChildFile(source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+        require(source.copyFileTo(stored), "Could not copy the impulse response into the project");
+    }
+    plugin.state.setProperty(DynamicsPlugin::impulseSourceProperty,
+        projectFolder != File() && stored.isAChildOf(projectFolder) ? stored.getRelativePathFrom(projectFolder).replaceCharacter('\\', '/') : String(), undo);
+    plugin.state.setProperty(DynamicsPlugin::impulseAbsoluteProperty, stored.getFullPathName(), undo);
+    plugin.state.setProperty(DynamicsPlugin::impulseNameProperty, source.getFileNameWithoutExtension(), undo);
+    for (auto* parameter : plugin.getAutomatableParameters())
+        if (parameter->paramID == "source") parameter->setParameter(0.0f, sendNotificationSync);
+    reverb->refreshImpulse();
+    return object({{"impulse", stored.getFullPathName()}, {"seconds", (double)reader->lengthInSamples / reader->sampleRate},
+        {"channels", (int)reader->numChannels}, {"sampleRate", reader->sampleRate}});
+}
 bool isBuiltinDynamicsType(const String& type) {
     for (auto kind : allDynamicsKinds)
         if (type == typeName(kind)) return true;
@@ -264,6 +369,28 @@ const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds() {
         auto bass = defaultValues(DynamicsKind::dynamicEq);
         bass[deqEnabled] = 1; bass[deqType] = 1; bass[deqFrequency] = 90; bass[deqThreshold] = -20; bass[deqRange] = -6; bass[deqQ] = .7f;
         result.push_back({DynamicsKind::dynamicEq, "低频稳定", bass});
+        add(DynamicsKind::convolution, "小房间", {{cvSource, 1}, {cvMix, .2f}});
+        add(DynamicsKind::convolution, "中厅", {{cvSource, 2}, {cvMix, .25f}, {cvPredelay, 15}});
+        add(DynamicsKind::convolution, "大厅", {{cvSource, 3}, {cvMix, .3f}, {cvPredelay, 25}, {cvLowCut, 150}});
+        add(DynamicsKind::convolution, "人声板", {{cvSource, 4}, {cvMix, .2f}, {cvPredelay, 30}, {cvLowCut, 250}});
+        add(DynamicsKind::convolution, "反向起音", {{cvSource, 3}, {cvReverse, 1}, {cvLength, 40}, {cvMix, .5f}});
+        add(DynamicsKind::amp, "清音", {{ampModel, 0}, {ampGain, 6}, {ampTreble, 2}, {ampCabinet, 1}, {ampOutput, -3}});
+        add(DynamicsKind::amp, "布鲁斯轻失真", {{ampModel, 1}, {ampGain, 20}, {ampMid, 3}, {ampCabinet, 2}, {ampOutput, -8}});
+        add(DynamicsKind::amp, "金属高增益", {{ampModel, 2}, {ampGain, 38}, {ampBass, 3}, {ampMid, -4}, {ampTreble, 3}, {ampCabinet, 3}, {ampOutput, -14}});
+        add(DynamicsKind::amp, "贝斯过载", {{ampModel, 1}, {ampGain, 14}, {ampBass, 4}, {ampTreble, -3}, {ampPresence, 0}, {ampCabinet, 3}, {ampMix, .6f}});
+        add(DynamicsKind::tape, "温暖磁带", {{tpMode, 0}, {tpDrive, 8}, {tpSpeed, 1}, {tpWow, .15f}, {tpFlutter, .15f}, {tpNoise, -78}});
+        add(DynamicsKind::tape, "旧盒带", {{tpMode, 0}, {tpDrive, 10}, {tpSpeed, 0}, {tpWow, .6f}, {tpFlutter, .5f}, {tpNoise, -60}, {tpWear, .5f}});
+        add(DynamicsKind::tape, "老唱片", {{tpMode, 1}, {tpCrackle, .5f}, {tpNoise, -62}, {tpWear, .6f}, {tpWow, .2f}});
+        add(DynamicsKind::tape, "Lo-Fi 嘻哈", {{tpMode, 1}, {tpCrackle, .7f}, {tpNoise, -58}, {tpWear, .8f}, {tpWow, .35f}, {tpDrive, 6}});
+        add(DynamicsKind::autoFilter, "低通扫频 1/4", {{afSync, 1}, {afDivision, 8}, {afCutoff, 600}, {afDepth, 2}, {afResonance, 2.5f}});
+        add(DynamicsKind::autoFilter, "Wah 包络", {{afType, 2}, {afCutoff, 400}, {afEnvelope, 3}, {afDepth, 0}, {afResonance, 4}, {afAttack, 3}, {afRelease, 120}});
+        add(DynamicsKind::autoFilter, "随机阶梯", {{afShape, 3}, {afSync, 1}, {afDivision, 5}, {afCutoff, 900}, {afDepth, 2.5f}, {afResonance, 3}});
+        add(DynamicsKind::tremolo, "吉他颤音", {{trmRate, 5}, {trmDepth, .6f}});
+        add(DynamicsKind::tremolo, "1/8 斩波", {{trmSync, 1}, {trmDivision, 5}, {trmShape, 2}, {trmDepth, 1}});
+        add(DynamicsKind::tremolo, "慢速自动声像", {{trmMode, 1}, {trmRate, .25f}, {trmDepth, .8f}});
+        add(DynamicsKind::lofi, "8 位游戏机", {{lfBits, 8}, {lfRate, 16000}});
+        add(DynamicsKind::lofi, "电话", {{lfBits, 12}, {lfRate, 8000}, {lfAntiAlias, 1}, {lfDrive, 6}});
+        add(DynamicsKind::lofi, "碎音", {{lfBits, 4}, {lfRate, 4000}, {lfMix, .5f}});
         return result;
     }();
     return sounds;

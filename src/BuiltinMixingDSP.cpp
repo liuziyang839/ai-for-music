@@ -577,4 +577,521 @@ void DynamicEqDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuf
             if (std::abs(s.ic2) < 1.e-15f) s.ic2 = 0;
         }
 }
+
+// ---------------- convolution reverb ----------------
+namespace {
+/** xorshift32: a tiny seeded generator, so built-in rooms are identical on every machine. */
+struct Noise {
+    uint32_t state;
+    float uniform() noexcept {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+        return (float)(state >> 8) * (1.0f / 16777216.0f) * 2 - 1;
+    }
+    float gaussianish() noexcept { return (uniform() + uniform() + uniform()) * .577f; }
+};
+}
+juce::AudioBuffer<float> ConvolutionDSP::syntheticImpulse(int source, double sampleRate) {
+    // RT60 (low band), high-band decay ratio, early-reflection spacing scale; source 4 is a plate (no reflections).
+    struct Room { float rt, damping, spacing; };
+    constexpr Room rooms[]{{.45f, .45f, .6f}, {1.4f, .5f, 1.4f}, {2.8f, .55f, 2.4f}, {2.0f, .8f, 0}};
+    const auto room = rooms[juce::jlimit(1, 4, source) - 1];
+    const auto frames = (int)std::lround(std::min(maximumSeconds, room.rt * 1.5 + .1) * sampleRate);
+    juce::AudioBuffer<float> impulse(2, frames);
+    impulse.clear();
+    constexpr float reflectionMs[]{7, 11, 17, 23, 31, 41};
+    const auto split = std::exp(-twoPi * 2000.0f / (float)sampleRate);   // one-pole split at 2 kHz
+    for (int c = 0; c < 2; ++c) {
+        Noise noise{0x9E3779B9u ^ (uint32_t)(source * 7919 + c * 104729)};
+        auto* out = impulse.getWritePointer(c);
+        const auto onset = room.spacing > 0 ? (int)(reflectionMs[0] * room.spacing * .001 * sampleRate) : 0;
+        float low = 0;
+        for (int i = onset; i < frames; ++i) {
+            const auto t = (float)(i - onset) / (float)sampleRate;
+            const auto n = noise.gaussianish();
+            low = split * low + (1 - split) * n;
+            const auto high = n - low;
+            const auto fadeIn = std::min(1.0f, (float)(i - onset) / (float)(.002 * sampleRate));
+            out[i] = fadeIn * (low * std::exp(-6.9078f * t / room.rt) + high * std::exp(-6.9078f * t / (room.rt * room.damping)));
+        }
+        if (room.spacing > 0)
+            for (int k = 0; k < 6; ++k) {
+                const auto at = (int)((reflectionMs[k] * room.spacing + (c ? 1.3f * (float)k : 0)) * .001 * sampleRate);
+                if (at < frames) out[at] += (k % 2 ? -1.0f : 1.0f) * (.9f - .1f * (float)k) * 4;
+            }
+    }
+    return impulse;
+}
+juce::String ConvolutionDSP::signature(const Values& p, int fileGeneration, double sampleRate) {
+    const auto source = juce::jlimit(0, 4, (int)std::lround(p[cvSource]));
+    return juce::String(source) + "/" + juce::String(source == 0 ? fileGeneration : 0) + "/" + juce::String(p[cvLength], 3)
+        + "/" + juce::String(p[cvReverse] >= .5f ? 1 : 0) + "/" + juce::String(sampleRate, 1);
+}
+std::unique_ptr<ImpulseKernel> ConvolutionDSP::build(const Values& p, const juce::AudioBuffer<float>* file, double fileRate,
+                                                     double sampleRate, const juce::String& signature) {
+    auto kernel = std::make_unique<ImpulseKernel>();
+    kernel->signature = signature;
+    const auto source = juce::jlimit(0, 4, (int)std::lround(p[cvSource]));
+    juce::AudioBuffer<float> impulse;
+    if (source > 0) impulse = syntheticImpulse(source, sampleRate);
+    else if (file && file->getNumSamples() > 0 && fileRate > 0) {
+        // Resample the file to the processing rate with a zero-latency windowed sinc (32 taps, Hann window,
+        // cutoff at the lower Nyquist so downsampling does not alias); mono files feed both sides.
+        const auto ratio = fileRate / sampleRate;
+        const auto frames = std::min((int)(maximumSeconds * sampleRate), (int)std::floor(file->getNumSamples() / ratio));
+        impulse.setSize(2, std::max(1, frames));
+        const auto cutoff = std::min(1.0, 1 / ratio);
+        constexpr int half = 16;
+        for (int c = 0; c < 2; ++c) {
+            const auto* in = file->getReadPointer(std::min(c, file->getNumChannels() - 1));
+            auto* out = impulse.getWritePointer(c);
+            if (std::abs(ratio - 1) < 1.e-9) { juce::FloatVectorOperations::copy(out, in, frames); continue; }
+            for (int n = 0; n < frames; ++n) {
+                const auto t = n * ratio;
+                const auto centre = (int)std::floor(t);
+                double sum = 0;
+                for (int k = centre - half + 1; k <= centre + half; ++k) {
+                    if (k < 0 || k >= file->getNumSamples()) continue;
+                    const auto x = t - k;
+                    const auto window = .5 + .5 * std::cos(juce::MathConstants<double>::pi * x / half);
+                    const auto arg = juce::MathConstants<double>::pi * cutoff * x;
+                    sum += in[k] * window * cutoff * (std::abs(arg) < 1.e-9 ? 1.0 : std::sin(arg) / arg);
+                }
+                out[n] = (float)sum;
+            }
+        }
+    } else return kernel;   // no impulse: silent wet signal
+    // Trim to the requested length with a raised-cosine fade over the last fifth, then optionally reverse.
+    const auto kept = std::max(partition, (int)std::lround(impulse.getNumSamples() * juce::jlimit(.1f, 1.0f, p[cvLength] / 100)));
+    const auto fade = std::max(1, kept / 5);
+    for (int c = 0; c < 2; ++c) {
+        auto* h = impulse.getWritePointer(c);
+        for (int i = std::min(kept, impulse.getNumSamples()) - fade; i < std::min(kept, impulse.getNumSamples()); ++i)
+            h[i] *= .5f + .5f * std::cos(juce::MathConstants<float>::pi * (float)(i - (kept - fade)) / (float)fade);
+    }
+    const auto length = std::min(kept, impulse.getNumSamples());
+    if (p[cvReverse] >= .5f) for (int c = 0; c < 2; ++c) std::reverse(impulse.getWritePointer(c), impulse.getWritePointer(c) + length);
+    // Unit energy (mean over the two sides): white input comes out at the same RMS before the wet gain.
+    double energy = 0;
+    for (int c = 0; c < 2; ++c) for (int i = 0; i < length; ++i) energy += (double)impulse.getSample(c, i) * impulse.getSample(c, i);
+    const auto scale = energy > 1.e-20 ? (float)(1 / std::sqrt(energy / 2)) : 0.0f;
+    kernel->seconds = length / sampleRate;
+    kernel->partitions = (length + partition - 1) / partition;
+    juce::dsp::FFT transform(9);
+    std::vector<float> work(4 * partition);
+    for (int c = 0; c < 2; ++c) {
+        auto& spectra = kernel->spectra[(size_t)c];
+        spectra.assign((size_t)kernel->partitions * 2 * (partition + 1), 0.0f);
+        for (int k = 0; k < kernel->partitions; ++k) {
+            std::fill(work.begin(), work.end(), 0.0f);
+            for (int i = 0; i < partition && k * partition + i < length; ++i) work[(size_t)i] = impulse.getSample(c, k * partition + i) * scale;
+            transform.performRealOnlyForwardTransform(work.data(), true);
+            std::copy_n(work.data(), 2 * (partition + 1), spectra.data() + (size_t)k * 2 * (partition + 1));
+        }
+    }
+    kernel->envelopeDb.assign(200, -120.0f);
+    float loudest = 1.e-12f;
+    for (int slice = 0; slice < 200; ++slice) {
+        const auto from = slice * length / 200, to = std::max(from + 1, (slice + 1) * length / 200);
+        float peak = 0;
+        for (int c = 0; c < 2; ++c) for (int i = from; i < std::min(to, length); ++i) peak = std::max(peak, std::abs(impulse.getSample(c, i)));
+        kernel->envelopeDb[(size_t)slice] = peak; loudest = std::max(loudest, peak);
+    }
+    for (auto& v : kernel->envelopeDb) v = std::max(-120.0f, toDb(v / loudest));
+    return kernel;
+}
+void ConvolutionDSP::prepare(double sampleRate, int blockSize) {
+    rate = sampleRate;
+    maximumPartitions = (int)std::ceil(maximumSeconds * rate / partition);
+    for (int c = 0; c < 2; ++c) {
+        history[(size_t)c].assign(2 * partition, 0.0f);
+        output[(size_t)c].assign(partition, 0.0f);
+        fdl[(size_t)c].assign((size_t)maximumPartitions * 2 * (partition + 1), 0.0f);
+    }
+    scratch.assign(4 * partition, 0.0f);
+    predelay.prepare(samples(rate, 250)); dryDelay.prepare(partition);
+    const juce::dsp::ProcessSpec spec{rate, (juce::uint32)blockSize, 2};
+    lowCut.prepare(spec); highCut.prepare(spec);
+    lowCut.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+    highCut.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+    reset();
+}
+void ConvolutionDSP::reset() noexcept {
+    for (auto* channels : {&history, &output, &fdl}) for (auto& v : *channels) std::fill(v.begin(), v.end(), 0.0f);
+    fill = fdlPosition = 0;
+    predelay.reset(); dryDelay.reset(); lowCut.reset(); highCut.reset(); reduction = {};
+}
+void ConvolutionDSP::offer(std::unique_ptr<ImpulseKernel> kernel) noexcept {
+    delete incoming.exchange(kernel.release());   // a kernel the audio thread never took
+}
+std::unique_ptr<ImpulseKernel> ConvolutionDSP::takeRetired() noexcept {
+    return std::unique_ptr<ImpulseKernel>(retired.exchange(nullptr));
+}
+juce::String ConvolutionDSP::pendingOrActiveSignature() const noexcept {
+    // Only meaningful where no other thread swaps kernels (the fixture, or the host's message thread before audio runs).
+    return current ? current->signature : juce::String();
+}
+void ConvolutionDSP::runPartition(int c) noexcept {
+    // Overlap-save: FFT of [previous | current] partition, push into the frequency-domain delay line,
+    // multiply-accumulate against every kernel partition, inverse FFT, keep the last half.
+    auto& h = history[(size_t)c];
+    std::copy(h.begin(), h.end(), scratch.begin());
+    std::fill(scratch.begin() + 2 * partition, scratch.end(), 0.0f);
+    fft.performRealOnlyForwardTransform(scratch.data(), true);
+    const auto bins = 2 * (partition + 1);
+    auto* line = fdl[(size_t)c].data();
+    std::copy_n(scratch.data(), bins, line + (size_t)fdlPosition * bins);
+    std::fill(scratch.begin(), scratch.end(), 0.0f);
+    const auto& k = *current;
+    const auto* spectra = k.spectra[(size_t)c].data();
+    for (int part = 0; part < std::min(k.partitions, maximumPartitions); ++part) {
+        auto slot = fdlPosition - part;
+        if (slot < 0) slot += maximumPartitions;
+        const auto* x = line + (size_t)slot * bins;
+        const auto* y = spectra + (size_t)part * bins;
+        for (int b = 0; b < bins; b += 2) {
+            scratch[(size_t)b] += x[b] * y[b] - x[b + 1] * y[b + 1];
+            scratch[(size_t)b + 1] += x[b] * y[b + 1] + x[b + 1] * y[b];
+        }
+    }
+    fft.performRealOnlyInverseTransform(scratch.data());
+    std::copy_n(scratch.data() + partition, partition, output[(size_t)c].data());
+    std::copy_n(h.data() + partition, partition, h.data());
+}
+void ConvolutionDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    if (offlineBuilds) {
+        const auto wanted = signature(p, 0, rate);
+        if ((int)std::lround(p[cvSource]) > 0 && (!current || current->signature != wanted)) {
+            auto* previous = current.release();
+            current = build(p, nullptr, 0, rate, wanted);
+            delete previous;
+        }
+    }
+    if (auto* next = incoming.exchange(nullptr)) {
+        delete retired.exchange(current.release());   // normally empty: the message thread frees retirees promptly
+        current.reset(next);
+    }
+    const auto delaySamples = samples(rate, p[cvPredelay]);
+    lowCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[cvLowCut]));
+    highCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[cvHighCut]));
+    const bool useLowCut = p[cvLowCut] > 20.5f, useHighCut = p[cvHighCut] < 19999.5f;
+    const bool active = current && current->partitions > 0;
+    const auto gain = dbGain(p[cvGain]), mix = p[cvMix], width = p[cvWidth];
+    for (int i = 0; i < frames; ++i) {
+        const auto dryL = audio.getSample(0, i), dryR = audio.getSample(1, i);
+        predelay.push(dryL, dryR);
+        dryDelay.push(dryL, dryR);
+        float wetL = 0, wetR = 0;
+        for (int c = 0; c < 2; ++c) {
+            history[(size_t)c][(size_t)(partition + fill)] = predelay.read(c, delaySamples);
+            (c ? wetR : wetL) = active ? output[(size_t)c][(size_t)fill] : 0.0f;
+        }
+        if (++fill == partition) {
+            fill = 0;
+            if (active) {
+                runPartition(0); runPartition(1);
+                if (++fdlPosition == maximumPartitions) fdlPosition = 0;
+            } else for (int c = 0; c < 2; ++c) std::copy_n(history[(size_t)c].data() + partition, partition, history[(size_t)c].data());
+        }
+        predelay.advance();
+        const auto m = (wetL + wetR) * .5f, s = (wetL - wetR) * .5f * width;
+        wetL = (m + s) * gain; wetR = (m - s) * gain;
+        if (useLowCut) { wetL = lowCut.processSample(0, wetL); wetR = lowCut.processSample(1, wetR); }
+        if (useHighCut) { wetL = highCut.processSample(0, wetL); wetR = highCut.processSample(1, wetR); }
+        // The dry path waits the same partition the wet path needs, so the mix stays phase-aligned.
+        const auto alignedL = dryDelay.read(0, partition), alignedR = dryDelay.read(1, partition);
+        dryDelay.advance();
+        audio.setSample(0, i, alignedL + mix * (wetL - alignedL));
+        audio.setSample(1, i, alignedR + mix * (wetR - alignedR));
+    }
+    lowCut.snapToZero(); highCut.snapToZero();
+}
+
+// ---------------- biquad (RBJ cookbook) ----------------
+void Biquad::design(Type type, double sampleRate, double frequency, double q, double gainDb) noexcept {
+    const auto w = juce::MathConstants<double>::twoPi * juce::jlimit(5.0, sampleRate * .49, frequency) / sampleRate;
+    const auto cosine = std::cos(w), alpha = std::sin(w) / (2 * q), A = std::pow(10.0, gainDb / 40);
+    const auto beta = 2 * std::sqrt(A) * alpha;
+    double n0, n1, n2, d0, d1, d2;
+    switch (type) {
+        case lowPass: n0 = (1 - cosine) / 2; n1 = 1 - cosine; n2 = n0; d0 = 1 + alpha; d1 = -2 * cosine; d2 = 1 - alpha; break;
+        case highPass: n0 = (1 + cosine) / 2; n1 = -(1 + cosine); n2 = n0; d0 = 1 + alpha; d1 = -2 * cosine; d2 = 1 - alpha; break;
+        case peak: n0 = 1 + alpha * A; n1 = -2 * cosine; n2 = 1 - alpha * A; d0 = 1 + alpha / A; d1 = -2 * cosine; d2 = 1 - alpha / A; break;
+        case lowShelf:
+            n0 = A * ((A + 1) - (A - 1) * cosine + beta); n1 = 2 * A * ((A - 1) - (A + 1) * cosine); n2 = A * ((A + 1) - (A - 1) * cosine - beta);
+            d0 = (A + 1) + (A - 1) * cosine + beta; d1 = -2 * ((A - 1) + (A + 1) * cosine); d2 = (A + 1) + (A - 1) * cosine - beta; break;
+        default:
+            n0 = A * ((A + 1) + (A - 1) * cosine + beta); n1 = -2 * A * ((A - 1) + (A + 1) * cosine); n2 = A * ((A + 1) + (A - 1) * cosine - beta);
+            d0 = (A + 1) - (A - 1) * cosine + beta; d1 = 2 * ((A - 1) - (A + 1) * cosine); d2 = (A + 1) - (A - 1) * cosine - beta; break;
+    }
+    b0 = (float)(n0 / d0); b1 = (float)(n1 / d0); b2 = (float)(n2 / d0); a1 = (float)(d1 / d0); a2 = (float)(d2 / d0);
+}
+
+// ---------------- guitar amp ----------------
+namespace {
+float tube(float x) noexcept { return x >= 0 ? std::tanh(x) : std::tanh(1.4f * x) / 1.4f; }   // asymmetric triode-like stage
+}
+AmpDSP::AmpDSP() : oversampling(2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true) {}
+void AmpDSP::prepare(double sampleRate, int blockSize) {
+    rate = sampleRate;
+    oversampling.initProcessing((size_t)blockSize);
+    dry.setSize(2, blockSize);
+    dryDelay.prepare(latency() + 1);
+    reset();
+}
+void AmpDSP::reset() noexcept {
+    oversampling.reset(); dryDelay.reset();
+    for (auto* f : {&tight, &interstage, &fizz, &bass, &mid, &treble, &presence}) f->reset();
+    for (auto& f : cabinet) f.reset();
+    reduction = {};
+}
+int AmpDSP::latency() const noexcept { return (int)std::lround(oversampling.getLatencyInSamples()); }
+void AmpDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    const auto model = juce::jlimit(0, 2, (int)std::lround(p[ampModel]));
+    const auto cab = juce::jlimit(0, 3, (int)std::lround(p[ampCabinet]));
+    const auto inputGain = dbGain(p[ampGain]), output = dbGain(p[ampOutput]), mix = p[ampMix];
+    const auto high = rate * 2;
+    tight.design(Biquad::highPass, rate, model == 2 ? 140 : model == 1 ? 100 : 60, .7);
+    interstage.design(Biquad::highPass, high, 120, .7);
+    fizz.design(Biquad::lowPass, high, model == 2 ? 6500 : 9000, .7);
+    bass.design(Biquad::lowShelf, rate, 120, .7, p[ampBass]);
+    mid.design(Biquad::peak, rate, 750, .7, p[ampMid]);
+    treble.design(Biquad::highShelf, rate, 3200, .7, p[ampTreble]);
+    presence.design(Biquad::highShelf, rate, 5000, .7, p[ampPresence]);
+    // Speaker cabinets: low cut, cone resonance / upper-mid peak, then a steep top-end roll-off.
+    struct Section { Biquad::Type type; double frequency, q, gain; };
+    constexpr Section cabinets[3][4]{
+        {{Biquad::highPass, 90, .7, 0}, {Biquad::peak, 1800, 1, 3}, {Biquad::lowPass, 5500, .7, 0}, {Biquad::lowPass, 7000, .6, 0}},
+        {{Biquad::highPass, 80, .7, 0}, {Biquad::peak, 2200, 1.2, 4}, {Biquad::lowPass, 5000, .7, 0}, {Biquad::lowPass, 6000, .6, 0}},
+        {{Biquad::highPass, 70, 1.1, 0}, {Biquad::peak, 2500, 1.5, 5}, {Biquad::lowPass, 4500, .8, 0}, {Biquad::lowPass, 5000, .6, 0}}};
+    if (cab > 0) for (size_t k = 0; k < 4; ++k) {
+        const auto& section = cabinets[cab - 1][k];
+        cabinet[k].design(section.type, rate, section.frequency, section.q, section.gain);
+    }
+    for (int c = 0; c < 2; ++c) {
+        dry.copyFrom(c, 0, audio, c, 0, frames);
+        auto* x = audio.getWritePointer(c);
+        for (int i = 0; i < frames; ++i) x[i] = tight.process(c, x[i] * inputGain);
+    }
+    auto block = juce::dsp::AudioBlock<float>(audio).getSubBlock(0, (size_t)frames);
+    auto up = oversampling.processSamplesUp(block);
+    for (size_t c = 0; c < up.getNumChannels(); ++c) {
+        auto* x = up.getChannelPointer(c);
+        for (size_t i = 0; i < up.getNumSamples(); ++i) {
+            auto v = x[i];
+            if (model == 0) v = 1.5f * std::tanh(v / 1.5f);
+            else {
+                v = tube(v);
+                v = tube(2.2f * interstage.process((int)c, v));
+                if (model == 2) v = tube(3.0f * v);
+                v = fizz.process((int)c, v);
+            }
+            x[i] = v;
+        }
+    }
+    oversampling.processSamplesDown(block);
+    const auto delay = latency();
+    for (int i = 0; i < frames; ++i) {
+        dryDelay.push(dry.getSample(0, i), dry.getSample(1, i));
+        for (int c = 0; c < 2; ++c) {
+            auto v = treble.process(c, mid.process(c, bass.process(c, audio.getSample(c, i))));
+            v = presence.process(c, std::tanh(1.2f * v) / 1.2f);   // power amp
+            if (cab > 0) for (auto& section : cabinet) v = section.process(c, v);
+            const auto original = dryDelay.read(c, delay);
+            audio.setSample(c, i, original + mix * (v * output - original));
+        }
+        dryDelay.advance();
+    }
+}
+
+// ---------------- tape / vinyl ----------------
+void TapeDSP::prepare(double sampleRate, int) {
+    rate = sampleRate;
+    for (auto& line : lines) line.assign((size_t)samples(rate, 6) + 8, 0.0f);
+    dryDelay.prepare(latency() + 1);
+    reset();
+}
+void TapeDSP::reset() noexcept {
+    for (auto& line : lines) std::fill(line.begin(), line.end(), 0.0f);
+    write = 0; wowPhase = flutterPhase = 0; seededWith = 0xffffffffu;
+    rumble = crackle = crackleHighpass = crackleInput = 0;
+    dryDelay.reset();
+    for (auto* f : {&headBump, &rolloff, &rolloff2, &wearLow, &wearHigh, &hiss}) f->reset();
+    reduction = {};
+}
+int TapeDSP::latency() const noexcept { return samples(rate, 3); }   // centre of the wow/flutter delay
+void TapeDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    const auto seed = (uint32_t)juce::jlimit(0, 999, (int)std::lround(p[tpSeed]));
+    if (seed != seededWith) { seededWith = seed; noiseState = 0x2545F491u ^ (seed * 2654435761u); if (!noiseState) noiseState = 1; }
+    Noise noise{noiseState};
+    const bool vinyl = p[tpMode] >= .5f;
+    const auto speed = juce::jlimit(0, 2, (int)std::lround(p[tpSpeed]));
+    const auto wear = p[tpWear];
+    constexpr double bumpHz[]{50, 70, 100}, topHz[]{9000, 15000, 20000};
+    headBump.design(Biquad::peak, rate, bumpHz[speed], 1.2, vinyl ? 0 : 2.5);
+    rolloff.design(Biquad::lowPass, rate, topHz[speed] * (1 - .6 * wear), .7);
+    rolloff2.design(Biquad::lowPass, rate, topHz[speed] * (1 - .6 * wear), .55);
+    wearLow.design(Biquad::highPass, rate, 25 + 120 * wear, .7);
+    wearHigh.design(Biquad::lowPass, rate, 18000 - 12000 * wear, .7);
+    hiss.design(Biquad::highPass, rate, 300, .7);
+    const auto drive = dbGain(vinyl ? p[tpDrive] * .5f : p[tpDrive]), bias = .1f, tb = std::tanh(bias);
+    const auto norm = 1 / (drive * (1 - tb * tb));
+    const auto noiseLevel = dbGain(p[tpNoise]), output = dbGain(p[tpOutput]), mix = p[tpMix];
+    const auto wowDepth = p[tpWow] * .0015f * (float)rate, flutterDepth = p[tpFlutter] * .00012f * (float)rate;
+    const auto wowStep = (double)twoPi * .55 / rate, flutterStep = (double)twoPi * 7.1 / rate;
+    const auto rumbleCoefficient = std::exp(-twoPi * 15.0f / (float)rate);
+    const auto clickChance = p[tpCrackle] * 40.0f / (float)rate;              // Poisson rate up to 40 clicks/s
+    const auto clickLevel = dbGain(p[tpNoise] + 30), clickDecay = std::exp(-1.0f / (float)(.0007 * rate));
+    const auto base = (float)latency();
+    const auto size = (int)lines[0].size();
+    for (int i = 0; i < frames; ++i) {
+        const auto dryL = audio.getSample(0, i), dryR = audio.getSample(1, i);
+        dryDelay.push(dryL, dryR);
+        lines[0][(size_t)write] = dryL; lines[1][(size_t)write] = dryR;
+        const auto delay = base + wowDepth * (float)std::sin(wowPhase) + flutterDepth * (float)std::sin(flutterPhase);
+        wowPhase += wowStep; flutterPhase += flutterStep;
+        if (wowPhase > juce::MathConstants<double>::twoPi) wowPhase -= juce::MathConstants<double>::twoPi;
+        if (flutterPhase > juce::MathConstants<double>::twoPi) flutterPhase -= juce::MathConstants<double>::twoPi;
+        // Shared (mono) vinyl noises: rumble and crackle.
+        float shared = 0;
+        if (vinyl) {
+            rumble = rumbleCoefficient * rumble + (1 - rumbleCoefficient) * noise.uniform();
+            if ((noise.uniform() * .5f + .5f) < clickChance) {
+                const auto u = noise.uniform() * .5f + .5f;
+                crackleInput = (noise.uniform() > 0 ? 1.0f : -1.0f) * clickLevel * u * u * u;
+            }
+            crackle = clickDecay * crackle + crackleInput; crackleInput = 0;
+            const auto clicked = crackle - crackleHighpass;   // first difference: a sharp, bright click
+            crackleHighpass = crackle;
+            shared = rumble * noiseLevel * 40 + clicked;
+        }
+        for (int c = 0; c < 2; ++c) {
+            auto v = readCubic(lines[(size_t)c], write + 1, juce::jlimit(2.0f, (float)size - 3, delay + 1));
+            v = (std::tanh(drive * v + bias) - tb) * norm;
+            if (vinyl) v = wearHigh.process(c, wearLow.process(c, v));
+            else v = rolloff2.process(c, rolloff.process(c, headBump.process(c, v)));
+            v += hiss.process(c, noise.gaussianish() * noiseLevel) + shared;
+            const auto original = dryDelay.read(c, (int)base);
+            audio.setSample(c, i, original + mix * (v * output - original));
+        }
+        dryDelay.advance();
+        if (++write == size) write = 0;
+    }
+    noiseState = noise.state;
+}
+
+// ---------------- LFO shared by the auto filter and tremolo ----------------
+float lfoValue(int shape, double phase, uint32_t cycleSeed) noexcept {
+    const auto cycle = std::floor(phase);
+    const auto t = (float)(phase - cycle);
+    switch (shape) {
+        case 1: return 1 - 4 * std::abs(t - .5f);                                     // triangle, -1 at the cycle start
+        case 2: return std::tanh(8 * std::sin(twoPi * t)) / std::tanh(8.0f);          // square with 8x-softened edges
+        case 3: {                                                                      // seeded sample-and-hold
+            auto h = (uint32_t)(int64_t)cycle * 2654435761u ^ cycleSeed;
+            h ^= h << 13; h ^= h >> 17; h ^= h << 5;
+            return (float)(h >> 8) * (1.0f / 16777216.0f) * 2 - 1;
+        }
+        default: return std::sin(twoPi * t);
+    }
+}
+namespace {
+double cyclesPerSecond(bool sync, float rateHz, float division, double bpm) noexcept {
+    if (!sync) return rateHz;
+    return std::max(20.0, bpm) / 60.0 / delayDivisions[juce::jlimit(0, 11, (int)std::lround(division))];
+}
+}
+
+// ---------------- auto filter ----------------
+void AutoFilterDSP::prepare(double sampleRate, int) { rate = sampleRate; reset(); }
+void AutoFilterDSP::reset() noexcept { phase = 0; ic1 = {}; ic2 = {}; envelope = 0; reduction = {}; upward = {}; }
+void AutoFilterDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p, double bpm) noexcept {
+    const auto type = juce::jlimit(0, 3, (int)std::lround(p[afType]));
+    const auto shape = juce::jlimit(0, 3, (int)std::lround(p[afShape]));
+    const auto step = cyclesPerSecond(p[afSync] >= .5f, p[afRate], p[afDivision], bpm) / rate;
+    const auto k = 1 / std::max(.1f, p[afResonance]);
+    const auto drive = dbGain(p[afDrive]);
+    const auto attack = timeCoefficient(rate, p[afAttack]), release = timeCoefficient(rate, p[afRelease]);
+    const auto spread = p[afSpread] / 360.0f, mix = p[afMix];
+    const auto top = (float)rate * .45f;
+    float octavesNow = 0;
+    for (int i = 0; i < frames; ++i) {
+        const std::array<float, 2> x{audio.getSample(0, i), audio.getSample(1, i)};
+        envelope = follow(envelope, std::max(std::abs(x[0]), std::abs(x[1])), attack, release);
+        const auto envelopeAmount = juce::jlimit(0.0f, 1.0f, (toDb(envelope) + 60) / 60);   // 0 at -60 dBFS, 1 at 0 dBFS
+        for (int c = 0; c < 2; ++c) {
+            const auto octaves = p[afDepth] * lfoValue(shape, phase + c * spread, 0x51F0u) + p[afEnvelope] * envelopeAmount;
+            if (c == 0) octavesNow = octaves;
+            const auto cutoff = juce::jlimit(20.0f, top, p[afCutoff] * std::exp2(octaves));
+            const auto g = std::tan(juce::MathConstants<float>::pi * cutoff / (float)rate);
+            const auto a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+            const auto v0 = p[afDrive] > 0 ? std::tanh(drive * x[(size_t)c]) / drive : x[(size_t)c];
+            const auto v3 = v0 - ic2[(size_t)c];
+            const auto v1 = a1 * ic1[(size_t)c] + a2 * v3, v2 = ic2[(size_t)c] + a2 * ic1[(size_t)c] + a3 * v3;
+            ic1[(size_t)c] = 2 * v1 - ic1[(size_t)c]; ic2[(size_t)c] = 2 * v2 - ic2[(size_t)c];
+            const auto y = type == 0 ? v2 : type == 1 ? v0 - k * v1 - v2 : type == 2 ? k * v1 : v0 - k * v1;
+            audio.setSample(c, i, x[(size_t)c] + mix * (y - x[(size_t)c]));
+        }
+        phase += step;
+    }
+    for (auto* state : {&ic1, &ic2}) for (auto& v : *state) if (std::abs(v) < 1.e-15f) v = 0;
+    upward = {octavesNow, 0, 0, 0};
+}
+
+// ---------------- tremolo / auto-pan ----------------
+void TremoloDSP::prepare(double sampleRate, int) { rate = sampleRate; reset(); }
+void TremoloDSP::reset() noexcept { phase = 0; reduction = {}; }
+void TremoloDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p, double bpm) noexcept {
+    const bool pan = p[trmMode] >= .5f;
+    const auto shape = juce::jlimit(0, 2, (int)std::lround(p[trmShape]));
+    const auto step = cyclesPerSecond(p[trmSync] >= .5f, p[trmRate], p[trmDivision], bpm) / rate;
+    const auto depth = p[trmDepth], spread = p[trmSpread] / 360.0f;
+    float deepest = 0;
+    for (int i = 0; i < frames; ++i) {
+        if (pan) {
+            const auto position = depth * lfoValue(shape, phase, 0);
+            const auto left = position > 0 ? std::cos(position * juce::MathConstants<float>::halfPi) : 1.0f;
+            const auto right = position < 0 ? std::cos(-position * juce::MathConstants<float>::halfPi) : 1.0f;
+            audio.setSample(0, i, audio.getSample(0, i) * left);
+            audio.setSample(1, i, audio.getSample(1, i) * right);
+            deepest = std::max(deepest, -toDb(std::min(left, right)));
+        } else for (int c = 0; c < 2; ++c) {
+            const auto gain = 1 - depth * (1 + lfoValue(shape, phase + c * spread, 0)) * .5f;
+            audio.setSample(c, i, audio.getSample(c, i) * gain);
+            deepest = std::max(deepest, -toDb(gain));
+        }
+        phase += step;
+    }
+    reduction = {std::min(120.0f, deepest), 0, 0, 0};
+}
+
+// ---------------- lo-fi ----------------
+void LofiDSP::prepare(double sampleRate, int) { rate = sampleRate; reset(); }
+void LofiDSP::reset() noexcept { holdPhase = 1; held = {}; antiAlias.reset(); antiAlias2.reset(); reduction = {}; }
+void LofiDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    const auto target = std::min((double)p[lfRate], rate);
+    const auto step = target / rate;
+    const bool filtered = p[lfAntiAlias] >= .5f && target < rate * .9;
+    if (filtered) {
+        antiAlias.design(Biquad::lowPass, rate, std::min(target * .45, rate * .45), .54);
+        antiAlias2.design(Biquad::lowPass, rate, std::min(target * .45, rate * .45), 1.31);   // 4th-order Butterworth pair
+    }
+    const auto steps = std::exp2(std::max(0.0f, p[lfBits] - 1));
+    const bool quantise = p[lfBits] < 23.99f;
+    const auto drive = dbGain(p[lfDrive]), output = dbGain(p[lfOutput]), mix = p[lfMix];
+    for (int i = 0; i < frames; ++i) {
+        std::array<float, 2> x{audio.getSample(0, i), audio.getSample(1, i)}, v = x;
+        for (int c = 0; c < 2; ++c) {
+            if (p[lfDrive] > 0) v[(size_t)c] = std::tanh(drive * v[(size_t)c]) / drive;
+            if (filtered) v[(size_t)c] = antiAlias2.process(c, antiAlias.process(c, v[(size_t)c]));
+        }
+        holdPhase += step;
+        if (holdPhase >= 1) { holdPhase -= 1; held = v; }
+        for (int c = 0; c < 2; ++c) {
+            auto y = target < rate ? held[(size_t)c] : v[(size_t)c];
+            if (quantise) y = juce::jlimit(-1.0f, 1.0f, std::round(y * steps) / steps);
+            // (1 - mix) x + mix y: exact at both ends, so mix 1 keeps the held values bit-identical.
+            audio.setSample(c, i, (1 - mix) * x[(size_t)c] + mix * (y * output));
+        }
+    }
+}
 }

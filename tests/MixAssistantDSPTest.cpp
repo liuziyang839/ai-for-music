@@ -280,12 +280,79 @@ void testMaskingResonanceHoldoutAndAudition() {
           "radically mismatched reference must trigger low-confidence arrangementMismatchWarning");
 }
 
+void testVocalLevelingAndSibilance(double phraseSeconds, bool expectWideRange) {
+    // A lead vocal alternating loud and quiet phrases with 7 kHz sibilance bursts every 400 ms, over a
+    // soft pad. Long phrases give a wide short-term range (LRA), so the assistant should level it;
+    // the sibilance should be tamed either way.
+    const double sr = 48000.0;
+    const int n = (int)(sr * std::max(16.0, phraseSeconds * 4));
+    juce::AudioBuffer<float> vocal(2, n), pad(2, n);
+    std::mt19937 rng(7);
+    std::normal_distribution<double> nrm(0.0, 1.0);
+    double hp = 0, prev = 0;
+    for (int i = 0; i < n; ++i) {
+        const double t = i / sr;
+        const bool loud = std::fmod(t, 2 * phraseSeconds) < phraseSeconds;
+        const double phrase = loud ? 0.36 : 0.05;
+        double v = 0;
+        for (int h = 1; h <= 10; ++h) v += (0.12 / h) * std::sin(juce::MathConstants<double>::twoPi * 196.0 * h * t);
+        const double white = nrm(rng);
+        hp = 0.86 * (hp + white - prev); prev = white;   // high-passed noise: the "s"
+        const double sibilant = std::fmod(t, 0.4) < 0.06 ? 0.22 * hp : 0.0;
+        const double sample = phrase * v * 2.5 + (loud ? 1.0 : 0.3) * sibilant;
+        vocal.setSample(0, i, (float)sample); vocal.setSample(1, i, (float)sample);
+        const double padSample = 0.05 * std::sin(juce::MathConstants<double>::twoPi * 110.0 * t) + 0.005 * nrm(rng);
+        pad.setSample(0, i, (float)padSample); pad.setSample(1, i, (float)padSample);
+    }
+    MixSolveRequest req;
+    req.sampleRate = sr; req.goal = MixGoal::vocalFocus; req.maxEvaluations = 160; req.seed = 5;
+    TrackSolveInput tv, tp;
+    tv.trackId = "vox"; tv.name = "Lead Vocal"; tv.preFaderAudio = vocal;
+    tp.trackId = "pad"; tp.name = "Pad"; tp.preFaderAudio = pad;
+    req.tracks = {tv, tp};
+    const auto out = solveMixPlan(req);
+    const auto& before = out.trackReports[0].before;
+    const auto& after = out.trackReports[0].after;
+    bool compressor = false, deesser = false, multiband = false;
+    int lastOrder = -1;
+    const juce::StringArray chain{"afm_gate", "afm_spectral_eq", "afm_compressor", "afm_deesser", "afm_multiband", "afm_saturator"};
+    for (const auto& ch : out.changes) {
+        if (ch.trackId != "vox" || ch.actionKind != "insert_builtin") continue;
+        compressor |= ch.deviceType == "afm_compressor";
+        deesser |= ch.deviceType == "afm_deesser";
+        multiband |= ch.deviceType == "afm_multiband";
+        const int order = chain.indexOf(ch.deviceType);
+        check(order > lastOrder, "inserted devices must follow the simulated chain order");
+        lastOrder = order;
+    }
+    for (const auto& ch : out.changes) {
+        if (ch.trackId != "vox" || ch.actionKind != "plugin_param") continue;
+        for (const auto kind : {afm::builtin::DynamicsKind::compressor, afm::builtin::DynamicsKind::deesser})
+            if (ch.deviceType == afm::builtin::typeName(kind))
+                for (const auto& spec : afm::builtin::parameterSpecs(kind))
+                    if (ch.parameterId == spec.id)
+                        check(ch.afterValue >= spec.minimum && ch.afterValue <= spec.maximum, "emitted value inside its range");
+    }
+    std::cout << "  vocal: LRA " << before.lraLu << " -> " << after.lraLu << " LU, air " << before.bandRelDb[5]
+              << " -> " << after.bandRelDb[5] << " dB, compressor " << compressor << ", multiband " << multiband << ", de-esser " << deesser << std::endl;
+    check(deesser, "a sibilant vocal must get a de-esser");
+    // The objective scores the whole mix and keeps some dynamics, so it picks the compressor only when that
+    // improves the total; a wide-range vocal must still get some dynamics control that narrows its LRA.
+    if (expectWideRange) check((compressor || multiband) && after.lraLu < before.lraLu - 0.5,
+                               "a vocal with a wide loudness range must get dynamics control that narrows it");
+    check(!(compressor && multiband), "never both a compressor and a multiband on one track");
+    if (compressor) check(after.lraLu < before.lraLu - 0.5, "the compressor must narrow the vocal's loudness range");
+    if (deesser) check(after.bandRelDb[5] < before.bandRelDb[5], "the de-esser must lower the vocal's 6-18 kHz share");
+}
+
 } // namespace
 
 int main() {
     testNumericalEdgeCases();
     testKick808PhaseAndPolarity();
     testMaskingResonanceHoldoutAndAudition();
+    testVocalLevelingAndSibilance(1.5, false);
+    testVocalLevelingAndSibilance(5.0, true);
     std::cout << "PASS MixAssistantDSP: numerical, BS.1770-4, Kick-808 phase/polarity, directional masking, "
                  "resonance, holdout, M04 pruning, reference mismatch, determinism, and static A/B compensation\n";
     return 0;

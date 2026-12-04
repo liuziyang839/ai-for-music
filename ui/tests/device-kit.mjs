@@ -6,7 +6,8 @@ import { build } from "esbuild";
 const require = createRequire(import.meta.url);
 const stubs = {
   store: `export const useStore = Object.assign((selector) => selector({}), { getState: () => ({ toast() {} }) });
-    export const backend = { native: false, request: async () => ({ ok: true }) }; export const refreshSession = async () => {};`,
+    export const backend = { native: false, request: async () => ({ ok: true }), dialog: async () => null };
+    export const refreshSession = async () => {}; export const cmd = async () => undefined;`,
   canvas: `export const useCanvas = () => ({ current: null }); export const dragPointer = () => () => {};`,
 };
 async function bundle(path) {
@@ -52,7 +53,8 @@ assert.equal(kit.formatDb(-130), "−∞");
 assert.equal(kit.formatDb(1.234), "+1.2");
 
 const panels = await bundle("../src/components/device/DynamicsPanels.tsx");
-for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq"]) {
+for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq",
+  "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi"]) {
   assert.ok(panels.isDynamicsType(type), type);
   assert.ok(panels.DYNAMICS_WIDTH[type] > 0, `${type} has a docked width`);
 }
@@ -83,4 +85,14 @@ assert.equal(effects.delayMs(true, 100, 8, 120), 500, "1/4 at 120 bpm");
 near(effects.delayMs(true, 100, 6, 120), 375, 1e-9, "1/8 dotted at 120 bpm");
 assert.equal(effects.delayMs(false, 333, 8, 120), 333, "free time ignores tempo");
 assert.equal(effects.delayMs(true, 0, 11, 30), 4000, "clamped to 4 s");
+// Display curves for the batch-2 panels: RBJ biquads and the auto filter's SVF.
+near(effects.biquadDb("peak", 1000, 1, 6, 1000), 6, 1e-6, "RBJ peak reaches its gain at f0");
+near(effects.biquadDb("lowShelf", 1000, Math.SQRT1_2, 12, 20), 12, .1, "RBJ low shelf reaches its gain far below");
+near(effects.biquadDb("lowPass", 1000, Math.SQRT1_2, 0, 1000), -3.0103, .01, "RBJ Butterworth low-pass is -3 dB at f0");
+near(effects.svfDb(0, 1000, Math.SQRT1_2, 1000), -3.0103, 1e-6, "SVF low-pass -3 dB at the cutoff (Q 0.707)");
+near(effects.svfDb(2, 1000, 4, 1000), 0, 1e-9, "SVF band-pass unity at the centre");
+assert.ok(effects.svfDb(3, 1000, 2, 1000) < -100, "SVF notch nulls the centre");
+near(effects.lfoValue(0, .25), 1, 1e-12, "sine LFO peaks at a quarter cycle");
+near(effects.lfoValue(1, 0), -1, 1e-12, "triangle starts at -1");
+assert.ok([0, 1, 2, 3, 4].every((cycle) => Math.abs(effects.lfoValue(3, cycle + .3)) <= 1), "sample-and-hold stays in range");
 console.log("Device kit formatting, log scaling, normalisation and dynamics panel registry passed");

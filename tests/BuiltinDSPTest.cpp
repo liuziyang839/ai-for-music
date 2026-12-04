@@ -1,4 +1,5 @@
 #include "../src/BuiltinDynamicsDSP.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "../src/BuiltinAnalysisDSP.h"
 #include <iostream>
 #include <stdexcept>
@@ -41,6 +42,19 @@ var runDynamics(const var& request) {
     timings.reserve((size_t)(frames / blockSize + 1));
     DynamicsDSP processor(kind);
     processor.prepare(rate, blockSize);
+    if (kind == DynamicsKind::convolution && request.hasProperty("impulse")) {
+        // An impulse response file for source 0 ("loaded file"), built exactly as the host builds it.
+        AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<AudioFormatReader> reader{formats.createReaderFor(File(request["impulse"].toString()))};
+        check(reader != nullptr && reader->lengthInSamples > 0, "Could not read the impulse response file");
+        const auto length = (int)std::min<int64>(reader->lengthInSamples, (int64)(ConvolutionDSP::maximumSeconds * reader->sampleRate));
+        AudioBuffer<float> impulse((int)std::min(2u, reader->numChannels), length);
+        reader->read(&impulse, 0, length, 0, true, true);
+        auto& convolver = processor.convolver();
+        convolver.offlineBuilds = false;
+        convolver.offer(ConvolutionDSP::build(values, &impulse, reader->sampleRate, rate, "file"));
+    }
     const auto ticksPerSecond = Time::getHighResolutionTicksPerSecond();
     std::array<float, 4> reduction{}, upward{};
     for (int offset = 0; offset < frames; offset += blockSize) {
@@ -154,8 +168,40 @@ var runAnalysis(const var& request) {
     }
     return result;
 }
+var specsOf(std::span<const ParameterSpec> specs) {
+    Array<var> rows;
+    for (const auto& spec : specs) {
+        Array<var> choices;
+        for (const auto& option : StringArray::fromTokens(String::fromUTF8(spec.choices), "|", "")) choices.add(option);
+        auto* row = new DynamicObject();
+        row->setProperty("id", spec.id); row->setProperty("name", String::fromUTF8(spec.name));
+        row->setProperty("minimum", spec.minimum); row->setProperty("maximum", spec.maximum);
+        row->setProperty("default", spec.initial); row->setProperty("step", spec.step);
+        row->setProperty("unit", String::fromUTF8(spec.unit)); row->setProperty("choices", choices);
+        rows.add(var(row));
+    }
+    return rows;
+}
+/** {"devices": {type: {"name", "latencyNote", "parameters": [...]}}} for every built-in effect this fixture runs. */
+var describe() {
+    auto* devices = new DynamicObject();
+    for (const auto kind : allDynamicsKinds) {
+        auto* device = new DynamicObject();
+        device->setProperty("name", String::fromUTF8(displayName(kind)));
+        device->setProperty("parameters", specsOf(parameterSpecs(kind)));
+        devices->setProperty(typeName(kind), var(device));
+    }
+    auto* equaliser = new DynamicObject();
+    equaliser->setProperty("name", String::fromUTF8(analysisDisplayName(AnalysisKind::equaliser)));
+    equaliser->setProperty("parameters", specsOf(analysisParameterSpecs(AnalysisKind::equaliser)));
+    devices->setProperty(analysisTypeName(AnalysisKind::equaliser), var(equaliser));
+    auto* result = new DynamicObject();
+    result->setProperty("devices", var(devices));
+    return var(result);
+}
 var run(const var& request) {
     const auto type = request["type"].toString();
+    if (type == "describe") return describe();
     if (type == "afm_sampler" || type == "afm_drum_machine") return runSamplerFixture(request);
     if (type == analysisTypeName(AnalysisKind::equaliser) || type == analysisTypeName(AnalysisKind::loudness)
         || type == analysisTypeName(AnalysisKind::spectrum)) return runAnalysis(request);

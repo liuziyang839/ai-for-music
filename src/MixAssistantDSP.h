@@ -172,6 +172,12 @@ struct TrackSolveInput {
     builtin::Values existingSaturatorValues = builtin::defaultValues(builtin::DynamicsKind::saturator);
     bool saturatorAutomatedOrMacro = false;
 
+    // An existing compressor or de-esser on the track means the assistant does not add another one.
+    juce::String existingCompressorId;
+    bool compressorAutomatedOrMacro = false;
+    juce::String existingDeesserId;
+    bool deesserAutomatedOrMacro = false;
+
     std::vector<SendSnapshot> sends;
 
     // Stereo post-insert, pre-fader buffer at sampleRate.
@@ -231,7 +237,7 @@ struct MixParameterChange {
     juce::String trackName;
     juce::String actionKind;   // track_polarity, track_gain, track_pan, send_level, insert_builtin, plugin_param
     juce::String category;     // phase, gain_staging, eq, masking, resonance, dynamics, spatial, mastering
-    juce::String deviceType;   // afm_spectral_eq, afm_gate, afm_multiband, afm_saturator, afm_limiter
+    juce::String deviceType;   // afm_spectral_eq, afm_gate, afm_compressor, afm_deesser, afm_multiband, afm_saturator, afm_limiter
     juce::String deviceId;     // existing plugin ID or empty if inserted by groupId
     juce::String returnId;     // for send_level
     juce::String parameterId;

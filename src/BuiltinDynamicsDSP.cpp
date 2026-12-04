@@ -140,6 +140,74 @@ constexpr ParameterSpec dynamicEqParameters[]{
     {"output", "输出", -24, 12, 0, 0, "dB"},
 };
 #undef AFM_DEQ_BAND
+constexpr ParameterSpec ampParameters[]{
+    {"model", "前级", 0, 2, 1, 1, "", "清音|轻失真|高增益"},
+    {"gain", "增益", 0, 48, 18, 0, "dB"},
+    {"bass", "低音", -12, 12, 0, 0, "dB"},
+    {"mid", "中音", -12, 12, 0, 0, "dB"},
+    {"treble", "高音", -12, 12, 0, 0, "dB"},
+    {"presence", "临场感", 0, 12, 3, 0, "dB"},
+    {"cabinet", "箱体", 0, 3, 2, 1, "", "关闭|1x12 开背|2x12|4x12"},
+    {"output", "输出", -36, 12, -6, 0, "dB"},
+    {"mix", "干湿比", 0, 1, 1},
+};
+constexpr ParameterSpec tapeParameters[]{
+    {"mode", "类型", 0, 1, 0, 1, "", "磁带|黑胶"},
+    {"drive", "驱动", 0, 24, 6, 0, "dB"},
+    {"speed", "带速", 0, 2, 1, 1, "", "7.5 ips|15 ips|30 ips"},
+    {"wow", "抖晃（慢）", 0, 1, .2f},
+    {"flutter", "抖晃（快）", 0, 1, .2f},
+    {"noise", "底噪", -96, -30, -72, 0, "dB"},
+    {"crackle", "爆豆", 0, 1, .3f},
+    {"wear", "磨损", 0, 1, .3f},
+    {"seed", "随机种子", 0, 999, 1, 1},
+    {"output", "输出", -24, 12, 0, 0, "dB"},
+    {"mix", "干湿比", 0, 1, 1},
+};
+constexpr ParameterSpec autoFilterParameters[]{
+    {"type", "类型", 0, 3, 0, 1, "", "低通|高通|带通|陷波"},
+    {"cutoff", "截止频率", 20, 20000, 1000, 0, "Hz"},
+    {"resonance", "共振 Q", .5f, 12, .7071f},
+    {"drive", "驱动", 0, 24, 0, 0, "dB"},
+    {"rate", "LFO 速度", .01f, 20, 1, 0, "Hz"},
+    {"sync", "LFO 同步", 0, 1, 0, 1, "", "关闭|开启"},
+    {"division", "LFO 音符", 0, 11, 8, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"},
+    {"shape", "LFO 波形", 0, 3, 0, 1, "", "正弦|三角|方波|随机阶梯"},
+    {"depth", "LFO 深度", 0, 4, 1, 0, "oct"},
+    {"spread", "立体声相位差", 0, 180, 0, 0, "°"},
+    {"envelope", "包络量", -4, 4, 0, 0, "oct"},
+    {"attack", "包络启动", .1f, 100, 5, 0, "ms"},
+    {"release", "包络释放", 5, 1000, 150, 0, "ms"},
+    {"mix", "干湿比", 0, 1, 1},
+};
+constexpr ParameterSpec tremoloParameters[]{
+    {"mode", "模式", 0, 1, 0, 1, "", "颤音|自动声像"},
+    {"rate", "速度", .05f, 20, 4, 0, "Hz"},
+    {"sync", "同步速度", 0, 1, 0, 1, "", "关闭|开启"},
+    {"division", "音符", 0, 11, 5, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"},
+    {"depth", "深度", 0, 1, .5f},
+    {"shape", "波形", 0, 2, 0, 1, "", "正弦|三角|方波"},
+    {"spread", "立体声相位差", 0, 180, 0, 0, "°"},
+};
+constexpr ParameterSpec lofiParameters[]{
+    {"bits", "位深", 1, 24, 8, 0, "bit"},
+    {"rate", "采样率", 500, 48000, 11025, 0, "Hz"},
+    {"antiAlias", "抗混叠", 0, 1, 0, 1, "", "关闭|开启"},
+    {"drive", "驱动", 0, 24, 0, 0, "dB"},
+    {"output", "输出", -24, 12, 0, 0, "dB"},
+    {"mix", "干湿比", 0, 1, 1},
+};
+constexpr ParameterSpec convolutionParameters[]{
+    {"source", "脉冲响应", 0, 4, 2, 1, "", "载入的文件|小房间|中厅|大厅|板式"},
+    {"length", "长度", 10, 100, 100, 0, "%"},
+    {"reverse", "反向", 0, 1, 0, 1, "", "关闭|开启"},
+    {"predelay", "预延迟", 0, 250, 0, 0, "ms"},
+    {"lowCut", "湿声低切", 20, 1000, 20, 0, "Hz"},
+    {"highCut", "湿声高切", 1000, 20000, 20000, 0, "Hz"},
+    {"width", "宽度", 0, 1, 1},
+    {"gain", "湿声增益", -24, 12, 0, 0, "dB"},
+    {"mix", "干湿比", 0, 1, .25f},
+};
 
 // Numerical coefficients from ITU-R BS.1770-4 Annex 2, page 17.
 // https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf
@@ -175,6 +243,12 @@ std::span<const ParameterSpec> parameterSpecs(DynamicsKind kind) {
         case DynamicsKind::modulation: return modulationParameters;
         case DynamicsKind::utility: return utilityParameters;
         case DynamicsKind::dynamicEq: return dynamicEqParameters;
+        case DynamicsKind::convolution: return convolutionParameters;
+        case DynamicsKind::amp: return ampParameters;
+        case DynamicsKind::tape: return tapeParameters;
+        case DynamicsKind::autoFilter: return autoFilterParameters;
+        case DynamicsKind::tremolo: return tremoloParameters;
+        case DynamicsKind::lofi: return lofiParameters;
     }
     return {};
 }
@@ -199,6 +273,12 @@ const char* typeName(DynamicsKind kind) {
         case DynamicsKind::modulation: return "afm_modulation";
         case DynamicsKind::utility: return "afm_utility";
         case DynamicsKind::dynamicEq: return "afm_dynamic_eq";
+        case DynamicsKind::convolution: return "afm_convolution";
+        case DynamicsKind::amp: return "afm_amp";
+        case DynamicsKind::tape: return "afm_tape";
+        case DynamicsKind::autoFilter: return "afm_auto_filter";
+        case DynamicsKind::tremolo: return "afm_tremolo";
+        case DynamicsKind::lofi: return "afm_lofi";
     }
     return "";
 }
@@ -217,6 +297,12 @@ const char* displayName(DynamicsKind kind) {
         case DynamicsKind::modulation: return "调制";
         case DynamicsKind::utility: return "工具";
         case DynamicsKind::dynamicEq: return "动态均衡";
+        case DynamicsKind::convolution: return "卷积混响";
+        case DynamicsKind::amp: return "吉他箱头";
+        case DynamicsKind::tape: return "磁带与黑胶";
+        case DynamicsKind::autoFilter: return "自动滤波";
+        case DynamicsKind::tremolo: return "颤音与自动声像";
+        case DynamicsKind::lofi: return "Lo-Fi";
     }
     return "";
 }
@@ -622,6 +708,12 @@ void DynamicsDSP::prepare(double rate, int blockSize) {
         case DynamicsKind::modulation: modulation.prepare(rate, blockSize); break;
         case DynamicsKind::utility: utility.prepare(rate, blockSize); break;
         case DynamicsKind::dynamicEq: dynamicEq.prepare(rate, blockSize); break;
+        case DynamicsKind::convolution: convolution.prepare(rate, blockSize); break;
+        case DynamicsKind::amp: amp.prepare(rate, blockSize); break;
+        case DynamicsKind::tape: tape.prepare(rate, blockSize); break;
+        case DynamicsKind::autoFilter: autoFilter.prepare(rate, blockSize); break;
+        case DynamicsKind::tremolo: tremolo.prepare(rate, blockSize); break;
+        case DynamicsKind::lofi: lofi.prepare(rate, blockSize); break;
     }
 }
 void DynamicsDSP::reset() noexcept {
@@ -639,6 +731,12 @@ void DynamicsDSP::reset() noexcept {
         case DynamicsKind::modulation: modulation.reset(); break;
         case DynamicsKind::utility: utility.reset(); break;
         case DynamicsKind::dynamicEq: dynamicEq.reset(); break;
+        case DynamicsKind::convolution: convolution.reset(); break;
+        case DynamicsKind::amp: amp.reset(); break;
+        case DynamicsKind::tape: tape.reset(); break;
+        case DynamicsKind::autoFilter: autoFilter.reset(); break;
+        case DynamicsKind::tremolo: tremolo.reset(); break;
+        case DynamicsKind::lofi: lofi.reset(); break;
     }
 }
 int DynamicsDSP::latency(const Values& p) const noexcept {
@@ -646,6 +744,9 @@ int DynamicsDSP::latency(const Values& p) const noexcept {
         case DynamicsKind::limiter: return limiter.latency(p);
         case DynamicsKind::gate: return gate.latency(p);
         case DynamicsKind::saturator: return saturator.latency(p);
+        case DynamicsKind::convolution: return ConvolutionDSP::partition;
+        case DynamicsKind::amp: return amp.latency();
+        case DynamicsKind::tape: return tape.latency();
         default: return 0;
     }
 }
@@ -666,6 +767,12 @@ void DynamicsDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuff
         case DynamicsKind::modulation: modulation.process(audio, frames, p); break;
         case DynamicsKind::utility: utility.process(audio, frames, p); break;
         case DynamicsKind::dynamicEq: dynamicEq.process(audio, sidechain, frames, p); break;
+        case DynamicsKind::convolution: convolution.process(audio, frames, p); break;
+        case DynamicsKind::amp: amp.process(audio, frames, p); break;
+        case DynamicsKind::tape: tape.process(audio, frames, p); break;
+        case DynamicsKind::autoFilter: autoFilter.process(audio, frames, p, tempo); break;
+        case DynamicsKind::tremolo: tremolo.process(audio, frames, p, tempo); break;
+        case DynamicsKind::lofi: lofi.process(audio, frames, p); break;
     }
 }
 std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
@@ -683,6 +790,12 @@ std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
         case DynamicsKind::modulation: return modulation.reduction;
         case DynamicsKind::utility: return utility.reduction;
         case DynamicsKind::dynamicEq: return dynamicEq.reduction;
+        case DynamicsKind::convolution: return convolution.reduction;
+        case DynamicsKind::amp: return amp.reduction;
+        case DynamicsKind::tape: return tape.reduction;
+        case DynamicsKind::autoFilter: return autoFilter.reduction;
+        case DynamicsKind::tremolo: return tremolo.reduction;
+        case DynamicsKind::lofi: return lofi.reduction;
     }
     return {};
 }

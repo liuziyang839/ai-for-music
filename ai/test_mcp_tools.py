@@ -737,7 +737,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 262)
+        self.assertEqual(len(tools), 263)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1055,7 +1055,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 262)
+                self.assertEqual(len(tools), 263)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1943,6 +1943,13 @@ class ToolTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ToolError):
                 self.tool("set_plugin_parameters", instance_id="p1", values=values)
         self.assertEqual(len(self.mutations()), 3)
+
+    def test_load_impulse_response_shape(self):
+        self.tool("load_impulse_response", instance_id="p1", path="C:/Impulses/Hall.wav")
+        self.assertEqual([call.args for call in self.mutations()],
+                         [("plugin.state_set", {"instanceId": "p1", "properties": {"impulse": "C:/Impulses/Hall.wav"}})])
+        with self.assertRaises(ToolError):
+            self.tool("load_impulse_response", instance_id="p1", path="relative/Hall.wav")
 
     def test_history_and_save_shapes(self):
         for action in ["undo", "redo"]:
@@ -3015,7 +3022,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 262)
+                self.assertEqual(len(tools.tools), 263)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

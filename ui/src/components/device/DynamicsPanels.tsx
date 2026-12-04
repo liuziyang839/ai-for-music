@@ -13,16 +13,19 @@ import {
 import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 import { latencyText, useHistory } from "./history";
 import { CompressorPanel, DeesserPanel, ImagerPanel, ReverbPanel, TransientPanel } from "./MixingPanels";
-import { DelayPanel, DynamicEqPanel, ModulationPanel, UtilityPanel } from "./EffectsPanels";
+import { AmpPanel, AutoFilterPanel, ConvolutionPanel, DelayPanel, DynamicEqPanel, LofiPanel, ModulationPanel, TapePanel,
+  TremoloPanel, UtilityPanel } from "./EffectsPanels";
 
 export type PanelProps = { ctx: DeviceContext; params: Param[]; telemetry: BuiltinTelemetry | null };
 
 export const DYNAMICS_TYPES = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser",
-  "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq"] as const;
+  "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq",
+  "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi"] as const;
 export const isDynamicsType = (type?: string) => (DYNAMICS_TYPES as readonly string[]).includes(type ?? "");
 export const DYNAMICS_WIDTH: Record<string, number> = { afm_limiter: 680, afm_gate: 820, afm_saturator: 640, afm_multiband: 900,
   afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1000,
-  afm_delay: 1040, afm_modulation: 900, afm_utility: 720, afm_dynamic_eq: 980 };
+  afm_delay: 1040, afm_modulation: 900, afm_utility: 720, afm_dynamic_eq: 980,
+  afm_convolution: 1020, afm_amp: 1040, afm_tape: 1000, afm_auto_filter: 1080, afm_tremolo: 760, afm_lofi: 700 };
 
 export function DynamicsPanel(props: PanelProps) {
   switch (props.ctx.plugin.builtinType) {
@@ -39,6 +42,12 @@ export function DynamicsPanel(props: PanelProps) {
     case "afm_modulation": return <ModulationPanel {...props} />;
     case "afm_utility": return <UtilityPanel {...props} />;
     case "afm_dynamic_eq": return <DynamicEqPanel {...props} />;
+    case "afm_convolution": return <ConvolutionPanel {...props} />;
+    case "afm_amp": return <AmpPanel {...props} />;
+    case "afm_tape": return <TapePanel {...props} />;
+    case "afm_auto_filter": return <AutoFilterPanel {...props} />;
+    case "afm_tremolo": return <TremoloPanel {...props} />;
+    case "afm_lofi": return <LofiPanel {...props} />;
     default: return null;
   }
 }

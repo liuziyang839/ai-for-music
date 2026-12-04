@@ -3,6 +3,7 @@
 // control where that is natural), then grouped knobs in physical units.
 import { useState } from "react";
 import { useCanvas } from "../../lib/canvas";
+import { backend, cmd } from "../../store";
 import type { PanelProps } from "./DynamicsPanels";
 import { useDisplayDrag } from "./gesture";
 import { DeviceKnob, Group, logPosition, logValue, normalize, paramMap, Readout, Segmented, Toggle, valueOf } from "./kit";
@@ -255,6 +256,308 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
           <DeviceKnob ctx={ctx} param={p("release")} label="释放" scale="log" size="s" />
           <DeviceKnob ctx={ctx} param={p("output")} label="输出" bipolar size="s" /></div></Group>
       </div>
+    </div>
+  </div>;
+}
+
+
+// ---------------- shared helpers for the batch-2 panels ----------------
+type Telemetry = Record<string, unknown> | null;
+const field = <T,>(telemetry: unknown, key: string) => (telemetry as Telemetry)?.[key] as T | undefined;
+/** |H| in dB of an RBJ-cookbook biquad at f (mirrors Biquad::design in src/BuiltinMixingDSP.cpp). */
+export function biquadDb(type: "lowPass" | "highPass" | "peak" | "lowShelf" | "highShelf", f0: number, q: number, gainDb: number, f: number, rate = 48000) {
+  const w = 2 * Math.PI * Math.min(f0, rate * .49) / rate, cos = Math.cos(w), alpha = Math.sin(w) / (2 * q), A = 10 ** (gainDb / 40);
+  const beta = 2 * Math.sqrt(A) * alpha;
+  let n: number[], d: number[];
+  switch (type) {
+    case "lowPass": n = [(1 - cos) / 2, 1 - cos, (1 - cos) / 2]; d = [1 + alpha, -2 * cos, 1 - alpha]; break;
+    case "highPass": n = [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2]; d = [1 + alpha, -2 * cos, 1 - alpha]; break;
+    case "peak": n = [1 + alpha * A, -2 * cos, 1 - alpha * A]; d = [1 + alpha / A, -2 * cos, 1 - alpha / A]; break;
+    case "lowShelf": n = [A * ((A + 1) - (A - 1) * cos + beta), 2 * A * ((A - 1) - (A + 1) * cos), A * ((A + 1) - (A - 1) * cos - beta)];
+      d = [(A + 1) + (A - 1) * cos + beta, -2 * ((A - 1) + (A + 1) * cos), (A + 1) + (A - 1) * cos - beta]; break;
+    default: n = [A * ((A + 1) + (A - 1) * cos + beta), -2 * A * ((A - 1) + (A + 1) * cos), A * ((A + 1) + (A - 1) * cos - beta)];
+      d = [(A + 1) - (A - 1) * cos + beta, 2 * ((A - 1) - (A + 1) * cos), (A + 1) - (A - 1) * cos - beta];
+  }
+  const t = 2 * Math.PI * f / rate;
+  const magnitude = (c: number[]) => Math.hypot(c[0] + c[1] * Math.cos(t) + c[2] * Math.cos(2 * t), -(c[1] * Math.sin(t) + c[2] * Math.sin(2 * t)));
+  return 20 * Math.log10(magnitude(n) / magnitude(d));
+}
+/** |H| in dB of the auto filter's Simper SVF (0 low-pass, 1 high-pass, 2 band-pass, 3 notch). */
+export function svfDb(type: number, cutoff: number, q: number, f: number, rate = 48000) {
+  const s = Math.tan(Math.PI * Math.min(f, rate * .499) / rate) / Math.tan(Math.PI * Math.min(cutoff, rate * .45) / rate), k = 1 / q;
+  const denominator = Math.hypot(1 - s * s, k * s);
+  const numerator = type === 0 ? 1 : type === 1 ? s * s : type === 2 ? k * s : Math.abs(1 - s * s);
+  return 20 * Math.log10(Math.max(1e-9, numerator) / denominator);
+}
+/** Mirrors lfoValue in src/BuiltinMixingDSP.cpp (shape 3, sample-and-hold, uses the same xorshift hash). */
+export function lfoValue(shape: number, phase: number, seed = 0) {
+  const cycle = Math.floor(phase), t = phase - cycle;
+  if (shape === 1) return 1 - 4 * Math.abs(t - .5);
+  if (shape === 2) return Math.tanh(8 * Math.sin(2 * Math.PI * t)) / Math.tanh(8);
+  if (shape === 3) {
+    let h = (Math.imul(cycle >>> 0, 2654435761) ^ seed) >>> 0;
+    h = (h ^ (h << 13)) >>> 0; h = (h ^ (h >>> 17)) >>> 0; h = (h ^ (h << 5)) >>> 0;
+    return (h >>> 8) / 16777216 * 2 - 1;
+  }
+  return Math.sin(2 * Math.PI * t);
+}
+function frequencyCurve(g: CanvasRenderingContext2D, w: number, h: number, response: (f: number) => number, span = 24, dashed?: (f: number) => number) {
+  const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - Math.max(-span, Math.min(span, db)) / span * (h / 2 - 12);
+  drawFrequencyGrid(g, w, h, x, 20000);
+  g.strokeStyle = token("--dev-grid-strong"); g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
+  const trace = (fn: (f: number) => number) => Array.from({ length: 241 }, (_, i): [number, number] => { const f = logValue(i / 240, 20, 20000); return [x(f), y(fn(f))]; });
+  if (dashed) { g.setLineDash([3, 3]); g.strokeStyle = token("--dev-grid-strong"); g.lineWidth = 1.5; if (tracePath(g, trace(dashed))) g.stroke(); g.setLineDash([]); }
+  g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
+  const points = trace(response);
+  if (tracePath(g, points)) g.stroke();
+}
+
+// ---------------- convolution reverb ----------------
+export function ConvolutionPanel({ ctx, params, telemetry }: PanelProps) {
+  const p = paramMap(params);
+  const source = Math.round(valueOf(p("source"), 2));
+  const envelope = field<number[]>(telemetry, "impulseEnvelopeDb") ?? [];
+  const seconds = field<number>(telemetry, "impulseSeconds") ?? 0, file = field<string>(telemetry, "impulseFile") ?? "";
+  const [error, setError] = useState("");
+  const canvas = useCanvas((g, w, h) => {
+    const top = 12, plot = h - top - 16, y = (db: number) => top + Math.min(1, -db / 72) * plot;
+    for (const db of [0, -24, -48, -72]) {
+      g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
+      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(`${db} dB`, 4, y(db) - 2);
+    }
+    if (!envelope.length) { g.fillStyle = token("--dev-axis"); g.fillText("没有脉冲响应：选择内置空间或载入文件", 8, h / 2); return; }
+    const points = envelope.map((db, i): [number, number] => [i / (envelope.length - 1) * w, y(db)]);
+    g.fillStyle = token("--dev-curve-fill");
+    if (tracePath(g, [[0, y(-72)], ...points, [w, y(-72)]])) g.fill();
+    g.strokeStyle = token("--dev-curve"); g.lineWidth = 1.5;
+    if (tracePath(g, points)) g.stroke();
+    g.fillStyle = token("--dev-axis"); g.fillText(`${seconds.toFixed(2)} s`, w - 44, h - 4);
+  }, { signature: () => [envelope.length, envelope[0], envelope[envelope.length >> 1], seconds] });
+  const load = async () => {
+    const path = await backend.dialog("import_audio", "选择脉冲响应文件（WAV / AIFF / FLAC）");
+    if (!path) return;
+    setError("");
+    const result = await cmd("plugin.state_set", { instanceId: ctx.plugin.id, properties: { impulse: path } });
+    if (result === undefined) setError("无法载入这个文件");
+    await ctx.reload();
+  };
+  const names = ["载入的文件", "小房间", "中厅", "大厅", "板式"];
+  return <div className="dev-body">
+    <div className="dev-display" aria-label="脉冲响应包络">
+      <canvas ref={canvas} />
+      <span className="dev-tag">{source === 0 ? (file || "未载入文件") : names[source]}{error ? ` · ${error}` : ""}</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="脉冲响应"><Segmented ctx={ctx} param={p("source")} labels={["文件", "小房间", "中厅", "大厅", "板式"]} />
+        <div className="dev-row"><button type="button" className="dev-toggle" onClick={() => void load()}>载入文件…</button>
+          <Toggle ctx={ctx} param={p("reverse")} label="反向" /></div></Group>
+      <Group title="形状"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("length")} label="长度" size="s" />
+        <DeviceKnob ctx={ctx} param={p("predelay")} label="预延迟" size="s" /></div></Group>
+      <Group title="湿声"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("lowCut")} label="低切" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={p("highCut")} label="高切" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={p("width")} label="宽度" size="s" />
+        <DeviceKnob ctx={ctx} param={p("gain")} label="增益" bipolar size="s" /></div></Group>
+      <Group title="输出"><DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="l" /></Group>
+    </div>
+  </div>;
+}
+
+// ---------------- guitar amp ----------------
+const tube = (x: number) => x >= 0 ? Math.tanh(x) : Math.tanh(1.4 * x) / 1.4;
+export function AmpPanel({ ctx, params }: PanelProps) {
+  const p = paramMap(params);
+  const drag = useDisplayDrag(ctx);
+  const gainParam = drag.view(p("gain"));
+  const model = Math.round(valueOf(p("model"), 1)), gain = 10 ** (valueOf(gainParam, 18) / 20);
+  const cab = Math.round(valueOf(p("cabinet"), 2));
+  const canvas = useCanvas((g, w, h) => {
+    // Left: preamp transfer curve (DC view, interstage filters ignored). Right: tone stack + cabinet response.
+    const side = Math.min(h, w * .38);
+    const x = (v: number) => (v + 1) / 2 * side, y = (v: number) => (1 - (v + 1) / 2) * h;
+    g.strokeStyle = token("--dev-grid"); g.lineWidth = 1;
+    for (const v of [-1, 0, 1]) { g.beginPath(); g.moveTo(x(v), 0); g.lineTo(x(v), h); g.stroke(); g.beginPath(); g.moveTo(0, y(v)); g.lineTo(side, y(v)); g.stroke(); }
+    const shape = (v: number) => model === 0 ? 1.5 * Math.tanh(v / 1.5) : model === 1 ? tube(2.2 * tube(v)) : tube(3 * tube(2.2 * tube(v)));
+    const points: [number, number][] = [];
+    for (let i = 0; i <= 160; i++) { const input = -1 + i / 80; points.push([x(input), y(Math.max(-1.05, Math.min(1.05, shape(input * gain * .3))))]); }
+    g.strokeStyle = token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, points)) g.stroke();
+    const left = side + 12;
+    g.save(); g.translate(left, 0);
+    const cabinets: [Parameters<typeof biquadDb>[0], number, number, number][][] = [
+      [["highPass", 90, .7, 0], ["peak", 1800, 1, 3], ["lowPass", 5500, .7, 0], ["lowPass", 7000, .6, 0]],
+      [["highPass", 80, .7, 0], ["peak", 2200, 1.2, 4], ["lowPass", 5000, .7, 0], ["lowPass", 6000, .6, 0]],
+      [["highPass", 70, 1.1, 0], ["peak", 2500, 1.5, 5], ["lowPass", 4500, .8, 0], ["lowPass", 5000, .6, 0]]];
+    const response = (f: number) => biquadDb("lowShelf", 120, .7, valueOf(p("bass")), f) + biquadDb("peak", 750, .7, valueOf(p("mid")), f)
+      + biquadDb("highShelf", 3200, .7, valueOf(p("treble")), f) + biquadDb("highShelf", 5000, .7, valueOf(p("presence"), 3), f)
+      + (cab > 0 ? cabinets[cab - 1].reduce((sum, [type, f0, q, gainDb]) => sum + biquadDb(type, f0, q, gainDb, f), 0) : 0);
+    frequencyCurve(g, w - left, h, response, 30);
+    g.restore();
+  }, { signature: () => [model, gain, cab, valueOf(p("bass")), valueOf(p("mid")), valueOf(p("treble")), valueOf(p("presence"))] });
+  const dragGain = (event: React.PointerEvent) => {
+    const param = p("gain"); if (!param) return;
+    const start = valueOf(param);
+    drag.begin(event, [param], (_dx, dy, fine) => [normalize(param, start - dy * (fine ? .05 : .25))]);
+  };
+  return <div className="dev-body">
+    <div className="dev-display drag-y" onPointerDown={dragGain} aria-label="前级传输曲线与音色响应，上下拖动调整增益" style={{ minWidth: 360 }}>
+      <canvas ref={canvas} />
+      <span className="dev-tag">{["清音", "轻失真", "高增益"][model]} · 增益 {valueOf(gainParam, 18).toFixed(0)} dB</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="前级"><Segmented ctx={ctx} param={p("model")} />
+        <DeviceKnob ctx={ctx} param={gainParam} label="增益" size="l" /></Group>
+      <Group title="音色"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("bass")} label="低音" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("mid")} label="中音" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("treble")} label="高音" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("presence")} label="临场" size="s" /></div></Group>
+      <Group title="箱体"><Segmented ctx={ctx} param={p("cabinet")} labels={["关", "1x12", "2x12", "4x12"]} /></Group>
+      <Group title="输出"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("output")} label="输出" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="s" /></div></Group>
+    </div>
+  </div>;
+}
+
+// ---------------- tape / vinyl ----------------
+export function TapePanel({ ctx, params }: PanelProps) {
+  const p = paramMap(params);
+  const vinyl = (p("mode")?.normalized ?? 0) >= .5, speed = Math.round(valueOf(p("speed"), 1)), wear = valueOf(p("wear"), .3);
+  const canvas = useCanvas((g, w, h) => {
+    const top = [9000, 15000, 20000][speed] * (1 - .6 * wear), bump = [50, 70, 100][speed];
+    const response = (f: number) => vinyl
+      ? biquadDb("highPass", 25 + 120 * wear, .7, 0, f) + biquadDb("lowPass", 18000 - 12000 * wear, .7, 0, f)
+      : biquadDb("peak", bump, 1.2, 2.5, f) + biquadDb("lowPass", top, .7, 0, f) + biquadDb("lowPass", top, .55, 0, f);
+    frequencyCurve(g, w, h, response, 18);
+  }, { signature: () => [vinyl, speed, wear] });
+  return <div className="dev-body">
+    <div className="dev-display" aria-label="频率响应">
+      <canvas ref={canvas} />
+      <span className="dev-tag">{vinyl ? "黑胶" : `磁带 · ${["7.5", "15", "30"][speed]} ips`} · 种子 {valueOf(p("seed"), 1).toFixed(0)}</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="类型"><Segmented ctx={ctx} param={p("mode")} />
+        {!vinyl && <Segmented ctx={ctx} param={p("speed")} labels={["7.5", "15", "30 ips"]} />}</Group>
+      <Group title="染色"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("drive")} label="驱动" size="l" />
+        <DeviceKnob ctx={ctx} param={p("wear")} label="磨损" size="s" /></div></Group>
+      <Group title="抖晃"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("wow")} label="慢" size="s" />
+        <DeviceKnob ctx={ctx} param={p("flutter")} label="快" size="s" /></div></Group>
+      <Group title="噪声"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("noise")} label="底噪" size="s" />
+        {vinyl && <DeviceKnob ctx={ctx} param={p("crackle")} label="爆豆" size="s" />}
+        <DeviceKnob ctx={ctx} param={p("seed")} label="种子" size="s" /></div></Group>
+      <Group title="输出"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("output")} label="输出" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="s" /></div></Group>
+    </div>
+  </div>;
+}
+
+// ---------------- auto filter ----------------
+export function AutoFilterPanel({ ctx, params, telemetry }: PanelProps) {
+  const p = paramMap(params);
+  const drag = useDisplayDrag(ctx);
+  const cutoffParam = drag.view(p("cutoff"));
+  const type = Math.round(valueOf(p("type"))), q = valueOf(p("resonance"), .7071), cutoff = valueOf(cutoffParam, 1000);
+  const octaves = telemetry?.upwardGainDb?.[0] ?? 0;
+  const live = Math.max(20, Math.min(21600, cutoff * 2 ** octaves));
+  const sync = (p("sync")?.normalized ?? 0) >= .5;
+  const canvas = useCanvas((g, w, h) => frequencyCurve(g, w, h, (f) => svfDb(type, live, q, f), 24, (f) => svfDb(type, cutoff, q, f)),
+    { signature: () => [type, q, cutoff, live] });
+  const dragCutoff = (event: React.PointerEvent<HTMLDivElement>) => {
+    const param = p("cutoff"); if (!param) return;
+    const width = event.currentTarget.getBoundingClientRect().width, start = logPosition(valueOf(param), 20, 20000);
+    drag.begin(event, [param], (dx, _dy, fine) => [normalize(param, logValue(start + dx / width * (fine ? .2 : 1), 20, 20000))]);
+  };
+  return <div className="dev-body">
+    <div className="dev-display drag-x" onPointerDown={dragCutoff} aria-label="滤波响应：虚线为设定，实线为当前；左右拖动调整截止频率">
+      <canvas ref={canvas} />
+      <span className="dev-tag">{["低通", "高通", "带通", "陷波"][type]} · {live >= 1000 ? (live / 1000).toFixed(2) + " kHz" : Math.round(live) + " Hz"}</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="滤波"><Segmented ctx={ctx} param={p("type")} />
+        <div className="dev-row"><DeviceKnob ctx={ctx} param={cutoffParam} label="截止" scale="log" size="l" />
+          <DeviceKnob ctx={ctx} param={p("resonance")} label="共振" scale="log" size="s" />
+          <DeviceKnob ctx={ctx} param={p("drive")} label="驱动" size="s" /></div></Group>
+      <Group title="LFO"><div className="dev-row">
+        {sync ? <DeviceKnob ctx={ctx} param={p("division")} label="音符" size="s" /> : <DeviceKnob ctx={ctx} param={p("rate")} label="速度" scale="log" size="s" />}
+        <DeviceKnob ctx={ctx} param={p("depth")} label="深度" size="s" />
+        <DeviceKnob ctx={ctx} param={p("spread")} label="相位差" size="s" /></div>
+        <div className="dev-row"><Segmented ctx={ctx} param={p("shape")} labels={["正弦", "三角", "方", "随机"]} />
+          <Toggle ctx={ctx} param={p("sync")} label="同步" /></div></Group>
+      <Group title="包络"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("envelope")} label="量" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("attack")} label="启动" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={p("release")} label="释放" scale="log" size="s" /></div></Group>
+      <Group title="输出"><DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="s" /></Group>
+    </div>
+  </div>;
+}
+
+// ---------------- tremolo / auto-pan ----------------
+export function TremoloPanel({ ctx, params, telemetry }: PanelProps) {
+  const p = paramMap(params);
+  const pan = (p("mode")?.normalized ?? 0) >= .5, sync = (p("sync")?.normalized ?? 0) >= .5;
+  const shape = Math.round(valueOf(p("shape"))), depth = valueOf(p("depth"), .5), spread = valueOf(p("spread")) / 360;
+  const bpm = field<number>(telemetry, "tempoBpm") ?? 120;
+  const rate = sync ? bpm / 60 / DELAY_DIVISIONS[Math.round(valueOf(p("division"), 5))] : valueOf(p("rate"), 4);
+  const canvas = useCanvas((g, w, h) => {
+    const top = 12, plot = h - top - 16, y = (v: number) => top + (1 - v) * plot;   // v: gain 0..1
+    g.strokeStyle = token("--dev-grid"); for (const v of [0, .5, 1]) { g.beginPath(); g.moveTo(0, y(v) + .5); g.lineTo(w, y(v) + .5); g.stroke(); }
+    for (let channel = 0; channel < 2; channel++) {
+      const points: [number, number][] = [];
+      for (let i = 0; i <= 240; i++) {
+        const t = i / 240, lfo = lfoValue(shape, t * rate + (pan ? 0 : channel * spread));
+        const gain = pan ? (channel === 0 ? (depth * lfo > 0 ? Math.cos(depth * lfo * Math.PI / 2) : 1) : (depth * lfo < 0 ? Math.cos(-depth * lfo * Math.PI / 2) : 1))
+          : 1 - depth * (1 + lfo) / 2;
+        points.push([t * w, y(gain)]);
+      }
+      g.strokeStyle = channel ? bandColor(1) : token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, points)) g.stroke();
+    }
+    g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText("1 s", w - 18, h - 4);
+  }, { signature: () => [pan, shape, depth, spread, rate] });
+  return <div className="dev-body">
+    <div className="dev-display" aria-label="左右声道增益，1 秒">
+      <canvas ref={canvas} />
+      <span className="dev-tag">{pan ? "自动声像" : "颤音"} · {rate.toFixed(2)} Hz</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="模式"><Segmented ctx={ctx} param={p("mode")} /><Segmented ctx={ctx} param={p("shape")} /></Group>
+      <Group title="速度"><div className="dev-row">
+        {sync ? <DeviceKnob ctx={ctx} param={p("division")} label="音符" size="l" /> : <DeviceKnob ctx={ctx} param={p("rate")} label="速度" scale="log" size="l" />}</div>
+        <Toggle ctx={ctx} param={p("sync")} label="跟随速度" /></Group>
+      <Group title="深度"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("depth")} label="深度" size="l" />
+        {!pan && <DeviceKnob ctx={ctx} param={p("spread")} label="相位差" size="s" />}</div></Group>
+    </div>
+  </div>;
+}
+
+// ---------------- lo-fi ----------------
+export function LofiPanel({ ctx, params }: PanelProps) {
+  const p = paramMap(params);
+  const bits = valueOf(p("bits"), 8), rate = valueOf(p("rate"), 11025);
+  const canvas = useCanvas((g, w, h) => {
+    // One cycle of a 440 Hz sine through the current bit depth and sample rate.
+    const y = (v: number) => h / 2 - v * (h / 2 - 12), steps = 2 ** Math.max(0, bits - 1), hold = Math.max(1, 48000 / rate);
+    g.strokeStyle = token("--dev-grid"); g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
+    const exact: [number, number][] = [], crushed: [number, number][] = [];
+    let held = 0;
+    for (let i = 0; i <= 218; i++) {
+      const v = .9 * Math.sin(2 * Math.PI * i / 218);
+      if (i % hold < 1) held = v;
+      const q = bits < 23.99 ? Math.round(held * steps) / steps : held;
+      exact.push([i / 218 * w, y(v)]); crushed.push([i / 218 * w, y(q)]);
+    }
+    g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([3, 3]); if (tracePath(g, exact)) g.stroke(); g.setLineDash([]);
+    g.strokeStyle = token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, crushed)) g.stroke();
+  }, { signature: () => [bits, rate] });
+  return <div className="dev-body">
+    <div className="dev-display" aria-label="一个 440 Hz 正弦周期的处理结果" style={{ maxWidth: 300 }}>
+      <canvas ref={canvas} />
+      <span className="dev-tag">{bits.toFixed(1)} bit · {rate >= 1000 ? (rate / 1000).toFixed(1) + " kHz" : Math.round(rate) + " Hz"}</span>
+    </div>
+    <div className="dev-controls">
+      <Group title="降质"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("bits")} label="位深" size="l" />
+        <DeviceKnob ctx={ctx} param={p("rate")} label="采样率" scale="log" size="l" /></div>
+        <Toggle ctx={ctx} param={p("antiAlias")} label="抗混叠" /></Group>
+      <Group title="输出"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("drive")} label="驱动" size="s" />
+        <DeviceKnob ctx={ctx} param={p("output")} label="输出" bipolar size="s" />
+        <DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="s" /></div></Group>
     </div>
   </div>;
 }
