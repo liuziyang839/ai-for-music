@@ -95,7 +95,9 @@ pending because the installed commercial targets expose no ARA2 extension.
 
 ## Local audio analysis
 
-ONNX Runtime 1.23.2 (Microsoft, MIT) is loaded only by the native analysis worker.
+ONNX Runtime 1.23.2 (Microsoft, MIT) is loaded only by the native analysis worker. It is taken from
+Microsoft's official `Microsoft.ML.OnnxRuntime` 1.23.2 NuGet package (the GitHub release zip is no longer
+available); the DLL is byte-identical to the one in that release.
 Spotify Basic Pitch 0.4.0 / ICASSP 2022 (Spotify AB, Apache-2.0) supplies the
 bundled ONNX graph. Fixed official source URLs, byte lengths and SHA-256 hashes
 are in [the model manifest](models/manifest.json). Full license and notice texts

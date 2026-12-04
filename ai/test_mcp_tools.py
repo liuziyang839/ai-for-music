@@ -13,10 +13,10 @@ from unittest.mock import Mock, patch
 
 if __package__:
     from . import mcp_server as server
-    from .tool_models import MidiNote, parse_note_pitch
+    from .tool_models import MidiNote, PlayerPieces, parse_note_pitch
 else:
     import mcp_server as server
-    from tool_models import MidiNote, parse_note_pitch
+    from tool_models import MidiNote, PlayerPieces, parse_note_pitch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -142,7 +142,6 @@ class AiPlayersToolTests(unittest.TestCase):
             server.create_player("drummer")
             mutate.assert_called_with("players.create", {"kind": "drummer"})
 
-            from tool_models import PlayerPieces
             server.create_player(
                 "bass", track_id="t1", start_beat=4.0, length_beats=16.0, name="主歌贝斯",
                 style="funk", complexity=0.6, energy=0.8, fill=0.4, swing=0.58, humanize=0.1,

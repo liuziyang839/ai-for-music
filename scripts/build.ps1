@@ -77,9 +77,16 @@ elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {
     Push-Location $uiDirectory
     try {
         if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw 'npm is not installed.' }
-        if (-not (Test-Path -LiteralPath 'node_modules')) {
-            if (Test-Path -LiteralPath 'package-lock.json') { & npm.cmd ci } else { & npm.cmd install }
+        # Reinstall whenever the lock file changes, not only when node_modules is missing: a pull that adds or
+        # bumps a dependency (e.g. vexflow) must not build against stale modules.
+        $lockFile = if (Test-Path -LiteralPath 'package-lock.json') { 'package-lock.json' } else { 'package.json' }
+        $lockHash = (Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash
+        $lockStamp = 'node_modules/.afm-lock-sha256'
+        $installed = if (Test-Path -LiteralPath $lockStamp) { (Get-Content -LiteralPath $lockStamp -Raw).Trim() } else { '' }
+        if (-not (Test-Path -LiteralPath 'node_modules') -or $installed -ne $lockHash) {
+            if ($lockFile -eq 'package-lock.json') { & npm.cmd ci } else { & npm.cmd install }
             if ($LASTEXITCODE -ne 0) { throw 'UI dependency installation failed.' }
+            Set-Content -LiteralPath $lockStamp -Value $lockHash -Encoding ascii
         }
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'UI build failed.' }
@@ -89,7 +96,11 @@ elseif (Test-Path -LiteralPath (Join-Path $uiDirectory 'package.json')) {
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
         Copy-Item -Path (Join-Path $uiDirectory 'dist\*') -Destination $destination -Recurse -Force
         Write-UiBuildCache $uiCache $uiInputHash $uiDist
-    } catch { Write-Warning "Native build succeeded; skipping UI: $_" }
+    } catch {
+        # Fail loudly: a stale app\ui next to a new AIForMusic.exe is worse than a failed build.
+        # Use -SkipUI to build only the native app on purpose.
+        throw "Native build succeeded, but the UI build failed (app\ui was not updated): $_"
+    }
     finally { Pop-Location }
 } else { Write-Warning 'ui/package.json is not ready; skipping the UI build.' }
 Write-Output (Join-Path $applicationDirectory 'AIForMusic.exe')

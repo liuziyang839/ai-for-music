@@ -7,10 +7,23 @@ function Get-VerifiedAsset($url, $path, $sha) {
     if (-not (Test-Path -LiteralPath $path)) { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path }
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw "SHA-256 check failed: $path" }
 }
-$archive = Join-Path $cache 'onnxruntime-win-x64-1.23.2.zip'
-Get-VerifiedAsset 'https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip' $archive '0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd'
+# ONNX Runtime 1.23.2 (CPU) comes from Microsoft's official NuGet package: the GitHub release zip used before
+# now returns 404. Only an SDK that is missing is fetched; the layout under .deps matches the old zip
+# (include/, lib/, licence files) and the DLL hash check below proves both sources ship the same binary.
 $sdk = Join-Path $analysisRoot '.deps/onnxruntime-win-x64-1.23.2'
-if (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/onnxruntime_cxx_api.h'))) { Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $analysisRoot '.deps') -Force }
+if (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/onnxruntime_cxx_api.h'))) {
+    $package = Join-Path $cache ('microsoft.ml.onnxruntime.' + $manifest.runtime.version + '.nupkg')
+    Get-VerifiedAsset $manifest.runtime.url $package $manifest.runtime.packageSha256
+    $unpacked = Join-Path $cache 'onnxruntime-nuget'
+    if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($package, $unpacked)
+    New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'include'), (Join-Path $sdk 'lib') | Out-Null
+    Copy-Item -Path (Join-Path $unpacked 'build/native/include/*') -Destination (Join-Path $sdk 'include') -Force
+    Copy-Item -Path (Join-Path $unpacked 'runtimes/win-x64/native/*') -Destination (Join-Path $sdk 'lib') -Force
+    foreach ($notice in 'LICENSE', 'ThirdPartyNotices.txt') { Copy-Item -LiteralPath (Join-Path $unpacked $notice) -Destination $sdk -Force }
+    Remove-Item -LiteralPath $unpacked -Recurse -Force
+}
 foreach ($model in $manifest.models) {
     Get-VerifiedAsset $model.url (Join-Path $analysisRoot ('models/' + $model.file)) $model.sha256
 }
