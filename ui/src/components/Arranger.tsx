@@ -432,16 +432,24 @@ export function Arranger() {
       ctx.fillStyle = c.muted ? "rgba(20,22,24,.4)" : T.regionInk;
       const thumbnail = c.type === "midi" ? midiThumbnail(c) : [];
       if (thumbnail.length && chh > 4) {
+        // Like Logic, Cubase, Live and Bitwig: notes live only in the body under the name bar and the used
+        // pitch range is scaled to fit it. Rows shrink (down to hairlines) instead of spilling over the header.
         let lo = 127, hi = 0;
         for (const n of thumbnail) { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); }
-        lo -= 1; hi += 1;
-        const rowH = Math.max(1.5, Math.min(4, chh / (hi - lo + 1)));
-        const top = cy + (chh - (hi - lo + 1) * rowH) / 2;
+        const bodyTop = cy, bodyH = chh - (linked ? 4 : 1);
+        const rows = hi - lo + 1;
+        const rowH = Math.min(4, bodyH / rows);
+        const noteH = rowH >= 2 ? rowH - 0.5 : Math.max(1, rowH);
+        const top = bodyTop + (bodyH - rows * rowH) / 2;
         const firstBeat = -x / p, lastBeat = (w - x) / p; // only notes inside the visible canvas
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x, bodyTop, cw, bodyH); ctx.clip();
         for (const n of thumbnail) {
           if (n.startBeat >= len || n.startBeat > lastBeat || n.startBeat + n.lengthBeats < firstBeat) continue;
-          ctx.fillRect(x + n.startBeat * p, top + (hi - n.pitch) * rowH, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), Math.max(1, rowH - 0.5));
+          const ny = top + (hi - n.pitch) * rowH + (rowH - noteH) / 2;
+          ctx.fillRect(x + n.startBeat * p, ny, Math.max(1.5, Math.min(n.lengthBeats, len - n.startBeat) * p - 1), noteH);
         }
+        ctx.restore();
       } else if (c.type === "audio" && chh > 4) {
         const peaks = getWaveform(c, tempoKey, cw);
         const mid = cy + chh / 2;
