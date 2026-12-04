@@ -304,6 +304,30 @@ def faults(exe,fixture,progress=None,only=None):
     return results
 
 
+def late_block(exe,fixture):
+    """One live block that misses its deadline (a page fault in a sampler) is skipped, not treated as a hang:
+    the same child keeps running, nothing is quarantined, and processing continues. A plugin that is always
+    too slow is still classified deadline_exceeded by the 'slow' fault case."""
+    with native_host(exe,inputs=True) as host:
+        desc=scan(host,fixture,'AFM Crash Test')
+        track,instance=add_effect(host,desc,'per_instance')
+        warm(host)
+        before=isolation(host,instance)
+        host.edit('transport.play')
+        wait_until(lambda:host.read()['positionBeats']>.5,'Playback did not start',timeout=10)
+        parameter(host,instance,'Single Stall',1)
+        wait_until(lambda:isolation(host,instance)['audioDiagnostics']['lateBlocks']>=1,'Late block was not observed',timeout=10)
+        trips=isolation(host,instance)['group']['roundTrips']
+        wait_until(lambda:isolation(host,instance)['group']['roundTrips']>trips+50,'Processing did not continue after a late block',timeout=10)
+        after=isolation(host,instance)
+        host.edit('transport.stop')
+        assert after['status']=='running' and after['crashCount']==0,(after['status'],after['crashCount'],after.get('lastFault'))
+        assert after['pid']==before['pid'] and after['generation']==before['generation'],(before['pid'],after['pid'])
+        assert after['group']['timeouts']==0,after['group']
+        return dict(lateBlocks=after['audioDiagnostics']['lateBlocks'],lateDebtMs=after['audioDiagnostics']['lateDebtMs'],
+                    sameProcess=True,crashCount=0)
+
+
 def warm(host):
     host.edit('transport.seek',{'beat':0})
     start=host.metrics().get('frames',0)
@@ -504,14 +528,14 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--exe',type=Path,default=ROOT/'app/AIForMusic.exe')
     parser.add_argument('--fixture',type=Path)
-    parser.add_argument('--only',choices=['basic','automation-repeat','faults','plugins','clock','reload','mcp','cycles','all'],default='all')
+    parser.add_argument('--only',choices=['basic','automation-repeat','faults','late-block','plugins','clock','reload','mcp','cycles','all'],default='all')
     args=parser.parse_args()
     if args.fixture is None:
         args.fixture=next((ROOT/'build/AFMCrashTest_artefacts').glob('**/AFM Crash Test.vst3'))
     report=dict(schemaVersion=1,executableSha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),
                 fixture=str(args.fixture),groups={},failures=[],complete=False)
     try:
-        groups=['basic','automation-repeat','cycles','clock','reload','faults','plugins','mcp'] if args.only=='all' else [args.only]
+        groups=['basic','automation-repeat','cycles','clock','reload','faults','late-block','plugins','mcp'] if args.only=='all' else [args.only]
         for group in groups:
             print('START',group,flush=True)
             if group=='basic':report['groups'][group]=basic(args.exe,args.fixture)
@@ -522,6 +546,7 @@ def main():
                     publish(report)
                 cases=faults(args.exe,args.fixture,fault_progress)
                 report['groups'][group]=dict(cases=cases,automaticReload=auto_reload_cap(args.exe,args.fixture))
+            elif group=='late-block':report['groups'][group]=late_block(args.exe,args.fixture)
             elif group=='clock':report['groups'][group]=controller_and_clock(args.exe,args.fixture)
             elif group=='cycles':report['groups'][group]=mode_cycles(args.exe,args.fixture)
             elif group=='mcp':report['groups'][group]=mcp_verification(args.exe,args.fixture)

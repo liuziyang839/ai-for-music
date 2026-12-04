@@ -64,6 +64,7 @@ public:
         addParameter(sampleLatency); addParameter(sidechainProbe);
         addParameter(gestureTest);
         addParameter(midiProbe);
+        addParameter(singleStall);
         const std::vector<unsigned char> payload(24000, 0x12);
         largeSysex = juce::MidiMessage::createSysExMessage(payload.data(), (int)payload.size());
         startTimer(30);
@@ -111,6 +112,8 @@ public:
             controllerTest->setValueNotifyingHost(0);
         }
         if (probe->get()) observe(midi);
+        if (!singleStall->get()) stalled = false;
+        else if (!stalled) { stalled = true; juce::Thread::sleep(60); }
         if (trigger->get() && faultBlockHasSignal(buffer, midi)) {
             switch (fault->getIndex()) {
                 case 1:
@@ -316,6 +319,9 @@ private:
     juce::AudioParameterBool* sidechainProbe = new juce::AudioParameterBool({"sidechain_probe", 1}, "Sidechain Probe", false);
     juce::AudioParameterChoice* midiProbe = new juce::AudioParameterChoice({"midi_probe", 1}, "MIDI Probe",
         {"Off", "Encode offset", "Decode offset", "Overflow"}, 0);
+    // One late block, as a sample-streaming instrument produces on a page fault: the host must ride it out.
+    juce::AudioParameterBool* singleStall = new juce::AudioParameterBool({"single_stall", 1}, "Single Stall", false);
+    bool stalled = false; // audio thread only
     juce::MidiBuffer emitted;
     juce::MidiMessage largeSysex;
     int deferredNoteOff = -1;

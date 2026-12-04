@@ -129,12 +129,12 @@ struct MidiPacket {
     uint32_t bytes = 0, dropped = 0;
 };
 template <typename Write>
-MidiPacket packMidi(const MidiBuffer& midi, Write write) {
+MidiPacket packMidi(const MidiBuffer& midi, Write write, uint32_t capacity = midiBytes) {
     MidiPacket packet;
     for (const auto message : midi) {
         const MidiEvent event{message.samplePosition, (uint32_t)message.numBytes};
         const auto size = sizeof(event) + event.bytes;
-        if (size > midiBytes - packet.bytes) { ++packet.dropped; continue; }
+        if (size > capacity - packet.bytes) { ++packet.dropped; continue; }
         write(packet.bytes, &event, sizeof(event));
         write(packet.bytes + sizeof(event), message.data, event.bytes);
         packet.bytes += (uint32_t)size;
@@ -286,6 +286,9 @@ struct Generation {
     std::shared_ptr<Child> child;
     Handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
     LONG64 sequence = 0, controlSequence = 0;
+    // Audio-thread only (guarded by audioOwned): a live request that missed its deadline but is still running.
+    LONG64 lateSequence = 0;
+    int64_t lateSince = 0;
     uint64_t number;
     DWORD pid = 0;
     std::atomic<int> fault{0}; // 1 = process exit, 2 = timeout, 3 = rejected state
@@ -454,6 +457,15 @@ public:
     std::array<std::vector<BusProperties>, 2> initialBuses;
     std::array<uint8_t, midiBytes> midiScratch;
     std::atomic<int64_t> midiOutputDropped{0};
+    // Late-block tolerance (audio thread only, except the diagnostic atomics). A live block that misses its deadline
+    // plays the fallback while the child finishes; its MIDI was already delivered. MIDI of blocks skipped while the
+    // child is still busy is carried (packed, sample 0) into the next submitted block, so notes are not lost.
+    std::array<uint8_t, midiBytes> carriedMidi;
+    uint32_t carriedMidiBytes = 0;
+    double lateDebtSeconds = 0;
+    uint64_t lateGeneration = 0;
+    std::atomic<int64_t> lateBlocks{0}, carriedMidiEvents{0}, carriedMidiDropped{0};
+    std::atomic<int64_t> lateDebtMicros{0};
     bool midiIn = false, midiOut = false, midiEffect = false;
     double tail = 0;
     StringArray programs;
@@ -1090,7 +1102,7 @@ public:
         for (int c = inputChannels; c < g.audio->channels; ++c)
             std::memset(g.audio->channel(c), 0, bytes);
     }
-    bool requestAudio(Generation& g, LONG64 seq, int64_t end) {
+    bool requestAudio(Generation& g, LONG64 seq, int64_t end, bool tolerateLate = false) {
         auto& s = *g.mapping.s;
         const auto submitted = ticks();
         lastBudgetTicks.store(end - submitted, std::memory_order_relaxed);
@@ -1119,8 +1131,35 @@ public:
         const auto childStart = read(s.audioStartTick), childFinish = read(s.audioCompleteTick);
         lastChildTicks.store(childFinish >= childStart ? childFinish - childStart : 0, std::memory_order_relaxed);
         lastChildStage.store(read32(s.audioStage), std::memory_order_relaxed);
-        if (!ok) markFault(g, WaitForSingleObject(g.child->process, 0) == WAIT_OBJECT_0 ? 1 : 2);
+        if (!ok) {
+            const bool exited = WaitForSingleObject(g.child->process, 0) == WAIT_OBJECT_0;
+            // A live block that is merely late is not a hang: keep the request pending and let processBlock decide.
+            if (tolerateLate && !exited && !g.faultReason()) { g.lateSequence = seq; g.lateSince = submitted; }
+            else markFault(g, exited ? 1 : 2);
+        }
         return ok && !g.faultReason();
+    }
+    static constexpr double lateRequestLimitSeconds = 1.0, lateDebtLimitSeconds = 1.0, lateDebtRecovery = 0.25;
+    // Count one skipped live block. Occasional late blocks (disk streaming, page faults) recover; a plugin that keeps
+    // missing, or one request stuck for a second, is the hang the watchdog exists for.
+    void noteLateBlock(Generation& g, double seconds) {
+        lateBlocks.fetch_add(1, std::memory_order_relaxed);
+        lateDebtSeconds += seconds;
+        lateDebtMicros.store((int64_t)(lateDebtSeconds * 1e6), std::memory_order_relaxed);
+        const bool stuck = g.lateSequence != 0 && ticks() - g.lateSince > fromUs(lateRequestLimitSeconds * 1e6);
+        if (stuck || lateDebtSeconds > lateDebtLimitSeconds)
+            markFault(g, WaitForSingleObject(g.child->process, 0) == WAIT_OBJECT_0 ? 1 : 2);
+    }
+    void carryMidi(const MidiBuffer& midi) {
+        for (const auto message : midi) {
+            const MidiEvent event{0, (uint32_t)message.numBytes};
+            const auto size = (uint32_t)(sizeof(event) + event.bytes);
+            if (size > midiBytes - carriedMidiBytes) { carriedMidiDropped.fetch_add(1, std::memory_order_relaxed); continue; }
+            std::memcpy(carriedMidi.data() + carriedMidiBytes, &event, sizeof(event));
+            std::memcpy(carriedMidi.data() + carriedMidiBytes + sizeof(event), message.data, event.bytes);
+            carriedMidiBytes += size;
+            carriedMidiEvents.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     void processBlock(AudioBuffer<float>& audio, MidiBuffer& midi) override {
         auto fallback = [&] {
@@ -1136,21 +1175,39 @@ public:
         if (g->audioOwned.test_and_set(std::memory_order_acquire)) { concurrentCalls.fetch_add(1, std::memory_order_relaxed); fallback(); return; }
         struct AudioExit { std::atomic_flag& flag; ~AudioExit() { flag.clear(std::memory_order_release); } } audioExit{g->audioOwned};
         const auto now = ticks();
+        const bool live = !isNonRealtime() && deadline.load(std::memory_order_acquire) != 0;
+        const double blockSeconds = audio.getNumSamples() / jmax(1.0, rate);
+        if (lateGeneration != g->number) { lateGeneration = g->number; lateDebtSeconds = 0; carriedMidiBytes = 0; }
+        if (g->lateSequence != 0) {
+            // The child still owns the shared buffers until it completes the late request.
+            if (read(g->mapping.s->complete) != g->lateSequence) {
+                carryMidi(midi); noteLateBlock(*g, blockSeconds); fallback(); return;
+            }
+            g->lateSequence = 0;
+        }
         // Explicit offline processing (or a host that has never entered a live
         // callback) has no live deadline. An expired live graph budget stays
         // expired for every subsequent proxy, however late it gets here.
         auto end = deadline.load(std::memory_order_acquire);
         if (isNonRealtime() || end == 0) end = now + fromUs(30000000);
-        if (end <= now) { fallback(); return; }
+        if (end <= now) { carryMidi(midi); fallback(); return; }
         lastEntryBudgetTicks.store(end - now, std::memory_order_relaxed);
         stageBlock(*g, audio.getNumSamples());
         copyInput(*g, audio);
         auto& s = *g->mapping.s;
         s.batchNext = -1;
-        s.midiSize = packMidi(midi, [&s](uint32_t offset, const void* data, size_t size) {
-            std::memcpy(s.midi + offset, data, size);
-        }).bytes;
-        if (!requestAudio(*g, ++g->sequence, end)) { fallback(); return; }
+        const auto carried = carriedMidiBytes;
+        if (carried != 0) std::memcpy(s.midi, carriedMidi.data(), carried);
+        carriedMidiBytes = 0;
+        s.midiSize = carried + packMidi(midi, [&s, carried](uint32_t offset, const void* data, size_t size) {
+            std::memcpy(s.midi + carried + offset, data, size);
+        }, midiBytes - carried).bytes;
+        if (!requestAudio(*g, ++g->sequence, end, live)) {
+            if (g->lateSequence != 0) noteLateBlock(*g, blockSeconds);
+            fallback(); return;
+        }
+        lateDebtSeconds = jmax(0.0, lateDebtSeconds - lateDebtRecovery * blockSeconds);
+        lateDebtMicros.store((int64_t)(lateDebtSeconds * 1e6), std::memory_order_relaxed);
         const auto bytes = s.frames * sizeof(float);
         const auto outputs = jmin((int)s.nativeOutputChannels, audio.getNumChannels());
         for (int c = 0; c < outputs; ++c)
@@ -1338,6 +1395,10 @@ var status(AudioPluginInstance& instance) {
         {"audioDiagnostics", object({{"request", (int64)p->lastRequest.load()}, {"entered", (int64)p->lastEntered.load()}, {"complete", (int64)p->lastComplete.load()},
             {"parameterEventsDropped", g ? (int64)read(g->mapping.s->parameterEventsDropped) : 0},
             {"midiOutputDropped", (int64)p->midiOutputDropped.load(std::memory_order_relaxed)},
+            {"lateBlocks", (int64)p->lateBlocks.load(std::memory_order_relaxed)},
+            {"lateDebtMs", p->lateDebtMicros.load(std::memory_order_relaxed) / 1000.0},
+            {"carriedMidiEvents", (int64)p->carriedMidiEvents.load(std::memory_order_relaxed)},
+            {"carriedMidiDropped", (int64)p->carriedMidiDropped.load(std::memory_order_relaxed)},
             {"parameterEventDispatchDelayMs", p->gestureDispatchDelayMs},
             {"entryBudgetUs", micros(p->lastEntryBudgetTicks.load())}, {"submissionBudgetUs", micros(p->lastBudgetTicks.load())}, {"waitUs", micros(p->lastWaitTicks.load())},
             {"childProcessUs", micros(p->lastChildTicks.load())}, {"concurrentCalls", (int64)p->concurrentCalls.load()}, {"stageAtDeadline", p->lastChildStage.load()},
