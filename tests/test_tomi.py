@@ -150,6 +150,21 @@ def main() -> int:
             assert Path(score["detail_path"]).exists()
             report["ils"] = {"ms": round(score["ils_ms"]["ils"], 3), "wf": round(score["ils_wf"]["ils"], 3)}
 
+            # Poly-Dis: keep the chord track, write a new texture under the Verse piano part, then undo it.
+            if mcp_server._polydis.status()["available"]:
+                tracks_before = len(host.read()["tracks"])
+                with patch.object(mcp_server, "host", host.client):
+                    textured = mcp_server.change_texture(clips_on(host.read(), "piano")[1]["id"], texture="example1")
+                state_after = host.read()
+                new_clip = clips_on(state_after, "piano 织体")[0]
+                assert textured["segments"] == 4 and textured["note_count"] > 40, textured
+                assert (new_clip["startBeat"], new_clip["lengthBeats"]) == (16, 32), new_clip
+                host.edit("edit.undo")
+                assert len(host.read()["tracks"]) == tracks_before
+                report["poly_dis"] = {k: textured[k] for k in ("note_count", "segments")}
+            else:
+                report["poly_dis"] = "skipped: environment not set up"
+
             # Melody skeleton (Wang et al., melody reduction) on the Chorus piano part, then undo it.
             tracks_before = len(host.read()["tracks"])
             with patch.object(mcp_server, "host", host.client):

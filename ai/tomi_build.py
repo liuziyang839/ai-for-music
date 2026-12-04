@@ -522,6 +522,56 @@ def choose_presets(plan: Plan, presets: list[dict[str, Any]]) -> dict[str, dict[
 # ---------------------------------------------------------------------------
 # Compilation
 
+POLYDIS_TYPES = ("Chord", "Composite")
+
+
+def polydis_texture_for(clip: MidiClip, choice: str) -> str:
+    """Texture reference for a clip: an explicit choice, or by groove speed (sparse block chords vs flowing 16ths)."""
+    if choice != "auto":
+        return choice
+    return "example2" if clip.groove in ("Plain", "Normal") else "example1"
+
+
+def polydis_beat_rows(clip: MidiClip, key: Key) -> list[tuple[int, tuple[int, int, int]]]:
+    """(root pitch class, triad) per beat of the clip, from its root progression in the song key."""
+    spans = degree_timeline(clip.roots, clip.bars, key)
+    rows = []
+    for beat in range(clip.bars * 4):
+        step = beat * 4
+        degree = next((d for a, b, d in spans if a <= step < b), spans[-1][2])
+        rows.append((key.degree_pc(degree), key.triad(degree)))
+    return rows
+
+
+def polydis_overrides(plan: Plan, key: Key, run, chord_row, segments_from_beats, to_notes,
+                      texture: str = "auto", texture_roll: list[list[float]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Generate Chord/Composite clips with Poly-Dis in one worker call. `run`, `chord_row`, ... come from ai/polydis.py."""
+    placed = {link.clip for link in plan.links}
+    clips = [c for c in plan.clips.values() if isinstance(c, MidiClip) and c.midi_type in POLYDIS_TYPES and c.name in placed]
+    if not clips:
+        return {}
+    names = ["custom"] if texture_roll is not None else []
+    jobs, order = [], []
+    for clip in clips:
+        reference = "custom" if texture_roll is not None else polydis_texture_for(clip, texture)
+        if reference not in names:
+            names.append(reference)
+        rows = [chord_row(root, triad) for root, triad in polydis_beat_rows(clip, key)]
+        for segment in segments_from_beats(rows):
+            jobs.append({"chords": segment, "texture": names.index(reference)})
+        order.append((clip, len(segments_from_beats(rows))))
+    textures = [{"pr_mat": texture_roll} if name == "custom" else {"example": int(name[-1])} for name in names]
+    results = run(jobs, textures)
+    overrides, cursor = {}, 0
+    for clip, count in order:
+        notes = to_notes(results[cursor:cursor + count], clip.bars * 4)
+        cursor += count
+        if clip.midi_type == "Chord":  # leave the low register to the bass track
+            notes = [n for n in notes if n["pitch"] >= 48] or notes
+        overrides[clip.name] = notes
+    return overrides
+
+
 @dataclass
 class BuildContext:
     bpm: float
@@ -532,6 +582,7 @@ class BuildContext:
     set_tempo: bool = False
     write_chords: bool = True
     write_key: bool = True
+    midi_override: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 class Steps:
@@ -674,7 +725,7 @@ def compile_plan(plan: Plan, ctx: BuildContext) -> dict[str, Any]:
     for name, clip in plan.clips.items():
         if isinstance(clip, MidiClip):
             dependent = plan.clips.get(clip.dependent) if clip.dependent else None
-            midi_notes[name] = generate_midi(clip, key, dependent if isinstance(dependent, MidiClip) else None)
+            midi_notes[name] = ctx.midi_override.get(name) or generate_midi(clip, key, dependent if isinstance(dependent, MidiClip) else None)
 
     templates: dict[tuple[str, str], tuple[int, float]] = {}  # (clip, track) -> (step index, template offset beats)
     skipped: set[str] = set()

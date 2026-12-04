@@ -13,6 +13,10 @@
 
 - `ai/melody_reduction/` is vendored from https://github.com/ZZWaang/melody-reduction-algo (commit 1d17ca6), MIT License, Copyright (c) 2024 Ziyu Wang; the licence text is in `ai/melody_reduction/LICENSE`. Algorithm from Z. Wang, L. Min and G. Xia, "Whole-Song Hierarchical Generation of Symbolic Music Using Cascaded Diffusion Models", ICLR 2024. Changes: plotting removed, and networkx's k-shortest-paths call replaced by an exact single shortest path over the same forward graph; on the repository's five POP909 demo songs the output matches the published reductions note for note.
 
+## Poly-Dis
+
+- `ai/poly_dis/` is vendored unchanged from https://github.com/ZZWaang/icm-deep-music-generation (commit bcb9de4, `poly_dis/`), MIT License, Copyright (c) 2021 ZZWaang; licence text in `ai/poly_dis/LICENSE`. Model from Z. Wang, D. Wang, Y. Zhang and G. Xia, "Learning Interpretable Representation for Controllable Polyphonic Music Generation", ISMIR 2020. `ai/poly_dis/textures/example1.npz` and `example2.npz` are that repository's example data. The pre-trained weights (polydis-v1.pt, SHA-256 eae8cd37...b8b7) are downloaded by `scripts/setup-polydis.ps1` from the authors' Google Drive link and are not redistributed here; they were trained on POP909, so they are used under this project's personal, non-commercial scope. PyTorch (BSD-3-Clause) runs in a separate environment.
+
 ## SCNet GPU inference
 
 The optional SCNet GPU worker uses Microsoft's pinned ONNX Runtime DirectML

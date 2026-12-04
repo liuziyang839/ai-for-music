@@ -91,6 +91,8 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, default=ROOT / "app/AIForMusic.exe")
     parser.add_argument("--skip-scan", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--accompaniment", choices=("rules", "polydis"), default="rules")
+    parser.add_argument("--texture", default="auto")
     args = parser.parse_args()
     workspace = args.out / "workspace"
     prepare(args.source_workspace, workspace)
@@ -98,17 +100,20 @@ def main() -> int:
     with launch(args.exe, workspace) as host:
         devices = host.call("audio.devices")
         assert devices.get("hardwareMidiAllowed") is False and devices["hardwareMidiInputs"] == devices["hardwareMidiOutputs"] == 0, devices
+        if args.skip_scan and not (workspace / ".runtime/library/index.json").exists():
+            raise SystemExit("--skip-scan needs an already scanned workspace; this one has no library index")
         if not args.skip_scan:
             print("scan:", json.dumps({k: v for k, v in scan(host, args.library).items() if k != "items"})[:400], flush=True)
         with patch.object(mcp_server, "host", host.client):
             for plan_path in args.plans:
                 spec = json.loads(plan_path.read_text(encoding="utf-8"))
                 plan, options = spec["plan"], spec.get("options", {})
-                name = options.get("name", plan_path.stem) + time.strftime(" %m%d-%H%M")
+                name = options.get("name", plan_path.stem) + (" PolyDis" if args.accompaniment == "polydis" else "") + time.strftime(" %m%d-%H%M")
                 started = time.monotonic()
                 if not args.dry_run:
                     host.call("project.create", {"name": name, "unsaved": "discard"}, edit=True)
-                result = mcp_server.tomi_build(plan, bpm=options.get("bpm"), key=options.get("key"), dry_run=args.dry_run)
+                result = mcp_server.tomi_build(plan, bpm=options.get("bpm"), key=options.get("key"), dry_run=args.dry_run,
+                                               accompaniment=args.accompaniment, texture=args.texture)
                 row = {"name": name, "build": result, "seconds": round(time.monotonic() - started, 1)}
                 if result.get("applied"):
                     host.call("project.save", {}, edit=True)

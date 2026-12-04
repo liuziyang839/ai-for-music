@@ -3971,11 +3971,28 @@ def chordpads_trigger(
 # Sample library search and TOMI composition plans.
 
 if __package__:
+    from . import polydis as _polydis
     from . import tomi as _tomi
     from . import tomi_build as _tomi_build
 else:
+    import polydis as _polydis
     import tomi as _tomi
     import tomi_build as _tomi_build
+
+TextureChoice = Annotated[str, Field(max_length=64, description=(
+    "Poly-Dis texture: 'auto' (by groove speed), 'example1' (flowing 16ths), 'example2' (block chords), "
+    "or a MIDI clip ID whose first two bars are the texture to imitate."))]
+
+
+def _texture_roll(state: dict[str, Any], texture: str) -> list[list[float]] | None:
+    if texture in ("auto", "example1", "example2"):
+        return None
+    clip = next((c for t in state.get("tracks", []) for c in t.get("clips", []) if c["id"] == texture), None)
+    if clip is None or clip.get("type") != "midi":
+        raise ValueError("texture must be auto, example1, example2 or a MIDI clip ID")
+    notes = [{"pitch": n["pitch"], "start": clip["startBeat"] + n["startBeat"], "length": n["lengthBeats"]}
+             for n in clip.get("notes", []) if not n.get("muted")]
+    return _polydis.texture_from_notes(notes, clip["startBeat"])
 
 LibraryKind = Literal["oneshot", "loop", "midi"]
 LibrarySort = Literal["name", "pack", "bpm", "duration", "recent"]
@@ -4058,7 +4075,9 @@ def tomi_guide() -> dict[str, Any]:
             "project": {"bpm": bpm, "key": f"{_tomi_build.PITCH_NAMES[key.root]} {key.scale}",
                         "has_content": any(track.get("clips") for track in state.get("tracks", []))},
             "library_categories": categories,
-            "notes": ["Audio clips are retrieved from the sample library by type, keywords, tempo (+-20 BPM) and key, then ranked.",
+            "polydis": _polydis.status(),
+            "notes": ["Chord and Composite clips can be written by Poly-Dis instead of rules: tomi_build(accompaniment='polydis', texture=...).",
+                      "Audio clips are retrieved from the sample library by type, keywords, tempo (+-20 BPM) and key, then ranked.",
                       "MIDI clips are generated from midi_type, length, groove speed and root progression in the project key.",
                       "Each section becomes a linked multi-track pattern and a range marker; repeated section names stay linked.",
                       "tomi_build is one undo step."]}
@@ -4075,6 +4094,8 @@ def tomi_build(plan: TomiPlanInput,
                bpm: Annotated[float | None, Field(ge=40, le=240, description="Set the project tempo; omit to keep it.")] = None,
                key: Annotated[str | None, Field(max_length=20, description="Song key such as 'A minor' or 'F major'; omit to use the project key (default A minor).")] = None,
                start_bar: Annotated[int | None, Field(ge=1, le=4000, description="Bar where the song starts; default bar 1 for an empty project, else after the existing content.")] = None,
+               accompaniment: Annotated[Literal["rules", "polydis"], Field(description="How Chord/Composite MIDI clips are written: built-in rules, or Poly-Dis (keep the clip's chords, take a texture).")] = "rules",
+               texture: TextureChoice = "auto",
                dry_run: bool = False) -> dict[str, Any]:
     """Build a whole multi-track song from a TOMI plan in ONE undo step: markers per section, tracks with instruments chosen by role, linked section patterns for MIDI and drums, and ranked library samples for audio clips. Use dry_run to see sample and instrument choices first."""
     parsed, report = _tomi.parse(plan)
@@ -4105,8 +4126,12 @@ def tomi_build(plan: TomiPlanInput,
     except RuntimeError:
         presets = []
     chosen_presets = _tomi_build.choose_presets(parsed, presets)
+    overrides: dict[str, list[dict[str, Any]]] = {}
+    if accompaniment == "polydis" and not dry_run:
+        overrides = _tomi_build.polydis_overrides(parsed, song_key, _polydis.run, _polydis.chord_row, _polydis.segments_from_beats,
+                                                  _polydis.to_notes, texture, _texture_roll(state, texture))
     ctx = _tomi_build.BuildContext(bpm=tempo, key=song_key, start_beat=start_beat, samples=samples, presets=chosen_presets,
-                                   set_tempo=set_tempo, write_chords=write_chords, write_key=write_key)
+                                   set_tempo=set_tempo, write_chords=write_chords, write_key=write_key, midi_override=overrides)
     compiled = _tomi_build.compile_plan(parsed, ctx)
     sample_report = {name: {"path": choice.path, "score": choice.score, "why": choice.reasons,
                             **({"transpose": choice.transpose} if choice.transpose else {})}
@@ -4114,7 +4139,8 @@ def tomi_build(plan: TomiPlanInput,
     result: dict[str, Any] = {"ok": True, "applied": False, "warnings": report.warnings + compiled["warnings"],
                               "missing_samples": missing, "samples": sample_report, "summary": compiled["summary"],
                               "key": f"{_tomi_build.PITCH_NAMES[song_key.root]} {song_key.scale}", "bpm": tempo,
-                              "steps": len(compiled["steps"])}
+                              "steps": len(compiled["steps"]),
+                              "accompaniment": {"mode": accompaniment, "polydis_clips": sorted(overrides)}}
     if dry_run:
         return result
     track_indices = sorted(compiled["track_steps"].values())
@@ -4239,6 +4265,40 @@ def melody_skeleton(clip_id: Annotated[Id, Field(description="MIDI clip holding 
                    melody_notes=result["melody_notes"], skeleton_notes=len(result["skeleton"]),
                    reduction_rate=round(len(result["skeleton"]) / result["melody_notes"], 3), phrases=result["phrases"],
                    start_beat=start, bars=result["bars"])
+
+
+
+@_tool()
+def change_texture(clip_id: Annotated[Id, Field(description="MIDI clip whose time range (and chord-track chords) to keep.")],
+                   texture: TextureChoice = "example2") -> dict[str, Any]:
+    """Keep the chords, change the texture: Poly-Dis (Wang et al., ISMIR 2020) writes a new piano accompaniment for the clip's range from the chord track, imitating a texture reference, onto a new track below in one undo step. 4/4 only; works in two-bar segments."""
+    state, _ = _snapshot()
+    track_index, source_track, clip = next(((index, track, item) for index, track in enumerate(state.get("tracks", []))
+                                            for item in track.get("clips", []) if item["id"] == clip_id), (None, None, None))
+    if clip is None or clip.get("type") != "midi":
+        raise ValueError(f"Clip {clip_id} is not a MIDI clip on the timeline")
+    signatures = state.get("timeSignatureMap") or [{"numerator": 4, "denominator": 4}]
+    if len(signatures) > 1 or (signatures[0]["numerator"], signatures[0]["denominator"]) != (4, 4):
+        raise ValueError("Poly-Dis works in 4/4 without meter changes")
+    start = math.floor(clip["startBeat"] / 4 + 1e-9) * 4
+    end = math.ceil((clip["startBeat"] + clip["lengthBeats"]) / 4 - 1e-9) * 4
+    rows = _polydis.beat_rows_from_lane((state.get("harmony") or {}).get("chords", []), start, int(end - start))
+    roll = _texture_roll(state, texture)
+    reference = {"pr_mat": roll} if roll is not None else {"example": 2 if texture in ("auto", "example2") else 1}
+    segments = [{"chords": segment, "texture": 0} for segment in _polydis.segments_from_beats(rows)]
+    notes = _polydis.to_notes(_polydis.run(segments, [reference]), end - start)
+    if not notes:
+        raise ValueError("Poly-Dis produced no notes")
+    steps = [
+        {"method": "track.add", "params": {"name": f"{source_track['name']} 织体"[:128], "kind": "instrument", "index": track_index + 1}},
+        {"method": "midi.add", "params": {"trackId": "$ref:0.trackId", "startBeat": start, "lengthBeats": end - start,
+                                          "name": "Poly-Dis 织体", "notes": notes}},
+    ]
+    response = _mutate("batch.apply", {"label": "换织体", "steps": steps})
+    native = response["result"]["results"]
+    return _result(response, "Wrote a new accompaniment that keeps the chords.", track_id=native[0]["trackId"],
+                   clip_id=native[1]["clipId"], note_count=len(notes), segments=len(segments), start_beat=start, end_beat=end,
+                   texture=texture)
 
 
 if __name__ == "__main__":

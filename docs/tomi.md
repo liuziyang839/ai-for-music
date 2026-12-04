@@ -14,6 +14,7 @@ TOMI（Transforming and Organizing Music Ideas）来自 He、Xia、Wang 的 ISMI
 | `tomi_export` | 把当前工程读成 TOMI 结构，并报告内容相同的段落和不一致的重复段落 |
 | `search_sample_library` / `get_sample_library` | 采样库检索与目录、类别统计 |
 | `measure_structure_consistency` | 渲染已标记的歌曲，按论文公式 (1)–(4) 计算结构一致性 ILS（梅尔频谱与波形两种特征） |
+| `change_texture` | 保留和弦换织体：用 Poly-Dis 按和弦轨给选中片段的范围重写一份钢琴伴奏，写到下方新轨，一步撤销 |
 | `melody_skeleton` | 用汪子俞老师的旋律缩减算法（ICLR 2024，MIT）把选中的旋律缩成骨干旋律，写到下方新轨的新片段，一步撤销 |
 
 ## 生成规则
@@ -25,6 +26,15 @@ TOMI（Transforming and Organizing Music Ideas）来自 He、Xia、Wang 的 ISMI
 - **MIDI 素材**：在工程调内按特征生成。根音进行按级数均分到素材长度，缺省时大调用 1-5-6-4、小调用 1-6-3-7。和弦用就近转位的三和弦，律动快慢决定节奏型；贝斯跟随 `dependent_midi` 指向的和弦素材的根音；Arp 按和弦音上行或上下行；Melody 由两小节动机及其变化组成，强拍落和弦音，结尾回主音。同一输入每次生成结果相同。生成器写入 Pattern 而不是宿主的演奏员片段，因为演奏员和联动和声片段不能放进 Pattern。
 - **和弦轨与调号**：工程原本没有和弦时，用各段落第一个和弦类素材写出全曲和弦轨；调号写在歌曲开头。之后宿主的演奏员、和弦助手等功能可以直接跟随。
 - **变换**：按演示页规则执行。`general_transform` 的动作序列短于素材时先循环到素材长度（后续每段的第一个起音改为延音），再循环或截断到段落长度；`null` 从段落开头完整播放素材一次。起音从头播放（若此前是"静音延音"则只解除静音），延音按自上次起音以来的位置继续，休止不发声。`drum_transform` 每个起音触发一次单发。`fx_transform` 的 `true` 让素材从段落开头开始，`false` 让素材结尾对齐段落结尾。
+
+## Poly-Dis 伴奏（可选）
+
+Poly-Dis（Wang et al., ISMIR 2020）把一段钢琴伴奏拆成"和弦"和"织体"两个隐变量。宿主用它做"保留和弦换织体"：
+
+- `tomi_build(..., accompaniment="polydis", texture="auto")`：Chord 和 Composite 类型的 MIDI 素材不再用规则生成，而是把素材的根音进行编码成和弦、配上一个织体参考，由 Poly-Dis 生成。`auto` 按律动快慢选：Plain/Normal 用柱式和弦（示例 2），Fast/Rapid 用流动的十六分音符（示例 1）；也可以传一个 MIDI 片段 ID，用它前两小节当织体。Chord 类型去掉 C3 以下的音，把低音区留给贝斯轨。
+- `change_texture(clip_id, texture)`：对任意工程，按和弦轨上该片段范围内的和弦重写伴奏。
+- Poly-Dis 以两小节（4/4）为一段工作，全部片段一次批量推理；在这台电脑的 CPU 上，含 PyTorch 启动约 5 秒。
+- 它在单独的 CPU PyTorch 环境里运行（`ai/polydis_worker.py`），MCP 服务本身不依赖 PyTorch。用 `scripts/setup-polydis.ps1` 安装，环境、pip 缓存和权重都放在仓库的 `.runtime/` 下；`tomi_guide` 会报告是否可用。
 
 ## 结构视图
 
