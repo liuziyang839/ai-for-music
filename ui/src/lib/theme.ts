@@ -44,7 +44,7 @@ const EARTH = ["#c97b4f", "#c9a24f", "#7fa35a", "#4f9c86", "#4f8fb8", "#6a78c2",
 
 // Defaults first, then palettes in the spirit of the major hosts, then eye-care ones.
 export const PRESETS: Preset[] = [
-  { id: "graphite", name: "石墨", note: "中性深灰 · 蓝色强调（默认）", base: {
+  { id: "graphite", name: "石墨", note: "中性深灰 · 蓝色强调", base: {
     bg: "#17181a", panel: "#212225", text: "#e6e8eb", accent: "#4d8dff", playhead: "#f1f3f5", cycle: "#e3b842",
     mute: "#5aa9e6", solo: "#f2c94c", record: "#ff4d4f", trackColors: VIVID } },
   { id: "mist", name: "雾灰", note: "浅灰 · 适合白天", base: {
@@ -68,7 +68,7 @@ export const PRESETS: Preset[] = [
   { id: "eyecare", name: "护眼绿", note: "豆沙绿底色 · 低亮度对比 · 长时间使用", base: {
     bg: "#b5d3ba", panel: "#c9e4cd", text: "#1d2b22", accent: "#2b7a5e", playhead: "#14211a", cycle: "#a8822a",
     mute: "#2d6fbf", solo: "#b88a00", record: "#c9363b", trackColors: EARTH } },
-  { id: "parchment", name: "羊皮纸", note: "暖米色 · 陶土强调 · 柔和不刺眼", base: {
+  { id: "parchment", name: "羊皮纸", note: "暖米色 · 陶土强调 · 柔和不刺眼（默认）", base: {
     bg: "#ded6c6", panel: "#eee7da", text: "#2d2822", accent: "#bf5f3a", playhead: "#231f1a", cycle: "#a77d2a",
     mute: "#3a6ea5", solo: "#b88a00", record: "#c23b32", trackColors: EARTH } },
   { id: "solarized", name: "夜读", note: "低对比深青 · 护眼深色 · 类似 Solarized Dark", base: {
@@ -127,17 +127,28 @@ export function derive(b: ThemeBase) {
 export type Tokens = ReturnType<typeof derive>;
 
 const STORAGE = "afm.theme.v1";
-interface Saved { preset: string; overrides: Partial<ThemeBase>; score?: ScoreLook }
+/** Default look for new installs. */
+export const DEFAULT_PRESET = "parchment";
+/** v2: the default moved from graphite to parchment. */
+interface Saved { preset: string; overrides: Partial<ThemeBase>; score?: ScoreLook; v?: 2 }
 function load(): Saved {
   try {
     const raw = localStorage.getItem(STORAGE);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const saved: Saved = JSON.parse(raw);
+      // Every start used to save the theme, so an untouched v1 "graphite" is just the old default: move it to
+      // the new default once. A preset or colour tweak the user picked stays as it is.
+      if (saved.v !== 2 && saved.preset === "graphite" && !Object.keys(saved.overrides ?? {}).length)
+        return { ...saved, preset: DEFAULT_PRESET, overrides: {}, v: 2 };
+      return { ...saved, overrides: saved.overrides ?? {}, v: 2 };
+    }
   } catch { /* storage unavailable */ }
-  return { preset: "graphite", overrides: {} };
+  return { preset: DEFAULT_PRESET, overrides: {}, v: 2 };
 }
+const defaultPreset = () => PRESETS.find((x) => x.id === DEFAULT_PRESET) ?? PRESETS[0];
 
 /** Live tokens for canvas code (read every frame, no React render needed). */
-export let T: Tokens = derive(PRESETS[0].base);
+export let T: Tokens = derive(defaultPreset().base);
 
 function applyCss(t: Tokens, look: ScoreLook = SCORE_DEFAULT) {
   const r = document.documentElement.style;
@@ -163,7 +174,7 @@ interface ThemeState extends Saved {
 }
 
 function resolve(s: Saved): ThemeBase {
-  const p = PRESETS.find((x) => x.id === s.preset) ?? PRESETS[0];
+  const p = PRESETS.find((x) => x.id === s.preset) ?? defaultPreset();
   return { ...p.base, ...s.overrides };
 }
 
@@ -182,10 +193,10 @@ export const useTheme = create<ThemeState>((set, get) => {
     ...saved,
     base: resolve(saved),
     score: { ...SCORE_DEFAULT, ...saved.score },
-    setPreset: (id) => commit({ preset: id, overrides: {}, score: get().score }),
-    override: (p) => commit({ preset: get().preset, overrides: { ...get().overrides, ...p }, score: get().score }),
-    reset: () => commit({ preset: get().preset, overrides: {}, score: get().score }),
-    setScore: (p) => commit({ preset: get().preset, overrides: get().overrides, score: { ...get().score, ...p } }),
+    setPreset: (id) => commit({ preset: id, overrides: {}, score: get().score, v: 2 }),
+    override: (p) => commit({ preset: get().preset, overrides: { ...get().overrides, ...p }, score: get().score, v: 2 }),
+    reset: () => commit({ preset: get().preset, overrides: {}, score: get().score, v: 2 }),
+    setScore: (p) => commit({ preset: get().preset, overrides: get().overrides, score: { ...get().score, ...p }, v: 2 }),
   };
 });
 

@@ -262,7 +262,7 @@ public:
     }
 private:
     struct Window final : DocumentWindow {
-        Window(Component& content, File stateFile) : DocumentWindow("AI for Music", Colour(0xff1b1d20), allButtons), stateFile(stateFile) {
+        Window(Component& content, File stateFile) : DocumentWindow("AI for Music", Colour(0xffded6c6), allButtons), stateFile(stateFile) {
             setUsingNativeTitleBar(true); setContentNonOwned(&content, false); setResizable(true, false);
             // Fit the user area of the screen we open on (HiDPI laptops can have < 1000 logical px of height).
             auto area = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.toNearestInt();
