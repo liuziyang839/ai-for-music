@@ -159,3 +159,18 @@ check('negative or non-finite clip offset still draws',()=>{
   assert.equal(s.offsetTicks,0); assert.equal(events(s).length,2);
  }
 });
+check('interpretation writes short played notes up to the next onset',()=>{
+ // Keys released early under the pedal: 16th-long notes on each 8th.
+ const played=[0,0.5,1,1.5].map((b,i)=>note('p'+i,60+i,b,0.2));
+ const rests=s=>s.staves[0].measures.flatMap(m=>m.voices[0].events).filter(e=>e.kind==='rest'&&!e.measureRest&&e.startTick<144).length;
+ assert.ok(rests(score(played,{grid:'1/16'}))>0,'without interpretation the gaps are rests');
+ const s=score(played,{grid:'1/16',interpret:true});
+ assert.equal(rests(s),0); assert.deepEqual(events(s).slice(0,3).map(e=>e.durationTicks),[48,48,48]);
+});
+check('auto grid keeps jittered straight 16ths straight',()=>{
+ // Onsets at 0, 30 and 70 ticks fit both a triplet-8th and a straight-16th grid; straight wins unless clearly worse.
+ const s=score([note('a',60,0,0.25),note('b',62,30/96,0.25),note('c',64,70/96,0.25)],{grid:'auto'});
+ assert.ok(events(s).every(e=>!e.tuplet));
+ const t=score([note('a',60,0,1/3),note('b',62,1/3,1/3),note('c',64,2/3,1/3)],{grid:'auto'});
+ assert.ok(events(t).some(e=>e.tuplet),'exact triplets stay triplets');
+});

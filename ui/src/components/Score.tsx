@@ -35,9 +35,9 @@ const GRIDS: { id: Grid; label: string }[] = [
   { id: "1/32", label: "1/32" }, { id: "1/8T", label: "1/8 三连" }, { id: "1/16T", label: "1/16 三连" },
 ];
 const PREFS = "afm.score.prefs";
-type Prefs = { grid: Grid; staves: Staves; zoom: number; value: Value; dotted: boolean };
+type Prefs = { grid: Grid; staves: Staves; zoom: number; value: Value; dotted: boolean; interpret: boolean };
 const readPrefs = (): Prefs => {
-  const base: Prefs = { grid: "auto", staves: "auto", zoom: 1, value: "q", dotted: false };
+  const base: Prefs = { grid: "auto", staves: "auto", zoom: 1, value: "q", dotted: false, interpret: true };
   try { return { ...base, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") }; } catch { return base; }
 };
 
@@ -140,7 +140,7 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
     // "Auto" staves: one staff when the part sits in one register, a grand staff when it spans both.
     const lo = Math.min(...input.map((n) => n.pitch)), hi = Math.max(...input.map((n) => n.pitch));
     const staves = prefs.staves !== "auto" || !input.length ? (prefs.staves === "auto" ? "treble" : prefs.staves) : lo >= 55 ? "treble" : hi < 60 ? "bass" : "grand";
-    const options = { grid: prefs.grid, staves, lengthBeats: clip.lengthBeats } as const;
+    const options = { grid: prefs.grid, staves, lengthBeats: clip.lengthBeats, interpret: prefs.interpret } as const;
     // A notation failure stays inside the page (empty bars plus a notice), never crashes the panel.
     try { return { score: toScore(input, meter, key, offsetBeats, options), scoreError: "" }; }
     catch (e) {
@@ -148,7 +148,7 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
       try { empty = toScore([], meter, key, offsetBeats, options); } catch { empty = toScore([], [], { root: 0, mode: "major" } as ScoreKey, 0, { staves }); }
       return { score: empty, scoreError: (e as Error).message };
     }
-  }, [notes, ids, meter, key.root, key.mode, offsetBeats, prefs.grid, prefs.staves, clip.lengthBeats]);
+  }, [notes, ids, meter, key.root, key.mode, offsetBeats, prefs.grid, prefs.staves, prefs.interpret, clip.lengthBeats]);
   const selectedIds = useMemo(() => new Set(ids.filter((id) => selected.has(id.split("|")[1]))), [ids, selected]);
 
   // ---------------------------------------------------------------- render
@@ -407,6 +407,9 @@ function ScoreEditor({ clip, trackId, trackName, session, scene }: { clip: Clip;
       <Select className="input score-grid" aria-label="显示量化" value={prefs.grid} title="只影响乐谱怎么写，不改 MIDI" onChange={(e) => setPrefs({ grid: e.target.value as Grid })}>
         {GRIDS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
       </Select>
+      <button type="button" className={"btn flat small" + (prefs.interpret ? " on" : "")} aria-pressed={prefs.interpret}
+        title="诠释（像 Logic 的 Interpretation）：短音符写到下一个音为止，演奏或扒谱的 MIDI 不会变成一串小休止符。只影响乐谱怎么写，不改 MIDI"
+        onClick={() => setPrefs({ interpret: !prefs.interpret })}>诠释</button>
       <Select className="input score-staves" aria-label="谱表" value={prefs.staves} onChange={(e) => setPrefs({ staves: e.target.value as Staves })}>
         <option value="auto">自动</option><option value="grand">大谱表</option><option value="treble">高音谱表</option><option value="bass">低音谱表</option>
       </Select>

@@ -3972,11 +3972,13 @@ def chordpads_trigger(
 
 if __package__:
     from . import musicjepa as _musicjepa
+    from . import performance_align as _align
     from . import polydis as _polydis
     from . import tomi as _tomi
     from . import tomi_build as _tomi_build
 else:
     import musicjepa as _musicjepa
+    import performance_align as _align  # type: ignore[no-redef]
     import polydis as _polydis
     import tomi as _tomi
     import tomi_build as _tomi_build
@@ -4306,7 +4308,8 @@ def change_texture(clip_id: Annotated[Id, Field(description="MIDI clip whose tim
 
 @_tool()
 def transcribe_piano(clip_id: Annotated[Id, Field(description="Audio clip with a solo piano recording.")],
-                     piano_preset: Annotated[str | None, Field(max_length=100, description="Sound preset name to search for the new track, e.g. 'Piano'; omit to keep the default synth.")] = "Piano") -> dict[str, Any]:
+                     piano_preset: Annotated[str | None, Field(max_length=100, description="Sound preset name to search for the new track, e.g. 'Piano'; omit to keep the default synth.")] = "Piano",
+                     follow_performance: Annotated[bool, Field(description="Afterwards make bar lines follow the recording (align_tempo_to_recording) so the score is readable.")] = True) -> dict[str, Any]:
     """Transcribe a solo piano audio clip to MIDI with notes, velocities and sustain pedal (CC64) using Music-JEPA (Wang, Fang & LeCun 2026; amortized action inference) and import it on a new track aligned with the clip. Uses the separate PyTorch environment; about 1.5 minutes per 5 minutes of audio on the GTX 1060."""
     state, _ = _snapshot()
     clip = next((c for t in state.get("tracks", []) for c in t.get("clips", []) if c["id"] == clip_id), None)
@@ -4346,12 +4349,90 @@ def transcribe_piano(clip_id: Annotated[Id, Field(description="Audio clip with a
                 preset_name = match["name"]
         except Exception as error:  # keep the transcription even if the sound cannot be loaded
             warnings.append(f"Piano preset not loaded: {error}")
+    alignment = None
+    if follow_performance and imported.get("clipIds"):
+        try:
+            alignment = align_tempo_to_recording(clip_id, imported["clipIds"][0])
+        except Exception as error:
+            warnings.append(f"Tempo alignment skipped: {error}")
     return {"track_id": track_id, "clip_ids": imported.get("clipIds"), "midi_path": str(midi_path), "start_beat": start,
+            "alignment": alignment,
             "notes": reply["notes"], "pitch_range": reply["pitch_range"], "velocity_range": reply["velocity_range"],
             "pedal_down_fraction": reply["pedal_down_fraction"], "device": reply["device"],
             "seconds": {"audio": reply["seconds_audio"], "inference": reply["infer_seconds"], "total": reply["total_seconds"]},
             "preset": preset_name, "warnings": warnings,
             "source": "Music-JEPA bundle: inverse model -> action DAE -> action decoder (github.com/ZZWaang/music-jepa, MIT)"}
+
+
+
+def _wait_read_job(job_id: str, timeout: float = 600.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = _read("jobs.get", {"jobId": job_id})
+        if not status["running"]:
+            result = status["result"]
+            if not isinstance(result, dict) or result.get("ok") is False:
+                raise RuntimeError(f"Job {job_id} failed: {result}")
+            return result
+        time.sleep(0.4)
+    raise TimeoutError(f"Job {job_id} did not finish")
+
+
+def _clip_onsets_seconds(clip: dict[str, Any]) -> list[tuple[float, int, int]]:
+    starts = [clip["startBeat"] + n["startBeat"] for n in clip.get("notes", []) if not n.get("muted")]
+    seconds: list[float] = []
+    for offset in range(0, len(starts), 64):
+        seconds += [float(item["seconds"]) for item in _read("tempo.convert", {"beats": starts[offset:offset + 64]})]
+    return [(sec, n["pitch"], n["velocity"]) for sec, n in zip(seconds, [n for n in clip.get("notes", []) if not n.get("muted")])]
+
+
+@_tool()
+def align_tempo_to_recording(audio_clip_id: Annotated[Id, Field(description="The recorded performance (audio clip).")],
+                             reference_clip_id: Annotated[Id | None, Field(description="A MIDI clip of the same performance (e.g. its transcription) used to pick the beat level, meter and downbeat.")] = None,
+                             beats_per_bar: Annotated[int | None, Field(ge=2, le=12, description="Force the meter (quarter-note beats per bar); omit to estimate it from the reference.")] = None,
+                             tempo_level: Literal["auto", "detected", "half", "double"] = "auto") -> dict[str, Any]:
+    """Make the project's bar lines follow a recorded performance, like Logic's Smart Tempo: detect beats, fix the beat level (trackers often count eighth notes) and the meter/downbeat from the reference MIDI (bass notes favour downbeats), then apply a variable tempo map. Other clips keep their absolute timing, so a transcription of the recording lands on musical beats and its score becomes readable."""
+    state, _ = _snapshot()
+    clips = {c["id"]: c for t in state.get("tracks", []) for c in t.get("clips", [])}
+    audio = clips.get(audio_clip_id)
+    if audio is None or audio.get("type") != "audio":
+        raise ValueError("audio_clip_id must be an audio clip")
+    reference = clips.get(reference_clip_id) if reference_clip_id else None
+    notes = _clip_onsets_seconds(reference) if reference else []
+    clip_start = float(audio.get("startSeconds") or 0.0)
+    notes_rel = [(sec - clip_start, pitch, vel) for sec, pitch, vel in notes]
+    detect = lambda params: (lambda job: job.get("jobId") or job["id"])(_read("tempo.detect_curve", params))  # noqa: E731
+    first = _wait_read_job(detect({"clipId": audio_clip_id}))
+    raw = [float(b["seconds"]) for b in first["beats"]]
+    level = _align.tempo_level(raw) if tempo_level == "auto" else tempo_level
+    beats = _align.apply_level(raw, level, notes_rel)
+    # Transcription onsets trail the tracked beats by a roughly constant lag; correct it before judging accents,
+    # otherwise the +-70 ms accent windows miss the downbeat notes and the meter comes out wrong.
+    first_lag = _align.onset_offset(beats, notes_rel) if notes_rel else 0.0
+    beats = [b + first_lag for b in beats]
+    if beats_per_bar is None:
+        count, phase, contrast = _align.meter_and_phase(beats, notes_rel) if notes_rel else (4, 0, 0.0)
+    else:
+        count = beats_per_bar
+        phase = _align.meter_and_phase(beats, notes_rel, (count,))[1] if notes_rel else 0
+        contrast = None
+    current = (state.get("timeSignatureMap") or [{"numerator": 4, "denominator": 4}])[0]
+    if (current.get("numerator"), current.get("denominator")) != (count, 4):
+        _mutate("timesig.set", {"beat": 0, "numerator": count, "denominator": 4})
+    job = detect({"clipId": audio_clip_id, "beatsPerBar": count})
+    second = _wait_read_job(job)
+    beats2 = _align.apply_level([float(b["seconds"]) for b in second["beats"]], level, notes_rel)
+    lag = _align.onset_offset(beats2, notes_rel) if notes_rel else 0.0
+    duration = float(audio.get("lengthSeconds") or beats2[-1])
+    beats2 = [b + lag for b in beats2 if 0.0 <= b + lag <= duration]
+    phase2 = _align.meter_and_phase(beats2, notes_rel, (count,))[1] if notes_rel else int(second.get("downbeatIndex", 0))
+    applied = _mutate("tempo.adapt_to_clip", {"clipId": audio_clip_id, "jobId": job, "otherContent": "time",
+                                              "beats": [{"seconds": b} for b in beats2], "downbeatIndex": phase2})
+    tempo = _snapshot()[0].get("tempoMap") or []
+    bpms = sorted(p["bpm"] for p in tempo)
+    return {"revision": applied["revision"], "beats": len(beats2), "beat_level": level, "meter": f"{count}/4",
+            "downbeat_index": phase2, "accent_contrast": contrast, "onset_lag_ms": round(lag * 1000, 1), "median_bpm": round(bpms[len(bpms) // 2], 1) if bpms else None,
+            "note": "Bars now follow the recording. Score display quantize still applies on top."}
 
 
 if __name__ == "__main__":

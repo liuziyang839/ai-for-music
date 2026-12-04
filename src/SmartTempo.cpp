@@ -424,11 +424,32 @@ var Session::executeSmartTempo(const String& method, const var& p) {
 
     const auto policy = p.hasProperty("otherContent") ? stringField(p, "otherContent") : String("time");
     require(policy == "time" || policy == "bars", "Choose time or bars for other content");
-    const double firstBeat = before.toBeats(te::TimePosition::fromSeconds(start + firstSeconds)).inBeats();
+    const double firstSecondsAbsolute = start + firstSeconds;
+    double firstBeat = before.toBeats(te::TimePosition::fromSeconds(firstSecondsAbsolute)).inBeats();
     std::vector<TempoPoint> points;
     for (const auto& point : previousPoints) if (point.beat < firstBeat - timelineEpsilon) points.push_back(point);
-    if (!points.empty() && points.back().curve == 0)
-        points.back().endBpm = edit->tempoSequence.getBeatsPerSecondAt(te::TimePosition::fromSeconds(start + firstSeconds)) * 60;
+    // Land the first detected beat on the beat grid, as Logic's Smart Tempo does: otherwise every bar line after it
+    // sits a fraction of a beat off the grid and quantized views (score, piano roll snap) drift against the bars.
+    // Only the tempo of the segment leading into the first beat changes; its time span is kept.
+    bool snapped = false;
+    if (!points.empty() && beats.size() > 1) {
+        auto& lead = points.back();
+        const double leadSeconds = before.toTime(te::BeatPosition::fromBeats(lead.beat)).inSeconds();
+        const double span = firstSecondsAbsolute - leadSeconds;
+        const double performanceBpm = 60 * unit / ((double)beats[1]["seconds"] - firstSeconds);
+        if (span > 1e-6) {
+            double target = std::round((lead.beat + span * performanceBpm / 60) / unit) * unit;
+            while (target <= lead.beat + timelineEpsilon) target += unit;
+            const double leadBpm = 60 * (target - lead.beat) / span;
+            if (leadBpm >= te::TempoSetting::minBPM && leadBpm <= std::min(400.0, (double)te::TempoSetting::maxBPM)) {
+                lead = {lead.beat, leadBpm, 1.f, {}};
+                firstBeat = target;
+                snapped = true;
+            }
+        }
+    }
+    if (!snapped && !points.empty() && points.back().curve == 0)
+        points.back().endBpm = edit->tempoSequence.getBeatsPerSecondAt(te::TimePosition::fromSeconds(firstSecondsAbsolute)) * 60;
     for (int i = 0; i < beats.size(); ++i) {
         const auto left = i + 1 < beats.size() ? i : i - 1;
         const auto right = left + 1;

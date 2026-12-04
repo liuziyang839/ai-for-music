@@ -6,6 +6,9 @@ export interface ScoreKey { root: number; mode: "major" | "minor" }
 export type Grid = "auto" | "1/4" | "1/8" | "1/16" | "1/32" | "1/8T" | "1/16T";
 export interface NotationOptions {
   grid?: Grid; staves?: "auto" | "treble" | "bass" | "grand"; split?: number; clean?: boolean;
+  /** Like Logic's Interpretation: a note is written up to the next onset on its staff (at most a whole note),
+   *  so played or transcribed parts (keys released early under the pedal) do not turn into rows of short rests. */
+  interpret?: boolean;
   /** Clip length in beats: bars continue (with rests) to here. */
   lengthBeats?: number;
   voiceThresholdBeats?: number;
@@ -60,7 +63,10 @@ function autoGrid(onsets: number[]): number {
   const fits = (g: number) => onsets.every(x => Math.abs(x - Math.round(x / g) * g) <= 6.25);
   const straight = [96, 48, 24, 12].find(fits) ?? 12;
   const triplet = [32, 16].find(fits);
-  return triplet && (triplet > straight || error(triplet) + 1 < error(straight)) ? triplet : Math.min(24, straight);
+  // Played or transcribed onsets jitter, so a triplet grid often "fits" as well as straight 16ths. Write
+  // triplets only when straight 16ths do not fit or the triplet grid is clearly closer (Logic/Cubase default
+  // to straight and need a triplet pattern that stands out).
+  return triplet && (straight < 24 || error(triplet) * 2 + 1 < error(straight)) ? triplet : Math.min(24, straight);
 }
 const values = [[384, "w"], [192, "h"], [96, "q"], [48, "8"], [24, "16"], [12, "32"]] as const;
 const durationChoices = [1, 2 / 3].map(ratio => values.flatMap(([n, value]) => [0, 1, 2].map(dots =>
@@ -151,6 +157,16 @@ export function toScore(notes: readonly MidiScoreNote[], meter: readonly Meter[]
       }
       const next = ns[lo]?.start <= note.end + note.grid / 2 ? ns[lo] : undefined;
       if (next) ns[i].end = next.start;
+    }
+    if (options.interpret) {
+      let lo = 0;
+      for (let i = 0; i < ns.length; i++) {
+        const note = ns[i];
+        if (lo <= i) lo = i + 1;
+        while (lo < ns.length && ns[lo].start <= note.start) lo++;
+        const limit = Math.min(ns[lo]?.start ?? note.end, note.start + 384, bars.at(-1)?.end ?? Infinity);
+        if (limit > note.end) note.end = limit;
+      }
     }
     const voices: QNote[][] = [[], []];
     const chordVoices = new Map<string, number>();
