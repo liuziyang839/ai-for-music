@@ -22,7 +22,8 @@ let playbackStart: { projectPath: string; beat: number } | undefined;
 let togglingPlayback = false;
 
 export type DockTab = "editor" | "steps" | "score" | "mixer" | "devices" | "takes" | "sample" | "warp" | "pitch" | "ara" | "scenes" | "drums" | "patterns" | "cues" | "players" | "chordpads" | "tomi";
-export type Snap = 4 | 1 | 0.5 | 0.25 | 0.125 | 0;
+/** Grid in beats (quarter notes): 4 = bar (meter-aware), 2/3, 1/3, 1/6 = triplets, 0 = off. */
+export type Snap = number;
 export type Tool = "pointer" | "draw" | "split" | "erase" | "mute" | "range";
 export type TrackRenderAction = { trackId: string; operation: "freeze" | "bounce"; clipIds: string[] };
 export type PresetAction = { kind: "device"; instanceId: string; name: string }
@@ -64,6 +65,12 @@ interface State {
   browserOpen: boolean;
   inspectorOpen: boolean;
   snap: Snap;
+  /** Auto grid: the finest musical grid that stays readable at the current zoom (replaces `snap` in the arranger). */
+  snapAuto: boolean;
+  /** Magnetic snapping to clip edges, markers, loop and playhead within a few pixels. */
+  snapEvents: boolean;
+  /** Relative grid (Cubase): moved clips shift by whole grid steps and keep their offset from the grid. */
+  snapRelative: boolean;
   pxPerBeat: number;
   trackHeight: number;
   follow: boolean;
@@ -142,6 +149,9 @@ export const useStore = create<State>((set, get) => ({
   browserOpen: true,
   inspectorOpen: true,
   snap: 1,
+  snapAuto: false,
+  snapEvents: false,
+  snapRelative: false,
   pxPerBeat: 24,
   trackHeight: 58,
   follow: true,

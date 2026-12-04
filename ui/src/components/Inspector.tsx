@@ -18,6 +18,7 @@ import { canBounceTrack, openTrackRender } from "./TrackRender";
 import { importTake, openTakes } from "./Takes";
 import { openWarp } from "./Warp";
 import { openPresetSave } from "./Presets";
+import * as batchEdit from "../lib/batchEdit";
 import { openTrackVersions } from "./TrackVersions";
 import { openTrackMacros } from "./TrackMacros";
 import { SideResize, useSideWidth } from "./SideResize";
@@ -273,6 +274,57 @@ function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolea
   );
 }
 
+/** Several clips selected (on any tracks): edit them together; each button is one host request, one undo step. */
+function MultiClipSettings({ ids }: { ids: string[] }) {
+  const session = useStore((s) => s.session);
+  const clips = batchEdit.selectedClips(session, ids);
+  const [fadeIn, setFadeIn] = useState("10"), [fadeOut, setFadeOut] = useState("10"), [target, setTarget] = useState("-1"), [name, setName] = useState("");
+  if (clips.length < 2) return null;
+  const audio = clips.filter((c) => c.clip.type === "audio").length, midi = clips.length - audio;
+  const trackCount = new Set(clips.map((c) => c.track.id)).size;
+  const run = async (request: batchEdit.BatchRequest) => { if (request) await cmd(request.method, request.params); };
+  const ms = (text: string) => { const v = Number(text); return text.trim() !== "" && Number.isFinite(v) && v >= 0 ? v : undefined; };
+  return (
+    <Section title={`${clips.length} 个片段（${trackCount} 条轨道）`}>
+      <div className="sec-body multi-clip">
+        <span className="label">{audio} 个音频片段 · {midi} 个 MIDI 片段，每个按钮都是一步撤销</span>
+        {audio > 0 && <div className="freeze-actions">
+          <span className="label">增益</span>
+          {[-3, -1, 1, 3].map((db) => <button key={db} className="btn small" onClick={() => run(batchEdit.offsetGain(clips, db))}>{db > 0 ? "+" : "−"}{Math.abs(db)} dB</button>)}
+        </div>}
+        <div className="freeze-actions">
+          <span className="label">移调</span>
+          {[-12, -1, 1, 12].map((st) => <button key={st} className="btn small" onClick={() => run(batchEdit.transpose(clips, st))}>{st > 0 ? "+" : "−"}{Math.abs(st)}</button>)}
+        </div>
+        <div className="freeze-actions">
+          <button className="btn small" onClick={() => run(batchEdit.setMuted(clips, true))}>全部静音</button>
+          <button className="btn small" onClick={() => run(batchEdit.setMuted(clips, false))}>全部取消静音</button>
+        </div>
+        {audio > 0 && <div className="kv clip-settings">
+          <label className="clip-setting"><span className="label">淡入 (ms)</span>
+            <input type="number" className="input" min={0} value={fadeIn} onChange={(e) => setFadeIn(e.target.value)} /></label>
+          <label className="clip-setting"><span className="label">淡出 (ms)</span>
+            <input type="number" className="input" min={0} value={fadeOut} onChange={(e) => setFadeOut(e.target.value)} /></label>
+          <button className="btn small" disabled={ms(fadeIn) === undefined && ms(fadeOut) === undefined}
+            title="淡入淡出过长时会按比例缩短，保证同一片段里两者不重叠"
+            onClick={() => run(batchEdit.setFades(clips, ms(fadeIn), ms(fadeOut), session?.bpm ?? 120))}>应用淡入淡出</button>
+          <label className="clip-setting"><span className="label">标准化到 (dBFS)</span>
+            <input type="number" className="input" min={-24} max={0} step={0.1} value={target} onChange={(e) => setTarget(e.target.value)} /></label>
+          <button className="btn small" disabled={!Number.isFinite(Number(target)) || Number(target) < -24 || Number(target) > 0}
+            onClick={() => run(batchEdit.normalize(clips, Number(target)))}>标准化</button>
+        </div>}
+        <div className="kv clip-settings">
+          <label className="clip-setting"><span className="label">按序号重命名</span>
+            <input className="input" placeholder={clips[0].clip.name} value={name} onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) void run(batchEdit.renameSeries(clips, name)); }} /></label>
+          <button className="btn small" disabled={!name.trim()} title="从上到下、从左到右依次加上 1、2、3…"
+            onClick={() => run(batchEdit.renameSeries(clips, name))}>重命名</button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 export function Inspector() {
   useTheme((s) => s.base);
   const t = useSelectedTrack();
@@ -286,6 +338,7 @@ export function Inspector() {
     }
     return undefined;
   });
+  const multiClipIds = useStore((s) => s.selectedClipIds.length > 1 ? s.selectedClipIds : null);
   const index = useStore((s) => s.session?.tracks.findIndex((x) => x.id === t?.id) ?? -1);
   const frozenClip = useStore((s) => s.session?.tracks.some((track) =>
     track.frozen && track.clips.some((clip) => clip.id === selectedClip?.id)));
@@ -297,6 +350,7 @@ export function Inspector() {
       <div className="phead"><span className="title">检查器</span></div>
       <div className="scroll" style={{ display: "flex", flexDirection: "column" }}>
         {sceneCell?.clip.type === "audio" && !t?.frozen && <AudioClipSettings key={sceneCell.clip.id} clip={sceneCell.clip} scene />}
+        {multiClipIds && <MultiClipSettings ids={multiClipIds} />}
         {selectedClip?.type === "audio" && !frozenClip && <AudioClipSettings key={selectedClip.id} clip={selectedClip} />}
         {selectedClip?.type === "midi" && <Section title="MIDI 片段">
           <div className="sec-body">{selectedClip.midiTakeStack && <div className="freeze-actions">

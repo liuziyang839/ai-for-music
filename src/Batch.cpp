@@ -19,8 +19,9 @@ bool batchAllowed(const String& method) {
         "plugin.load", "plugin.builtin", "preset.apply",
         "marker.set", "tempo.set", "project.key", "harmony.replace",
         "audio.import", "clip.duplicate", "clip.move", "clip.resize", "clip.rename", "clip.audio_set",
-        "clip.delete", "clip.mute", "warp.enable",
-        "midi.add", "midi.set_notes", "midi.channel_set",
+        "clip.delete", "clip.mute", "clip.normalize", "warp.enable",
+        "midi.add", "midi.set_notes", "midi.channel_set", "midi.logical",
+        "track.delete", "track.duplicate",
         "pattern.save", "pattern.lane_set", "pattern.place",
         "drum.pad_set"};
     return allowed.contains(method);

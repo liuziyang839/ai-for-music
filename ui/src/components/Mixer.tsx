@@ -21,6 +21,15 @@ import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsola
 import { MasterLoudness } from "./BuiltinAnalysis";
 import { openMixAssistant } from "./MixAssistant";
 import { MonitorButton } from "./MonitorButton";
+import * as batchEdit from "../lib/batchEdit";
+
+/** A fader on a selected strip moves every selected strip by the same amount (Logic/Cubase-style), one undo step. */
+async function commitGain(track: Track, db: number) {
+  const ids = selectionFor(track.id);
+  if (ids.length < 2) { await cmd("track.gain", { trackId: track.id, db }); return; }
+  const request = batchEdit.offsetTrackGain(batchEdit.selectedTracks(useStore.getState().session, ids), db - track.gainDb);
+  if (request) await cmd(request.method, request.params);
+}
 
 function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   return (
@@ -112,7 +121,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         <div className="dbrow"><div className="db" title="推子增益">{formatDb(t.gainDb)}</div><Peak id={t.id} /></div>
         <EffectiveLevel track={t} />
         <div className="faderzone">
-          <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => cmd("track.gain", { trackId: t.id, db })} />
+          <Fader live={{ method: "track.gain", params: { trackId: t.id } }} automated={t.gainAutomated} db={t.gainDb} onCommit={(db) => commitGain(t, db)} />
           <Meter trackId={t.id} width={12} />
         </div>
       </div>

@@ -18,6 +18,9 @@ import { PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
+import * as batchEdit from "../lib/batchEdit";
+import { effectiveGrid, eventBeats, snapMove, snapPoint } from "../lib/snap";
+import { askText } from "./ProjectHub";
 import { expandGroups, onePerGroup, synthesizeBlocker } from "../lib/patterns";
 import { openGroove } from "./Groove";
 import { midiToolItems } from "./MidiTools";
@@ -51,6 +54,11 @@ import { curveValue, dragCurve, segmentValue, type CurveWindow } from "../lib/au
 import { dbToY, gainAt, placePoint, yToDb, type GainPoint } from "../lib/clipGain";
 import type { LibraryItem } from "../bridge/types";
 import { create } from "zustand";
+
+/** Send one batch-edit request (a multi-target command or a batch.apply list = one undo step). */
+async function runBatch(request: batchEdit.BatchRequest) {
+  if (request) await cmd(request.method, request.params);
+}
 
 const BASE_RULER = 28;
 const LOOP_BAND = 10;
@@ -102,7 +110,10 @@ export function Arranger() {
   const tempoKey = useMemo(() => JSON.stringify(session?.tempoMap ?? []), [session?.tempoMap]);
   const ppb = useStore((s) => s.pxPerBeat);
   const th = useStore((s) => s.trackHeight);
-  const snap = useStore((s) => s.snap);
+  const snapSetting = useStore((s) => s.snap);
+  const snapAuto = useStore((s) => s.snapAuto);
+  // The grid every arranger edit uses: the chosen value, or under "auto" the finest readable grid at this zoom.
+  const snap = effectiveGrid(snapSetting, snapAuto, ppb);
   const tool = useStore((s) => s.tool);
   const follow = useStore((s) => s.follow);
   const lanes = useStore((s) => s.autoLanes);
@@ -587,7 +598,8 @@ export function Arranger() {
       ctx.strokeRect(rx + 0.5, ry + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
     }
     if (st.tool === "split" && hoverX.current !== null && !d) {
-      const xx = Math.round(b2x(snapBeat(x2b(hoverX.current), st.snap, s))) + 0.5;
+      const events = st.snapEvents ? eventBeats(s, [], transportRef.current.positionBeats) : undefined;
+      const xx = Math.round(b2x(snapPoint(x2b(hoverX.current), { grid: snap, session: s, pixelsPerBeat: view.current.ppb, events }))) + 0.5;
       ctx.strokeStyle = rgba(T.text, 0.7); ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(xx, rulerHeight); ctx.lineTo(xx, h); ctx.stroke(); ctx.setLineDash([]);
     }
@@ -876,7 +888,8 @@ export function Arranger() {
     }
 
     if (tool === "split" && h) {
-      const b = snapBeat(x2b(x), snap, session);
+      const events = useStore.getState().snapEvents && !e.shiftKey ? eventBeats(session, [h.clip.id], transportRef.current.positionBeats) : undefined;
+      const b = snapPoint(x2b(x), { grid: e.shiftKey ? 0 : snap, session, pixelsPerBeat: view.current.ppb, events });
       if (b > h.clip.startBeat && b < h.clip.startBeat + h.clip.lengthBeats) cmd("clip.split", { clipId: h.clip.id, beat: b });
       return;
     }
@@ -995,15 +1008,17 @@ export function Arranger() {
     if (edge) {
       const end0 = clip.startBeat + clip.lengthBeats;
       drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: clip.lengthBeats };
+      const resizeEvents = st.snapEvents ? eventBeats(session, [clip.id], transportRef.current.positionBeats) : undefined;
       dragPointer(e, (dx, _dy, ev) => {
         const b = x2b(x + dx);
         const g = ev.shiftKey ? 0 : snap;
         const minLen = g && g !== 4 ? g : 0.0625;
+        const at = (raw: number) => snapPoint(raw, { grid: g, session, pixelsPerBeat: view.current.ppb, events: ev.shiftKey ? undefined : resizeEvents });
         if (edge === "r") {
-          const end = Math.max(clip.startBeat + minLen, snapBeat(b, g, session));
+          const end = Math.max(clip.startBeat + minLen, at(b));
           drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: end - clip.startBeat };
         } else {
-          const start = Math.max(0, Math.min(end0 - minLen, snapBeat(b, g, session)));
+          const start = Math.max(0, Math.min(end0 - minLen, at(b)));
           drag.current = { kind: "resize", id: clip.id, start, length: end0 - start };
         }
       }, () => {
@@ -1019,12 +1034,17 @@ export function Arranger() {
     if (tracks.some((t) => t.frozen && t.clips.some((c) => sel.includes(c.id)))) return;
     const clipsSel = tracks.flatMap((t) => t.clips).filter((c) => sel.includes(c.id));
     const minStart = Math.min(...clipsSel.map((c) => c.startBeat));
+    const moveSnap = useStore.getState();
+    const moveEvents = moveSnap.snapEvents ? eventBeats(session, sel, transportRef.current.positionBeats) : undefined;
     let moved = false;
     dragPointer(e, (dx, dy, ev) => {
       if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
       moved = true;
       const g = ev.shiftKey ? 0 : snap;
-      const dBeat = Math.max(-minStart, snapBeat(clip.startBeat + dx / view.current.ppb, g, session) - clip.startBeat);
+      // The grabbed clip leads: its start or end may meet an event, else the grid (absolute or relative).
+      const start = snapMove(clip.startBeat + dx / view.current.ppb, clip.startBeat, clip.lengthBeats,
+        { grid: g, session, pixelsPerBeat: view.current.ppb, events: ev.shiftKey ? undefined : moveEvents, relative: moveSnap.snapRelative });
+      const dBeat = Math.max(-minStart, start - clip.startBeat);
       const targetRow = Math.max(0, Math.min(tracks.length - 1, rowIndexAt(y + dy)));
       drag.current = { kind: "move", ids: sel, dBeat, dTrack: targetRow - clipTrack, copy: ev.altKey || ev.ctrlKey };
     }, async () => {
@@ -1167,8 +1187,34 @@ export function Arranger() {
         { label: "智能速度…", icon: <I.Wave />, action: () => openSmartTempo(h.clip.id) },
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
-        { label: "在此处拆分", icon: <I.Scissors />, disabled: !!h.clip.patternId, note: h.clip.patternId ? "先解除 Pattern 才能拆分" : undefined, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
-        { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => ids.forEach((id) => cmd("clip.mute", { clipId: id, enabled: !h.clip.muted })) },
+        ...(ids.length > 1 ? (() => {
+          // Cross-track batch: every action is one host request and one undo step.
+          const located = batchEdit.selectedClips(st.session, ids);
+          const at = snapBeat(beat, snap, session);
+          const split = batchEdit.splitAt(located, at);
+          const audio = located.filter((c) => c.clip.type === "audio").length;
+          return [
+            { label: `在此处拆分所选片段（${split ? (split.params.clipIds as string[]).length : 0} 个）`, icon: <I.Scissors />, disabled: !split,
+              note: split ? undefined : "所选片段都不跨过这个位置", action: () => runBatch(split) },
+            { label: h.clip.muted ? `取消静音（${ids.length} 个）` : `静音（${ids.length} 个）`, icon: <I.MuteTool />, action: () => runBatch(batchEdit.setMuted(located, !h.clip.muted)) },
+            { label: "所选整体升高半音", note: "音频移调，MIDI 移动音符；一次撤销", action: () => runBatch(batchEdit.transpose(located, 1)) },
+            { label: "所选整体降低半音", action: () => runBatch(batchEdit.transpose(located, -1)) },
+            ...(audio ? [
+              { label: `音频增益 +1 dB（${audio} 个）`, action: () => runBatch(batchEdit.offsetGain(located, 1)) },
+              { label: `音频增益 −1 dB（${audio} 个）`, action: () => runBatch(batchEdit.offsetGain(located, -1)) },
+              { label: `标准化到 −1 dB（${audio} 个）`, action: () => runBatch(batchEdit.normalize(located, -1)) },
+            ] : []),
+            { label: "按序号重命名…", action: async () => {
+              const base = await askText({ title: "按序号重命名所选片段", label: "名称（会依次加上 1、2、3…）", value: h.clip.name, ok: "重命名",
+                hint: "顺序：从上面的轨道到下面的轨道，同一轨道从左到右。" });
+              if (base) await runBatch(batchEdit.renameSeries(located, base));
+            } },
+            { label: "批量设置增益和淡入淡出…", icon: <I.Wave />, note: "在检查器里同时编辑所选片段", action: () => set({ inspectorOpen: true }) },
+          ];
+        })() : [
+          { label: "在此处拆分", icon: <I.Scissors />, disabled: !!h.clip.patternId, note: h.clip.patternId ? "先解除 Pattern 才能拆分" : undefined, action: () => cmd("clip.split", { clipId: h.clip.id, beat: snapBeat(beat, snap, session) }) },
+          { label: h.clip.muted ? "取消静音" : "静音", icon: <I.MuteTool />, action: () => cmd("clip.mute", { clipId: h.clip.id, enabled: !h.clip.muted }) },
+        ]),
         ...(h.clip.type === "midi" && !h.clip.player ? [{ label: "量化到 1/16", action: () => cmd("midi.quantize", { clipIds: midiTargets.map(target => target.clipId), grid: 0.25 }) }] : []),
         { label: "缩放到所选", kbd: "Z", action: zoomToFit },
         { sep: true },
@@ -1415,11 +1461,22 @@ export function Arranger() {
 
 function SnapPicker() {
   const snap = useStore((s) => s.snap);
+  const auto = useStore((s) => s.snapAuto);
+  const events = useStore((s) => s.snapEvents);
+  const relative = useStore((s) => s.snapRelative);
+  const ppb = useStore((s) => s.pxPerBeat);
   const set = useStore((s) => s.set);
-  const opts: [Snap, string][] = [[4, "小节"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"], [0, "关"]];
+  const opts: [Snap, string, string?][] = [[4, "小节"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"],
+    [2 / 3, "1/4T", "四分音符三连音"], [1 / 3, "1/8T", "八分音符三连音"], [1 / 6, "1/16T", "十六分音符三连音"], [0, "关"]];
+  const shown = effectiveGrid(snap, auto, ppb);
+  const label = opts.find(([v]) => Math.abs(v - shown) < 1e-9)?.[1] ?? (shown === 2 ? "1/2" : shown === 0.0625 ? "1/64" : "");
   return (
     <div className="seg" title="吸附网格（拖动时按住 Shift 临时关闭吸附）">
-      {opts.map(([v, l]) => <button key={l} className={"btn" + (snap === v ? " on" : "")} onClick={() => set({ snap: v })}>{l}</button>)}
+      <button className={"btn" + (auto ? " on" : "")} title={`自动：按缩放选择网格${auto ? `，当前 ${label}` : ""}`} onClick={() => set({ snapAuto: !auto })}>自动</button>
+      {opts.map(([v, l, tip]) => <button key={l} className={"btn" + (!auto && Math.abs(snap - v) < 1e-9 ? " on" : "")} title={tip}
+        onClick={() => set({ snap: v, snapAuto: false })}>{l}</button>)}
+      <button className={"btn" + (events ? " on" : "")} title="吸附到事件：片段边缘、标记、循环区间和播放头（8 像素内）" onClick={() => set({ snapEvents: !events })}>事件</button>
+      <button className={"btn" + (relative ? " on" : "")} title="相对网格：移动片段时按整格移动，保留它与网格的原有偏移" onClick={() => set({ snapRelative: !relative })}>相对</button>
     </div>
   );
 }
@@ -1512,7 +1569,18 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
       label: "冻结轨道…", icon: <I.Freeze />, disabled: !canBounce || t.canFreeze === false, action: () => openTrackRender(t.id, "freeze"),
     }] : []),
     ...(canBounce ? [{ label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(t.id, "bounce") }] : []),
-    { label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) },
+    ...(() => {
+      // Several tracks selected: duplicate and rename them together (one undo step each).
+      const picked = batchEdit.selectedTracks(useStore.getState().session, selectionFor(t.id)).filter((x) => x.kind !== "folder");
+      if (picked.length < 2) return [{ label: "复制轨道", icon: <I.Plus />, action: () => cmd("track.duplicate", { trackId: t.id }) }];
+      return [
+        { label: `复制所选 ${picked.length} 条轨道`, icon: <I.Plus />, action: () => runBatch(batchEdit.duplicateTracks(picked)) },
+        { label: `按序号重命名 ${picked.length} 条轨道…`, action: async () => {
+          const base = await askText({ title: "按序号重命名所选轨道", label: "名称（会依次加上 1、2、3…）", value: t.name, ok: "重命名" });
+          if (base) await runBatch(batchEdit.renameTracks(picked, base));
+        } },
+      ];
+    })(),
     ...(t.kind !== "vca" ? [{ label: t.enabled === false ? "启用轨道" : "禁用轨道", icon: <I.Power />,
       note: t.enabled === false ? undefined : "停止处理这条轨，主输出和耳返里都没有它", action: () => cmd("track.enable", { trackId: t.id, enabled: t.enabled === false }) }] : []),
     { label: lane ? "收起自动化" : "显示自动化", kbd: "A", action: () => toggleLane(t) },
@@ -1524,7 +1592,10 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     ...(t.kind !== "folder" ? [(() => {
       const ids = selectionFor(t.id).filter((id) => useStore.getState().session?.tracks.find((x) => x.id === id)?.kind !== "folder");
       return { label: ids.length > 1 ? `删除所选 ${ids.length} 条轨道` : "删除轨道", danger: true, icon: <I.Trash />,
-        action: async () => { for (const id of ids) await cmd("track.delete", { trackId: id }); } };
+        note: ids.length > 1 ? "一次撤销即可全部恢复" : undefined,
+        action: async () => ids.length > 1
+          ? runBatch(batchEdit.deleteTracks(batchEdit.selectedTracks(useStore.getState().session, ids)))
+          : void await cmd("track.delete", { trackId: t.id }) };
     })()] : []),
   ]);
   return (
