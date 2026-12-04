@@ -1513,6 +1513,22 @@ def set_plugin_sidechain(instance_id: Id, source_track_id: TrackId | None) -> di
 
 
 
+@_tool(annotations=READ_ONLY)
+def get_latency_report() -> dict[str, Any]:
+    """Whole signal-chain latency and delay compensation: each track's plugins (latency, bypassed, sidechain waits),
+    where signals meet (bus/folder outputs, aux sends, sidechain keys) and how much the engine delays each arrival,
+    the master chain, the total (compared with the running engine's own figure) and the audio device's latency.
+    Use it to find which plugin makes the project laggy for live input or which track is holding the others back."""
+    report = _read("routing.latency", {})
+    rate = float(report.get("sampleRate") or 48000)
+    tracks = report.get("tracks", [])
+    worst = sorted((p for t in tracks for p in t.get("plugins", []) if p.get("latencySamples", 0) > 0),
+                   key=lambda p: -p["latencySamples"])[:5]
+    report["largest_plugins"] = [{"instance_id": p["instanceId"], "name": p["name"], "latency_ms": round(p["latencySamples"] * 1000 / rate, 2)}
+                                 for p in worst]
+    return report
+
+
 @_tool()
 def set_plugin_sidechain_sources(instance_id: Id,
                                  sources: Annotated[list[SidechainSourceInput], Field(max_length=8, description=(

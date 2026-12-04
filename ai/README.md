@@ -86,6 +86,7 @@
 - Insert built-in devices with `add_plugin(builtin_type=..., track_id=...)`:
   - Instruments: `4osc`, `afm_sampler`, `afm_drum_machine`, `drum_rack`
   - Sidechain: `set_plugin_sidechain` (one post-fader source) or `set_plugin_sidechain_sources` (up to 8 sources, each with detector gain and a pre/post-fader tap).
+  - Latency: `get_latency_report` reads the whole signal chain: per-track plugin latency, sidechain waits, where buses/returns/the master align arrivals, the total (cross-checked with the running engine) and the audio device.
   - Offline rendering for experiments: `ai/afm_fx.py` runs audio through the same built-in DSP without a host (`render`, `sweep`, `render_many`).
   - Effects & Meters: `afm_spectral_eq`, `afm_compressor`, `afm_multiband`, `afm_limiter`, `afm_gate`, `afm_deesser`, `afm_transient`, `afm_saturator`, `afm_imager`, `afm_reverb`, `afm_delay`, `afm_modulation`, `afm_utility`, `afm_dynamic_eq`, `afm_convolution` (load files with `load_impulse_response`), `afm_amp`, `afm_tape`, `afm_auto_filter`, `afm_tremolo`, `afm_lofi`, `afm_lufs`, `afm_spectrum`, `eq`, `compressor`, `reverb`, `delay`, `chorus`
 - Read integrated/short-term LUFS, LRA, true peak, or EQ response curves via `get_builtin_plugin_telemetry(instance_id="master")` or `get_builtin_spectrum(instance_id=...)`.

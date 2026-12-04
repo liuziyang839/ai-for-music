@@ -310,7 +310,165 @@ static bool feedsInto(te::AudioTrack& start, const te::AudioTrack& target) {
     return false;
 }
 
+namespace {
+// Whole-signal-chain latency, modelled on how the Tracktion graph is built (EditNodeBuilder): plugins add
+// their reported latency in chain order, and wherever signals meet (tracks summed into a bus or folder,
+// aux sends at a return, sidechain keys at an effect, the master input) the engine delays the earlier
+// arrivals to the latest one. Bypassed plugins stay in the playback graph and keep their latency.
+struct LatencyWalk {
+    te::Edit& edit;
+    double sampleRate;
+    struct Track {
+        int input = 0;            // where the chain starts: the latest track summed into it (0 without inputs)
+        int preFader = 0;         // just before the fader (pre-fader sidechain taps)
+        int output = 0;           // after the whole chain
+        int own = 0;              // sum of this track's plugin latencies
+        std::map<int, int> sends; // aux bus -> latency at the send
+        Array<var> plugins, joins;
+    };
+    std::map<te::AudioTrack*, Track> done;
+    std::set<te::AudioTrack*> active;
+
+    static bool skipped(te::Plugin& plugin) {
+        if (plugin.isDisabled() || plugin.isFrozen()) return true;
+        if (auto* external = dynamic_cast<te::ExternalPlugin*>(&plugin); external && external->isInitialisingAsync()) return true;
+        return !plugin.isEnabled() && plugin.getPluginType() == "afm_arpeggiator";
+    }
+    int samples(te::Plugin& plugin) const { return std::max(0, roundToInt(plugin.getLatencySeconds() * sampleRate)); }
+    var join(const String& kind, const String& from, int tap, int at) const {
+        return object({{"kind", kind}, {"fromTrackId", from}, {"tapSamples", tap}, {"delaySamples", std::max(0, at - tap)}});
+    }
+
+    /** Arrival latency of a sidechain source at its tap point. */
+    int tap(te::EditItemID id, bool preFader) {
+        for (auto* track : te::getAudioTracks(edit))
+            if (track->itemID == id) { const auto& t = walk(*track); return preFader ? t.preFader : t.output; }
+        return 0;
+    }
+    std::vector<std::pair<te::AudioTrack*, int>> sendersTo(te::AudioTrack& target, int bus) {
+        std::vector<std::pair<te::AudioTrack*, int>> out;
+        for (auto* track : te::getAudioTracks(edit)) {
+            if (track == &target) continue;
+            for (auto* plugin : track->pluginList)
+                if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin); send && send->isEnabled() && send->busNumber.get() == bus) {
+                    const auto& t = walk(*track);
+                    if (auto found = t.sends.find(bus); found != t.sends.end()) out.emplace_back(track, found->second);
+                    break;
+                }
+        }
+        return out;
+    }
+
+    /** Walks one plugin chain from latency `at`, joining sends, returns and sidechains on the way. */
+    int chain(te::PluginList& list, int at, Track& t, te::AudioTrack* owner) {
+        for (auto* plugin : list) {
+            if (owner && plugin == owner->getVolumePlugin()) t.preFader = at;
+            if (auto* send = dynamic_cast<te::AuxSendPlugin*>(plugin)) { if (send->isEnabled()) t.sends[send->busNumber.get()] = at; continue; }
+            if (auto* ret = dynamic_cast<te::AuxReturnPlugin*>(plugin)) {
+                if (!ret->isEnabled() || !owner) continue;
+                const auto senders = sendersTo(*owner, ret->busNumber.get());
+                int latest = at;
+                for (const auto& [from, arrival] : senders) latest = std::max(latest, arrival);
+                for (const auto& [from, arrival] : senders) t.joins.add(join("send", from->itemID.toString(), arrival, latest));
+                at = latest;
+                continue;
+            }
+            if (skipped(*plugin)) continue;
+            // Sidechain keys meet the effect's own input: whichever arrives later sets the pace.
+            std::vector<std::pair<String, int>> keys;
+            for (const auto& source : extendedSidechainSources(*plugin))
+                keys.emplace_back(source.track.toString(), tap(source.track, source.preFader));
+            if (keys.empty() && plugin->getSidechainSourceID().isValid())
+                keys.emplace_back(plugin->getSidechainSourceID().toString(), tap(plugin->getSidechainSourceID(), false));
+            int keyed = at;
+            for (const auto& [from, arrival] : keys) keyed = std::max(keyed, arrival);
+            const int own = samples(*plugin);
+            if (isUserPlugin(plugin) || own > 0 || !keys.empty()) {
+                Array<var> sources;
+                for (const auto& [from, arrival] : keys) sources.add(object({{"trackId", from}, {"tapSamples", arrival}}));
+                t.plugins.add(object({{"instanceId", plugin->itemID.toString()}, {"name", plugin->getName()},
+                    {"latencySamples", own}, {"bypassed", !plugin->isEnabled()}, {"startSamples", keyed},
+                    {"waitSamples", keyed - at}, {"sidechainSources", sources}}));
+            }
+            for (const auto& [from, arrival] : keys) t.joins.add(join("sidechain", from, arrival, keyed));
+            at = keyed + own;
+            t.own += own;
+        }
+        return at;
+    }
+
+    const Track& walk(te::AudioTrack& track) {
+        if (auto found = done.find(&track); found != done.end()) return found->second;
+        static const Track empty;
+        if (!active.insert(&track).second) return empty;   // routing loops are rejected elsewhere; never recurse forever
+        Track t;
+        std::vector<std::pair<te::AudioTrack*, int>> inputs;
+        for (auto* other : te::getAudioTracks(edit))
+            if (other != &track && other->getOutput().getDestinationTrack() == &track) inputs.emplace_back(other, walk(*other).output);
+        for (const auto& [from, arrival] : inputs) t.input = std::max(t.input, arrival);
+        for (const auto& [from, arrival] : inputs) t.joins.add(join("output", from->itemID.toString(), arrival, t.input));
+        t.preFader = t.input;
+        t.output = chain(track.pluginList, t.input, t, &track);
+        active.erase(&track);
+        return done.emplace(&track, std::move(t)).first->second;
+    }
+};
+}
+
+static var latencyReport(te::Edit& edit) {
+    auto& devices = edit.engine.getDeviceManager();
+    LatencyWalk walk{edit, devices.getSampleRate() > 0 ? devices.getSampleRate() : 48000.0};
+    Array<var> rows;
+    std::vector<std::pair<te::AudioTrack*, int>> toMaster;
+    for (auto* track : te::getAudioTracks(edit)) {
+        const auto& t = walk.walk(*track);
+        if (!track->getOutput().getDestinationTrack() && !isVcaTrack(*track)) toMaster.emplace_back(track, t.output);
+    }
+    int masterInput = 0;
+    for (const auto& [track, arrival] : toMaster) masterInput = std::max(masterInput, arrival);
+    LatencyWalk::Track master;
+    master.input = masterInput;
+    for (const auto& [track, arrival] : toMaster) master.joins.add(walk.join("output", track->itemID.toString(), arrival, masterInput));
+    const int total = walk.chain(edit.getMasterPluginList(), masterInput, master, nullptr);
+    // Delay the engine adds where each track's output meets its destination, and the total extra delay
+    // its clips get on the way to the master so that everything lines up.
+    std::map<String, int> outputDelay;
+    auto collect = [&](const Array<var>& joins) {
+        for (const auto& j : joins) if (j["kind"] == "output") outputDelay[j["fromTrackId"].toString()] = (int)j["delaySamples"];
+    };
+    for (const auto& [track, t] : walk.done) collect(t.joins);
+    collect(master.joins);
+    for (auto* track : te::getAudioTracks(edit)) {
+        if (isVcaTrack(*track)) continue;
+        const auto& t = walk.walk(*track);
+        auto* destination = track->getOutput().getDestinationTrack();
+        const auto id = track->itemID.toString();
+        // Every clip leaves the master `total` samples late: its own plugins and those of each bus on the way
+        // to the master account for `path`, and the engine's alignment delays make up the rest.
+        int path = t.own + master.own, hops = 0;
+        for (auto* hop = destination; hop != nullptr && ++hops < 64; hop = hop->getOutput().getDestinationTrack()) path += walk.walk(*hop).own;
+        rows.add(object({{"trackId", id}, {"name", track->getName()}, {"outputId", destination ? destination->itemID.toString() : "master"},
+            {"inputSamples", t.input}, {"ownSamples", t.own}, {"outputSamples", t.output},
+            {"outputDelaySamples", outputDelay.count(id) ? outputDelay[id] : 0}, {"pathSamples", path},
+            {"compensationSamples", std::max(0, total - path)}, {"critical", path == total},
+            {"plugins", t.plugins}, {"joins", t.joins}}));
+    }
+    var engine;
+    if (auto* context = edit.getCurrentPlaybackContext()) engine = context->getLatencySamples();
+    auto* hardware = devices.deviceManager.getCurrentAudioDevice();
+    const int block = hardware ? hardware->getCurrentBufferSizeSamples() : devices.getBlockSize();
+    const int in = hardware ? hardware->getInputLatencyInSamples() : 0, out = hardware ? hardware->getOutputLatencyInSamples() : 0;
+    return object({{"sampleRate", walk.sampleRate}, {"tracks", rows},
+        {"master", object({{"inputSamples", masterInput}, {"ownSamples", master.own}, {"outputSamples", total},
+                           {"plugins", master.plugins}, {"joins", master.joins}})},
+        {"totalSamples", total}, {"totalMs", total * 1000.0 / walk.sampleRate}, {"engineSamples", engine},
+        {"device", object({{"name", hardware ? hardware->getName() : String()}, {"blockSamples", block},
+                           {"inputSamples", in}, {"outputSamples", out},
+                           {"monitorRoundTripMs", (in + out + 2 * block + total) * 1000.0 / walk.sampleRate}})}});
+}
+
 var Session::executeRouting(const String& method, const var& p) {
+    if (method == "routing.latency") return latencyReport(*edit);
     require(!edit->getTransport().isRecording(), "Stop recording before changing routing");
     if (method == "routing.instrument_outputs_set") return setInstrumentOutputs(p);
     auto* undo = &edit->getUndoManager();

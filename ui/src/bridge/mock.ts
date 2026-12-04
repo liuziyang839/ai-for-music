@@ -23,6 +23,7 @@ import { mockStemModels } from "./mockStemModels";
 import { MockSampleRangeUnmappable, mockSampleEditorHandlers } from "./mockSampleEditor";
 import { mockChordPadHandlers } from "./mockChordPads";
 import { mockChordBeat } from "./mockChordBeat";
+import { mockLatencyReport } from "./mockLatency";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 import { createPitchTuneMock, mockPitchTuneMidiSource, mockPitchTuneParameters, mockPitchTuneSet, pitchTuneName, pitchTuneType } from "./mockPitchTune";
 
@@ -473,6 +474,7 @@ export function createMockBackend(): Backend {
       const entries = (stack: History[]) => stack.slice(-limit).reverse().map(({ label, at }, index) => ({ label, at, index }));
       return { undo: entries(undoStack), redo: entries(redoStack), limit };
     },
+    "routing.latency": () => mockLatencyReport(s),
     "plugin.telemetry": (p) => {
       const [, found] = findPlugin(p.instanceId);
       if (found.builtinType === pitchTuneType) return pitchTuneTelemetry(found, s, timeAt(position), beatAt, p.afterSequence);

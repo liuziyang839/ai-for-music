@@ -20,6 +20,7 @@ import { devicePresetItems } from "./Presets";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { MasterLoudness } from "./BuiltinAnalysis";
 import { openMixAssistant } from "./MixAssistant";
+import { LatencyBadge, LatencyDialog } from "./LatencyView";
 import { MonitorButton } from "./MonitorButton";
 import * as batchEdit from "../lib/batchEdit";
 
@@ -198,6 +199,7 @@ export function Mixer() {
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
         <button className="btn small" onClick={() => addTrack("return")}><I.Plus size={12} />新建返回轨</button>
         <span className="mixer-fill" />
+        <LatencyBadge />
         <button className="btn small" onClick={openMixAssistant}><I.Sliders size={12} />AI 混音与母带…</button>
       </div>
       <div className={"mixer" + (view.inserts ? "" : " hide-inserts") + (view.routing ? "" : " hide-routing") + (view.wide ? " wide" : "")}>
@@ -207,6 +209,7 @@ export function Mixer() {
         </div>
         <MasterStrip />
       </div>
+      <LatencyDialog />
     </div>
   );
 }

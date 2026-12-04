@@ -770,6 +770,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset"
         || method == "plugin.pitch_tune_get") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
+    if (method == "routing.latency") return true;
     if (method == "tomi.export") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"

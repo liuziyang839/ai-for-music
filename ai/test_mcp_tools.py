@@ -287,6 +287,12 @@ class ToolTests(unittest.TestCase):
             result = {"leftClipId": params["leftClipId"], "rightClipId": params["rightClipId"], "curve": params["curve"],
                       "startBeat": 1.9, "endBeat": 2.1, "startSeconds": .95, "endSeconds": 1.05,
                       "lengthMs": 100, "requestedMs": params.get("lengthMs", 100), "clamped": False}
+        elif method == "routing.latency":
+            self.assertIsNone(expected_revision)
+            result = {"sampleRate": 48000, "totalSamples": 1536, "tracks": [
+                {"trackId": "t1", "plugins": [{"instanceId": "p1", "name": "Look-ahead", "latencySamples": 1024}]},
+                {"trackId": "t2", "plugins": [{"instanceId": "p2", "name": "EQ", "latencySamples": 0},
+                                              {"instanceId": "p3", "name": "Linear EQ", "latencySamples": 1536}]}]}
         elif method == "plugins.list":
             result = copy.deepcopy(self.plugins)
         elif method == "plugin.parameters":
@@ -737,7 +743,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 264)
+        self.assertEqual(len(tools), 265)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1055,7 +1061,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 264)
+                self.assertEqual(len(tools), 265)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1632,6 +1638,11 @@ class ToolTests(unittest.TestCase):
         for bad in ([{"track_id": "kick", "gain_db": 20}], [{"track_id": "k"}] * 9):
             with self.subTest(bad=len(bad)), self.assertRaises(ToolError):
                 self.tool("set_plugin_sidechain_sources", instance_id="compressor", sources=bad)
+
+    def test_latency_report_is_read_only_and_ranks_plugins(self):
+        report = self.tool("get_latency_report")
+        self.assertEqual([p["instance_id"] for p in report["largest_plugins"]], ["p3", "p1"])
+        self.assertEqual(report["largest_plugins"][0]["latency_ms"], 32.0)
 
     def test_instrument_output_discovery_and_selection(self):
         output = {"index": 1, "name": "Aux", "channels": 2, "enabled": True, "trackId": "out1"}
@@ -3033,7 +3044,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 264)
+                self.assertEqual(len(tools.tools), 265)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",
