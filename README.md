@@ -91,12 +91,19 @@ A concrete example verified on the local Release build: in an arrangement with `
 - **Built-In Instruments & Effects**: 64-voice sampler, synthesized 808/909 drum machine, 8-band M/S spectral EQ, multiband compressor, true-peak limiter, sidechain gate, oversampled saturator, and EBU Tech 3341 LUFS / FFT meters.
 - **AI-Assisted Workflows**: Structured MCP interface covering arrangement, harmony, MIDI, plugins, routing, and rendering ([see MCP reference](ai/README.md)); rule-based **Session Players** (Drums, Bass, Keys); 3-tier **Stem Separation** (`SCNet`, `SCNet-large`, optional `Kim Mel-Band RoFormer`); **Chord Assistant**; and a **White-Box Mix Assistant** with loudness-matched A/B and blind X/Y listening.
 
+### Song Structure & Research Models
+- **TOMI Composition Plans** ([docs](docs/tomi.md)): an independent implementation of the TOMI format (He, Xia & Wang, ISMIR 2025) — sections × tracks × clips × transformations. An AI client writes the plan over MCP; the host validates it, builds the whole song as **one undoable step** (rolled back entirely on any error), and reads an existing project back into TOMI. Audio clips are chosen by ranked sample-library search, not random draws; a TOMI dock view shows the structure. The structure-consistency metric (ILS) is computed per bar, so its numbers are not directly comparable with the paper.
+- **Melody Skeleton**: Ziyu Wang's melody-reduction algorithm (from the whole-song generation work, ICLR 2024; MIT) reduces a selected melody to its skeleton; on the five official POP909 examples the output matches the reference note for note.
+- **Poly-Dis Texture Change**: keeps the chords and rewrites the accompaniment texture with Poly-Dis (Wang et al., ISMIR 2020, MIT), from the chord track or inside TOMI builds.
+- **Music-JEPA Piano Transcription** ([docs](docs/music-jepa.md)): solo-piano recordings to MIDI with velocity and sustain pedal (Music-JEPA, Wang, Fang & LeCun 2026, MIT code). Smart Tempo can then make the bar lines follow the recording, so the transcription reads as a score.
+- These are early integrations: the plumbing is tested, but the musical quality of TOMI-generated songs is still rough.
+
 ---
 
 ## Research Question & Roadmap
 
 1. **Do Explicit Edit Plans Reduce Out-of-Scope Edits in Multi-Track Arrangement?**
-   Motivated by structured multi-track co-creation work such as [TOMI (ISMIR 2025)](https://tomi-2025.github.io/), which organizes songs around clips, sections, tracks, and transformations, I want to use this DAW to test a concrete question on existing arrangements: *for instructions like "change only the Chorus 2 bass rhythm while keeping the original harmony," does asking a model to first write down an explicit edit plan (target section, target track, allowed edits, and clips to keep intact) before calling MCP tools reduce unintended edits to other tracks or bars compared with direct tool calls?*
+   [TOMI (ISMIR 2025)](https://tomi-2025.github.io/) organizes songs around clips, sections, tracks, and transformations, and its plan format now runs inside the host (see above). With it I want to test a concrete question on existing arrangements: *for instructions like "change only the Chorus 2 bass rhythm while keeping the original harmony," does asking a model to first write down an explicit edit plan (target section, target track, allowed edits, and clips to keep intact) before calling MCP tools reduce unintended edits to other tracks or bars compared with direct tool calls?*
 2. **Offline Vocal Pitch Editor Redesign (Next Batch)**
    Rebuilding the offline vocal pitch workspace toward Melodyne / VariAudio usability: smooth 2D zoom, scale/chord pitch rulers, click-to-audition notes, direct dragging tools for pitch center, drift/vibrato, formant, note gain/sibilance, and timing, plus evaluation on real vocal recordings.
 3. **Melody-to-Chord Harmonization**
