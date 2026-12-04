@@ -2408,7 +2408,8 @@ def add_plugin(track_id: MixTrackId | None = None,
             raise ValueError("isolation_mode applies to external VST2/VST3 plugins only")
         if track_id == "master" and builtin_type not in ("afm_limiter", "afm_gate", "afm_saturator", "afm_multiband",
                                                         "afm_compressor", "afm_deesser", "afm_transient", "afm_imager",
-                                                        "afm_reverb", "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
+                                                        "afm_reverb", "afm_delay", "afm_modulation", "afm_utility",
+                                                        "afm_dynamic_eq", "afm_spectral_eq", "afm_lufs", "afm_spectrum"):
             raise ValueError("The bridge documents master support for external VST2/VST3s and AI for Music effects only")
         method, params = "plugin.builtin", {**target, "type": builtin_type}
     else:

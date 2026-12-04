@@ -25,6 +25,7 @@ Pan = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False,
 Denominator = Annotated[Literal[1, 2, 4, 8, 16], Field(description="Time signature denominator: 1, 2, 4, 8 or 16.")]
 BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "drum_rack",
                       "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb",
+                      "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq",
                       "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 AnalysisMode = Literal["melody", "harmony", "drums"]

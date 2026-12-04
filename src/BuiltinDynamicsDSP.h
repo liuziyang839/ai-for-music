@@ -5,10 +5,12 @@
 #include <vector>
 
 namespace afm::builtin {
-enum class DynamicsKind { limiter, gate, saturator, multiband, compressor, deesser, transient, imager, reverb };
+enum class DynamicsKind { limiter, gate, saturator, multiband, compressor, deesser, transient, imager, reverb,
+    delay, modulation, utility, dynamicEq };
 inline constexpr DynamicsKind allDynamicsKinds[]{DynamicsKind::limiter, DynamicsKind::gate, DynamicsKind::saturator,
     DynamicsKind::multiband, DynamicsKind::compressor, DynamicsKind::deesser, DynamicsKind::transient,
-    DynamicsKind::imager, DynamicsKind::reverb};
+    DynamicsKind::imager, DynamicsKind::reverb, DynamicsKind::delay, DynamicsKind::modulation,
+    DynamicsKind::utility, DynamicsKind::dynamicEq};
 
 struct ParameterSpec {
     const char* id;
@@ -29,6 +31,17 @@ enum DeesserParameter { deFrequency, deThreshold, deRange, deRelease, deMode, de
 enum TransientParameter { trAttack, trSustain, trOutput };
 enum ImagerParameter { imWidth, imMonoBelow, imOutput };
 enum ReverbParameter { rvPredelay, rvSize, rvDecay, rvDamping, rvLowCut, rvHighCut, rvModulation, rvWidth, rvMix };
+enum DelayParameter { dlTime, dlSync, dlDivision, dlFeedback, dlPingPong, dlLowCut, dlHighCut, dlModDepth, dlModRate,
+    dlDuck, dlWidth, dlMix };
+enum ModulationParameter { mdMode, mdRate, mdDepth, mdDelay, mdFeedback, mdStages, mdVoices, mdSpread, mdMix };
+enum UtilityParameter { utGain, utPan, utInvertLeft, utInvertRight, utChannels, utDcBlock };
+// Dynamic EQ: four bands of eight parameters, then shared attack, release and output.
+enum DynamicEqBandParameter { deqEnabled, deqType, deqFrequency, deqQ, deqGain, deqThreshold, deqRatio, deqRange,
+    deqBandParameterCount };
+inline constexpr int deqBands = 4;
+enum DynamicEqParameter { deqAttack = deqBands * deqBandParameterCount, deqRelease, deqOutput };
+// Delay note divisions (in quarter notes), matching the "division" choice list.
+inline constexpr float delayDivisions[]{.125f, 1.f / 6, .25f, .375f, 1.f / 3, .5f, .75f, 2.f / 3, 1, 1.5f, 2, 4};
 inline constexpr int parameterLimit = firstBand + 4 * bandParameterCount;
 using Values = std::array<float, parameterLimit>;
 
@@ -247,6 +260,72 @@ private:
     float smoothedSize = -1;
 };
 
+// Stereo or ping-pong delay with tempo sync, filtered feedback, Catmull-Rom
+// interpolated modulation, input ducking and M/S width on the echoes.
+class DelayDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&, double bpm) noexcept;
+    static float delayMs(const Values&, double bpm) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    std::array<std::vector<float>, 2> lines;
+    int write = 0;
+    float smoothedSamples = -1, duckEnvelope = 0;
+    double phase = 0;
+    juce::dsp::StateVariableTPTFilter<float> lowCut, highCut;
+};
+
+// Chorus (1-4 voices), flanger (with feedback) or phaser (2-12 TPT allpass
+// stages with feedback), all from one sine LFO with a stereo phase spread.
+class ModulationDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    std::array<std::vector<float>, 2> lines;
+    int write = 0;
+    double phase = 0;
+    std::array<float, 2> feedback{};
+    std::array<std::array<float, 12>, 2> allpass{};
+};
+
+// Gain, balance, polarity, channel routing and DC blocking: the controls an
+// experiment needs to hold every other variable fixed.
+class UtilityDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    std::array<float, 4> reduction{};
+private:
+    double rate = 48000;
+    std::array<float, 2> dcInput{}, dcOutput{};
+};
+
+// Four-band dynamic EQ. Each band is a Simper trapezoidal SVF (bell or shelf)
+// whose gain = static gain + dynamic gain; the dynamic part follows the level
+// of the same band in the key signal: (level - threshold)(1 - 1/ratio), clamped
+// to range (negative range cuts when loud, positive boosts when loud).
+class DynamicEqDSP {
+public:
+    void prepare(double sampleRate, int blockSize);
+    void reset() noexcept;
+    void process(juce::AudioBuffer<float>&, const juce::AudioBuffer<float>& sidechain, int frames, const Values&) noexcept;
+    static float dynamicGainDb(float levelDb, float threshold, float ratio, float range) noexcept;
+    std::array<float, 4> reduction{}, upward{};
+private:
+    struct Svf { float ic1 = 0, ic2 = 0; };
+    double rate = 48000;
+    std::array<std::array<Svf, 2>, deqBands> programme{}, detector{};
+    std::array<float, deqBands> envelope{};
+};
+
 // The native host and offline test fixture use this exact processor.
 class DynamicsDSP {
 public:
@@ -258,9 +337,12 @@ public:
                  int frames, const Values&) noexcept;
     std::array<float, 4> gainReduction() const noexcept;
     std::array<float, 4> upwardGain() const noexcept {
-        return kind == DynamicsKind::transient ? transient.upward : multiband.upward;
+        return kind == DynamicsKind::transient ? transient.upward
+            : kind == DynamicsKind::dynamicEq ? dynamicEq.upward : multiband.upward;
     }
     float correlation() const noexcept { return imager.correlation; }
+    /** Tempo for synced devices (delay); the host sets it from the tempo map every block. */
+    void setTempo(double bpm) noexcept { tempo = bpm > 0 ? bpm : 120; }
 private:
     DynamicsKind kind;
     LimiterDSP limiter;
@@ -272,5 +354,10 @@ private:
     TransientDSP transient;
     ImagerDSP imager;
     ReverbDSP reverb;
+    DelayDSP delay;
+    ModulationDSP modulation;
+    UtilityDSP utility;
+    DynamicEqDSP dynamicEq;
+    double tempo = 120;
 };
 }

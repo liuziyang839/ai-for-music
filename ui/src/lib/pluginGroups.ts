@@ -24,6 +24,10 @@ const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:afm_transient", builtin: "afm_transient", name: "瞬态处理", manufacturer: "内置", category: "动态处理", instrument: false },
   { key: "builtin:afm_imager", builtin: "afm_imager", name: "立体声宽度", manufacturer: "内置", category: "立体声与空间", instrument: false },
   { key: "builtin:afm_reverb", builtin: "afm_reverb", name: "混响", manufacturer: "内置", category: "混响", instrument: false },
+  { key: "builtin:afm_delay", builtin: "afm_delay", name: "延迟", manufacturer: "内置", category: "延迟", instrument: false },
+  { key: "builtin:afm_modulation", builtin: "afm_modulation", name: "合唱 / 镶边 / 移相", manufacturer: "内置", category: "调制", instrument: false },
+  { key: "builtin:afm_utility", builtin: "afm_utility", name: "工具", manufacturer: "内置", category: "分析与测量", instrument: false },
+  { key: "builtin:afm_dynamic_eq", builtin: "afm_dynamic_eq", name: "动态均衡", manufacturer: "内置", category: "均衡与滤波", instrument: false },
   { key: "builtin:afm_pitch_tune", builtin: "afm_pitch_tune", name: "音高修正", manufacturer: "内置", category: "音高校正与检测", instrument: false },
   { key: "builtin:afm_spectral_eq", builtin: "afm_spectral_eq", name: "均衡器（频谱）", manufacturer: "内置", category: "均衡与滤波", instrument: false },
   { key: "builtin:afm_lufs", builtin: "afm_lufs", name: "LUFS 响度表", manufacturer: "内置", category: "分析与测量", instrument: false },
@@ -31,8 +35,8 @@ const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:eq", builtin: "eq", name: "均衡器", manufacturer: "内置", category: "经典", instrument: false },
   { key: "builtin:compressor", builtin: "compressor", name: "压缩器（经典）", manufacturer: "内置", category: "经典", instrument: false },
   { key: "builtin:reverb", builtin: "reverb", name: "混响（经典）", manufacturer: "内置", category: "经典", instrument: false },
-  { key: "builtin:delay", builtin: "delay", name: "延迟", manufacturer: "内置", category: "经典", instrument: false },
-  { key: "builtin:chorus", builtin: "chorus", name: "合唱", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:delay", builtin: "delay", name: "延迟（经典）", manufacturer: "内置", category: "经典", instrument: false },
+  { key: "builtin:chorus", builtin: "chorus", name: "合唱（经典）", manufacturer: "内置", category: "经典", instrument: false },
 ];
 
 // Match specific names first. A category like Dynamics can cover several functions.

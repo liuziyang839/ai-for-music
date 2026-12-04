@@ -28,18 +28,26 @@ public:
     String getSelectableDescription() override { return getName(); }
     bool takesAudioInput() override { return true; }
     // A reverb keeps ringing after its input stops; everything else is silent without input.
-    bool producesAudioWhenNoAudioInput() override { return kind == DynamicsKind::reverb || isAutomationNeeded(); }
+    bool producesAudioWhenNoAudioInput() override {
+        return kind == DynamicsKind::reverb || kind == DynamicsKind::delay || isAutomationNeeded();
+    }
     double getTailLength() const override {
-        if (kind != DynamicsKind::reverb) return 0.0;
         const auto settings = values();
-        return settings[rvPredelay] * .001 + settings[rvDecay] * 1.25;
+        if (kind == DynamicsKind::reverb) return settings[rvPredelay] * .001 + settings[rvDecay] * 1.25;
+        if (kind == DynamicsKind::delay) {
+            // Repeats until the feedback has fallen 60 dB.
+            const auto feedback = settings[dlFeedback] / 100.0;
+            const auto repeats = feedback > .01 ? std::ceil(std::log(.001) / std::log(feedback)) : 1.0;
+            return std::min(30.0, DelayDSP::delayMs(settings, tempo.load(std::memory_order_relaxed)) * .001 * (repeats + 1));
+        }
+        return 0.0;
     }
     bool canBeAddedToClip() override { return false; }
     int getNumOutputChannelsGivenInputs(int) override { return 2; }
     bool canSidechain() override { return sidechainChannels() > 0; }
     int sidechainChannels() const {
         return kind == DynamicsKind::gate || kind == DynamicsKind::multiband || kind == DynamicsKind::compressor
-            || kind == DynamicsKind::deesser ? 2 : 0;
+            || kind == DynamicsKind::deesser || kind == DynamicsKind::dynamicEq ? 2 : 0;
     }
     BusLayout getBusses() const override {
         auto layout = BusLayout::singleStereoInOut();
@@ -63,6 +71,7 @@ public:
         scratch.setSize(2, blockSize); sidechain.setSize(2, blockSize);
         dsp.prepare(info.sampleRate, blockSize);
         preparedRate.store(info.sampleRate, std::memory_order_relaxed);
+        tempo.store(edit.tempoSequence.getBpmAt(info.startTime), std::memory_order_relaxed);
         lastLatency = dsp.latency(values());
     }
     void deinitialise() override {}
@@ -72,6 +81,9 @@ public:
         if (!buffer || buffer->getNumChannels() == 0 || blockSize == 0) return;
         if (resetPending.exchange(false, std::memory_order_relaxed)) dsp.reset();
         const auto settings = values();
+        const auto bpm = edit.tempoSequence.getBpmAt(context.editTime.getStart());
+        tempo.store(bpm, std::memory_order_relaxed);
+        dsp.setTempo(bpm);
         const auto channels = buffer->getNumChannels();
         const bool externalKey = sidechainChannels() && channels > 2;
         for (int offset = 0; offset < context.bufferNumSamples; offset += blockSize) {
@@ -107,6 +119,13 @@ public:
             result.getDynamicObject()->setProperty("correlation", correlation.load(std::memory_order_relaxed));
         if (kind == DynamicsKind::compressor)
             result.getDynamicObject()->setProperty("autoMakeupDb", CompressorDSP::autoMakeupDb(values()));
+        if (kind == DynamicsKind::delay) {
+            // Read the tempo at the playhead here, so a stopped transport still reports the right time.
+            const auto bpm = edit.tempoSequence.getBpmAt(edit.getTransport().getPosition());
+            tempo.store(bpm, std::memory_order_relaxed);
+            result.getDynamicObject()->setProperty("tempoBpm", bpm);
+            result.getDynamicObject()->setProperty("delayMs", DelayDSP::delayMs(values(), bpm));
+        }
         return result;
     }
     const DynamicsKind kind;
@@ -123,6 +142,7 @@ private:
     AudioBuffer<float> scratch, sidechain;
     std::array<std::atomic<float>, 4> gainReduction{}, upwardGain{};
     std::atomic<float> correlation{1};
+    std::atomic<double> tempo{120};
     std::atomic<double> preparedRate{48000};
     std::atomic<bool> resetPending{false};
     int blockSize = 0, lastLatency = 0;
@@ -147,6 +167,10 @@ void registerBuiltinDynamics(te::Engine& engine) {
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::transient>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::imager>>();
     manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::reverb>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::delay>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::modulation>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::utility>>();
+    manager.createBuiltInType<BuiltinDynamicsPlugin<DynamicsKind::dynamicEq>>();
 }
 bool isBuiltinDynamics(const te::Plugin& plugin) { return dynamic_cast<const DynamicsPlugin*>(&plugin) != nullptr; }
 bool isBuiltinDynamicsType(const String& type) {
@@ -222,6 +246,24 @@ const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds() {
         add(DynamicsKind::reverb, "人声板", {{rvSize, .45f}, {rvDecay, 1.8f}, {rvPredelay, 30}, {rvDamping, .35f}, {rvLowCut, 200}});
         add(DynamicsKind::reverb, "大厅", {{rvSize, .85f}, {rvDecay, 3.5f}, {rvPredelay, 25}, {rvDamping, .5f}});
         add(DynamicsKind::reverb, "氛围长尾", {{rvSize, 1}, {rvDecay, 12}, {rvModulation, .6f}, {rvDamping, .4f}, {rvMix, .4f}});
+        add(DynamicsKind::delay, "1/8 附点", {{dlDivision, 6}, {dlFeedback, 40}});
+        add(DynamicsKind::delay, "乒乓 1/4", {{dlDivision, 8}, {dlFeedback, 45}, {dlPingPong, 1}});
+        add(DynamicsKind::delay, "人声回声（闪避）", {{dlDivision, 8}, {dlFeedback, 30}, {dlDuck, 12}, {dlLowCut, 250}, {dlHighCut, 5000}});
+        add(DynamicsKind::delay, "磁带回声", {{dlSync, 0}, {dlTime, 320}, {dlFeedback, 55}, {dlHighCut, 3500}, {dlModDepth, .25f}, {dlModRate, .7f}});
+        add(DynamicsKind::delay, "Slapback", {{dlSync, 0}, {dlTime, 110}, {dlFeedback, 0}, {dlMix, .25f}});
+        add(DynamicsKind::modulation, "宽合唱", {{mdMode, 0}, {mdVoices, 3}, {mdDepth, .6f}, {mdRate, .5f}, {mdSpread, 120}});
+        add(DynamicsKind::modulation, "喷气镶边", {{mdMode, 1}, {mdDelay, 4}, {mdDepth, .9f}, {mdRate, .15f}, {mdFeedback, 70}});
+        add(DynamicsKind::modulation, "经典移相", {{mdMode, 2}, {mdStages, 1}, {mdRate, .4f}, {mdDepth, .7f}, {mdFeedback, 40}});
+        add(DynamicsKind::utility, "单声道检查", {{utChannels, 4}});
+        add(DynamicsKind::utility, "反相检查", {{utInvertLeft, 1}, {utInvertRight, 1}});
+        auto vocal = defaultValues(DynamicsKind::dynamicEq);
+        vocal[deqEnabled] = 1; vocal[deqType] = 0; vocal[deqFrequency] = 300; vocal[deqThreshold] = -30; vocal[deqRange] = -4;
+        vocal[2 * deqBandParameterCount + deqEnabled] = 1; vocal[2 * deqBandParameterCount + deqFrequency] = 3500;
+        vocal[2 * deqBandParameterCount + deqThreshold] = -32; vocal[2 * deqBandParameterCount + deqRange] = -5;
+        result.push_back({DynamicsKind::dynamicEq, "人声浑浊与刺耳", vocal});
+        auto bass = defaultValues(DynamicsKind::dynamicEq);
+        bass[deqEnabled] = 1; bass[deqType] = 1; bass[deqFrequency] = 90; bass[deqThreshold] = -20; bass[deqRange] = -6; bass[deqQ] = .7f;
+        result.push_back({DynamicsKind::dynamicEq, "低频稳定", bass});
         return result;
     }();
     return sounds;

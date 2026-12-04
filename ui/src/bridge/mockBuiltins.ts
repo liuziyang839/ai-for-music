@@ -44,6 +44,35 @@ const reverb: Spec[] = [
   ["damping", "高频衰减", 0, 1, .5], ["lowCut", "湿声低切", 20, 1000, 100, 0, "Hz"], ["highCut", "湿声高切", 1000, 20000, 12000, 0, "Hz"],
   ["modulation", "调制", 0, 1, .3], ["width", "宽度", 0, 1, 1], ["mix", "干湿比", 0, 1, .25],
 ];
+const delay: Spec[] = [
+  ["time", "时间", 1, 2000, 375, 0, "ms"], ["sync", "同步速度", 0, 1, 1, 1, "", "关闭|开启"],
+  ["division", "音符", 0, 11, 6, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"],
+  ["feedback", "反馈", 0, 95, 35, 0, "%"], ["pingPong", "乒乓", 0, 1, 0, 1, "", "关闭|开启"],
+  ["lowCut", "反馈低切", 20, 2000, 120, 0, "Hz"], ["highCut", "反馈高切", 1000, 20000, 8000, 0, "Hz"],
+  ["modDepth", "调制深度", 0, 1, 0], ["modRate", "调制速度", .05, 5, .5, 0, "Hz"], ["duck", "闪避", 0, 24, 0, 0, "dB"],
+  ["width", "宽度", 0, 1, 1], ["mix", "干湿比", 0, 1, .3],
+];
+const modulation: Spec[] = [
+  ["mode", "模式", 0, 2, 0, 1, "", "合唱|镶边|移相"], ["rate", "速度", .01, 10, .8, 0, "Hz"], ["depth", "深度", 0, 1, .5],
+  ["delay", "基础延迟", .1, 30, 7, 0, "ms"], ["feedback", "反馈", -95, 95, 0, 0, "%"], ["stages", "级数", 0, 4, 1, 1, "", "2|4|6|8|12"],
+  ["voices", "声部", 1, 4, 2, 1], ["spread", "立体声相位差", 0, 180, 90, 0, "°"], ["mix", "干湿比", 0, 1, .5],
+];
+const utility: Spec[] = [
+  ["gain", "增益", -60, 24, 0, 0, "dB"], ["pan", "平衡", -100, 100, 0, 0, "%"],
+  ["invertLeft", "左声道反相", 0, 1, 0, 1, "", "关闭|开启"], ["invertRight", "右声道反相", 0, 1, 0, 1, "", "关闭|开启"],
+  ["channels", "声道", 0, 4, 0, 1, "", "立体声|只用左|只用右|左右互换|单声道"], ["dcBlock", "去直流", 0, 1, 0, 1, "", "关闭|开启"],
+];
+const deqLabels = ["一段", "二段", "三段", "四段"], deqFrequencies = [120, 500, 3000, 7000];
+const dynamicEq: Spec[] = [
+  ...deqLabels.flatMap((label, i): Spec[] => [
+    [`b${i + 1}.enabled`, `${label}启用`, 0, 1, i === 1 || i === 2 ? 1 : 0, 1, "", "关闭|启用"],
+    [`b${i + 1}.type`, `${label}类型`, 0, 2, 0, 1, "", "钟形|低架|高架"],
+    [`b${i + 1}.frequency`, `${label}频率`, 20, 20000, deqFrequencies[i], 0, "Hz"], [`b${i + 1}.q`, `${label}Q`, .1, 18, 1],
+    [`b${i + 1}.gain`, `${label}静态增益`, -24, 24, i === 1 ? -2 : 0, 0, "dB"], [`b${i + 1}.threshold`, `${label}阈值`, -60, 0, -24, 0, "dB"],
+    [`b${i + 1}.ratio`, `${label}比率`, 1, 20, 4], [`b${i + 1}.range`, `${label}动态范围`, -24, 24, -6, 0, "dB"],
+  ]),
+  ["attack", "启动", .1, 200, 5, 0, "ms"], ["release", "释放", 5, 2000, 120, 0, "ms"], ["output", "输出", -24, 12, 0, 0, "dB"],
+];
 const bandLabels = ["一段", "二段", "三段", "四段"];
 const multiband: Spec[] = [
   ["bands", "频段数", 3, 4, 3, 1], ["crossover1", "低分频", 20, 20000, 120, 0, "Hz"],
@@ -107,6 +136,10 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_transient: { name: "瞬态处理", instrument: false, specs: transient },
   afm_imager: { name: "立体声宽度", instrument: false, specs: imager },
   afm_reverb: { name: "混响", instrument: false, specs: reverb },
+  afm_delay: { name: "延迟", instrument: false, specs: delay },
+  afm_modulation: { name: "调制", instrument: false, specs: modulation },
+  afm_utility: { name: "工具", instrument: false, specs: utility },
+  afm_dynamic_eq: { name: "动态均衡", instrument: false, specs: dynamicEq },
   afm_spectral_eq: { name: "均衡器（频谱）", instrument: false, specs: spectralEq },
   afm_lufs: { name: "响度表", instrument: false, specs: loudness },
   afm_spectrum: { name: "频谱仪", instrument: false, specs: analysis(1) },
@@ -141,7 +174,9 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   if (type === "afm_limiter") return { ...base, gainReductionDb: [Math.max(0, 7 * wobble(0) ** 3 - .4 + .8 * Math.sin(t * 9) ** 8)] };
   if (type === "afm_gate") return { ...base, gainReductionDb: [Math.sin(t * 2.1) > .3 ? 0 : 80 * Math.min(1, (.3 - Math.sin(t * 2.1)) * 4)] };
   if (type === "afm_multiband") return { ...base, gainReductionDb: [0, 1, 2, 3].map((k) => 8 * wobble(k) ** 2), upwardGainDb: [0, 1, 2, 3].map((k) => 3 * wobble(k + 4)) };
-  if (type === "afm_saturator" || type === "afm_reverb") return base;
+  if (type === "afm_saturator" || type === "afm_reverb" || type === "afm_modulation" || type === "afm_utility") return base;
+  if (type === "afm_delay") return { ...base, gainReductionDb: [Math.max(0, 9 * Math.sin(t * 1.4)) ** 1.5 / 3], tempoBpm: 120 } as BuiltinTelemetry;
+  if (type === "afm_dynamic_eq") return { ...base, gainReductionDb: [0, 0, 5 * wobble(3) ** 3, 0], upwardGainDb: [0, 0, 0, 0] };
   if (type === "afm_compressor") return { ...base, gainReductionDb: [6 * wobble(1) ** 2], autoMakeupDb: 6.75 };
   if (type === "afm_deesser") return { ...base, gainReductionDb: [Math.max(0, 8 * Math.sin(t * 3.1) ** 6)] };
   if (type === "afm_transient") return { ...base, gainReductionDb: [3 * wobble(2) ** 4], upwardGainDb: [6 * Math.max(0, Math.sin(t * 7)) ** 8] };

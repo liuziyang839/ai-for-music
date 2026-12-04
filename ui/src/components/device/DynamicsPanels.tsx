@@ -13,14 +13,16 @@ import {
 import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 import { latencyText, useHistory } from "./history";
 import { CompressorPanel, DeesserPanel, ImagerPanel, ReverbPanel, TransientPanel } from "./MixingPanels";
+import { DelayPanel, DynamicEqPanel, ModulationPanel, UtilityPanel } from "./EffectsPanels";
 
 export type PanelProps = { ctx: DeviceContext; params: Param[]; telemetry: BuiltinTelemetry | null };
 
 export const DYNAMICS_TYPES = ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser",
-  "afm_transient", "afm_imager", "afm_reverb"] as const;
+  "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq"] as const;
 export const isDynamicsType = (type?: string) => (DYNAMICS_TYPES as readonly string[]).includes(type ?? "");
 export const DYNAMICS_WIDTH: Record<string, number> = { afm_limiter: 680, afm_gate: 820, afm_saturator: 640, afm_multiband: 900,
-  afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1000 };
+  afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1000,
+  afm_delay: 1040, afm_modulation: 900, afm_utility: 720, afm_dynamic_eq: 980 };
 
 export function DynamicsPanel(props: PanelProps) {
   switch (props.ctx.plugin.builtinType) {
@@ -33,6 +35,10 @@ export function DynamicsPanel(props: PanelProps) {
     case "afm_transient": return <TransientPanel {...props} />;
     case "afm_imager": return <ImagerPanel {...props} />;
     case "afm_reverb": return <ReverbPanel {...props} />;
+    case "afm_delay": return <DelayPanel {...props} />;
+    case "afm_modulation": return <ModulationPanel {...props} />;
+    case "afm_utility": return <UtilityPanel {...props} />;
+    case "afm_dynamic_eq": return <DynamicEqPanel {...props} />;
     default: return null;
   }
 }

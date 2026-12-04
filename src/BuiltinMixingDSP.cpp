@@ -319,4 +319,262 @@ void ReverbDSP::process(juce::AudioBuffer<float>& audio, int frames, const Value
     lowCut.snapToZero(); highCut.snapToZero();
     for (auto& line : network) if (std::abs(line.filterState) < 1.e-15f) line.filterState = 0;
 }
+
+// ---------------- shared helpers for the effects below ----------------
+namespace {
+/** 4-point Catmull-Rom read `delay` samples behind `write` (delay >= 2). */
+float readCubic(const std::vector<float>& buffer, int write, float delay) noexcept {
+    const auto size = (int)buffer.size();
+    auto position = (float)write - delay;
+    while (position < 0) position += (float)size;
+    const auto index = (int)position;
+    const auto t = position - (float)index;
+    const auto at = [&](int k) { return buffer[(size_t)((index + k + size) % size)]; };
+    const auto y0 = at(-1), y1 = at(0), y2 = at(1), y3 = at(2);
+    const auto c1 = .5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2 * y2 - .5f * y3, c3 = .5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + y1;
+}
+constexpr float twoPi = juce::MathConstants<float>::twoPi;
+}
+
+// ---------------- delay ----------------
+float DelayDSP::delayMs(const Values& p, double bpm) noexcept {
+    if (p[dlSync] < .5f) return juce::jlimit(1.0f, 4000.0f, p[dlTime]);
+    const auto index = juce::jlimit(0, 11, (int)std::lround(p[dlDivision]));
+    return juce::jlimit(1.0f, 4000.0f, (float)(delayDivisions[index] * 60000.0 / std::max(20.0, bpm)));
+}
+void DelayDSP::prepare(double sampleRate, int blockSize) {
+    rate = sampleRate;
+    for (auto& line : lines) line.assign((size_t)samples(rate, 4005) + 8, 0.0f);
+    const juce::dsp::ProcessSpec spec{rate, (juce::uint32)blockSize, 2};
+    lowCut.prepare(spec); highCut.prepare(spec);
+    lowCut.setType(juce::dsp::StateVariableTPTFilterType::highpass);
+    highCut.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+    reset();
+}
+void DelayDSP::reset() noexcept {
+    for (auto& line : lines) std::fill(line.begin(), line.end(), 0.0f);
+    write = 0; smoothedSamples = -1; duckEnvelope = 0; phase = 0; reduction = {};
+    lowCut.reset(); highCut.reset();
+}
+void DelayDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p, double bpm) noexcept {
+    const auto target = delayMs(p, bpm) * .001f * (float)rate;
+    if (smoothedSamples < 0) smoothedSamples = target;
+    const auto glide = timeCoefficient(rate, 60);   // time changes glide like tape instead of clicking
+    const auto feedback = p[dlFeedback] / 100, mix = p[dlMix], width = p[dlWidth];
+    const bool pingPong = p[dlPingPong] >= .5f;
+    lowCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[dlLowCut]));
+    highCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[dlHighCut]));
+    const bool useLowCut = p[dlLowCut] > 20.5f, useHighCut = p[dlHighCut] < 19999.5f;
+    const auto depth = p[dlModDepth] * .003f * (float)rate;   // up to ±3 ms
+    const auto increment = (double)twoPi * p[dlModRate] / rate;
+    const auto duckAttack = timeCoefficient(rate, 5), duckRelease = timeCoefficient(rate, 250);
+    const auto size = (int)lines[0].size();
+    float deepestDuck = 0;
+    for (int i = 0; i < frames; ++i) {
+        smoothedSamples = glide * smoothedSamples + (1 - glide) * target;
+        const auto delay = juce::jlimit(2.0f, (float)size - 3, smoothedSamples + depth * (float)std::sin(phase));
+        phase += increment;
+        if (phase > juce::MathConstants<double>::twoPi) phase -= juce::MathConstants<double>::twoPi;
+        const auto dryL = audio.getSample(0, i), dryR = audio.getSample(1, i);
+        auto echoL = readCubic(lines[0], write, delay), echoR = readCubic(lines[1], write, delay);
+        // The filters sit in the loop, so every repeat (the first one included) is darker and thinner.
+        if (useLowCut) { echoL = lowCut.processSample(0, echoL); echoR = lowCut.processSample(1, echoR); }
+        if (useHighCut) { echoL = highCut.processSample(0, echoL); echoR = highCut.processSample(1, echoR); }
+        if (pingPong) {
+            lines[0][(size_t)write] = (dryL + dryR) * .5f + feedback * echoR;
+            lines[1][(size_t)write] = feedback * echoL;
+        } else {
+            lines[0][(size_t)write] = dryL + feedback * echoL;
+            lines[1][(size_t)write] = dryR + feedback * echoR;
+        }
+        if (++write == size) write = 0;
+        // Ducking: no reduction below -40 dBFS input, the full amount from -10 dBFS up.
+        duckEnvelope = follow(duckEnvelope, std::max(std::abs(dryL), std::abs(dryR)), duckAttack, duckRelease);
+        const auto duckDb = p[dlDuck] * juce::jlimit(0.0f, 1.0f, (toDb(duckEnvelope) + 40) / 30);
+        const auto wetGain = dbGain(-duckDb);
+        deepestDuck = std::max(deepestDuck, duckDb);
+        const auto m = (echoL + echoR) * .5f, s = (echoL - echoR) * .5f * width;
+        audio.setSample(0, i, dryL + mix * ((m + s) * wetGain - dryL));
+        audio.setSample(1, i, dryR + mix * ((m - s) * wetGain - dryR));
+    }
+    lowCut.snapToZero(); highCut.snapToZero();
+    reduction = {deepestDuck, 0, 0, 0};
+}
+
+// ---------------- chorus / flanger / phaser ----------------
+void ModulationDSP::prepare(double sampleRate, int) {
+    rate = sampleRate;
+    for (auto& line : lines) line.assign((size_t)samples(rate, 45) + 8, 0.0f);
+    reset();
+}
+void ModulationDSP::reset() noexcept {
+    for (auto& line : lines) std::fill(line.begin(), line.end(), 0.0f);
+    write = 0; phase = 0; feedback = {}; allpass = {}; reduction = {};
+}
+void ModulationDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    constexpr int stageCounts[]{2, 4, 6, 8, 12};
+    const auto mode = juce::jlimit(0, 2, (int)std::lround(p[mdMode]));
+    const auto increment = (double)twoPi * p[mdRate] / rate;
+    const auto depth = p[mdDepth], base = p[mdDelay], amount = p[mdFeedback] / 100, mix = p[mdMix];
+    const auto stages = stageCounts[juce::jlimit(0, 4, (int)std::lround(p[mdStages]))];
+    const auto voices = juce::jlimit(1, 4, (int)std::lround(p[mdVoices]));
+    const auto spread = p[mdSpread] * juce::MathConstants<float>::pi / 180;
+    const auto msToSamples = .001f * (float)rate;
+    const auto size = (int)lines[0].size();
+    for (int i = 0; i < frames; ++i) {
+        for (int c = 0; c < 2; ++c) {
+            const auto x = audio.getSample(c, i);
+            const auto lfoPhase = (float)phase + (float)c * spread;
+            float wet;
+            if (mode == 2) {
+                // Phaser: first-order allpasses whose break frequency sweeps 100 Hz .. 100 Hz * 2^(6 depth + 1).
+                const auto sweep = .5f + .5f * std::sin(lfoPhase);
+                const auto frequency = std::min(100.0f * std::exp2(1 + 6 * depth * sweep), (float)rate * .45f);
+                const auto t = std::tan(juce::MathConstants<float>::pi * frequency / (float)rate);
+                const auto a = (t - 1) / (t + 1);
+                auto y = x + amount * feedback[(size_t)c];
+                for (int k = 0; k < stages; ++k) {
+                    auto& z = allpass[(size_t)c][(size_t)k];
+                    const auto out = a * y + z;
+                    z = y - a * out;
+                    y = out;
+                }
+                feedback[(size_t)c] = y;
+                wet = y;
+            } else {
+                float sum = 0;
+                const int count = mode == 0 ? voices : 1;
+                for (int v = 0; v < count; ++v) {
+                    const auto sweep = .5f + .5f * std::sin(lfoPhase + twoPi * (float)v / (float)count);
+                    // Chorus: base delay plus up to 8 ms of sweep. Flanger: 0.1 ms up to the base delay.
+                    const auto ms = mode == 0 ? base + 8 * depth * sweep : .1f + (base - .1f) * depth * sweep;
+                    sum += readCubic(lines[(size_t)c], write, juce::jlimit(2.0f, (float)size - 3, ms * msToSamples));
+                }
+                // 1/sqrt(N): the voices are decorrelated, so this keeps the chorus at the input's power.
+                wet = sum / std::sqrt((float)count);
+                lines[(size_t)c][(size_t)write] = x + amount * wet;
+            }
+            audio.setSample(c, i, x + mix * (wet - x));
+        }
+        if (++write == size) write = 0;
+        phase += increment;
+        if (phase > juce::MathConstants<double>::twoPi) phase -= juce::MathConstants<double>::twoPi;
+    }
+    for (auto& channel : allpass) for (auto& z : channel) if (std::abs(z) < 1.e-15f) z = 0;
+}
+
+// ---------------- utility ----------------
+void UtilityDSP::prepare(double sampleRate, int) { rate = sampleRate; reset(); }
+void UtilityDSP::reset() noexcept { dcInput = {}; dcOutput = {}; reduction = {}; }
+void UtilityDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
+    const auto gain = dbGain(p[utGain]);
+    const auto pan = juce::jlimit(-1.0f, 1.0f, p[utPan] / 100);
+    // Balance: the centre is unity on both sides; turning one way fades the other side out (cosine law).
+    const auto left = gain * (pan > 0 ? std::cos(pan * juce::MathConstants<float>::halfPi) : 1.0f)
+                           * (p[utInvertLeft] >= .5f ? -1.0f : 1.0f);
+    const auto right = gain * (pan < 0 ? std::cos(-pan * juce::MathConstants<float>::halfPi) : 1.0f)
+                            * (p[utInvertRight] >= .5f ? -1.0f : 1.0f);
+    const auto routing = juce::jlimit(0, 4, (int)std::lround(p[utChannels]));
+    const bool dc = p[utDcBlock] >= .5f;
+    const auto pole = 1 - twoPi * 5 / (float)rate;   // one-pole DC blocker at 5 Hz
+    for (int i = 0; i < frames; ++i) {
+        auto l = audio.getSample(0, i), r = audio.getSample(1, i);
+        switch (routing) {
+            case 1: r = l; break;
+            case 2: l = r; break;
+            case 3: std::swap(l, r); break;
+            case 4: l = r = (l + r) * .5f; break;
+            default: break;
+        }
+        if (dc) {
+            const auto yl = l - dcInput[0] + pole * dcOutput[0], yr = r - dcInput[1] + pole * dcOutput[1];
+            dcInput = {l, r}; dcOutput = {yl, yr};
+            l = yl; r = yr;
+        }
+        audio.setSample(0, i, l * left);
+        audio.setSample(1, i, r * right);
+    }
+    for (auto& v : dcOutput) if (std::abs(v) < 1.e-15f) v = 0;
+}
+
+// ---------------- dynamic EQ ----------------
+namespace {
+struct SvfDesign { float a1, a2, a3, m0, m1, m2; };
+// Andrew Simper, "Linear Trapezoidal Integrated SVF" (Cytomic, 2013): bell, low shelf, high shelf.
+SvfDesign svfDesign(int type, float tanW, float q, float gainDb) noexcept {
+    const auto A = std::pow(10.0f, gainDb / 40);
+    float g = tanW, k, m0 = 1, m1, m2 = 0;
+    if (type == 1) { g = tanW / std::sqrt(A); k = 1 / q; m1 = k * (A - 1); m2 = A * A - 1; }
+    else if (type == 2) { g = tanW * std::sqrt(A); k = 1 / q; m0 = A * A; m1 = k * (1 - A) * A; m2 = 1 - A * A; }
+    else { k = 1 / (q * A); m1 = k * (A * A - 1); }
+    const auto a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    return {a1, a2, a3, m0, m1, m2};
+}
+template <typename State>
+void svfTick(State& s, float v0, const SvfDesign& d, float& v1, float& v2) noexcept {
+    const auto v3 = v0 - s.ic2;
+    v1 = d.a1 * s.ic1 + d.a2 * v3;
+    v2 = s.ic2 + d.a2 * s.ic1 + d.a3 * v3;
+    s.ic1 = 2 * v1 - s.ic1; s.ic2 = 2 * v2 - s.ic2;
+}
+}
+float DynamicEqDSP::dynamicGainDb(float level, float threshold, float ratio, float range) noexcept {
+    const auto amount = std::max(0.0f, level - threshold) * (1 - 1 / std::max(1.0f, ratio));
+    return range < 0 ? std::max(range, -amount) : std::min(range, amount);
+}
+void DynamicEqDSP::prepare(double sampleRate, int) { rate = sampleRate; reset(); }
+void DynamicEqDSP::reset() noexcept { programme = {}; detector = {}; envelope = {}; reduction = {}; upward = {}; }
+void DynamicEqDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuffer<float>& sidechain,
+                           int frames, const Values& p) noexcept {
+    const auto attack = timeCoefficient(rate, p[deqAttack]), release = timeCoefficient(rate, p[deqRelease]);
+    const auto output = dbGain(p[deqOutput]);
+    std::array<bool, deqBands> active{};
+    std::array<int, deqBands> type{};
+    std::array<float, deqBands> tanW{}, q{};
+    std::array<SvfDesign, deqBands> detectorDesign{};
+    for (int b = 0; b < deqBands; ++b) {
+        const auto* band = p.data() + b * deqBandParameterCount;
+        active[(size_t)b] = band[deqEnabled] >= .5f;
+        type[(size_t)b] = juce::jlimit(0, 2, (int)std::lround(band[deqType]));
+        tanW[(size_t)b] = std::tan(juce::MathConstants<float>::pi * juce::jlimit(20.0f, (float)rate * .45f, band[deqFrequency]) / (float)rate);
+        q[(size_t)b] = band[deqQ];
+        detectorDesign[(size_t)b] = svfDesign(0, tanW[(size_t)b], q[(size_t)b], 0);   // plain SVF, gain 0 dB
+    }
+    reduction = {}; upward = {};
+    for (int i = 0; i < frames; ++i) {
+        auto l = audio.getSample(0, i), r = audio.getSample(1, i);
+        const std::array<float, 2> key{sidechain.getSample(0, i), sidechain.getSample(1, i)};
+        for (int b = 0; b < deqBands; ++b) {
+            if (!active[(size_t)b]) continue;
+            const auto* band = p.data() + b * deqBandParameterCount;
+            // Detector: the same band of the key (band-pass for a bell, low/high-pass for the shelves).
+            float level = 0;
+            const auto k = 1 / q[(size_t)b];
+            for (int c = 0; c < 2; ++c) {
+                float v1, v2;
+                svfTick(detector[(size_t)b][(size_t)c], key[(size_t)c], detectorDesign[(size_t)b], v1, v2);
+                const auto part = type[(size_t)b] == 1 ? v2 : type[(size_t)b] == 2 ? key[(size_t)c] - k * v1 - v2 : k * v1;
+                level = std::max(level, std::abs(part));
+            }
+            envelope[(size_t)b] = follow(envelope[(size_t)b], level, attack, release);
+            const auto dynamic = dynamicGainDb(toDb(envelope[(size_t)b]), band[deqThreshold], band[deqRatio], band[deqRange]);
+            const auto design = svfDesign(type[(size_t)b], tanW[(size_t)b], q[(size_t)b], band[deqGain] + dynamic);
+            float v1, v2;
+            svfTick(programme[(size_t)b][0], l, design, v1, v2);
+            l = design.m0 * l + design.m1 * v1 + design.m2 * v2;
+            svfTick(programme[(size_t)b][1], r, design, v1, v2);
+            r = design.m0 * r + design.m1 * v1 + design.m2 * v2;
+            reduction[(size_t)b] = std::max(reduction[(size_t)b], -dynamic);
+            upward[(size_t)b] = std::max(upward[(size_t)b], dynamic);
+        }
+        audio.setSample(0, i, l * output);
+        audio.setSample(1, i, r * output);
+    }
+    for (auto& bands : {&programme, &detector})
+        for (auto& band : *bands) for (auto& s : band) {
+            if (std::abs(s.ic1) < 1.e-15f) s.ic1 = 0;
+            if (std::abs(s.ic2) < 1.e-15f) s.ic2 = 0;
+        }
+}
 }

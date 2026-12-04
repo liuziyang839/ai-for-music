@@ -52,7 +52,7 @@ assert.equal(kit.formatDb(-130), "−∞");
 assert.equal(kit.formatDb(1.234), "+1.2");
 
 const panels = await bundle("../src/components/device/DynamicsPanels.tsx");
-for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb"]) {
+for (const type of ["afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb", "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq"]) {
   assert.ok(panels.isDynamicsType(type), type);
   assert.ok(panels.DYNAMICS_WIDTH[type] > 0, `${type} has a docked width`);
 }
@@ -67,4 +67,20 @@ assert.ok(Math.abs(curve(-18, -18, 4, 6) - -.5625) < 1e-9, "soft knee at thresho
 assert.equal(curve(-21, -18, 4, 6), 0, "knee starts W/2 below threshold");
 assert.ok(Math.abs(curve(-15, -18, 4, 6) - -2.25) < 1e-9, "knee meets the straight line W/2 above threshold");
 assert.equal(curve(0, -18, 1, 6), 0, "ratio 1 never reduces");
+
+// Dynamic EQ display curve must match the DSP's Simper SVF bands; delay time must match DelayDSP::delayMs.
+const effects = await bundle("../src/components/device/EffectsPanels.tsx");
+const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) < tolerance, `${message}: ${a} vs ${b}`);
+const deq = (type, gain, f, q = 1) => effects.dynamicEqBandDb({ enabled: true, type, frequency: 1000, q, gain }, f);
+near(deq(0, 6, 1000), 6, 1e-9, "bell peaks at its gain");
+near(deq(0, -9, 1000), -9, 1e-9, "bell cut");
+near(deq(1, 6, 1000, Math.SQRT1_2), 3, 1e-9, "low shelf is half its gain at the corner");
+near(deq(1, 6, 20, Math.SQRT1_2), 6, .01, "low shelf reaches its gain far below");
+near(deq(2, -6, 1000, Math.SQRT1_2), -3, 1e-9, "high shelf is half its gain at the corner");
+near(deq(2, -6, 20000, Math.SQRT1_2), -6, .05, "high shelf reaches its gain far above");
+assert.equal(effects.dynamicEqBandDb({ enabled: false, type: 0, frequency: 1000, q: 1, gain: 12 }, 1000), 0);
+assert.equal(effects.delayMs(true, 100, 8, 120), 500, "1/4 at 120 bpm");
+near(effects.delayMs(true, 100, 6, 120), 375, 1e-9, "1/8 dotted at 120 bpm");
+assert.equal(effects.delayMs(false, 333, 8, 120), 333, "free time ignores tempo");
+assert.equal(effects.delayMs(true, 0, 11, 30), 4000, "clamped to 4 s");
 console.log("Device kit formatting, log scaling, normalisation and dynamics panel registry passed");

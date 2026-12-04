@@ -98,6 +98,48 @@ constexpr ParameterSpec reverbParameters[]{
     {"width", "宽度", 0, 1, 1},
     {"mix", "干湿比", 0, 1, .25f},
 };
+constexpr ParameterSpec delayParameters[]{
+    {"time", "时间", 1, 2000, 375, 0, "ms"},
+    {"sync", "同步速度", 0, 1, 1, 1, "", "关闭|开启"},
+    {"division", "音符", 0, 11, 6, 1, "", "1/32|1/16T|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/1"},
+    {"feedback", "反馈", 0, 95, 35, 0, "%"},
+    {"pingPong", "乒乓", 0, 1, 0, 1, "", "关闭|开启"},
+    {"lowCut", "反馈低切", 20, 2000, 120, 0, "Hz"},
+    {"highCut", "反馈高切", 1000, 20000, 8000, 0, "Hz"},
+    {"modDepth", "调制深度", 0, 1, 0},
+    {"modRate", "调制速度", .05f, 5, .5f, 0, "Hz"},
+    {"duck", "闪避", 0, 24, 0, 0, "dB"},
+    {"width", "宽度", 0, 1, 1},
+    {"mix", "干湿比", 0, 1, .3f},
+};
+constexpr ParameterSpec modulationParameters[]{
+    {"mode", "模式", 0, 2, 0, 1, "", "合唱|镶边|移相"},
+    {"rate", "速度", .01f, 10, .8f, 0, "Hz"},
+    {"depth", "深度", 0, 1, .5f},
+    {"delay", "基础延迟", .1f, 30, 7, 0, "ms"},
+    {"feedback", "反馈", -95, 95, 0, 0, "%"},
+    {"stages", "级数", 0, 4, 1, 1, "", "2|4|6|8|12"},
+    {"voices", "声部", 1, 4, 2, 1},
+    {"spread", "立体声相位差", 0, 180, 90, 0, "°"},
+    {"mix", "干湿比", 0, 1, .5f},
+};
+constexpr ParameterSpec utilityParameters[]{
+    {"gain", "增益", -60, 24, 0, 0, "dB"},
+    {"pan", "平衡", -100, 100, 0, 0, "%"},
+    {"invertLeft", "左声道反相", 0, 1, 0, 1, "", "关闭|开启"},
+    {"invertRight", "右声道反相", 0, 1, 0, 1, "", "关闭|开启"},
+    {"channels", "声道", 0, 4, 0, 1, "", "立体声|只用左|只用右|左右互换|单声道"},
+    {"dcBlock", "去直流", 0, 1, 0, 1, "", "关闭|开启"},
+};
+// Explicit stable IDs, as for the multiband compressor.
+#define AFM_DEQ_BAND(N, F, LABEL)     {"b" #N ".enabled", LABEL "启用", 0, 1, 0, 1, "", "关闭|启用"},     {"b" #N ".type", LABEL "类型", 0, 2, 0, 1, "", "钟形|低架|高架"},     {"b" #N ".frequency", LABEL "频率", 20, 20000, F, 0, "Hz"},     {"b" #N ".q", LABEL "Q", .1f, 18, 1},     {"b" #N ".gain", LABEL "静态增益", -24, 24, 0, 0, "dB"},     {"b" #N ".threshold", LABEL "阈值", -60, 0, -24, 0, "dB"},     {"b" #N ".ratio", LABEL "比率", 1, 20, 4},     {"b" #N ".range", LABEL "动态范围", -24, 24, -6, 0, "dB"}
+constexpr ParameterSpec dynamicEqParameters[]{
+    AFM_DEQ_BAND(1, 120, "一段"), AFM_DEQ_BAND(2, 500, "二段"), AFM_DEQ_BAND(3, 3000, "三段"), AFM_DEQ_BAND(4, 7000, "四段"),
+    {"attack", "启动", .1f, 200, 5, 0, "ms"},
+    {"release", "释放", 5, 2000, 120, 0, "ms"},
+    {"output", "输出", -24, 12, 0, 0, "dB"},
+};
+#undef AFM_DEQ_BAND
 
 // Numerical coefficients from ITU-R BS.1770-4 Annex 2, page 17.
 // https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf
@@ -129,6 +171,10 @@ std::span<const ParameterSpec> parameterSpecs(DynamicsKind kind) {
         case DynamicsKind::transient: return transientParameters;
         case DynamicsKind::imager: return imagerParameters;
         case DynamicsKind::reverb: return reverbParameters;
+        case DynamicsKind::delay: return delayParameters;
+        case DynamicsKind::modulation: return modulationParameters;
+        case DynamicsKind::utility: return utilityParameters;
+        case DynamicsKind::dynamicEq: return dynamicEqParameters;
     }
     return {};
 }
@@ -149,6 +195,10 @@ const char* typeName(DynamicsKind kind) {
         case DynamicsKind::transient: return "afm_transient";
         case DynamicsKind::imager: return "afm_imager";
         case DynamicsKind::reverb: return "afm_reverb";
+        case DynamicsKind::delay: return "afm_delay";
+        case DynamicsKind::modulation: return "afm_modulation";
+        case DynamicsKind::utility: return "afm_utility";
+        case DynamicsKind::dynamicEq: return "afm_dynamic_eq";
     }
     return "";
 }
@@ -163,6 +213,10 @@ const char* displayName(DynamicsKind kind) {
         case DynamicsKind::transient: return "瞬态处理";
         case DynamicsKind::imager: return "立体声宽度";
         case DynamicsKind::reverb: return "混响";
+        case DynamicsKind::delay: return "延迟";
+        case DynamicsKind::modulation: return "调制";
+        case DynamicsKind::utility: return "工具";
+        case DynamicsKind::dynamicEq: return "动态均衡";
     }
     return "";
 }
@@ -564,6 +618,10 @@ void DynamicsDSP::prepare(double rate, int blockSize) {
         case DynamicsKind::transient: transient.prepare(rate, blockSize); break;
         case DynamicsKind::imager: imager.prepare(rate, blockSize); break;
         case DynamicsKind::reverb: reverb.prepare(rate, blockSize); break;
+        case DynamicsKind::delay: delay.prepare(rate, blockSize); break;
+        case DynamicsKind::modulation: modulation.prepare(rate, blockSize); break;
+        case DynamicsKind::utility: utility.prepare(rate, blockSize); break;
+        case DynamicsKind::dynamicEq: dynamicEq.prepare(rate, blockSize); break;
     }
 }
 void DynamicsDSP::reset() noexcept {
@@ -577,6 +635,10 @@ void DynamicsDSP::reset() noexcept {
         case DynamicsKind::transient: transient.reset(); break;
         case DynamicsKind::imager: imager.reset(); break;
         case DynamicsKind::reverb: reverb.reset(); break;
+        case DynamicsKind::delay: delay.reset(); break;
+        case DynamicsKind::modulation: modulation.reset(); break;
+        case DynamicsKind::utility: utility.reset(); break;
+        case DynamicsKind::dynamicEq: dynamicEq.reset(); break;
     }
 }
 int DynamicsDSP::latency(const Values& p) const noexcept {
@@ -600,6 +662,10 @@ void DynamicsDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuff
         case DynamicsKind::transient: transient.process(audio, frames, p); break;
         case DynamicsKind::imager: imager.process(audio, frames, p); break;
         case DynamicsKind::reverb: reverb.process(audio, frames, p); break;
+        case DynamicsKind::delay: delay.process(audio, frames, p, tempo); break;
+        case DynamicsKind::modulation: modulation.process(audio, frames, p); break;
+        case DynamicsKind::utility: utility.process(audio, frames, p); break;
+        case DynamicsKind::dynamicEq: dynamicEq.process(audio, sidechain, frames, p); break;
     }
 }
 std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
@@ -613,6 +679,10 @@ std::array<float, 4> DynamicsDSP::gainReduction() const noexcept {
         case DynamicsKind::transient: return transient.reduction;
         case DynamicsKind::imager: return imager.reduction;
         case DynamicsKind::reverb: return reverb.reduction;
+        case DynamicsKind::delay: return delay.reduction;
+        case DynamicsKind::modulation: return modulation.reduction;
+        case DynamicsKind::utility: return utility.reduction;
+        case DynamicsKind::dynamicEq: return dynamicEq.reduction;
     }
     return {};
 }

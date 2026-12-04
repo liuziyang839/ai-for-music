@@ -503,7 +503,7 @@ export interface Plugin {
   type: "instrument" | "effect";
   builtin: boolean;
   builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_compressor" | "afm_deesser"
-    | "afm_transient" | "afm_imager" | "afm_reverb" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
+    | "afm_transient" | "afm_imager" | "afm_reverb" | "afm_delay" | "afm_modulation" | "afm_utility" | "afm_dynamic_eq" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
   enabled: boolean;
   ready: boolean;
   error: string;
