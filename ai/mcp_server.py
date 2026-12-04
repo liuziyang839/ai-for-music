@@ -3971,10 +3971,12 @@ def chordpads_trigger(
 # Sample library search and TOMI composition plans.
 
 if __package__:
+    from . import musicjepa as _musicjepa
     from . import polydis as _polydis
     from . import tomi as _tomi
     from . import tomi_build as _tomi_build
 else:
+    import musicjepa as _musicjepa
     import polydis as _polydis
     import tomi as _tomi
     import tomi_build as _tomi_build
@@ -4299,6 +4301,57 @@ def change_texture(clip_id: Annotated[Id, Field(description="MIDI clip whose tim
     return _result(response, "Wrote a new accompaniment that keeps the chords.", track_id=native[0]["trackId"],
                    clip_id=native[1]["clipId"], note_count=len(notes), segments=len(segments), start_beat=start, end_beat=end,
                    texture=texture)
+
+
+
+@_tool()
+def transcribe_piano(clip_id: Annotated[Id, Field(description="Audio clip with a solo piano recording.")],
+                     piano_preset: Annotated[str | None, Field(max_length=100, description="Sound preset name to search for the new track, e.g. 'Piano'; omit to keep the default synth.")] = "Piano") -> dict[str, Any]:
+    """Transcribe a solo piano audio clip to MIDI with notes, velocities and sustain pedal (CC64) using Music-JEPA (Wang, Fang & LeCun 2026; amortized action inference) and import it on a new track aligned with the clip. Uses the separate PyTorch environment; about 1.5 minutes per 5 minutes of audio on the GTX 1060."""
+    state, _ = _snapshot()
+    clip = next((c for t in state.get("tracks", []) for c in t.get("clips", []) if c["id"] == clip_id), None)
+    if clip is None or clip.get("type") != "audio" or not clip.get("file"):
+        raise ValueError(f"Clip {clip_id} is not an audio clip with a source file")
+    tempo = state.get("tempoMap") or [{"bpm": 120}]
+    warnings = []
+    if len(tempo) > 1:
+        warnings.append("The project has tempo changes; the transcription uses the opening tempo")
+    if clip.get("warp") or abs(float(clip.get("transpose") or 0)) > 1e-6:
+        warnings.append("The clip is warped or transposed; the transcription follows the original audio file")
+    bpm = float(tempo[0]["bpm"])
+    out_dir = _musicjepa.ROOT / ".runtime" / "musicjepa" / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    midi_path = out_dir / f"{clip_id}-{int(time.time())}.mid"
+    reply = _musicjepa.transcribe(clip["file"], str(midi_path), bpm)
+    start = float(clip["startBeat"]) - float(clip.get("offsetBeats") or 0)
+    if start < 0:
+        warnings.append("The clip starts after the beginning of its file; notes before the project start were shifted")
+        start = 0.0
+    imported = _mutate("midi.import", {"path": str(midi_path), "startBeat": start, "adoptTempo": False,
+                                       "adoptTimeSignatures": False})["result"]
+    track_id = imported["trackIds"][0] if imported.get("trackIds") else None
+    preset_name = None
+    if track_id and piano_preset:
+        try:
+            presets = _read("preset.list")["presets"]
+            candidates = [p for p in presets if piano_preset.casefold() in p["name"].casefold()
+                          and not p.get("missingDevices") and p.get("kind") in ("device", "track")]
+            candidates.sort(key=lambda p: (p["name"].casefold().startswith(("test", "qa ")), not p.get("favorite"), p["name"]))
+            match = candidates[0] if candidates else None
+            if match:
+                track = next(t for t in _snapshot()[0]["tracks"] if t["id"] == track_id)
+                for plugin in track.get("plugins", []):
+                    _mutate("plugin.remove", {"instanceId": plugin["id"]})
+                _mutate("preset.apply", {"presetId": match["id"], "trackId": track_id})
+                preset_name = match["name"]
+        except Exception as error:  # keep the transcription even if the sound cannot be loaded
+            warnings.append(f"Piano preset not loaded: {error}")
+    return {"track_id": track_id, "clip_ids": imported.get("clipIds"), "midi_path": str(midi_path), "start_beat": start,
+            "notes": reply["notes"], "pitch_range": reply["pitch_range"], "velocity_range": reply["velocity_range"],
+            "pedal_down_fraction": reply["pedal_down_fraction"], "device": reply["device"],
+            "seconds": {"audio": reply["seconds_audio"], "inference": reply["infer_seconds"], "total": reply["total_seconds"]},
+            "preset": preset_name, "warnings": warnings,
+            "source": "Music-JEPA bundle: inverse model -> action DAE -> action decoder (github.com/ZZWaang/music-jepa, MIT)"}
 
 
 if __name__ == "__main__":

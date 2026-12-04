@@ -17,6 +17,10 @@
 
 - `ai/poly_dis/` is vendored unchanged from https://github.com/ZZWaang/icm-deep-music-generation (commit bcb9de4, `poly_dis/`), MIT License, Copyright (c) 2021 ZZWaang; licence text in `ai/poly_dis/LICENSE`. Model from Z. Wang, D. Wang, Y. Zhang and G. Xia, "Learning Interpretable Representation for Controllable Polyphonic Music Generation", ISMIR 2020. `ai/poly_dis/textures/example1.npz` and `example2.npz` are that repository's example data. The pre-trained weights (polydis-v1.pt, SHA-256 eae8cd37...b8b7) are downloaded by `scripts/setup-polydis.ps1` from the authors' Google Drive link and are not redistributed here; they were trained on POP909, so they are used under this project's personal, non-commercial scope. PyTorch (BSD-3-Clause) runs in a separate environment.
 
+## Music-JEPA
+
+- `ai/musicjepa.py` and `ai/musicjepa_worker.py` run the official Music-JEPA code (https://github.com/ZZWaang/music-jepa, MIT; its README lists third-party parts: V-JEPA 2 utilities (MIT), Stem-JEPA positional embeddings (LGPL-3.0, originally from MAE, CC BY-NC 4.0) and timm patch embeddings (Apache-2.0)) and the checkpoints from Hugging Face `ZzWaang/music-jepa`, trained on MAESTRO (CC BY-NC-SA 4.0). Code and checkpoints are fetched by `scripts/setup-musicjepa.ps1` into `.runtime/` and are not redistributed here; they are used within this project's personal, non-commercial scope. The test recording is Kimiko Ishizaka's Open Goldberg Variations (CC0), downloaded from Wikimedia Commons.
+
 ## SCNet GPU inference
 
 The optional SCNet GPU worker uses Microsoft's pinned ONNX Runtime DirectML
