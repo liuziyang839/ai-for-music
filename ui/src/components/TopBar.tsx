@@ -1,4 +1,5 @@
 import { useMidiMapping, toggleMidiMapping } from "./MidiMapping";
+import { MonitorAlert } from "./MonitorSection";
 import { midiProps } from "../lib/midiMapping";
 import { useEffect, useRef, useState } from "react";
 import { dragPointer, useCanvas } from "../lib/canvas";
@@ -401,6 +402,7 @@ export function TopBar() {
 
       <div className="top-right">
         <button className={"btn map-btn" + (mappingMode ? " on" : "")} title="MIDI 映射模式 (Ctrl+Shift+M)" onClick={toggleMidiMapping}><I.Midi size={14} /><span className="lbl">映射模式</span></button>
+        <MonitorAlert />
         <OutMeter />
         <span className="mcp" title={s?.aiEndpoint ? "AI 接口（MCP）在线：Claude 等客户端可以读取和编辑本工程" : "AI 接口未启动"}>
           <span className={"led" + (s?.aiEndpoint ? " on" : "")} /><span className="lbl">MCP</span>

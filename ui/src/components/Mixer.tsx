@@ -22,6 +22,7 @@ import { MasterLoudness } from "./BuiltinAnalysis";
 import { openMixAssistant } from "./MixAssistant";
 import { LatencyBadge, LatencyDialog } from "./LatencyView";
 import { MonitorButton } from "./MonitorButton";
+import { MonitorStrip, SnapshotBar, SnapshotDialog } from "./MonitorSection";
 import * as batchEdit from "../lib/batchEdit";
 
 /** A fader on a selected strip moves every selected strip by the same amount (Logic/Cubase-style), one undo step. */
@@ -194,6 +195,8 @@ export function Mixer() {
         <span className="mixer-sep" />
         <GlobalAutomationModes />
         <span className="mixer-sep" />
+        <SnapshotBar />
+        <span className="mixer-sep" />
         <button className="btn small" onClick={createFolder}>新建文件夹</button>
         <button className="btn small" onClick={createVca}>新建 VCA</button>
         <button className="btn small" onClick={() => addTrack("group")}><I.Plus size={12} />新建分组轨</button>
@@ -208,8 +211,10 @@ export function Mixer() {
           {s.tracks.length === 0 && <div className="empty mixer-empty">还没有轨道</div>}
         </div>
         <MasterStrip />
+        <MonitorStrip />
       </div>
       <LatencyDialog />
+      <SnapshotDialog />
     </div>
   );
 }

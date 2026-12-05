@@ -771,6 +771,7 @@ bool Session::isReadOnly(const String& method) {
         || method == "plugin.pitch_tune_get") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
     if (method == "routing.latency") return true;
+    if (method == "monitor.get" || method == "mixer.snapshots" || method == "mixer.snapshot_diff") return true;
     if (method == "tomi.export") return true;
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
@@ -1129,7 +1130,7 @@ var Session::executeLiveParameter(const var& p, const LiveGesture* resolved) {
 }
 
 static bool editsMusicalState(const String& method) {
-    if (method == "batch.apply") return true;
+    if (method == "batch.apply" || method == "mixer.snapshot_recall") return true;
     if (sampleEditor::changesStack(method) || method == "sample.to_clip") return true;
     if ((method.startsWith("cue.") && method != "cue.get" && method != "cue.listen") || method == "transport.metronome_target") return true;
     if (method.startsWith("pattern.") && method != "pattern.get") return true;
@@ -1216,7 +1217,8 @@ var Session::request(const var& envelope, Source source) {
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         const bool engineOnly = projectHub::handles(method) || method.startsWith("template.")
             || method == "plugins.set_state" || method == "plugins.rescan"
-            || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set";
+            || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set"
+            || method.startsWith("monitor.");
         if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
             require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");

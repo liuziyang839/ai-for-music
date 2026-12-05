@@ -1370,6 +1370,50 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 
 /* Signal-chain latency view (components/LatencyView.tsx) */
 .latency-badge.high { color: var(--cycle); }
+/* Monitor section beside the master (monitor.*) and mixer snapshots in the toolbar (mixer.snapshot*). */
+.mixer > .strip.monitor-strip { width: 118px; background: var(--panel-2); border-left: 1px solid var(--seam); overflow-y: auto; overflow-x: hidden;
+  padding: 6px 6px 8px; gap: 8px; scrollbar-width: thin; }
+.monitor-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--text-2); }
+.monitor-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.monitor-modes .dev-toggle, .monitor-ab .dev-toggle { justify-content: center; padding: 0 2px; font-size: 10.5px; min-width: 0; }
+.monitor-row { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.monitor-row .toggle { width: auto; height: 20px; font-size: 10px; font-weight: 600; letter-spacing: .04em; }
+.monitor-dim.on { background: var(--cycle); color: var(--on-accent, #fff); border-color: transparent; }
+.monitor-cut.on { background: var(--danger, #d0453c); color: #fff; border-color: transparent; }
+.monitor-level { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.monitor-value { font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.monitor-ref { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--seam); }
+.monitor-ab { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.monitor-ab .dev-toggle { height: 24px; font-size: 11px; }
+.monitor-ref-name { justify-content: flex-start; min-width: 0; font-size: 10.5px; }
+.monitor-ref-name, .monitor-ref .btn.small { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-lufs { display: flex; flex-direction: column; gap: 1px; font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.monitor-offset { display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--text-3); }
+.monitor-offset input { width: 46px; height: 18px; font-size: 10.5px; padding: 0 3px; }
+.monitor-warn { font-size: 10px; color: var(--cycle); }
+.btn.monitor-alert { color: var(--cycle); border-color: color-mix(in srgb, var(--cycle) 45%, transparent); }
+.snapshot-bar { display: flex; align-items: center; gap: 3px; max-width: 46vw; overflow-x: auto; scrollbar-width: none; }
+.snapshot-bar::-webkit-scrollbar { display: none; }
+.snapshot-bar .dev-group-title { margin-right: 2px; }
+.snapshot-chip { flex: none; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--seam); background: var(--panel);
+  color: var(--text-2); font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; max-width: 120px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snapshot-chip:hover { background: var(--panel-3); color: var(--text); }
+.snapshot-chip.active { background: var(--accent); border-color: transparent; color: var(--on-accent, #fff); }
+.snapshot-dirty { font-weight: 700; margin-left: 1px; }
+.modal.snapshot-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 40px)); }
+.snapshot-name { flex: 1; min-width: 0; font-weight: 600; background: transparent; border: 1px solid transparent; border-radius: var(--r); padding: 2px 6px; }
+.snapshot-name:hover, .snapshot-name:focus { border-color: var(--seam); background: var(--inset); }
+.snapshot-body { padding: 10px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.snapshot-scopes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.snapshot-scopes .label { margin-right: 4px; }
+.snapshot-changes { display: flex; flex-direction: column; border: 1px solid var(--seam); border-radius: var(--r); overflow: auto; max-height: 340px; }
+.snapshot-row { display: grid; grid-template-columns: 1.1fr 1.3fr 1fr 1fr; gap: 8px; padding: 4px 10px; font-size: 12px; border-bottom: 1px solid var(--seam); }
+.snapshot-row:last-child { border-bottom: none; }
+.snapshot-row.head { position: sticky; top: 0; background: var(--panel-2); color: var(--text-3); font-size: 11px; }
+.snapshot-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.snapshot-skipped { font-size: 11px; }
+.snapshot-actions { display: flex; align-items: center; gap: 6px; }
 .modal.latency-dialog { width: min(880px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 40px)); }
 .latency-units { display: inline-flex; gap: 2px; margin-right: 6px; }
 .latency-body { padding: 10px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }

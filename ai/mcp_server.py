@@ -1529,6 +1529,129 @@ def get_latency_report() -> dict[str, Any]:
     return report
 
 
+MonitorMode = Literal["stereo", "mono", "side", "left", "right", "swap"]
+SnapshotScope = Literal["levels", "pans", "mutes", "polarity", "sends", "plugins"]
+_MONITOR_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+
+def _monitor(state: dict[str, Any]) -> dict[str, Any]:
+    reference = state.get("reference")
+    return {"mode": state["mode"], "level_db": state["levelDb"], "dim": state["dim"], "dim_db": state["dimDb"], "cut": state["cut"],
+            "reference_on": state["referenceOn"], "reference_match": state["referenceMatch"],
+            "reference_offset_seconds": state["referenceOffsetSeconds"],
+            "reference": None if not reference else {"name": reference["name"], "path": reference["path"],
+                                                     "duration_seconds": reference["durationSeconds"], "lufs": reference["lufs"]},
+            "mix_lufs": state.get("mixLufs"), "reference_gain_db": state.get("referenceGainDb", 0)}
+
+
+@_tool(annotations=READ_ONLY)
+def get_monitor() -> dict[str, Any]:
+    """Read the monitor (control-room) section on the main output: listening mode, monitor level, dim, cut, and the
+    loaded reference track with its loudness, the mix loudness measured while playing and the matching gain."""
+    return _monitor(_read("monitor.get", {}))
+
+
+@_tool(annotations=_MONITOR_WRITE)
+def set_monitor(mode: Annotated[MonitorMode | None, Field(description=(
+                    "stereo; mono (L+R)/2 to check mono compatibility; side (L-R)/2 to hear only the stereo difference "
+                    "(phase problems, width); left or right alone on both speakers; swap left and right."))] = None,
+                level_db: Annotated[float | None, Field(strict=True, ge=-60, le=12, allow_inf_nan=False, description="Monitor level, -60..+12 dB.")] = None,
+                dim: Annotated[bool | None, Field(strict=True, description="Turn the dim on or off.")] = None,
+                dim_db: Annotated[float | None, Field(strict=True, ge=-40, le=0, allow_inf_nan=False, description="Dim amount, -40..0 dB (default -20).")] = None,
+                cut: Annotated[bool | None, Field(strict=True, description="Silence the main output.")] = None,
+                reference_on: Annotated[bool | None, Field(strict=True, description="Listen to the reference track instead of the mix.")] = None,
+                reference_match: Annotated[bool | None, Field(strict=True, description="Match the reference's loudness to the mix.")] = None,
+                reference_offset_seconds: Annotated[float | None, Field(strict=True, ge=-600, le=600, allow_inf_nan=False, description=(
+                    "Where the reference starts on the timeline, in seconds (positive starts it later)."))] = None) -> dict[str, Any]:
+    """Change how the main output is monitored. This only affects listening: renders, exports, the master meters and
+    the project are untouched, and nothing goes into the undo history."""
+    params = {key: value for key, value in (("mode", mode), ("levelDb", level_db), ("dim", dim), ("dimDb", dim_db), ("cut", cut),
+                                             ("referenceOn", reference_on), ("referenceMatch", reference_match),
+                                             ("referenceOffsetSeconds", reference_offset_seconds)) if value is not None}
+    if not params:
+        raise ValueError("Give at least one monitor setting to change")
+    return _monitor(_read("monitor.set", params))
+
+
+@_tool(annotations=_MONITOR_WRITE)
+def set_monitor_reference(path: Annotated[str | None, Field(min_length=1, description=(
+        "Absolute path of a reference song (WAV, AIFF, FLAC, MP3, OGG; up to 20 minutes). Omit to unload the reference."))] = None) -> dict[str, Any]:
+    """Load a reference song into the monitor section (played in time with the transport, loudness-matched to the mix
+    by default) or unload it. Switch between mix and reference with set_monitor(reference_on=...)."""
+    if path is not None and not Path(path).is_absolute():
+        raise ValueError("path must be absolute")
+    return _monitor(_read("monitor.reference_load", {"path": path}) if path is not None else _read("monitor.reference_clear", {}))
+
+
+@_tool(annotations=READ_ONLY)
+def list_mixer_snapshots() -> dict[str, Any]:
+    """List the project's mixer snapshots (saved whole-mix states) and which one was saved or recalled last."""
+    result = _read("mixer.snapshots", {})
+    return {"active_id": result.get("activeId"), "snapshots": [
+        {"snapshot_id": s["id"], "name": s["name"], "created_at_ms": s["createdAt"], "tracks": s["tracks"], "plugins": s["plugins"]}
+        for s in result["snapshots"]]}
+
+
+@_tool()
+def save_mixer_snapshot(name: Annotated[str | None, Field(min_length=1, max_length=80, description="Snapshot name, e.g. 'vocal up'.")] = None,
+                        snapshot_id: Annotated[Id | None, Field(description="Overwrite this snapshot with the current mix instead of adding one.")] = None) -> dict[str, Any]:
+    """Save the current mix as a named snapshot in the project: every channel's fader, pan, mute/solo, polarity, send
+    levels and plugin on/off and parameters, master included. Up to 32 per project; undoable."""
+    params: dict[str, Any] = {}
+    if name is not None:
+        params["name"] = name
+    if snapshot_id is not None:
+        params["snapshotId"] = snapshot_id
+    response = _mutate("mixer.snapshot_save", params)
+    return _result(response, f"Saved mixer snapshot {response['result']['name']}.", snapshot_id=response["result"]["snapshotId"])
+
+
+def _snapshot_scope(include: list[SnapshotScope] | None, track_ids: list[str] | None) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if include is not None:
+        params["include"] = list(dict.fromkeys(include))
+    if track_ids is not None:
+        params["trackIds"] = list(dict.fromkeys(track_ids))
+    return params
+
+
+@_tool()
+def recall_mixer_snapshot(snapshot_id: Id,
+                          include: Annotated[list[SnapshotScope] | None, Field(min_length=1, description=(
+                              "Only recall these parts (default all): levels, pans, mutes (mute and solo), polarity, sends, plugins."))] = None,
+                          track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=512, description=(
+                              "Only recall these channels ('master' for the master); default every channel."))] = None) -> dict[str, Any]:
+    """Recall a mixer snapshot as one undo step. Values under automation, deleted tracks and removed plugins are
+    skipped and listed in `skipped`."""
+    response = _mutate("mixer.snapshot_recall", {"snapshotId": snapshot_id, **_snapshot_scope(include, track_ids)})
+    result = response["result"]
+    return _result(response, f"Recalled {result['name']}: {result['applied']} change(s).", snapshot_id=snapshot_id,
+                   applied=result["applied"], skipped=result["skipped"])
+
+
+@_tool(annotations=READ_ONLY)
+def compare_mixer_snapshot(snapshot_id: Id,
+                           include: Annotated[list[SnapshotScope] | None, Field(min_length=1)] = None,
+                           track_ids: Annotated[list[TrackId] | None, Field(min_length=1, max_length=512)] = None) -> dict[str, Any]:
+    """What recalling a snapshot would change: per channel the field, its current and stored value (plugin parameter
+    changes are counted per plugin), plus what would be skipped. `matches` is true when the mix equals the snapshot."""
+    result = _read("mixer.snapshot_diff", {"snapshotId": snapshot_id, **_snapshot_scope(include, track_ids)})
+    return {"snapshot_id": snapshot_id, "matches": result["matches"], "changes": result["changes"], "skipped": result["skipped"]}
+
+
+@_tool()
+def edit_mixer_snapshot(snapshot_id: Id,
+                        name: Annotated[str | None, Field(min_length=1, max_length=80, description="New name.")] = None,
+                        delete: Annotated[bool, Field(strict=True, description="Delete the snapshot.")] = False) -> dict[str, Any]:
+    """Rename or delete a mixer snapshot (undoable). The mix itself does not change."""
+    if delete == (name is not None):
+        raise ValueError("Give either a new name or delete=true")
+    if delete:
+        return _result(_mutate("mixer.snapshot_delete", {"snapshotId": snapshot_id}), "Deleted the mixer snapshot.")
+    response = _mutate("mixer.snapshot_rename", {"snapshotId": snapshot_id, "name": name})
+    return _result(response, f"Renamed the snapshot to {name}.", snapshot_id=snapshot_id)
+
+
 @_tool()
 def set_plugin_sidechain_sources(instance_id: Id,
                                  sources: Annotated[list[SidechainSourceInput], Field(max_length=8, description=(

@@ -287,6 +287,30 @@ class ToolTests(unittest.TestCase):
             result = {"leftClipId": params["leftClipId"], "rightClipId": params["rightClipId"], "curve": params["curve"],
                       "startBeat": 1.9, "endBeat": 2.1, "startSeconds": .95, "endSeconds": 1.05,
                       "lengthMs": 100, "requestedMs": params.get("lengthMs", 100), "clamped": False}
+        elif method.startswith("monitor."):
+            self.assertIsNone(expected_revision)
+            monitor = self.__dict__.setdefault("monitor_state", {
+                "mode": "stereo", "levelDb": 0, "dim": False, "dimDb": -20, "cut": False, "referenceOn": False,
+                "referenceMatch": True, "referenceOffsetSeconds": 0, "reference": None, "mixLufs": None, "referenceGainDb": 0})
+            if method == "monitor.set":
+                monitor.update(params)
+            elif method == "monitor.reference_load":
+                monitor["reference"] = {"name": "ref.wav", "path": params["path"], "durationSeconds": 180, "lufs": -9.5}
+            elif method == "monitor.reference_clear":
+                monitor.update(reference=None, referenceOn=False)
+            result = copy.deepcopy(monitor)
+        elif method in ("mixer.snapshots", "mixer.snapshot_diff"):
+            self.assertIsNone(expected_revision)
+            result = {"snapshots": [{"id": "mix-1", "name": "Verse", "createdAt": 1, "tracks": 2, "plugins": 3}], "activeId": "mix-1"}                 if method == "mixer.snapshots" else {"matches": False, "steps": 2, "skipped": [],
+                                                     "changes": [{"trackId": "t1", "trackName": "Vox", "field": "gainDb", "current": -3, "stored": 0}]}
+        elif method.startswith("mixer.snapshot_"):
+            self.assertEqual(expected_revision, self.state["revision"])
+            self.state["revision"] += 1
+            result = {"mixer.snapshot_save": {"snapshotId": params.get("snapshotId", "mix-2"), "name": params.get("name", "快照 2")},
+                      "mixer.snapshot_recall": {"snapshotId": params.get("snapshotId"), "name": "Verse", "applied": 4,
+                                                "skipped": [{"track": "Vox", "item": "gainDb", "reason": "automated"}]},
+                      "mixer.snapshot_rename": {"snapshotId": params.get("snapshotId"), "name": params.get("name")},
+                      "mixer.snapshot_delete": True}[method]
         elif method == "routing.latency":
             self.assertIsNone(expected_revision)
             result = {"sampleRate": 48000, "totalSamples": 1536, "tracks": [
@@ -743,7 +767,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 265)
+        self.assertEqual(len(tools), 273)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1061,7 +1085,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 265)
+                self.assertEqual(len(tools), 273)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1643,6 +1667,40 @@ class ToolTests(unittest.TestCase):
         report = self.tool("get_latency_report")
         self.assertEqual([p["instance_id"] for p in report["largest_plugins"]], ["p3", "p1"])
         self.assertEqual(report["largest_plugins"][0]["latency_ms"], 32.0)
+
+    def test_monitor_section_is_engine_only(self):
+        state = self.tool("set_monitor", mode="mono", dim=True)
+        self.assertEqual((state["mode"], state["dim"]), ("mono", True))
+        self.assertEqual(self.calls("monitor.set")[-1].args, ("monitor.set", {"mode": "mono", "dim": True}))
+        with self.assertRaises(ToolError):
+            self.tool("set_monitor")
+        with self.assertRaises(ToolError):
+            self.tool("set_monitor", mode="surround")
+        with self.assertRaises(ToolError):
+            self.tool("set_monitor_reference", path="relative.wav")
+        loaded = self.tool("set_monitor_reference", path="C:/refs/ref.wav")
+        self.assertEqual(loaded["reference"]["lufs"], -9.5)
+        self.assertIsNone(self.tool("set_monitor_reference")["reference"])
+        self.assertEqual(self.mutations(), [])
+
+    def test_mixer_snapshots(self):
+        self.assertEqual(self.tool("list_mixer_snapshots")["snapshots"][0]["snapshot_id"], "mix-1")
+        saved = self.tool("save_mixer_snapshot", name="Chorus")
+        self.assert_request("mixer.snapshot_save", {"name": "Chorus"})
+        self.assertEqual(saved["snapshot_id"], "mix-2")
+        recalled = self.tool("recall_mixer_snapshot", snapshot_id="mix-1", include=["levels", "levels", "sends"], track_ids=["t1"])
+        self.assert_request("mixer.snapshot_recall", {"snapshotId": "mix-1", "include": ["levels", "sends"], "trackIds": ["t1"]})
+        self.assertEqual((recalled["applied"], recalled["skipped"][0]["reason"]), (4, "automated"))
+        diff = self.tool("compare_mixer_snapshot", snapshot_id="mix-1")
+        self.assertFalse(diff["matches"])
+        self.tool("edit_mixer_snapshot", snapshot_id="mix-1", name="Verse 2")
+        self.assert_request("mixer.snapshot_rename", {"snapshotId": "mix-1", "name": "Verse 2"})
+        self.tool("edit_mixer_snapshot", snapshot_id="mix-1", delete=True)
+        self.assert_request("mixer.snapshot_delete", {"snapshotId": "mix-1"})
+        with self.assertRaises(ToolError):
+            self.tool("edit_mixer_snapshot", snapshot_id="mix-1")
+        with self.assertRaises(ToolError):
+            self.tool("recall_mixer_snapshot", snapshot_id="mix-1", include=["faders"])
 
     def test_instrument_output_discovery_and_selection(self):
         output = {"index": 1, "name": "Aux", "channels": 2, "enabled": True, "trackId": "out1"}
@@ -3044,7 +3102,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 265)
+                self.assertEqual(len(tools.tools), 273)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

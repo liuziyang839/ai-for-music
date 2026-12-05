@@ -10,7 +10,8 @@ export const backend: Backend = hasNativeBackend() ? createNativeBackend() : cre
 // The host applies the saved interface size itself; the browser mock restores its CSS stand-in.
 if (!backend.native) void backend.uiZoom?.();
 
-const READ_ONLY = new Set(["session.sync", "session.get", "routing.latency", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
+const READ_ONLY = new Set(["session.sync", "session.get", "routing.latency", "monitor.get", "monitor.set", "monitor.reference_load",
+  "monitor.reference_clear", "mixer.snapshots", "mixer.snapshot_diff", "plugins.list", "plugin.parameters", "jobs.get", "audio.peaks", "takes.get", "midi_takes.get", "midi.recall_preview", "track_versions.get", "macro.get", "automation.params", "preset.list", "tempo.convert", "section.preview", "warp.get", "chain.preview", "scene.get", "harmony.get", "harmony.preview", "drum.rack_get", "drum.pattern_get", "drum.pattern_preview", "drum.pad_audition", "clip.crossfade_preview", "audio.transients", "audio.transient_preview", "groove.get", "groove.capture_preview", "groove.midi_preview"]);
 const clipMembership = new WeakMap<Session["tracks"][number], Set<string>>();
 function clipIdsFor(track: Session["tracks"][number]) {
   let ids = clipMembership.get(track);

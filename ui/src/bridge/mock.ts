@@ -24,6 +24,7 @@ import { MockSampleRangeUnmappable, mockSampleEditorHandlers } from "./mockSampl
 import { mockChordPadHandlers } from "./mockChordPads";
 import { mockChordBeat } from "./mockChordBeat";
 import { mockLatencyReport } from "./mockLatency";
+import { mockMonitorHandlers } from "./mockMonitor";
 import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
 import { createPitchTuneMock, mockPitchTuneMidiSource, mockPitchTuneParameters, mockPitchTuneSet, pitchTuneName, pitchTuneType } from "./mockPitchTune";
 
@@ -453,6 +454,7 @@ export function createMockBackend(): Backend {
   ];
   const stateSnapshot = () => sampleEditor.snapshot(clone(s));
   const pitchTuneTelemetry = createPitchTuneMock();
+  const monitorMock = mockMonitorHandlers(() => s);
   const read: Record<string, Handler> = {
     "note.preview": () => ({ played: false }),
     "mix.get_plan": () => ({ available: false, audition: s.mixAudition ?? null }),
@@ -475,6 +477,7 @@ export function createMockBackend(): Backend {
       return { undo: entries(undoStack), redo: entries(redoStack), limit };
     },
     "routing.latency": () => mockLatencyReport(s),
+    ...monitorMock.read,
     "plugin.telemetry": (p) => {
       const [, found] = findPlugin(p.instanceId);
       if (found.builtinType === pitchTuneType) return pitchTuneTelemetry(found, s, timeAt(position), beatAt, p.afterSequence);
@@ -521,6 +524,7 @@ export function createMockBackend(): Backend {
   };
 
   const write: Record<string, Handler> = {
+    ...monitorMock.write,
     "transport.play": () => { s.playing = true; lastTick = performance.now(); },
     "transport.stop": stopTransport,
     "transport.toggle": () => { if (s.playing) stopTransport(); else s.playing = true; lastTick = performance.now(); },

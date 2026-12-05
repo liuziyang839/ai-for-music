@@ -1,4 +1,5 @@
 #include "CueMix.h"
+#include "MonitorSection.h"
 #include "Commands.h"
 #include "AudioDevices.h"
 #include "BuiltinContinuity.h"
@@ -530,6 +531,54 @@ void CueSendPlugin::setStaticPanValue(float p, UndoManager* um) {
 //==============================================================================
 // Engine Registration & Realtime Sync
 //==============================================================================
+namespace {
+void augmentLiveCues(te::EditPlaybackContext& epc, const te::CreateNodeParams& params,
+                     std::unique_ptr<te::graph::Node>& defaultDeviceNode,
+                     std::vector<std::unique_ptr<te::graph::Node>>& extraOutputNodes) {
+    auto& edit = epc.edit;
+    const auto root = cuesRoot(edit);
+    if (!root.isValid()) return;
+
+    std::vector<ValueTree> cueTrees;
+    for (const auto& child : root)
+        if (child.hasType(cueTreeType) && (int)cueTrees.size() < maxProjectCues)
+            cueTrees.push_back(child);
+    if (cueTrees.empty()) return;
+
+    auto rt = getOrCreateRealtimeState(edit);
+    const int maxCh = maxAvailableOutputChannels(edit.engine);
+
+    std::vector<std::unique_ptr<te::graph::Node>> muxBranches;
+    muxBranches.push_back(std::make_unique<CueMuxBranchNode>(std::move(defaultDeviceNode), rt, -1));
+
+    for (int i = 0; i < (int)cueTrees.size(); ++i) {
+        auto sharedCueBus = std::shared_ptr<te::graph::Node>(buildCueBusNode(edit, rt, i, params, true));
+        auto listenTap = te::graph::makeNode<te::graph::ForwardingNode>(
+            sharedCueBus, static_cast<size_t>(0x4c736e546170ull + (size_t)i));
+        muxBranches.push_back(std::make_unique<CueMuxBranchNode>(std::move(listenTap), rt, i));
+
+        const auto& c = cueTrees[(size_t)i];
+        if (c.hasProperty("outputLeft") && c.hasProperty("outputRight")) {
+            const int left = (int)c["outputLeft"];
+            const int right = (int)c["outputRight"];
+            if (left > 2 && right > 2 && left != right && left <= maxCh && right <= maxCh) {
+                auto outTap = te::graph::makeNode<te::graph::ForwardingNode>(
+                    sharedCueBus, static_cast<size_t>(0x4f7574546170ull + (size_t)i));
+                te::ChannelMap map;
+                map.entries.emplace_back(0, left - 1);
+                map.entries.emplace_back(1, right - 1);
+                extraOutputNodes.push_back(te::graph::makeNode<te::ChannelRemappingNode>(
+                    std::move(outTap), std::move(map)));
+            }
+        }
+    }
+
+    auto muxSum = std::make_unique<te::graph::SummingNode>(std::move(muxBranches));
+    muxSum->setDoubleProcessingPrecision(edit.engine.getPropertyStorage().getProperty(te::SettingID::use64Bit, false));
+    defaultDeviceNode = std::move(muxSum);
+}
+}
+
 void registerCueMix(te::Engine& engine) {
     engine.getPluginManager().createBuiltInType<CueSendPlugin>();
 
@@ -568,50 +617,12 @@ void registerCueMix(te::Engine& engine) {
         return -1.0f;
     };
 
+    // The monitor section (MonitorSection.cpp) follows whatever the main output plays, a cue listen included.
     te::EditNodeBuilder::augmentLiveCueGraph = [](te::EditPlaybackContext& epc, const te::CreateNodeParams& params,
                                                   std::unique_ptr<te::graph::Node>& defaultDeviceNode,
                                                   std::vector<std::unique_ptr<te::graph::Node>>& extraOutputNodes) {
-        auto& edit = epc.edit;
-        const auto root = cuesRoot(edit);
-        if (!root.isValid()) return;
-
-        std::vector<ValueTree> cueTrees;
-        for (const auto& child : root)
-            if (child.hasType(cueTreeType) && (int)cueTrees.size() < maxProjectCues)
-                cueTrees.push_back(child);
-        if (cueTrees.empty()) return;
-
-        auto rt = getOrCreateRealtimeState(edit);
-        const int maxCh = maxAvailableOutputChannels(edit.engine);
-
-        std::vector<std::unique_ptr<te::graph::Node>> muxBranches;
-        muxBranches.push_back(std::make_unique<CueMuxBranchNode>(std::move(defaultDeviceNode), rt, -1));
-
-        for (int i = 0; i < (int)cueTrees.size(); ++i) {
-            auto sharedCueBus = std::shared_ptr<te::graph::Node>(buildCueBusNode(edit, rt, i, params, true));
-            auto listenTap = te::graph::makeNode<te::graph::ForwardingNode>(
-                sharedCueBus, static_cast<size_t>(0x4c736e546170ull + (size_t)i));
-            muxBranches.push_back(std::make_unique<CueMuxBranchNode>(std::move(listenTap), rt, i));
-
-            const auto& c = cueTrees[(size_t)i];
-            if (c.hasProperty("outputLeft") && c.hasProperty("outputRight")) {
-                const int left = (int)c["outputLeft"];
-                const int right = (int)c["outputRight"];
-                if (left > 2 && right > 2 && left != right && left <= maxCh && right <= maxCh) {
-                    auto outTap = te::graph::makeNode<te::graph::ForwardingNode>(
-                        sharedCueBus, static_cast<size_t>(0x4f7574546170ull + (size_t)i));
-                    te::ChannelMap map;
-                    map.entries.emplace_back(0, left - 1);
-                    map.entries.emplace_back(1, right - 1);
-                    extraOutputNodes.push_back(te::graph::makeNode<te::ChannelRemappingNode>(
-                        std::move(outTap), std::move(map)));
-                }
-            }
-        }
-
-        auto muxSum = std::make_unique<te::graph::SummingNode>(std::move(muxBranches));
-        muxSum->setDoubleProcessingPrecision(edit.engine.getPropertyStorage().getProperty(te::SettingID::use64Bit, false));
-        defaultDeviceNode = std::move(muxSum);
+        augmentLiveCues(epc, params, defaultDeviceNode, extraOutputNodes);
+        defaultDeviceNode = wrapMonitorSection(epc.edit, params, std::move(defaultDeviceNode));
     };
 
     te::EditNodeBuilder::createCueRenderNode = [](te::Edit& edit,

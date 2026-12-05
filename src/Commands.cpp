@@ -132,6 +132,8 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("articulation.")) return executeArticulations(method, p);
     if (method.startsWith("cue.") || method == "transport.metronome_target") return executeCueMix(method, p);
     if (method.startsWith("routing.")) return executeRouting(method, p);
+    if (method.startsWith("monitor.")) return executeMonitor(method, p);
+    if (method.startsWith("mixer.snapshot")) return executeMixerSnapshots(method, p);
     if (method.startsWith("range.")) return executeRange(method, p);
     if (method.startsWith("automation.") || method == "track.automation_mode") return executeAutomation(method, p);
     if (method == "track.input" || method == "track.arm" || method == "track.monitor" || method == "transport.record" || method == "transport.punch"

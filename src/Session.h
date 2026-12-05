@@ -216,6 +216,8 @@ private:
     var cancelSampleJob(const String&);
     var executeRouting(const String&, const var&);
     var executeCueMix(const String&, const var&);
+    var executeMonitor(const String&, const var&);
+    var executeMixerSnapshots(const String&, const var&);
     String cueListen;
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);

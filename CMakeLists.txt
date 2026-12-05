@@ -130,7 +130,7 @@ juce_add_gui_app(AIForMusic PRODUCT_NAME "AI for Music" COMPANY_NAME "AI for Mus
     BUNDLE_ID "music.aiformusic.desktop" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE NEEDS_WEBVIEW2 TRUE)
 set_target_properties(AIForMusic PROPERTIES OUTPUT_NAME AIForMusic)
 target_sources(AIForMusic PRIVATE src/Main.cpp src/CrashDiagnostics.cpp src/MessageThreadDiagnostics.cpp src/Session.cpp src/MidiMapping.cpp src/MidiControllers.cpp src/RealtimeLatencyProbe.cpp src/ControlServer.cpp
-    src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/FontOutlines.cpp src/TrackFolders.cpp src/VcaControls.cpp src/CueMix.cpp
+    src/WebHost.cpp src/Meters.cpp src/Snapshot.cpp src/StateSync.cpp src/Commands.cpp src/FontOutlines.cpp src/TrackFolders.cpp src/VcaControls.cpp src/CueMix.cpp src/MonitorSection.cpp src/MixerSnapshots.cpp
     src/CommandsClips.cpp src/RangeEdits.cpp src/ClipFades.cpp src/CommandsPlugins.cpp src/CommandsPluginState.cpp src/CommandsAutomation.cpp src/AutomationModes.cpp src/CommandsRecording.cpp src/CommandsRouting.cpp src/SampleLibrary.cpp src/Batch.cpp src/TomiExport.cpp
     src/CommandsInstrument.cpp src/Jobs.cpp src/ExportAudio.cpp src/StemExport.cpp src/TrackRender.cpp src/TakeComp.cpp src/AudioPeaks.cpp src/SampleEditor.cpp src/SampleEditorDSP.cpp src/SampleEditorTimeline.cpp src/SampleEditorPlugin.cpp src/AudioTransients.cpp src/TransientEdits.cpp src/SlicePads.cpp
     src/Presets.cpp src/SongMap.cpp src/TempoMap.cpp src/Arrangement.cpp src/Chain.cpp src/Warp.cpp src/Scenes.cpp src/FollowActions.cpp src/Harmony.cpp
