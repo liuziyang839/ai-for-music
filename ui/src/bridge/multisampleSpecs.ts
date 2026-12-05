@@ -1,0 +1,55 @@
+// Generated from the C++ parameter table (src/MultisampleDSP.cpp) with
+//   AFMBuiltinDSPTest {"type": "afm_multisample", "mode": "specs"}
+// Browser preview only: the native host reports these specs itself. Regenerate when the table changes.
+export type MultisampleSpec = [id: string, name: string, min: number, max: number, initial: number, step?: number, unit?: string, choices?: string];
+export const MULTISAMPLE_SPECS: MultisampleSpec[] = [
+  ["gain", "音量", -48, 12, -3, 0, "dB"],
+  ["polyphony", "复音数", 1, 256, 64, 1],
+  ["transpose", "移调", -24, 24, 0, 1, "st"],
+  ["tune", "微调", -100, 100, 0, 0, "ct"],
+  ["bendRange", "弯音范围", 0, 24, 2, 1, "st"],
+  ["velocity", "力度灵敏度", 0, 2, 1, 0, "×"],
+  ["pan", "声像", -1, 1, 0],
+  ["width", "立体声宽度", 0, 2, 1, 0, "×"],
+  ["ampMode", "音量包络", 0, 1, 0, 1, "", "文件|自定义"],
+  ["attack", "启动", 0, 10000, 2, 0, "ms"],
+  ["hold", "保持", 0, 10000, 0, 0, "ms"],
+  ["decay", "衰减", 0, 30000, 1000, 0, "ms"],
+  ["sustain", "持续", 0, 100, 100, 0, "%"],
+  ["release", "释放", 0, 30000, 300, 0, "ms"],
+  ["attackScale", "启动倍率", 0.1, 10, 1, 0, "×"],
+  ["decayScale", "衰减倍率", 0.1, 10, 1, 0, "×"],
+  ["releaseScale", "释放倍率", 0.1, 10, 1, 0, "×"],
+  ["filter", "滤波器", 0, 7, 0, 1, "", "文件|关闭|低通12|低通24|高通12|高通24|带通|陷波"],
+  ["cutoff", "截止频率", 20, 20000, 8000, 0, "Hz"],
+  ["resonance", "谐振", 0, 24, 0, 0, "dB"],
+  ["keytrack", "键盘跟踪", 0, 100, 0, 0, "%"],
+  ["brightness", "亮度", -48, 48, 0, 0, "st"],
+  ["filterVelocity", "力度→截止", -48, 48, 0, 0, "st"],
+  ["pedal", "延音踏板", 0, 1, 1, 1, "", "忽略|响应"],
+  ["releaseTriggers", "释放采样", 0, 1, 1, 1, "", "关|开"],
+  ["releaseGain", "释放采样音量", -48, 12, 0, 0, "dB"],
+  ["roundRobin", "轮换", 0, 2, 0, 1, "", "文件顺序|随机|关闭"],
+  ["startOffset", "起点偏移", 0, 1000, 0, 0, "ms"],
+  ["interpolation", "插值", 0, 1, 1, 1, "", "线性|三次"],
+];
+
+// Factory playing styles (AFMBuiltinDSPTest {"type": "afm_multisample", "mode": "presets"}), in host order.
+export const MULTISAMPLE_PRESETS: [category: string, name: string][] = [
+  ["基础", "原样"],
+  ["音色", "柔和"],
+  ["音色", "明亮"],
+  ["音色", "暗淡低保真"],
+  ["包络", "长释放铺底"],
+  ["包络", "慢起音弦乐"],
+  ["包络", "短促拨奏"],
+  ["包络", "断奏"],
+  ["演奏", "干声（无释放采样）"],
+  ["演奏", "无踏板"],
+  ["演奏", "动态压缩"],
+  ["演奏", "夸张力度"],
+  ["演奏", "随机轮换"],
+  ["演奏", "快速触键"],
+  ["空间", "宽立体声"],
+  ["空间", "单声道"],
+];
