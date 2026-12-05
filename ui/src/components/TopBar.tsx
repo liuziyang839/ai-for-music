@@ -1,7 +1,8 @@
 import { useMidiMapping, toggleMidiMapping } from "./MidiMapping";
 import { MonitorAlert } from "./MonitorSection";
 import { midiProps } from "../lib/midiMapping";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import "../lcd.css";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import { barAt, formatBBT, formatTime } from "../lib/music";
 import { backend, cmd, getMeters, togglePlayback, transportRef, useStore, type Tool } from "../store";
@@ -182,6 +183,29 @@ function TimeSig() {
   </button>;
 }
 
+/** Hide top-bar items in priority order (.fit-1 … .fit-7, see lcd.css) until everything fits; media queries
+ *  cannot know how wide the menus, project name and transport actually are. */
+const FIT_LEVELS = 7;
+function useFitTopBar(bar: React.RefObject<HTMLDivElement>) {
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      for (let i = 1; i <= FIT_LEVELS; i++) el.classList.remove("fit-" + i);
+      for (let i = 1; i <= FIT_LEVELS && el.scrollWidth > el.clientWidth + 1; i++) el.classList.add("fit-" + i);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+    fit();
+    // The bar itself and each direct child: a longer project name or an extra transport button changes a child's width.
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [bar]);
+}
+
 function PunchControls() {
   const s = useStore((st) => st.session);
   const phase = useStore((st) => st.transport.punchPhase);
@@ -349,8 +373,10 @@ export function TopBar() {
   const tool = useStore((st) => st.tool);
   const set = useStore((st) => st.set);
   const ui = useStore((st) => ({ browser: st.browserOpen, inspector: st.inspectorOpen, mixer: st.dockOpen && st.dock === "mixer", editor: st.dockOpen && st.dock === "editor" }));
+  const bar = useRef<HTMLDivElement>(null);
+  useFitTopBar(bar);
   return (
-    <div className="topbar">
+    <div className="topbar" ref={bar}>
       <div className="logo" title={s?.projectPath}>
         <div className="mark"><I.Wave size={13} /></div>
       </div>

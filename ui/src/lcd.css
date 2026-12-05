@@ -1,0 +1,31 @@
+/* Top-bar LCD (Logic-style): a recessed glass display with softly glowing digits.
+   Loaded after styles.css by TopBar.tsx, so these rules refine the base .lcd rules there.
+
+   Layout: the LCD never shrinks. A cell squeezed by a narrow window used to wrap its label ("调/号") and the
+   last cell (meter) was cut off by the LCD's overflow. When the top bar runs out of room, TopBar adds
+   .fit-1 … .fit-7 and these hide lower-priority items in a fixed order instead. */
+.topbar .transport { flex-shrink: 0; }
+.topbar .lcd { flex-shrink: 0; position: relative; isolation: isolate; height: 40px; border-radius: 9px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--inset) 92%, #000) 0%, var(--inset) 55%);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.30), inset 0 -1px 0 rgba(255,255,255,.22),
+    0 1px 0 rgba(255,255,255,.45), 0 0 0 .5px color-mix(in srgb, var(--text) 16%, transparent); }
+/* Glass: a soft reflection across the upper half, as on Logic's display and the instrument windows' screens. */
+.topbar .lcd::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.08) 46%, rgba(255,255,255,0) 47%),
+    radial-gradient(60% 90% at 30% -20%, rgba(255,255,255,.18), transparent 70%); }
+.topbar .lcd .cell { flex-shrink: 0; justify-content: center; padding: 4px 13px 2px; }
+.topbar .lcd .cell:hover { z-index: 1; }
+.topbar .lcd .big, .topbar .lcd .small { white-space: nowrap; }
+/* Phosphor-style glow in each readout's own colour (the instrument windows use the same idea in amber). */
+.topbar .lcd .big { text-shadow: 0 0 2px color-mix(in srgb, currentColor 30%, transparent), 0 0 9px color-mix(in srgb, currentColor 50%, transparent), 0 1px 0 rgba(255,255,255,.3); }
+.topbar .lcd .small { margin-top: 4px; }
+
+/* Width-aware collapsing, least important first. */
+.topbar.fit-1 .lcd .position-cell.time { display: none; }
+.topbar.fit-2 .project-name { display: none; }
+.topbar.fit-3 .tp .punch, .topbar.fit-3 .tp .punch-menu { display: none; }
+.topbar.fit-4 .lcd .key-cell { display: none; }
+.topbar.fit-5 .tools { display: none; }
+.topbar.fit-6 .mcp, .topbar.fit-6 .map-btn .lbl { display: none; }
+.topbar.fit-7 .outmeter, .topbar.fit-7 .undo-redo { display: none; }
