@@ -27,7 +27,8 @@ BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "
                       "afm_limiter", "afm_gate", "afm_saturator", "afm_multiband", "afm_compressor", "afm_deesser", "afm_transient", "afm_imager", "afm_reverb",
                       "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq",
                       "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi",
-                      "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine"]
+                      "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine", "afm_synth",
+                      "afm_multisample"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 AnalysisMode = Literal["melody", "harmony", "drums"]
 
@@ -1065,12 +1066,15 @@ class ParameterValue(InputModel):
     value: Annotated[float | None, Field(allow_inf_nan=False,
                                          description="Value in the parameter's own unit (dB, ms, Hz, %, s; a choice index for "
                                                      "choice parameters). Only for parameters that report minimum/maximum "
-                                                     "(AI for Music built-ins). Supply exactly one of normalized or value.")] = None
+                                                     "(AI for Music built-ins). Supply exactly one of normalized, value or choice.")] = None
+    choice: Annotated[str | None, Field(min_length=1, max_length=64,
+                                        description="Option label of a choice parameter, exactly as listed in its choices "
+                                                    "(e.g. '梯形低通', '滤波1 截止', 'LFO1').")] = None
 
     @model_validator(mode="after")
     def _one_value(self):
-        if (self.normalized is None) == (self.value is None):
-            raise ValueError("Supply exactly one of normalized or value")
+        if sum(item is not None for item in (self.normalized, self.value, self.choice)) != 1:
+            raise ValueError("Supply exactly one of normalized, value or choice")
         return self
 
 

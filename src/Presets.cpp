@@ -1,5 +1,9 @@
 #include "Commands.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinSynth.h"
+#include "BuiltinMultisample.h"
+#include "MultisampleDSP.h"
+#include "SynthDSP.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "DrumRack.h"
@@ -30,7 +34,8 @@ String externalKey(const PluginDescription& desc) {
 }
 
 bool supportedBuiltin(const String& type) {
-    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == pitchTuneType || isModernSamplerType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
+    if (isBuiltinMultisampleType(type)) return true;
+    return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == pitchTuneType || isModernSamplerType(type) || isBuiltinSynthType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
 }
@@ -107,11 +112,23 @@ void ensureBuiltinFactoryPresets(const File& directory) {
                            std::span<const builtin::ParameterSpec> specs, std::span<const float> values, const ValueTree& assets = {}) {
         const auto id = String("afbfac700000400080000000") + String::toHexString(++index).paddedLeft('0', 8);
         const auto file = directory.getChildFile("Factory").getChildFile(id + presetExtension);
-        if (file.existsAsFile()) return;
+        bool favorite = false;
+        if (file.existsAsFile()) {
+            // Synth factory sounds are rewritten when the synth gains parameters, so loading one resets the new ones
+            // too (a preset only sets the parameters it stores). The favourite flag survives the rewrite.
+            if (!isBuiltinSynthType(type)) return;
+            try {
+                FileInputStream input(file);
+                const auto stored = readHeader(input);
+                if ((int)stored.getProperty("parameterCount", 0) == (int)specs.size()) return;
+                favorite = (bool)stored["favorite"];
+            } catch (...) {}
+        }
         auto header = object({{"schemaVersion", 1}, {"id", id}, {"kind", "device"}, {"name", String::fromUTF8(name)},
-            {"favorite", false}, {"factory", true}, {"createdAt", (int64)0},
+            {"favorite", favorite}, {"factory", true}, {"createdAt", (int64)0}, {"parameterCount", (int)specs.size()},
             {"devices", Array<var>{object({{"key", "builtin:" + String(type)}, {"name", String::fromUTF8(displayName)},
-                {"instrument", isModernSamplerType(type)}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
+                {"instrument", isModernSamplerType(type) || isBuiltinSynthType(type)}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
+        if (isBuiltinMultisampleType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
         ValueTree payload("PRESET_SOUND"), sound("DEVICE_SOUND"), parameters("HOST_PARAMETERS");
         sound.setProperty(te::IDs::enabled, true, nullptr);
         sound.addChild(ValueTree("BUILTIN_PROPERTIES"), -1, nullptr);
@@ -158,6 +175,17 @@ void ensureBuiltinFactoryPresets(const File& directory) {
         const char* samplerNames[]{"原音采样", "柔和低通", "单音滑奏"};
         const char* drumNames[]{"808 风格", "909 风格", "紧凑鼓组"};
         write(drums ? drumMachineType : samplerType, drums ? "鼓机" : "采样器", drums ? drumNames[variant] : samplerNames[variant], specs, values, assets);
+    }
+    // Synth sounds come last so earlier factory preset IDs stay stable.
+    for (const auto& sound : synth::factorySounds()) {
+        const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
+        write(synth::typeName, synth::displayName, name.toRawUTF8(), synth::parameterSpecs(), sound.values);
+    }
+    // Multisample playing styles use their own ID block, so sounds appended to other loops never shift them.
+    index = 0x1000000;
+    for (const auto& sound : multisample::factorySounds()) {
+        const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
+        write(multisample::typeName, multisample::displayName, name.toRawUTF8(), multisample::parameterSpecs(), sound.values);
     }
 }
 

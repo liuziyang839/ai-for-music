@@ -16,6 +16,8 @@
 #include "Harmony.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinSynth.h"
+#include "BuiltinMultisample.h"
 #include "BuiltinAnalysis.h"
 #include "PitchTune.h"
 #include "DrumPattern.h"
@@ -54,10 +56,15 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
         {"sidechainSources", sidechainSourcesJson(device)}, {"outputBuses", slot ? instrumentOutputBuses(device, *slot) : Array<var>{}}});
     if (external) result.getDynamicObject()->setProperty("isolation", pluginIsolationStatus(*external));
     if (blocked) result.getDynamicObject()->setProperty("errorCode", "plugin_blocked");
-    if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isPitchTune(device) || isModernSampler(device)) {
+    if (isBuiltinDynamics(device) || isBuiltinAnalysis(device) || isPitchTune(device) || isModernSampler(device) || isBuiltinSynth(device)) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
         if (isModernSampler(device)) result.getDynamicObject()->setProperty("sampler", samplerSnapshot(device));
+    }
+    if (isBuiltinMultisample(device)) {
+        result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
+        result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
+        result.getDynamicObject()->setProperty("multisample", builtinMultisampleSnapshot(device));
     }
     return result;
 }

@@ -14,6 +14,8 @@
 #include "AudioTransients.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinSynth.h"
+#include "BuiltinMultisample.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -295,6 +297,8 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerTrackMonitoring(engine);
     registerDrumRack(engine);
     registerBuiltinDynamics(engine);
+    registerBuiltinSynth(engine);
+    registerBuiltinMultisample(engine);
     registerBuiltinAnalysis(engine);
     registerPitchTune(engine);
     registerCueMix(engine);
@@ -767,6 +771,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "stems.models_status" || method == "stems.model_download") return true;
     if (method.startsWith("analysis.") && !method.startsWith("analysis.apply_") && method != "analysis.song_apply") return true;
     if (method == "sampler.upload" || method == "sampler.slice_preview" || method == "sampler.get" || method == "drum.kit_list") return true;
+    if (isMultisampleReadOnly(method)) return true;
     if (method == "plugin.telemetry" || method == "plugin.analysis_subscribe" || method == "plugin.analysis_reset"
         || method == "plugin.pitch_tune_get") return true;
     if (method == "edit.history" || method == "plugins.manager_list") return true;
@@ -1140,6 +1145,7 @@ static bool editsMusicalState(const String& method) {
     if (method.startsWith("pitch.") && method != "pitch.get" && method != "pitch.cancel") return true;
     if (method.startsWith("analysis.apply_") || method == "analysis.song_apply") return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
+    if (method == "multisample.load") return true;
     if (method == "project.key" || method.startsWith("arp.") || method == "chordpads.set") return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")
@@ -1172,7 +1178,10 @@ var Session::request(const var& envelope, Source source) {
     const bool arpQuery = method == "arp.set" && envelope["params"].getDynamicObject()
         && envelope["params"].getDynamicObject()->getProperties().size() == 1;
     const bool logicalRead = method == "midi.logical" && isLogicalReadOnly(*this, envelope["params"]);
-    const bool readCommand = isReadOnly(method) || keyQuery || arpQuery || logicalRead;
+    // The synth's sound match runs in the background: reading or cancelling it does not edit the project.
+    const bool synthMatchRead = (method == "plugin.synth_match" && envelope["params"]["action"].toString() != "start")
+        || method == "plugin.synth_controls";  // on-screen wheels: performance input, not an edit
+    const bool readCommand = isReadOnly(method) || keyQuery || arpQuery || logicalRead || synthMatchRead;
     bool transaction = false;
     auto report = [&](var response) {
         if (!readCommand && (!live || liveCommit)) syncHeaderDirty = true;

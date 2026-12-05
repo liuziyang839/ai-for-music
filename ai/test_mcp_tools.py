@@ -767,7 +767,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 273)
+        self.assertEqual(len(tools), 283)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1085,7 +1085,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 273)
+                self.assertEqual(len(tools), 283)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2024,12 +2024,159 @@ class ToolTests(unittest.TestCase):
                 self.tool("set_plugin_parameters", instance_id="p1", values=values)
         self.assertEqual(len(self.mutations()), 3)
 
+    def test_synth_fx_order_and_randomize(self):
+        order = ["eq", "dist", "comp", "chorus", "phaser", "delay", "reverb"]
+        self.tool("set_synth_fx_order", instance_id="p1", order=order)
+        self.assert_request("plugin.synth_fx_order", {"instanceId": "p1", "order": order})
+        self.tool("set_synth_fx_order", instance_id="p1", reset=True)
+        self.assert_request("plugin.synth_fx_order", {"instanceId": "p1", "reset": True})
+        for kwargs in [dict(), dict(order=order, reset=True), dict(order=["dist"] * 7), dict(order=order[:6]),
+                       dict(order=order[:6] + ["flanger"])]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("set_synth_fx_order", instance_id="p1", **kwargs)
+        self.tool("randomize_synth", instance_id="p1", style="pad", seed=7)
+        self.assert_request("plugin.synth_randomize", {"instanceId": "p1", "style": "pad", "amount": 1, "seed": 7})
+        self.tool("randomize_synth", instance_id="p1", amount=.2, groups=["filter", "fx"])
+        self.assert_request("plugin.synth_randomize", {"instanceId": "p1", "style": "any", "amount": .2, "groups": ["filter", "fx"]})
+        for kwargs in [dict(style="dubstep"), dict(amount=1.5), dict(groups=[]), dict(groups=["osc", "osc"]), dict(groups=["voices"]), dict(seed=0)]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("randomize_synth", instance_id="p1", **kwargs)
+        self.assertEqual(len(self.mutations()), 4)
+
+    def test_match_synth_sound(self):
+        polls = []
+        original = self.mock_host.request.side_effect
+
+        def reply(method, params, *, expected_revision=None, request_id=None):
+            if method == "plugin.synth_match":
+                if params.get("action") == "start":
+                    self.state["revision"] += 1
+                    return {"id": request_id, "ok": True, "revision": self.state["revision"], "result": {"running": True, "progress": 0}}
+                polls.append(params["action"])
+                done = len(polls) >= 3
+                return {"id": request_id, "ok": True, "revision": self.state["revision"], "result": {
+                    "running": not done, "progress": 1 if done else .4, "distance": 4.2, "applied": done, "source": "cello.wav",
+                    **({"startDistance": 15.0, "startedFrom": "拨弦", "note": 57, "cents": -3.0, "holdSeconds": 1.1} if done else {})}}
+            return original(method, params, expected_revision=expected_revision, request_id=request_id)
+        self.mock_host.request.side_effect = reply
+        with patch.object(server.time, "sleep"):
+            result = self.tool("match_synth_sound", instance_id="p1", path="E:/rec/cello.wav", note=57, seed=3)
+        self.assert_request("plugin.synth_match", {"instanceId": "p1", "action": "start", "path": "E:/rec/cello.wav", "seconds": 3,
+                                                   "evaluations": 2000, "note": 57, "seed": 3})
+        self.assertTrue(result["applied"])
+        self.assertEqual((result["distance"], result["startDistance"], result["startedFrom"], result["holdSeconds"]), (4.2, 15.0, "拨弦", 1.1))
+        status = self.tool("match_synth_sound", instance_id="p1", action="status")
+        self.assertTrue(status["status"]["applied"])
+        self.tool("match_synth_sound", instance_id="p1", path="E:/rec/cello.wav", wait=False, evaluations=64)
+        for kwargs in [dict(), dict(action="status", path="E:/a.wav"), dict(path="E:/a.wav", evaluations=8), dict(path="E:/a.wav", seconds=10),
+                       dict(path="relative.wav")]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("match_synth_sound", instance_id="p1", **kwargs)
+        self.assertEqual(len(self.mutations()), 2)
+
+    def test_multisample_tools(self):
+        loads = []
+        original = self.mock_host.request.side_effect
+
+        def reply(method, params, *, expected_revision=None, request_id=None):
+            if method == "multisample.get":
+                loads.append(method)
+                status = "loading" if len(loads) < 2 else "ready"
+                return {"id": request_id, "ok": True, "revision": self.state["revision"], "result": {
+                    "status": status, "instrument": {"name": "Piano", "regions": 480}, "problems": [], "unsupported": [], "keyswitches": []}}
+            if method in ("multisample.library", "multisample.presets"):
+                return {"id": request_id, "ok": True, "revision": self.state["revision"], "result": {"method": method, **params}}
+            if method == "multisample.load":
+                self.state["revision"] += 1
+                return {"id": request_id, "ok": True, "revision": self.state["revision"], "result": {"instanceId": params["instanceId"], "path": params["path"]}}
+            return original(method, params, expected_revision=expected_revision, request_id=request_id)
+        self.mock_host.request.side_effect = reply
+        with patch.object(server.time, "sleep"):
+            result = self.tool("load_multisample_instrument", instance_id="p1", path="E:/lib/Piano.sfz")
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["instrument"]["regions"], 480)
+        self.assert_request("multisample.load", {"instanceId": "p1", "path": "E:/lib/Piano.sfz"})
+        self.tool("load_multisample_instrument", instance_id="p1", path="E:/lib/GM.sf2", program=3, wait=False)
+        self.assert_request("multisample.load", {"instanceId": "p1", "path": "E:/lib/GM.sf2", "program": 3})
+        self.tool("load_multisample_instrument", instance_id="p1")
+        self.assert_request("multisample.load", {"instanceId": "p1", "path": ""})
+        listed = self.tool("list_multisample_library", query="piano", limit=5)
+        self.assertEqual((listed["method"], listed["query"], listed["limit"]), ("multisample.library", "piano", 5))
+        self.assertEqual(self.tool("list_soundfont_presets", path="E:/lib/GM.sf2")["path"], "E:/lib/GM.sf2")
+        self.assertEqual(self.tool("get_multisample_instrument", instance_id="p1")["status"], "ready")
+        with self.assertRaises(ToolError):
+            self.tool("load_multisample_instrument", instance_id="p1", path="E:/lib/GM.sf2", program=-1)
+        self.assertEqual(len(self.mutations()), 3)
+
+    def test_parameter_choice_labels_for_builtins(self):
+        self.parameters = [{"id": "f1.type", "name": "滤波1 类型", "label": "", "text": "低通24", "normalized": 0.1,
+                            "minimum": 0, "maximum": 10, "unit": "", "choices": ["低通12", "低通24", "高通12", "高通24", "带通",
+                                                                                 "陷波", "峰值", "梯形低通", "梳状+", "梳状-", "元音"]},
+                           {"id": "f1.cutoff", "name": "滤波1 截止频率", "label": "", "text": "20000 Hz", "normalized": 1,
+                            "minimum": 20, "maximum": 20000, "unit": "Hz", "choices": []}]
+        self.tool("set_plugin_parameters", instance_id="p1", values=[
+            {"parameter_id": "f1.type", "choice": "梯形低通"}, {"parameter_id": "f1.cutoff", "value": 10010}])
+        self.assertEqual([call.args[1]["normalized"] for call in self.mutations()], [0.7, 0.5])
+        for values in [[{"parameter_id": "f1.type", "choice": "Moog"}],          # unknown option
+                       [{"parameter_id": "f1.cutoff", "choice": "低通12"}],       # not a choice parameter
+                       [{"parameter_id": "f1.type", "choice": "峰值", "value": 6}]]:
+            with self.subTest(values=values), self.assertRaises(ToolError):
+                self.tool("set_plugin_parameters", instance_id="p1", values=values)
+        self.assertEqual(len(self.mutations()), 2)
+
+    def test_synth_wavetable_sources(self):
+        self.tool("set_synth_wavetable", instance_id="p1", oscillator="b", harmonics=[[1, 0, .5], [0, 1]], name="AI 频谱")
+        self.assert_request("plugin.synth_wavetable", {"instanceId": "p1", "oscillator": "b", "select": True, "action": "set",
+                                                       "harmonics": [[1, 0, .5], [0, 1]], "name": "AI 频谱"})
+        self.tool("set_synth_wavetable", instance_id="p1", oscillator="a", path="C:/Samples/vox.wav", mode="windows", window_samples=1024)
+        self.assert_request("plugin.synth_wavetable", {"instanceId": "p1", "oscillator": "a", "select": True, "action": "import",
+                                                       "path": "C:/Samples/vox.wav", "mode": "windows", "windowSamples": 1024})
+        self.tool("set_synth_wavetable", instance_id="p1", oscillator="c", clear=True)
+        self.assert_request("plugin.synth_wavetable", {"instanceId": "p1", "oscillator": "c", "select": True, "action": "clear"})
+        for kwargs in [dict(oscillator="a"),                                                   # no source
+                       dict(oscillator="a", clear=True, harmonics=[[1]]),                      # two sources
+                       dict(oscillator="a", cycles=[[0.0] * 8]),                               # too short
+                       dict(oscillator="a", harmonics=[[1, 1]], phases=[[0]]),                 # shape mismatch
+                       dict(oscillator="a", harmonics=[[1]], window_samples=512),              # import-only option
+                       dict(oscillator="d", harmonics=[[1]])]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("set_synth_wavetable", instance_id="p1", **kwargs)
+        self.assertEqual(len(self.mutations()), 3)
+
+    def test_synth_lfo_shape_sources(self):
+        self.tool("set_synth_lfo_shape", instance_id="p1", lfo=2, points=[[0, 0], [.5, 1, .3], [1, 0]])
+        self.assert_request("plugin.synth_lfo_shape", {"instanceId": "p1", "lfo": 2, "points": [[0, 0], [.5, 1, .3], [1, 0]], "select": True})
+        self.tool("set_synth_lfo_shape", instance_id="p1", lfo=1, steps=[1, -1, .5, 0], glide=.2)
+        self.assert_request("plugin.synth_lfo_shape", {"instanceId": "p1", "lfo": 1, "steps": [1, -1, .5, 0], "glide": .2, "select": True})
+        self.tool("set_synth_lfo_shape", instance_id="p1", lfo=4, clear=True)
+        self.assert_request("plugin.synth_lfo_shape", {"instanceId": "p1", "lfo": 4, "clear": True})
+        for kwargs in [dict(lfo=1), dict(lfo=5, steps=[0]), dict(lfo=1, points=[[.5, 0], [.2, 1]]),
+                       dict(lfo=1, points=[[-.1, 0], [1, 0]]), dict(lfo=1, points=[[0, 0], [1, 1]], glide=.5),
+                       dict(lfo=1, steps=[2])]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("set_synth_lfo_shape", instance_id="p1", **kwargs)
+        self.assertEqual(len(self.mutations()), 3)
+
     def test_load_impulse_response_shape(self):
         self.tool("load_impulse_response", instance_id="p1", path="C:/Impulses/Hall.wav")
         self.assertEqual([call.args for call in self.mutations()],
                          [("plugin.state_set", {"instanceId": "p1", "properties": {"impulse": "C:/Impulses/Hall.wav"}})])
         with self.assertRaises(ToolError):
             self.tool("load_impulse_response", instance_id="p1", path="relative/Hall.wav")
+
+    def test_synth_tuning_sources(self):
+        self.tool("set_synth_tuning", instance_id="p1", edo=19)
+        self.assert_request("plugin.synth_tuning", {"instanceId": "p1", "rootNote": 60, "rootFrequency": 261.6255653, "edo": 19})
+        self.tool("set_synth_tuning", instance_id="p1", edo=13, period=3, root_note=57, root_frequency_hz=220)
+        self.assert_request("plugin.synth_tuning", {"instanceId": "p1", "rootNote": 57, "rootFrequency": 220, "edo": 13, "period": 3})
+        self.tool("set_synth_tuning", instance_id="p1", scala_text="Just\n2\n3/2\n2/1\n")
+        self.assert_request("plugin.synth_tuning", {"instanceId": "p1", "rootNote": 60, "rootFrequency": 261.6255653, "scala": "Just\n2\n3/2\n2/1\n"})
+        self.tool("set_synth_tuning", instance_id="p1", clear=True)
+        self.assert_request("plugin.synth_tuning", {"instanceId": "p1", "clear": True})
+        for kwargs in [dict(), dict(edo=12, clear=True), dict(scala_text="x\n1\n2/1", edo=5), dict(scala_path="C:/a.scl", period=3), dict(edo=0)]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ToolError):
+                self.tool("set_synth_tuning", instance_id="p1", **kwargs)
+        self.assertEqual(len(self.mutations()), 4)
 
     def test_history_and_save_shapes(self):
         for action in ["undo", "redo"]:
@@ -3102,7 +3249,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 273)
+                self.assertEqual(len(tools.tools), 283)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

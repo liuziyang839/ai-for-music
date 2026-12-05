@@ -3,6 +3,10 @@
 #include "Modulators.h"
 #include "DrumRack.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinSynth.h"
+#include "BuiltinMultisample.h"
+#include "MultisampleDSP.h"
+#include "SynthDSP.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -187,6 +191,8 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (type == drumMachineType) xmlType = drumMachineType;
             else if (isBuiltinAnalysisType(type)) xmlType = builtinAnalysisType(type);
             else if (type == pitchTuneType) xmlType = pitchTuneType;
+            else if (isBuiltinSynthType(type)) xmlType = synth::typeName;
+            else if (isBuiltinMultisampleType(type)) xmlType = multisample::typeName;
             else if (isBuiltinDynamicsType(type)) {
                 for (auto kind : builtin::allDynamicsKinds)
                     if (type == builtin::typeName(kind)) xmlType = builtin::typeName(kind);
@@ -460,8 +466,17 @@ var Session::executePlugins(const String& method, const var& p) {
             require(!isFreezing(*owner) && !isFrozenTrack(*owner), "Unfreeze the track before changing parallel racks");
         require(!edit->getTransport().isRecording(), "Stop recording before changing parallel racks");
     }
+    if (method == "plugin.synth_wavetable") return builtinSynthWavetable(*plug, p, &edit->getUndoManager());
+    if (method == "plugin.synth_lfo_shape") return builtinSynthLfoShape(*plug, p, &edit->getUndoManager());
+    if (method == "plugin.synth_tuning") return builtinSynthTuning(*plug, p, &edit->getUndoManager());
+    if (method == "plugin.synth_fx_order") return builtinSynthFxOrder(*plug, p, &edit->getUndoManager());
+    if (method == "plugin.synth_randomize") return builtinSynthRandomize(*plug, p, &edit->getUndoManager());
+    if (method == "plugin.synth_controls") return builtinSynthControls(*plug, p);
+    if (method == "plugin.synth_match") return builtinSynthMatch(*plug, p, &edit->getUndoManager());
     if (method == "plugin.telemetry") {
         if (isPitchTune(*plug)) return pitchTuneTelemetry(*plug, p);
+        if (isBuiltinSynth(*plug)) return builtinSynthStatistics(*plug, p);
+        if (isBuiltinMultisample(*plug)) return builtinMultisampleStatistics(*plug, p);
         return isBuiltinAnalysis(*plug) ? builtinAnalysisStatistics(*plug) : builtinDynamicsStatistics(*plug);
     }
     if (method == "plugin.pitch_tune_get" || method == "plugin.pitch_tune_set_midi_source")
@@ -478,6 +493,8 @@ var Session::executePlugins(const String& method, const var& p) {
             addBuiltinAnalysisParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addPitchTuneParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addSamplerParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addBuiltinSynthParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addBuiltinMultisampleParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             row.getDynamicObject()->setProperty("modulatorIds",
@@ -577,7 +594,8 @@ var Session::executePlugins(const String& method, const var& p) {
         return true;
     }
     if (method == "plugin.editor") {
-        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isPitchTune(*plug) || isModernSampler(*plug))
+        if (isBuiltinMultisample(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
+        if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isPitchTune(*plug) || isModernSampler(*plug) || isBuiltinSynth(*plug))
             return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");
         require(!isDrumRack(*plug), "Open the drum rack in the Drum Patterns panel");

@@ -25,6 +25,8 @@ import { BuiltinAnalysis, isAnalysisType } from "./BuiltinAnalysis";
 import { SamplerPanel, isSamplerType } from "./Sampler";
 import { DynamicsPanel, DYNAMICS_WIDTH, isDynamicsType } from "./device/DynamicsPanels";
 import { PitchTunePanel, PITCH_TUNE_WIDTH } from "./device/PitchTunePanel";
+import { SynthPanel, SynthWindow, SYNTH_WIDTH } from "./device/SynthPanel";
+import { MultisamplePanel, MultisampleWindow, MULTISAMPLE_WIDTH } from "./device/MultisamplePanel";
 import type { DeviceContext } from "./device/kit";
 import { Select } from "./Select";
 
@@ -79,8 +81,10 @@ function useBuiltinTelemetry(plugin: Plugin) {
   return data;
 }
 
-function BuiltinPanel({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
+function BuiltinPanel({ ctx, params, detached }: { ctx: DeviceContext; params: Param[]; detached?: boolean }) {
   if (ctx.plugin.builtinType === "afm_pitch_tune") return <PitchTunePanel ctx={ctx} params={params} />;
+  if (ctx.plugin.builtinType === "afm_synth") return detached ? <SynthWindow ctx={ctx} params={params} /> : <SynthPanel ctx={ctx} params={params} />;
+  if (ctx.plugin.builtinType === "afm_multisample") return detached ? <MultisampleWindow ctx={ctx} params={params} /> : <MultisamplePanel ctx={ctx} params={params} />;
   return <DynamicsBuiltinPanel ctx={ctx} params={params} />;
 }
 
@@ -115,7 +119,9 @@ function ParamKnob({ p, x, load, set }: { p: Plugin; x: Param; load: () => unkno
     onCommit={(v) => set(x, v)} />;
 }
 
-function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId: string; context?: BranchContext; detached?: boolean }) {
+/** Instrument windows have no separate title bar: the device header is the drag handle and carries the close button. */
+type WindowHead = { drag: (event: React.PointerEvent<HTMLDivElement>) => void; close: React.ReactNode };
+function Device({ p, trackId, context, detached = false, head }: { p: Plugin; trackId: string; context?: BranchContext; detached?: boolean; head?: WindowHead }) {
   const [params, setParams] = useState<Param[]>([]);
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
@@ -149,7 +155,9 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
   const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   const pitchTune = p.builtinType === "afm_pitch_tune";
-  const dynamics = isDynamicsType(p.builtinType) || pitchTune;
+  const synthesizer = p.builtinType === "afm_synth";
+  const multisampler = p.builtinType === "afm_multisample";
+  const dynamics = isDynamicsType(p.builtinType) || pitchTune || synthesizer || multisampler;
   const analysis = isAnalysisType(p.builtinType);
   const [allParams, showAllParams] = useState(false);
   const designed = dynamics && !allParams && p.ready && !p.error && !fault;
@@ -171,18 +179,22 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
     } },
   ]);
   const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
-  const width = detached ? "100%" : dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
+  const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : "100%") : dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
     : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
-      <div className="dhead">
+    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
+      <div className={"dhead" + (head ? " window-head" : "")}
+        onPointerDown={head ? (event) => { if (!(event.target as HTMLElement).closest("button, select, input")) head.drag(event); } : undefined}>
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
         <span className="t" title={p.manufacturer}>{p.name}</span>
         {(dynamics || analysis || sampler) && <button className={"btn flat small" + (allParams ? " on" : "")} aria-pressed={allParams}
           title={allParams ? "返回设备面板" : "显示全部参数列表"} onClick={() => showAllParams(!allParams)}>{allParams ? "面板" : "参数"}</button>}
         {p.hasEditor && !p.builtinType && <button className="btn flat small" title={editorLabel(p)} disabled={!canOpen}
           onClick={() => openPluginEditor(p)}><I.Window size={13} />打开界面</button>}
-        {p.builtinType && !detached && <button className="btn flat small" title="弹出设备面板" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />弹出</button>}
+        {p.builtinType && !detached && (synthesizer
+          ? <button className="btn flat small" title="在可拖动的窗口中打开合成器界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
+          : multisampler ? <button className="btn flat small" title="在可拖动、可缩放的窗口中打开多采样乐器界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
+          : <button className="btn flat small" title="弹出设备面板" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />弹出</button>)}
         {p.presetKey && <button className="btn flat icon small" title={`保存 ${p.name} 预设`} aria-label={`保存 ${p.name} 预设`}
           disabled={!p.ready || !!p.error} onClick={() => openPresetSave({ kind: "device", instanceId: p.id, name: p.name })}><I.Save size={12} /></button>}
         <button className="btn flat icon small" title="更多" onClick={(e) => openMenu(e, [
@@ -194,12 +206,13 @@ function Device({ p, trackId, context, detached = false }: { p: Plugin; trackId:
           { sep: true },
           { label: "移除", icon: <I.Trash />, danger: true, action: () => cmd("plugin.remove", { instanceId: p.id }) },
         ])}><I.Chevron size={12} style={{ transform: "rotate(90deg)" }} /></button>
+        {head?.close}
       </div>
       <PluginFault plugin={p} />
       {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set} menu={paramMenu}
         select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
-      {designed && <BuiltinPanel ctx={ctx} params={params} />}
-      {p.builtinType && !sampler && !designed && (isAnalysisType(p.builtinType)
+      {designed && <BuiltinPanel ctx={ctx} params={params} detached={detached} />}
+      {p.builtinType && !sampler && !synthesizer && !multisampler && !designed && (isAnalysisType(p.builtinType)
         ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} menu={paramMenu} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
@@ -243,20 +256,88 @@ export function DeviceForGallery({ plugin, trackId }: { plugin: Plugin; trackId:
   return <Device p={plugin} trackId={trackId} />;
 }
 
+/** The synth window is drawn at a fixed natural size and zoomed as a whole, like a plugin GUI: dragging its corner
+ *  scales everything with the frame (aspect kept) instead of leaving empty space or clipping. The chosen scale is
+ *  remembered; double-click the corner to fit the app window again. */
+const SYNTH_SCALE_KEY = "afm.synthWindowScale";
+function useSynthWindowScale(enabled: boolean) {
+  const natural = useRef({ width: 1326, height: 960 });
+  const [chosen, setChosen] = useState<number | null>(() => Number(localStorage.getItem(SYNTH_SCALE_KEY)) || null);
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    if (!enabled) return;
+    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [enabled]);
+  const largest = Math.min((viewport.width - 8) / natural.current.width, (viewport.height - 40) / natural.current.height);
+  const fit = Math.min(1, largest);
+  const scale = Math.max(.45, Math.min(Math.max(.45, largest), chosen ?? fit));
+  return { scale, natural, choose: (value: number | null) => {
+    if (value === null) localStorage.removeItem(SYNTH_SCALE_KEY); else localStorage.setItem(SYNTH_SCALE_KEY, value.toFixed(3));
+    setChosen(value);
+  }, setChosen };
+}
+
 function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: string; order: number }) {
-  const [position, setPosition] = useState({ left: 120 + order * 24, top: 90 + order * 24 });
-  return <section className="builtin-floating" aria-label={`${plugin.name} 浮动面板`}
+  const synth = plugin.builtinType === "afm_synth" || plugin.builtinType === "afm_multisample";  // instrument windows scale as a whole
+  const { scale, natural, choose, setChosen } = useSynthWindowScale(synth);
+  const content = useRef<HTMLDivElement>(null);
+  const [, remeasured] = useState(0);
+  const [position, setPosition] = useState(() => synth
+    ? { left: Math.max(4, Math.round((window.innerWidth - natural.current.width * scale) / 2) + order * 24),
+        top: Math.max(4, Math.min(48, Math.round((window.innerHeight - natural.current.height * scale) / 2))) + order * 24 }
+    : { left: 120 + order * 24, top: 90 + order * 24 });
+  // Measure the real unscaled size once rendered (the zoomed box divided by the zoom).
+  useEffect(() => {
+    if (!synth || !content.current) return;
+    const rect = content.current.getBoundingClientRect();
+    const width = rect.width / scale, height = rect.height / scale + 30;
+    if (Math.abs(width - natural.current.width) > 2 || Math.abs(height - natural.current.height) > 2) {
+      natural.current = { width, height };
+      remeasured((n) => n + 1);  // recompute the fit with the real size
+    }
+  });
+  // Keep the window on screen when it grows.
+  useEffect(() => {
+    if (!synth) return;
+    setPosition((at) => ({ left: Math.max(4, Math.min(at.left, window.innerWidth - natural.current.width * scale - 4)),
+      top: Math.max(4, Math.min(at.top, window.innerHeight - natural.current.height * scale - 4)) }));
+  }, [scale]);
+  const [resizing, setResizing] = useState(false);
+  const resize = (event: React.PointerEvent) => {
+    event.stopPropagation();
+    const start = scale;
+    let latest = start;
+    setResizing(true);
+    dragPointer(event, (dx, dy) => {
+      latest = Math.max(.45, start + Math.max(dx / natural.current.width, dy / natural.current.height));
+      setChosen(latest);
+    }, () => { choose(latest); setResizing(false); }, () => setResizing(false));
+  };
+  const drag = (event: React.PointerEvent) => {
+    const start = position;
+    dragPointer(event, (dx, dy) => setPosition({ left: Math.max(0, Math.min(window.innerWidth - 160, start.left + dx)),
+      top: Math.max(0, Math.min(window.innerHeight - 60, start.top + dy)) }));
+  };
+  const close = <button className="btn flat icon small" aria-label={`收起 ${plugin.name} 浮动面板`} onPointerDown={(e) => e.stopPropagation()}
+    onClick={() => { const state = useStore.getState(); state.set({ floatingBuiltinIds: state.floatingBuiltinIds.filter((id) => id !== plugin.id) }); }}><I.X size={13} /></button>;
+  return <section className={"builtin-floating" + (synth ? " synth-window" : "")} aria-label={`${plugin.name} 浮动面板`}
     style={{ ...position, zIndex: 160 + order }}>
-    <div className="builtin-floating-title" onPointerDown={(event) => {
+    {!synth && <div className="builtin-floating-title" onPointerDown={(event) => {
       const start = position;
       dragPointer(event, (dx, dy) => setPosition({ left: Math.max(0, Math.min(window.innerWidth - 160, start.left + dx)),
         top: Math.max(0, Math.min(window.innerHeight - 60, start.top + dy)) }));
     }}>
       <strong>{plugin.name}</strong>
-      <button className="btn flat icon small" aria-label={`收起 ${plugin.name} 浮动面板`} onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => { const state = useStore.getState(); state.set({ floatingBuiltinIds: state.floatingBuiltinIds.filter((id) => id !== plugin.id) }); }}><I.X size={13} /></button>
-    </div>
-    <Device p={plugin} trackId={trackId} detached />
+      {close}
+    </div>}
+    {synth ? <>
+      <div ref={content} className="synth-window-scale" style={{ zoom: scale }}><Device p={plugin} trackId={trackId} detached head={{ drag, close }} /></div>
+      <div className="synth-window-grip" role="separator" aria-label="拖动缩放合成器窗口，双击恢复适应屏幕" title="拖动缩放 · 双击恢复适应屏幕"
+        onPointerDown={resize} onDoubleClick={() => choose(null)} />
+      {resizing && <span className="synth-window-scale-tag">{Math.round(scale * 100)}%</span>}
+    </> : <Device p={plugin} trackId={trackId} detached />}
   </section>;
 }
 

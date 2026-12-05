@@ -11,6 +11,8 @@ export interface CatalogPlugin extends PluginChoice {
 }
 
 const BUILTINS: CatalogPlugin[] = [
+  { key: "builtin:afm_synth", builtin: "afm_synth", name: "合成器", manufacturer: "内置", category: "合成器", instrument: true },
+  { key: "builtin:afm_multisample", builtin: "afm_multisample", name: "多采样乐器", manufacturer: "内置", category: "采样音源", instrument: true },
   { key: "builtin:4osc", builtin: "4osc", name: "4OSC 合成器", manufacturer: "内置", category: "合成器", instrument: true },
   { key: "builtin:drum_rack", builtin: "drum_rack", name: "鼓组采样器", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
   { key: "builtin:afm_sampler", builtin: "afm_sampler", name: "采样器", manufacturer: "内置", category: "采样音源", instrument: true },

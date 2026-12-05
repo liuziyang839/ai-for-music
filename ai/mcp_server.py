@@ -2549,7 +2549,13 @@ def add_plugin(track_id: MixTrackId | None = None,
                 new_track_name: Name | None = None,
                 branch: ParallelBranchTarget | None = None,
                 isolation_mode: Literal["in_process", "per_instance"] | None = None) -> dict[str, Any]:
-    """Insert a scanned VST2/VST3 or built-in into a track, a parallel branch, or a new track. For branch IDs, read get_track_racks."""
+    """Insert a scanned VST2/VST3 or built-in into a track, a parallel branch, or a new track. For branch IDs, read get_track_racks.
+    afm_synth is the AI for Music synthesizer (3 wavetable oscillators, sub, noise, 2 filters, 3 envelopes, 4 LFOs, 16-slot
+    modulation matrix, FX); put it on a new track with new_track_name, then load one of its 64 factory sounds
+    (list_sound_presets query="合成器" include_factory=True, then load_sound_preset) or set
+    its parameters with set_plugin_parameters.
+    afm_multisample is the AI for Music SFZ/SF2 player (pianos, orchestral libraries, GM soundfonts); after adding it,
+    call load_multisample_instrument (find files with list_multisample_library)."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:
@@ -2606,7 +2612,8 @@ def get_plugin_parameters(instance_id: Id,
 
 @_tool(annotations=READ_ONLY)
 def get_builtin_plugin_telemetry(instance_id: Id) -> dict[str, Any]:
-    """Read built-in latency, gain reduction, EQ response and LUFS/history. Use instance_id='master' for master loudness."""
+    """Read built-in latency, gain reduction, EQ response and LUFS/history; for afm_synth, active voices, output peak,
+    envelope/LFO values and each oscillator's current single-cycle shape. Use instance_id='master' for master loudness."""
     return _read("plugin.telemetry", {"instanceId": instance_id})
 
 
@@ -2647,8 +2654,19 @@ def load_impulse_response(instance_id: Id, path: HostPath) -> dict[str, Any]:
 
 @_tool()
 def set_plugin_parameters(instance_id: Id,
-                           values: Annotated[list[ParameterValue], Field(min_length=1, max_length=10000, description="1..10000 parameter ID/value pairs: normalized 0..1, or value in the parameter's unit for AI for Music built-ins.")]) -> dict[str, Any]:
-    """Set a batch of plugin values. Built-in AI for Music devices accept physical values (value=-18 for -18 dB) using the minimum/maximum/unit from get_plugin_parameters; third-party plugins take normalized 0..1. One native request/undo transaction per parameter; partial failures are reported."""
+                           values: Annotated[list[ParameterValue], Field(min_length=1, max_length=10000, description="1..10000 parameter ID/value pairs: normalized 0..1, value in the parameter's unit, or choice label (AI for Music built-ins).")]) -> dict[str, Any]:
+    """Set a batch of plugin values. Built-in AI for Music devices accept physical values (value=-18 for -18 dB) using the
+    minimum/maximum/unit from get_plugin_parameters, and choice parameters accept their option label (choice='梯形低通');
+    third-party plugins take normalized 0..1. One native request/undo transaction per parameter; partial failures are reported.
+
+    afm_synth IDs: global master/polyphony/voiceMode/glide/bendRange/velocity/transpose/filterRouting/mpe/mpeBendRange; oscillators a./b./c.
+    (on, table, position, warp, warpAmount, octave, semi, fine, unison, detune, blend, width, phase, randomPhase, level, pan,
+    route, fmSource = source of the FM/ring warps), quality (标准 / 高品质 2x: voices at twice the sample rate); sub.* and noise.*; filters f1./f2. (on, type, cutoff Hz, resonance,
+    drive dB, keytrack, envAmount semitones of envelope 2, mix, fm = audio-rate cutoff modulation +/-4 octaves, fmSource); env1 (amplitude), env2, env3 (attack/hold/decay/release ms, sustain, curve); lfo1-4 (shape, rate Hz,
+    sync, division, mode, phase, fade); macro1-4; matrix slots m1-m16 (source, via, target, amount -1..1); FX dist./chorus./
+    phaser./delay./reverb.*, eq.* (3-band: low/high shelf, mid peak) and comp.* (OTT-style 3-band up/down compressor);
+    reorder them with set_synth_fx_order. Matrix amount 1.0 means: pitch targets +24 semitones, cutoff +10 octaves, LFO rate x16,
+    amplitude x2, every other target its full parameter range."""
     ids = [value.parameter_id for value in values]
     if len(ids) != len(set(ids)):
         raise ValueError("Each parameter_id must appear only once in the batch")
@@ -2663,10 +2681,311 @@ def set_plugin_parameters(instance_id: Id,
     return _result(_steps(steps), f"Set {len(values)} plugin parameter(s).", instance_id=instance_id, parameter_ids=ids)
 
 
+WavetableRow = Annotated[list[Annotated[float, Field(allow_inf_nan=False)]], Field(min_length=1, max_length=4096)]
+
+
+@_tool()
+def set_synth_wavetable(instance_id: Id,
+                        oscillator: Annotated[Literal["a", "b", "c"], Field(description="Oscillator A, B or C of the afm_synth.")],
+                        path: Annotated[HostPath | None, Field(description="Audio file to turn into a wavetable (up to 60 s).")] = None,
+                        mode: Annotated[Literal["pitched", "windows"], Field(description=(
+                            "pitched: detect the pitch and take one period per frame across the sound (resynthesis; set "
+                            "frequency_hz to skip detection); windows: Serum-style fixed windows of window_samples."))] = "pitched",
+                        window_samples: Annotated[int | None, Field(strict=True, ge=16, le=65536)] = None,
+                        frequency_hz: Annotated[float | None, Field(ge=1, le=20000, allow_inf_nan=False)] = None,
+                        cycles: Annotated[list[WavetableRow] | None, Field(min_length=1, max_length=64, description=(
+                            "Single-cycle waveforms (16..4096 samples each, any scale). 1 row = static; several rows are "
+                            "spread over the 31 table positions and crossfaded."))] = None,
+                        harmonics: Annotated[list[WavetableRow] | None, Field(min_length=1, max_length=64, description=(
+                            "Keyframes of harmonic amplitudes, index 0 = fundamental (up to 1023 harmonics); keyframes are "
+                            "spread over the table positions. Design spectra directly, e.g. [[1, 0, .33, 0, .2]]."))] = None,
+                        phases: Annotated[list[WavetableRow] | None, Field(min_length=1, max_length=64, description=(
+                            "Optional phases in radians, same shape as harmonics; default sine phase."))] = None,
+                        name: Annotated[str | None, Field(min_length=1, max_length=64)] = None,
+                        select: Annotated[bool, Field(description="Also switch the oscillator's table to 自定义.")] = True,
+                        clear: bool = False) -> dict[str, Any]:
+    """Give one afm_synth oscillator its own wavetable (31 frames, band-limited, saved with the project, one undo step).
+    Supply exactly one of path (audio import), cycles, harmonics or clear=true. Scan it with the oscillator's position
+    parameter (a.position etc.); read it back with get_builtin_plugin_telemetry. The table choice '自定义' (index 10) plays it."""
+    sources = sum(item is not None and item is not False for item in (path, cycles, harmonics, clear or None))
+    if sources != 1:
+        raise ValueError("Supply exactly one of path, cycles, harmonics or clear=true")
+    if phases is not None and harmonics is None:
+        raise ValueError("phases need harmonics")
+    params: dict[str, Any] = {"instanceId": instance_id, "oscillator": oscillator, "select": select}
+    if clear:
+        params["action"] = "clear"
+    elif path is not None:
+        params.update(action="import", path=path, mode=mode)
+        if window_samples is not None:
+            params["windowSamples"] = window_samples
+        if frequency_hz is not None:
+            params["frequency"] = frequency_hz
+    else:
+        if (window_samples, frequency_hz) != (None, None):
+            raise ValueError("window_samples and frequency_hz apply to audio import only")
+        params["action"] = "set"
+        if cycles is not None:
+            if any(len(row) < 16 for row in cycles):
+                raise ValueError("Each cycle needs at least 16 samples")
+            params["cycles"] = cycles
+        else:
+            if any(len(row) > 1023 for row in harmonics):
+                raise ValueError("Use up to 1023 harmonics per keyframe")
+            params["harmonics"] = harmonics
+            if phases is not None:
+                if [len(row) for row in phases] != [len(row) for row in harmonics]:
+                    raise ValueError("phases must have the same shape as harmonics")
+                params["phases"] = phases
+    if name is not None:
+        params["name"] = name
+    response = _mutate("plugin.synth_wavetable", params)
+    native = response.get("result") if isinstance(response.get("result"), dict) else {}
+    return _result(response, "Cleared the custom wavetable." if clear else "Loaded the custom wavetable.", **{
+        key: value for key, value in native.items() if key in ("oscillator", "name", "frames", "detectedFrequency",
+                                                              "confidence", "windowSamples", "fellBackToWindows")})
+
+
+CurvePointInput = Annotated[list[Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)]], Field(min_length=2, max_length=3)]
+
+
+@_tool()
+def set_synth_lfo_shape(instance_id: Id, lfo: Annotated[int, Field(strict=True, ge=1, le=4, description="LFO 1..4 of the afm_synth.")],
+                        points: Annotated[list[CurvePointInput] | None, Field(min_length=2, max_length=128, description=(
+                            "Breakpoints [x 0..1, y -1..1, bend -1..1 (optional; >0 slow start, <0 fast start)] with rising x; "
+                            "two points at the same x make a hard step."))] = None,
+                        steps: Annotated[list[Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)]] | None,
+                                         Field(min_length=1, max_length=64, description="Step-sequencer values -1..1, one per equal slice of the cycle.")] = None,
+                        glide: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, description="Steps only: slide time as a share of each step.")] = 0,
+                        select: Annotated[bool, Field(description="Also switch the LFO's shape to 自定义.")] = True,
+                        clear: bool = False) -> dict[str, Any]:
+    """Draw one afm_synth LFO as a breakpoint curve or step sequence (saved with the project, one undo step). In one-shot
+    mode (lfoN.mode = 单次) the drawn shape is a multi-segment envelope (MSEG); route it in the matrix with source LFOn.
+    Supply exactly one of points, steps or clear=true."""
+    if sum(item is not None for item in (points, steps, clear or None)) != 1:
+        raise ValueError("Supply exactly one of points, steps or clear=true")
+    params: dict[str, Any] = {"instanceId": instance_id, "lfo": lfo}
+    if clear:
+        params["clear"] = True
+    elif steps is not None:
+        params.update(steps=steps, glide=glide, select=select)
+    else:
+        if any(point[0] < 0 for point in points):
+            raise ValueError("Point x must be 0..1")
+        if any(b[0] < a[0] for a, b in zip(points, points[1:])):
+            raise ValueError("Point x values must not decrease")
+        if glide:
+            raise ValueError("glide applies to steps only")
+        params.update(points=points, select=select)
+    return _result(_mutate("plugin.synth_lfo_shape", params), "Cleared the drawn LFO shape." if clear else "Drew the LFO shape.", lfo=lfo)
+
+
+@_tool()
+def set_synth_tuning(instance_id: Id,
+                     scala_text: Annotated[str | None, Field(min_length=3, max_length=262144, description="Contents of a Scala .scl file.")] = None,
+                     scala_path: Annotated[HostPath | None, Field(description="A Scala .scl file on the host.")] = None,
+                     edo: Annotated[int | None, Field(strict=True, ge=1, le=1024, description="Equal divisions of the period (19, 24, 31 ...).")] = None,
+                     period: Annotated[float | None, Field(gt=1, le=16, allow_inf_nan=False, description="EDO period ratio; default 2 (octave), 3 = Bohlen-Pierce tritave.")] = None,
+                     root_note: Annotated[int, Field(strict=True, ge=0, le=127, description="MIDI note that plays root_frequency_hz (scale degree 0).")] = 60,
+                     root_frequency_hz: Annotated[float, Field(ge=1, le=20000, allow_inf_nan=False)] = 261.6255653,
+                     clear: bool = False) -> dict[str, Any]:
+    """Microtune an afm_synth (saved with the project, one undo step): a Scala scale (text or file) or N equal divisions.
+    Consecutive MIDI notes play consecutive scale degrees from root_note; clear=true returns to 12-tone equal temperament.
+    For MPE controllers set the synth's mpe parameter to 开 (channels 2-16 then carry per-note bend, pressure and CC74 slide)."""
+    if sum(item is not None for item in (scala_text, scala_path, edo, clear or None)) != 1:
+        raise ValueError("Supply exactly one of scala_text, scala_path, edo or clear=true")
+    if period is not None and edo is None:
+        raise ValueError("period applies to edo only")
+    params: dict[str, Any] = {"instanceId": instance_id}
+    if clear:
+        params["clear"] = True
+    else:
+        params.update(rootNote=root_note, rootFrequency=root_frequency_hz)
+        if edo is not None:
+            params["edo"] = edo
+            if period is not None:
+                params["period"] = period
+        elif scala_path is not None:
+            params["path"] = scala_path
+        else:
+            params["scala"] = scala_text
+    response = _mutate("plugin.synth_tuning", params)
+    native = response.get("result") if isinstance(response.get("result"), dict) else {}
+    return _result(response, "Returned to 12-tone equal temperament." if clear else "Applied the tuning.",
+                   **{key: native[key] for key in ("name", "degrees", "rootNote", "rootFrequency", "note69Hz") if key in native})
+
+
+SynthFxUnit = Literal["dist", "comp", "eq", "chorus", "phaser", "delay", "reverb"]
+
+
+@_tool()
+def set_synth_fx_order(instance_id: Id,
+                       order: Annotated[list[SynthFxUnit] | None, Field(min_length=7, max_length=7, description=(
+                           "All seven afm_synth FX units once each, first processed first: dist (distortion), comp (OTT-style "
+                           "3-band compressor), eq (3-band EQ), chorus, phaser, delay, reverb."))] = None,
+                       reset: Annotated[bool, Field(description="Back to the default order dist, comp, eq, chorus, phaser, delay, reverb.")] = False) -> dict[str, Any]:
+    """Reorder the afm_synth FX chain (saved with the project, one undo step). Each unit is switched and set with
+    set_plugin_parameters (dist.*, comp.on/depth/time/upward/downward/gain, eq.on/lowFreq/lowGain/midFreq/midGain/midQ/
+    highFreq/highGain, chorus.*, phaser.*, delay.*, reverb.*); a unit that is off costs nothing wherever it sits."""
+    if (order is None) == (not reset):
+        raise ValueError("Supply exactly one of order or reset=true")
+    if order is not None and len(set(order)) != 7:
+        raise ValueError("order must list each FX unit exactly once")
+    params: dict[str, Any] = {"instanceId": instance_id}
+    if reset:
+        params["reset"] = True
+    else:
+        params["order"] = list(order or [])
+    response = _mutate("plugin.synth_fx_order", params)
+    native = response.get("result") if isinstance(response.get("result"), dict) else {}
+    return _result(response, "Reordered the FX chain." if order else "Restored the default FX order.", order=native.get("order"))
+
+
+@_tool()
+def randomize_synth(instance_id: Id,
+                    style: Annotated[Literal["any", "bass", "lead", "pad", "pluck", "keys", "fx"], Field(description=(
+                        "Keeps envelopes, register, filter range and effects musical for this role; any = pick a role."))] = "any",
+                    amount: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, description=(
+                        "1 = a new sound; small values (0.1-0.3) nudge the current one (continuous values move that far "
+                        "toward random targets, switches flip with that probability)."))] = 1,
+                    groups: Annotated[list[Literal["osc", "filter", "env", "lfo", "matrix", "fx", "voice"]] | None, Field(
+                        min_length=1, max_length=7, description="Only touch these sections (default: all).")] = None,
+                    seed: Annotated[int | None, Field(strict=True, ge=1, le=2147483647, description="Repeatable result for the same seed and starting sound.")] = None) -> dict[str, Any]:
+    """Constrained random sound for an afm_synth, as one undo step. Oscillator A always stays on, the matrix gets macro 1 ->
+    filter cutoff and macro 2 -> A wavetable position plus 1-4 musical routes (amount >= 0.6), and the master level is
+    balanced so a C-major triad peaks near -6 dBFS. Tuning, MPE, quality and custom tables are kept."""
+    params: dict[str, Any] = {"instanceId": instance_id, "style": style, "amount": amount}
+    if groups:
+        if len(set(groups)) != len(groups):
+            raise ValueError("Each group may appear only once")
+        params["groups"] = list(groups)
+    if seed is not None:
+        params["seed"] = seed
+    response = _mutate("plugin.synth_randomize", params)
+    native = response.get("result") if isinstance(response.get("result"), dict) else {}
+    return _result(response, f"Generated a {style} sound." if amount >= 1 else "Varied the sound.",
+                   **{key: native[key] for key in ("seed", "style", "amount", "master") if key in native})
+
+
+@_tool()
+def match_synth_sound(instance_id: Id,
+                      path: Annotated[HostPath | None, Field(description="A recording of one held note (WAV/AIFF/FLAC/MP3/OGG, at least 0.2 s).")] = None,
+                      seconds: Annotated[float, Field(ge=.3, le=6, allow_inf_nan=False, description="How much of the recording to compare, from its onset.")] = 3,
+                      evaluations: Annotated[int, Field(strict=True, ge=16, le=6000, description="Search budget (synth renders); ~2000 takes about 10 s.")] = 2000,
+                      note: Annotated[int | None, Field(strict=True, ge=0, le=127, description="MIDI note of the recording; omit to detect it.")] = None,
+                      seed: Annotated[int | None, Field(strict=True, ge=1, le=2147483647)] = None,
+                      action: Annotated[Literal["start", "status", "cancel"], Field(description="start a match, read the status of the last one, or cancel it.")] = "start",
+                      wait: Annotated[bool, Field(description="With start: wait until the match finishes (or timeout_seconds).")] = True,
+                      timeout_seconds: Annotated[float, Field(gt=0, le=600, allow_inf_nan=False)] = 120) -> dict[str, Any]:
+    """Sound matching for an afm_synth: search oscillators, filter, envelopes and switchable FX so one held note resembles the
+    recording (spectral shape over time and loudness contour, pitch-normalised to the detected note). The search starts
+    from the closest factory sounds and the init patch; the result is applied as one undo step when it finishes and the
+    level is balanced to about -6 dBFS. distance is the matcher's error (lower is closer; startDistance = closest factory
+    sound); holdSeconds is how long to hold the key to sound like the recording."""
+    if action != "start":
+        if path is not None:
+            raise ValueError("path applies to action='start' only")
+        status = _read("plugin.synth_match", {"instanceId": instance_id, "action": action})
+        return {"ok": True, "status": status}
+    if path is None:
+        raise ValueError("path is required to start a match")
+    params: dict[str, Any] = {"instanceId": instance_id, "action": "start", "path": path, "seconds": seconds, "evaluations": evaluations}
+    if note is not None:
+        params["note"] = note
+    if seed is not None:
+        params["seed"] = seed
+    response = _mutate("plugin.synth_match", params)
+    if not wait:
+        return _result(response, "Matching in the background; call match_synth_sound action='status' for progress.")
+    deadline = time.monotonic() + timeout_seconds
+    status: dict[str, Any] = {}
+    while True:
+        status = _read("plugin.synth_match", {"instanceId": instance_id, "action": "status"}) or {}
+        if (not status.get("running") and (status.get("applied") or status.get("error"))) or time.monotonic() >= deadline:
+            break
+        time.sleep(.25)
+    if status.get("error"):
+        raise RuntimeError(f"Sound matching failed: {status['error']}")
+    done = not status.get("running")
+    return _result(response, "Matched and applied the sound." if done and status.get("applied") else "Still matching; poll with action='status'.",
+                   **{key: status[key] for key in ("distance", "startDistance", "startedFrom", "note", "frequency", "cents",
+                                                   "holdSeconds", "evaluations", "progress", "applied") if key in status})
+
+
+@_tool()
+def load_multisample_instrument(instance_id: Id,
+                                path: Annotated[HostPath | None, Field(description="An .sfz or .sf2 file on the host; omit to unload.")] = None,
+                                program: Annotated[int, Field(strict=True, ge=0, le=65535, description="SF2 preset index from list_soundfont_presets (sorted by bank, program); 0 for SFZ.")] = 0,
+                                wait: Annotated[bool, Field(description="Wait until the samples are loaded (or failed).")] = True,
+                                timeout_seconds: Annotated[float, Field(gt=0, le=600, allow_inf_nan=False)] = 180) -> dict[str, Any]:
+    """Load an SFZ or SF2 instrument into an afm_multisample (the AI for Music multisample player; add it with
+    add_plugin builtin_type='afm_multisample'). The file path is saved with the project and the change is one undo step.
+    Find instruments with list_multisample_library. Supported: velocity layers, key ranges, round robin, release
+    triggers, loops, per-region envelopes and filters, keyswitches, sustain pedal, CC conditions; large samples stream
+    from disk. Playing style is set with set_plugin_parameters (gain dB, transpose st, velocity x, ampMode 文件/自定义,
+    attack/hold/decay/release ms, sustain %, attackScale/decayScale/releaseScale x, filter 文件/关闭/低通12/低通24/高通12/
+    高通24/带通/陷波, cutoff Hz, resonance dB, brightness st, filterVelocity st, pedal, releaseTriggers, releaseGain dB,
+    roundRobin 文件顺序/随机/关闭, startOffset ms, width x, interpolation) or a factory sound (list_sound_presets query='多采样')."""
+    params: dict[str, Any] = {"instanceId": instance_id, "path": path or ""}
+    if path and program:
+        params["program"] = program
+    response = _mutate("multisample.load", params)
+    if not path:
+        return _result(response, "Unloaded the instrument.")
+    if not wait:
+        return _result(response, "Loading the instrument; poll get_multisample_instrument for status.")
+    deadline = time.monotonic() + timeout_seconds
+    info: dict[str, Any] = {}
+    while True:
+        info = _read("multisample.get", {"instanceId": instance_id})
+        if info.get("status") in ("ready", "error") or time.monotonic() >= deadline:
+            break
+        time.sleep(.2)
+    status = info.get("status")
+    if status == "error":
+        raise RuntimeError(f"Could not load {path}: {info.get('error') or 'unknown error'}")
+    instrument = info.get("instrument") or {}
+    return _result(response, f"Loaded {instrument.get('name', path)}." if status == "ready" else "Still loading; poll get_multisample_instrument.",
+                   status=status, instrument=instrument, problems=info.get("problems", [])[:10],
+                   unsupported=info.get("unsupported", []), keyswitches=info.get("keyswitches", []))
+
+
+@_tool(annotations=READ_ONLY)
+def get_multisample_instrument(instance_id: Id) -> dict[str, Any]:
+    """Read an afm_multisample's instrument: status (empty/loading/ready/error), name, format, regions, memory, SF2 presets,
+    keyswitches (key, label), controller labels, problems (missing samples) and unsupported opcodes, the per-key map
+    [velocity layers, attack regions, release regions] and live key states."""
+    return _read("multisample.get", {"instanceId": instance_id})
+
+
+@_tool(annotations=READ_ONLY)
+def list_multisample_library(folder: Annotated[HostPath | None, Field(description="Extra folder to scan besides <project root>/.runtime/instruments.")] = None,
+                             query: Annotated[str | None, Field(min_length=1, max_length=200, description="Case-insensitive substring of the relative path.")] = None,
+                             limit: Annotated[int, Field(strict=True, ge=1, le=2000)] = 200) -> dict[str, Any]:
+    """List .sfz and .sf2 instruments in the instrument library (and an optional extra folder) for load_multisample_instrument."""
+    params: dict[str, Any] = {"limit": limit}
+    if folder:
+        params["folder"] = folder
+    if query:
+        params["query"] = query
+    return _read("multisample.library", params)
+
+
+@_tool(annotations=READ_ONLY)
+def list_soundfont_presets(path: HostPath) -> dict[str, Any]:
+    """List the presets of an .sf2 file (index, name, bank, program) without loading it; pass index as program."""
+    return _read("multisample.presets", {"path": path})
+
+
 def _normalized(parameter: dict[str, Any], value: ParameterValue) -> float:
-    """Map a unit value onto 0..1. Built-in AI for Music ranges are linear (JUCE NormalisableRange, skew 1)."""
-    if value.value is None:
+    """Map a unit value or choice label onto 0..1. Built-in AI for Music ranges are linear (JUCE NormalisableRange, skew 1)."""
+    if value.normalized is not None:
         return value.normalized
+    if value.choice is not None:
+        choices = parameter.get("choices") or []
+        if value.choice not in choices:
+            raise ValueError(f"{value.parameter_id} has no option '{value.choice}'; choose one of: {', '.join(choices) or 'none'}")
+        return choices.index(value.choice) / max(1, len(choices) - 1)
     low, high = parameter.get("minimum"), parameter.get("maximum")
     if low is None or high is None or high <= low:
         raise ValueError(f"{value.parameter_id} reports no unit range; set it with normalized 0..1 instead")

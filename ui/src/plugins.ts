@@ -41,6 +41,9 @@ export function editorLabel(p: Plugin) {
 
 export function openPluginEditor(p: Plugin) {
   if (!p.hasEditor || !p.ready || p.error || pluginFaultLabel(p)) return;
+  // The synth opens its own draggable window, like a plugin editor.
+  if (p.builtinType === "afm_synth") { floatBuiltinEditor(p.id); return; }
+  if (p.builtinType === "afm_multisample") { floatBuiltinEditor(p.id); return; }
   if (p.builtinType) {
     const state = useStore.getState();
     const owner = state.session?.tracks.find((t) => leafPlugins(t.plugins).some((d) => d.id === p.id));

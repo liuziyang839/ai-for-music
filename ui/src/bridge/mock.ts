@@ -22,10 +22,11 @@ import { mockLibraryHandlers } from "./mockLibrary";
 import { mockStemModels } from "./mockStemModels";
 import { MockSampleRangeUnmappable, mockSampleEditorHandlers } from "./mockSampleEditor";
 import { mockChordPadHandlers } from "./mockChordPads";
+import { mockMultisampleHandlers } from "./mockMultisample";
 import { mockChordBeat } from "./mockChordBeat";
 import { mockLatencyReport } from "./mockLatency";
 import { mockMonitorHandlers } from "./mockMonitor";
-import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent } from "./mockBuiltins";
+import { MOCK_BUILTINS, mockBuiltinParameters, mockBuiltinTelemetry, mockBuiltinText, mockSamplerContent, mockSynthWavetable } from "./mockBuiltins";
 import { createPitchTuneMock, mockPitchTuneMidiSource, mockPitchTuneParameters, mockPitchTuneSet, pitchTuneName, pitchTuneType } from "./mockPitchTune";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -155,6 +156,25 @@ export function createMockBackend(): Backend {
     return paramValues.get(id)!;
   };
   const builtinState = new Map<string, Record<string, number>>();
+  // afm_synth preview: drawn LFO curves and custom wavetable names per instance.
+  type SynthTuning = { name: string; degrees: number; rootNote: number; rootFrequency: number } | null;
+  type SynthMatch = { started: number; source: string; cancelled?: boolean };
+  const synthExtras = new Map<string, { userTables: (string | null)[]; lfoCurves: (number[][] | null)[]; tuning?: SynthTuning;
+    fxOrder?: string[]; match?: SynthMatch }>();
+  const synthExtra = (id: string) => {
+    if (!synthExtras.has(id)) synthExtras.set(id, { userTables: [null, null, null], lfoCurves: [null, null, null, null] });
+    return synthExtras.get(id)!;
+  };
+  /** Preview of plugin.synth_match: four seconds of progress, then "applied". */
+  const mockSynthMatch = (id: string) => {
+    const match = synthExtras.get(id)?.match;
+    if (!match) return null;
+    const progress = match.cancelled ? 0 : Math.min(1, (Date.now() - match.started) / 4000);
+    const running = !match.cancelled && progress < 1;
+    return { running, progress, distance: 18 - 12 * progress, source: match.source, applied: !running && !match.cancelled,
+      ...(running ? {} : { startDistance: 18, note: 57, frequency: 220, cents: 0, evaluations: 2000, startedFrom: "拨弦", holdSeconds: 1 }) };
+  };
+  const multisample = mockMultisampleHandlers();
   const builtinValues = (id: string) => {
     if (!builtinState.has(id)) builtinState.set(id, {});
     return builtinState.get(id)!;
@@ -481,6 +501,14 @@ export function createMockBackend(): Backend {
     "plugin.telemetry": (p) => {
       const [, found] = findPlugin(p.instanceId);
       if (found.builtinType === pitchTuneType) return pitchTuneTelemetry(found, s, timeAt(position), beatAt, p.afterSequence);
+      if (found.builtinType === "afm_multisample") return multisample.telemetry(found.id);
+      if (found.builtinType === "afm_synth" && p.wavetable !== undefined) return mockSynthWavetable(p.wavetable, p.frames, p.points);
+      if (found.builtinType === "afm_synth") {
+        const extras = synthExtras.get(found.id);
+        return { ...mockBuiltinTelemetry("afm_synth", found.id, builtinValues(found.id)),
+          userTables: extras?.userTables ?? [null, null, null], lfoCurves: extras?.lfoCurves ?? [null, null, null, null], tuning: extras?.tuning ?? null,
+          fxOrder: extras?.fxOrder ?? ["dist", "comp", "eq", "chorus", "phaser", "delay", "reverb"], match: mockSynthMatch(found.id) };
+      }
       return mockBuiltinTelemetry(found.builtinType ?? "", found.id, builtinValues(found.id));
     },
     "plugin.pitch_tune_get": (p) => mockPitchTuneMidiSource(findPlugin(p.instanceId)[1], s),
@@ -885,6 +913,45 @@ export function createMockBackend(): Backend {
       const [name, type] = BUILTIN_NAMES[p.type ?? "4osc"];
       return insertPlugin(p, plugin(name, type, true));
     },
+    "plugin.synth_lfo_shape": (p) => {
+      const extra = synthExtra(p.instanceId), index = p.lfo - 1;
+      const steps: number[] | undefined = p.steps;
+      extra.lfoCurves[index] = p.clear ? null : p.points ?? steps!.flatMap((y, i) => [[i / steps!.length, y, 0], [(i + 1) / steps!.length - .0001, y, 0]]);
+      if (!p.clear && p.select !== false) builtinValues(p.instanceId)[`lfo${p.lfo}.shape`] = 1;
+      return { lfo: p.lfo };
+    },
+    "plugin.synth_controls": () => ({ ok: true }),
+    "plugin.synth_fx_order": (p) => {
+      const extra = synthExtra(p.instanceId);
+      extra.fxOrder = p.reset ? undefined : p.order;
+      return { order: extra.fxOrder ?? ["dist", "comp", "eq", "chorus", "phaser", "delay", "reverb"] };
+    },
+    "plugin.synth_randomize": (p) => {
+      // Preview: move a few timbre parameters (the native host runs the constrained randomiser and level balance).
+      const values = builtinValues(p.instanceId), amount = p.amount ?? 1;
+      for (const id of ["a.table", "a.position", "a.warpAmount", "f1.cutoff", "f1.resonance", "env1.attack", "env1.decay", "env1.sustain",
+        "env1.release", "b.on", "b.position", "chorus.on", "reverb.on", "lfo1.rate"])
+        values[id] = Math.max(0, Math.min(1, (values[id] ?? .5) + amount * (Math.random() - (values[id] ?? .5))));
+      return { seed: 1, style: p.style ?? "any", amount };
+    },
+    "plugin.synth_match": (p) => {
+      const extra = synthExtra(p.instanceId);
+      if (p.action === "cancel" && extra.match) extra.match.cancelled = true;
+      if (p.action === "start") extra.match = { started: Date.now(), source: String(p.path ?? "audio").split(/[\/]/).pop()! };
+      return mockSynthMatch(p.instanceId);
+    },
+    "plugin.synth_tuning": (p) => {
+      const extra = synthExtra(p.instanceId);
+      extra.tuning = p.clear ? null : { name: p.edo ? `${p.edo}-EDO` : String(p.scala ?? "Scala").split("\n").find((l: string) => l.trim() && !l.startsWith("!")) ?? "Scala",
+        degrees: p.edo ?? 12, rootNote: p.rootNote ?? 60, rootFrequency: p.rootFrequency ?? 261.6256 };
+      return extra.tuning ?? { cleared: true };
+    },
+    "plugin.synth_wavetable": (p) => {
+      const extra = synthExtra(p.instanceId), index = typeof p.oscillator === "string" ? "abc".indexOf(p.oscillator) : p.oscillator;
+      extra.userTables[index] = p.action === "clear" ? null : p.name ?? (p.path ? String(p.path).split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "") : "harmonics");
+      if (p.action !== "clear" && p.select !== false) builtinValues(p.instanceId)[`${"abc"[index]}.table`] = 1;
+      return { oscillator: index, name: extra.userTables[index], frames: 31 };
+    },
     "plugin.remove": (p) => {
       const [list, pl] = findPlugin(p.instanceId);
       for (const bus of pl.outputBuses ?? []) if (bus.index > 0 && bus.trackId) findTrack(bus.trackId).instrumentOutput = null;
@@ -1099,6 +1166,8 @@ export function createMockBackend(): Backend {
   });
   Object.assign(read, sampleEditor.read);
   Object.assign(write, sampleEditor.write);
+  Object.assign(read, multisample.read);
+  Object.assign(write, multisample.write);
   const chordPads = mockChordPadHandlers({ state: () => s });
   Object.assign(read, chordPads.read, chordPads.live);
   Object.assign(write, chordPads.edit);

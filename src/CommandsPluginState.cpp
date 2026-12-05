@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "BuiltinDynamics.h"
+#include "BuiltinMultisample.h"
 #include <limits>
 
 namespace afm {
@@ -25,6 +26,10 @@ var builtinStateProperties(te::Plugin& plugin) {
     else if (auto* p = dynamic_cast<te::ChorusPlugin*>(&plugin)) {
         add(p->depthMs); add(p->speedHz); add(p->width); add(p->mixProportion);
     }
+    if (isBuiltinMultisample(plugin)) {
+        result.getDynamicObject()->setProperty(multisamplePathProperty, plugin.state[multisamplePathProperty].toString());
+        result.getDynamicObject()->setProperty(multisampleProgramProperty, (int)plugin.state.getProperty(multisampleProgramProperty, 0));
+    }
     // Reverb has no non-automatable sound properties: every CachedValue is
     // attached to an AutomatableParameter, despite different IDs in the tree.
     return result;
@@ -37,6 +42,7 @@ void setBuiltinStateProperties(te::Plugin& plugin, const NamedValueSet& requeste
         auto expected = properties[item.name];
         const auto& value = item.value;
         if (expected.isBool()) require(value.isBool(), item.name.toString() + " must be boolean");
+        else if (expected.isString()) require(value.isString(), item.name.toString() + " must be text");
         else {
             require(value.isInt() || value.isInt64() || value.isDouble(), item.name.toString() + " must be numeric");
             auto number = (double)value;

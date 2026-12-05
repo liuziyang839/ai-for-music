@@ -231,6 +231,7 @@ void WebHost::dialog(const Array<var>& args, Completion complete) {
     else if (kind == "choose_plugin") { filter = "*.vst3;*.dll"; flags |= FileBrowserComponent::canSelectDirectories; }
     else if (kind == "choose_plugin_folder" || kind == "choose_folder") flags = FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories;
     else if (kind == "open_archive") filter = "*.zip";
+    else if (kind == "open_instrument") filter = "*.sfz;*.sf2";
     else if (kind == "save_archive") { filter = "*.zip"; flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting; }
     else if (kind == "save_project_as") flags = FileBrowserComponent::saveMode | FileBrowserComponent::canSelectDirectories;
     else { complete(var()); return; }

@@ -2,6 +2,9 @@
 // src/BuiltinDynamicsDSP.cpp, src/BuiltinAnalysisDSP.cpp and src/SamplerDSP.cpp
 // so panels can be designed and tested without the native host.
 import type { BuiltinTelemetry } from "./types";
+import { SYNTH_SPECS } from "./synthSpecs";
+import { MULTISAMPLE_SPECS } from "./multisampleSpecs";
+import { tableFrame, warpedShape } from "../components/device/synthShapes";
 
 type Spec = [id: string, name: string, min: number, max: number, initial: number, step?: number, unit?: string, choices?: string];
 
@@ -185,7 +188,14 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_spectrum: { name: "频谱仪", instrument: false, specs: analysis(1) },
   afm_sampler: { name: "采样器", instrument: true, specs: [...samplerGlobals, ...slots(1, prefix).flat()] },
   afm_drum_machine: { name: "鼓机", instrument: true, specs: [...samplerGlobals, ...slots(16, prefix).flat()] },
+  afm_synth: { name: "合成器", instrument: true, specs: SYNTH_SPECS },
+  afm_multisample: { name: "多采样乐器", instrument: true, specs: MULTISAMPLE_SPECS },
 };
+
+/** Preview of plugin.telemetry {"wavetable": n}: frames of a built-in table. */
+export function mockSynthWavetable(table: number, frames = 12, points = 96) {
+  return { table, frames: Array.from({ length: frames }, (_, f) => tableFrame(table, f / Math.max(1, frames - 1), points)) };
+}
 
 export function mockBuiltinParameters(type: string, values: Record<string, number>) {
   const info = MOCK_BUILTINS[type];
@@ -226,6 +236,15 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   if (type === "afm_deesser") return { ...base, gainReductionDb: [Math.max(0, 8 * Math.sin(t * 3.1) ** 6)] };
   if (type === "afm_transient") return { ...base, gainReductionDb: [3 * wobble(2) ** 4], upwardGainDb: [6 * Math.max(0, Math.sin(t * 7)) ** 8] };
   if (type === "afm_imager") return { ...base, correlation: .55 + .35 * Math.sin(t * .8) };
+  if (type === "afm_synth") {
+    const spec = (id: string) => SYNTH_SPECS.find((s) => s[0] === id)!;
+    const value = (id: string) => { const [, , min, max, initial] = spec(id); return min + (values[id] ?? (initial - min) / (max - min)) * (max - min); };
+    const shapes = ["a", "b", "c"].map((k) => warpedShape(Math.round(value(`${k}.table`)), value(`${k}.position`), Math.round(value(`${k}.warp`)),
+      value(`${k}.warpAmount`), 128));
+    const phases = [0, 1, 2, 3].map((i) => (t * value(`lfo${i + 1}.rate`)) % 1);
+    return { ...base, voices: 3, peak: .35 + .1 * Math.sin(t * 2), envelopes: [.8 + .1 * Math.sin(t), wobble(1), wobble(2)],
+      lfos: phases.map((phase) => Math.sin(phase * Math.PI * 2)), lfoPhases: phases, oscillatorShapes: shapes };
+  }
   const frequenciesHz = Array.from({ length: 256 }, (_, i) => 20 * Math.pow(1000, i / 255));
   const spectrum = {
     fftSize: 4096, binWidthHz: 11.7, frequenciesHz, slopeDbPerOctave: 4.5, channelMode: "stereo",

@@ -1,5 +1,6 @@
 #include "RecordingInput.h"
 #include "Commands.h"
+#include "BuiltinMultisample.h"
 #include "ProjectLifecycle.h"
 #include "TextSave.h"
 #include "ScoreSettings.h"
@@ -119,6 +120,7 @@ var Session::execute(const String& method, const var& p) {
     if (method.startsWith("drum.pattern_")) return executeDrumPattern(method, p);
     if (method.startsWith("pattern.")) return executePattern(method, p);
     if (method.startsWith("sampler.")) return executeDrumRack(method, p);
+    if (method.startsWith("multisample.")) return executeMultisampleCommand(*this, method, p);
     if (method.startsWith("drum.")) return executeDrumRack(method, p);
     if (method.startsWith("marker.") || method.startsWith("timesig.")) return executeSongMap(method, p);
     if (method.startsWith("preset.")) return executePresets(method, p);

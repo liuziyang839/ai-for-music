@@ -504,7 +504,8 @@ export interface Plugin {
   builtin: boolean;
   builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_compressor" | "afm_deesser"
     | "afm_transient" | "afm_imager" | "afm_reverb" | "afm_delay" | "afm_modulation" | "afm_utility" | "afm_dynamic_eq"
-    | "afm_convolution" | "afm_amp" | "afm_tape" | "afm_auto_filter" | "afm_tremolo" | "afm_lofi" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune";
+    | "afm_convolution" | "afm_amp" | "afm_tape" | "afm_auto_filter" | "afm_tremolo" | "afm_lofi" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune"
+    | "afm_synth" | "afm_multisample";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -513,6 +514,8 @@ export interface Plugin {
   isolation?: PluginIsolation;
   drumRack?: boolean;
   sampler?: DrumRack;
+  /** afm_multisample: loaded SFZ/SF2 instrument (status: empty | loading | ready | error). */
+  multisample?: { status: string; name: string | null; format: string | null; path: string; program: number };
   presetKey?: string;
   sidechainChannels?: number;
   sidechainSourceId?: string | null;
@@ -1554,6 +1557,27 @@ export interface Meters {
   masterLoudness?: BuiltinTelemetry;
 }
 
+export interface SynthMatchStatus {
+  running: boolean; progress: number; distance: number; source: string; applied: boolean; error?: string;
+  startDistance?: number; note?: number; frequency?: number; cents?: number; evaluations?: number; startedFrom?: string; holdSeconds?: number;
+}
+
+export interface MultisampleSummary {
+  name: string; format: "sfz" | "sf2"; path: string; regions: number; samples: number; streamedSamples: number;
+  missingSamples: number; memoryMB: number; program: number; programs: number; problems: number;
+}
+/** multisample.get */
+export interface MultisampleInfo extends BuiltinTelemetry {
+  presets?: { index: number; name: string; bank: number; program: number }[];
+  keyswitches?: { key: number; label: string }[];
+  keyswitchDefault?: number;
+  controllers?: { cc: number; label: string }[];
+  problems?: string[];
+  unsupported?: { opcode: string; count: number }[];
+  /** Distinct regions: [loKey, hiKey, loVel, hiVel, kind (0 attack, 1 release, 2 CC trigger), keyswitch or -1]. */
+  zones?: [number, number, number, number, number, number][];
+}
+
 export interface BuiltinTelemetry {
   instanceId: string;
   type: string;
@@ -1565,6 +1589,34 @@ export interface BuiltinTelemetry {
   correlation?: number;
   /** afm_compressor: the makeup gain auto makeup would add, dB. */
   autoMakeupDb?: number;
+  /** afm_synth: sounding voices, output peak (linear), newest voice's envelope levels (0..1) and LFO values (-1..1). */
+  voices?: number;
+  peak?: number;
+  envelopes?: number[];
+  lfos?: number[];
+  lfoPhases?: number[];
+  /** afm_synth: one cycle per oscillator at its current table position and warp (absent from meter pushes). */
+  oscillatorShapes?: number[][];
+  /** afm_synth: name of each oscillator's custom wavetable, null when none is loaded. */
+  userTables?: (string | null)[];
+  /** afm_synth: each LFO's drawn breakpoints [x, y, bend], null when none is drawn. */
+  lfoCurves?: (number[][] | null)[];
+  /** afm_synth: active microtuning, null for 12-tone equal temperament. */
+  tuning?: { name: string; degrees: number; rootNote: number; rootFrequency: number } | null;
+  /** afm_synth: FX unit ids in processing order. */
+  fxOrder?: string[];
+  /** afm_synth: background sound matching (plugin.synth_match). */
+  match?: SynthMatchStatus | null;
+  /** afm_multisample: disk-stream underruns, per-key state (bit 0 held, bit 1 sounding), current keyswitch,
+   *  loading status/progress/error, instrument summary and per-key map [velocity layers, attack regions, release regions]. */
+  underruns?: number;
+  keys?: number[];
+  keyswitch?: number;
+  status?: "empty" | "loading" | "ready" | "error";
+  progress?: number;
+  error?: string;
+  instrument?: MultisampleSummary | null;
+  keyMap?: [number, number, number][];
   fftFrames?: number;
   frozen?: boolean;
   targetLUFS?: number;
@@ -1662,7 +1714,8 @@ export type DialogKind =
   | "choose_plugin_folder"
   | "choose_folder"
   | "open_archive"
-  | "save_archive";
+  | "save_archive"
+  | "open_instrument";
 
 export interface Backend {
   readonly native: boolean;

@@ -2,6 +2,8 @@
 #include "CueMix.h"
 #include "BuiltinDynamics.h"
 #include "BuiltinAnalysis.h"
+#include "BuiltinSynth.h"
+#include "BuiltinMultisample.h"
 #include "BuiltinContinuity.h"
 #include <cmath>
 
@@ -74,6 +76,8 @@ var Meters::sample(Session& session, bool playing) {
     for (auto* plugin : te::getAllPlugins(edit, true))
         if (isBuiltinDynamics(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinDynamicsStatistics(*plugin));
         else if (isBuiltinAnalysis(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), displayAnalysis(builtinAnalysisStatistics(*plugin)));
+        else if (isBuiltinSynth(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinSynthStatistics(*plugin, object({{"light", true}})));
+        else if (isBuiltinMultisample(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinMultisampleStatistics(*plugin, object({{"light", true}})));
     return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels},
         {"cues", cueMetersSnapshot(edit, playing)}, {"plugins", devices},
         {"masterLoudness", session.builtinContinuity ? session.builtinContinuity->masterStatistics() : var()}});

@@ -1,0 +1,1149 @@
+// Panel for the built-in synthesizer (afm_synth). Two layouts share one set of
+// module cards:
+//   * the docked device (254 px tall): a page rail, one section at a time;
+//   * the synth window (打开界面, a draggable floating window like a plugin
+//     editor): preset bar, AI tools, macros and output on top, then 合成 /
+//     效果 / 调制 / 全局 pages with oscillators, filters, envelopes and LFOs on
+//     one screen.
+// Every display doubles as a control (drag the wavetable to scan it, drag the
+// filter curve to move cutoff/resonance), like the other built-in panels. Each
+// module keeps one theme-derived earth tone (A terracotta, B slate, C ochre,
+// sub olive, noise sepia, filters teal-green, envelopes brick, LFOs umber).
+import { useEffect, useMemo, useState } from "react";
+import type { BuiltinTelemetry, Plugin, SoundPreset } from "../../bridge/types";
+import { SYNTH_PRESETS } from "../../bridge/synthSpecs";
+import { useCanvas } from "../../lib/canvas";
+import { backend, cmd, useStore } from "../../store";
+import { leafPlugins } from "../../plugins";
+import { isAudioSampleFile, withUploadedSample } from "../../lib/sampleImport";
+import type { Param } from "../Devices";
+import * as I from "../Icons";
+import { openMenu, type MenuItem } from "../Menu";
+import { Select } from "../Select";
+import { useDisplayDrag } from "./gesture";
+import { choiceIndex, DeviceKnob, formatDb, logPosition, logValue, normalize, paramMap, Readout, Segmented, Toggle, valueOf,
+  type DeviceContext } from "./kit";
+import { curveValue, envelopeCurve, eqResponseDb, filterResponseDb, lfoValue, ottCurveDb, tableFrame, warpedShape,
+  type CurvePoint } from "./synthShapes";
+import { dragPointer } from "../../lib/canvas";
+import { FONT_AXIS, token, tracePath } from "./theme";
+import { crt, crtSource, isCrt } from "./crt";
+
+/** Docked width: as wide as the page needs (the device dock scrolls), so no card is ever clipped. */
+export const SYNTH_WIDTH = "max-content";
+type Lookup = (id: string) => Param | undefined;
+const PAGES = [["osc", "振荡器"], ["filter", "滤波器"], ["env", "包络"], ["lfo", "LFO"], ["matrix", "调制矩阵"], ["fx", "效果"], ["play", "全局"]] as const;
+type Page = typeof PAGES[number][0];
+const OSC = ["a", "b", "c"] as const;
+/** Module colours (device.css --synth-*): earth tones derived from the active theme (terracotta accent, slate, ochre,
+ *  olive, sepia, teal-green, brick, umber), so the synth follows the parchment look and every other theme. */
+const TONE = { a: "a", b: "b", c: "c", sub: "sub", noise: "noise", filter: "filter", env: "env", lfo: "lfo", fx: "fx", matrix: "lfo" } as const;
+type Module = keyof typeof TONE;
+const toneVar = (module: Module) => `var(--synth-${TONE[module]})`;
+/** A colour token resolved where the canvas sits, so the synth window can restyle its displays (dark CRT screens)
+ *  while the docked panel keeps the host look. Cached per element for a second, like theme.token(). */
+const resolved = new WeakMap<Element, { at: number; values: Map<string, string> }>();
+function paint(g: CanvasRenderingContext2D, name: string) {
+  // CRT displays draw offscreen; crt() leaves the visible display on the context as afmScope.
+  const element = (g as CanvasRenderingContext2D & { afmScope?: Element | null }).afmScope ?? g.canvas.parentElement;
+  if (!element) return token(name);
+  const now = performance.now();
+  let entry = resolved.get(element);
+  if (!entry || now - entry.at > 1000) { entry = { at: now, values: new Map() }; resolved.set(element, entry); }
+  let value = entry.values.get(name);
+  if (value === undefined) {
+    const probe = document.createElement("span");
+    probe.style.display = "none"; probe.style.color = `var(${name})`;
+    element.appendChild(probe);
+    value = getComputedStyle(probe).color || token(name);
+    probe.remove();
+    entry.values.set(name, value);
+  }
+  return value;
+}
+const toneHex = (g: CanvasRenderingContext2D, module: Module) => paint(g, `--synth-${TONE[module]}`);
+
+// ---------------- telemetry ----------------
+const CUSTOM_TABLE = 10;
+const frameCache = new Map<string, number[][]>();
+/** Frames of a table for the stacked 3-D view. Built-in tables are cached by index; a custom table by its oscillator and name. */
+function useWavetableFrames(plugin: Plugin, table: number, oscillator: number, customName: string | null | undefined) {
+  const key = table === CUSTOM_TABLE ? `${plugin.id}:${oscillator}:${customName ?? ""}` : String(table);
+  const [frames, setFrames] = useState(() => frameCache.get(key));
+  useEffect(() => {
+    const cached = frameCache.get(key);
+    if (cached) { setFrames(cached); return; }
+    let active = true;
+    void backend.request<{ frames: number[][] }>("plugin.telemetry", { instanceId: plugin.id, wavetable: table, oscillator, frames: 16, points: 96 }).then((r) => {
+      const rows = r.ok && r.result?.frames?.length ? r.result.frames
+        : Array.from({ length: 16 }, (_, f) => tableFrame(table === CUSTOM_TABLE ? 0 : table, f / 15, 96));
+      frameCache.set(key, rows);
+      if (active) setFrames(rows);
+    });
+    return () => { active = false; };
+  }, [plugin.id, key]);
+  return frames;
+}
+
+const report = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error), "error");
+/** Turn an audio file into this oscillator's own wavetable (pitched import), from a dropped file or the import dialog. */
+async function importWavetable(ctx: DeviceContext, oscillator: string, source: File | null) {
+  try {
+    if (source) {
+      if (!isAudioSampleFile(source)) throw new Error("请拖入 WAV、AIFF、FLAC、MP3 或 OGG 音频");
+      await withUploadedSample(source, ({ path }) => cmd("plugin.synth_wavetable", { instanceId: ctx.plugin.id, oscillator, action: "import", path }));
+    } else {
+      const path = await backend.dialog("import_audio", "导入音频为波表");
+      if (!path) return;
+      await cmd("plugin.synth_wavetable", { instanceId: ctx.plugin.id, oscillator, action: "import", path });
+    }
+    await ctx.reload();
+  } catch (error) { report(error); }
+}
+
+function useSynthTelemetry(plugin: Plugin, params: Param[]) {
+  const [full, setFull] = useState<BuiltinTelemetry | null>(null);
+  const [live, setLive] = useState<BuiltinTelemetry | null>(null);
+  const [tick, setTick] = useState(0);
+  const shapeKey = params.filter((x) => /^[abc]\.(table|position|warp|warpAmount)$/.test(x.id)).map((x) => x.normalized.toFixed(4)).join();
+  useEffect(() => {
+    let active = true;
+    void backend.request<BuiltinTelemetry>("plugin.telemetry", { instanceId: plugin.id }).then((r) => { if (active && r.ok && r.result) setFull(r.result); });
+    return () => { active = false; };
+  }, [plugin.id, shapeKey, tick]);
+  useEffect(() => {
+    let active = true;
+    const poll = backend.native ? undefined : setInterval(() => void backend.request<BuiltinTelemetry>("plugin.telemetry",
+      { instanceId: plugin.id }).then((r) => { if (active && r.ok && r.result) setLive(r.result); }), 66);
+    const unsubscribe = backend.on("afm_meters", (meters) => { const latest = meters.plugins?.[plugin.id]; if (latest) setLive(latest); });
+    return () => { active = false; unsubscribe(); if (poll) clearInterval(poll); };
+  }, [plugin.id]);
+  // A running sound match reports its progress through the full telemetry.
+  const matching = !!full?.match?.running;
+  useEffect(() => {
+    if (!matching) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 400);
+    return () => clearInterval(timer);
+  }, [matching]);
+  const merged = { ...full, ...live, oscillatorShapes: live?.oscillatorShapes?.length ? live.oscillatorShapes : full?.oscillatorShapes,
+    fxOrder: full?.fxOrder, match: full?.match, userTables: full?.userTables ?? live?.userTables, lfoCurves: full?.lfoCurves ?? live?.lfoCurves,
+    tuning: full ? full.tuning : live?.tuning } as BuiltinTelemetry;
+  return { telemetry: merged, refresh: () => setTick((n) => n + 1) };
+}
+
+// ---------------- small controls ----------------
+function Choice({ ctx, param, label, title, narrow }: { ctx: DeviceContext; param?: Param; label?: string; title?: string; narrow?: boolean }) {
+  if (!param) return null;
+  const options = param.choices ?? [];
+  return <label className={"synth-choice" + (narrow ? " narrow" : "")} title={title ?? param.name} onContextMenu={(event) => ctx.menu?.(event, param)}>
+    {label && <span>{label}</span>}
+    <Select className="input builtin-choice" aria-label={param.name} value={choiceIndex(param)} disabled={!!param.macroId}
+      data-midi-target={JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: ctx.plugin.id, parameterId: param.id } })}
+      onChange={(event) => void ctx.set(param, Number(event.target.value) / Math.max(1, options.length - 1))}>
+      {options.map((option, index) => <option key={option + index} value={index}>{option}</option>)}
+    </Select>
+  </label>;
+}
+
+function Card({ title, on, ctx, children, wide, extra, className, tone }: {
+  title: string; on?: Param; ctx: DeviceContext; children: React.ReactNode; wide?: boolean; extra?: React.ReactNode; className?: string; tone?: Module;
+}) {
+  const disabled = on && on.normalized < .5;
+  return <section className={"synth-card" + (wide ? " wide" : "") + (className ? " " + className : "") + (disabled ? " off" : "") + (tone ? " toned" : "")}
+    aria-label={title} style={tone ? { "--tone": toneVar(tone) } as React.CSSProperties : undefined}>
+    <header className="synth-card-head">
+      {on ? <Toggle ctx={ctx} param={on} label={title} /> : <strong>{title}</strong>}
+      {extra}
+    </header>
+    {children}
+  </section>;
+}
+
+function Knobs({ children }: { children: React.ReactNode }) { return <div className="synth-knobs">{children}</div>; }
+
+/** Bipolar matrix amount: preview while dragging, one parameter write on release. */
+function AmountSlider({ ctx, param }: { ctx: DeviceContext; param?: Param }) {
+  const [draft, setDraft] = useState<number | null>(null);
+  if (!param) return null;
+  const value = draft ?? valueOf(param);
+  const commit = () => { if (draft !== null) { void ctx.set(param, normalize(param, draft)); setDraft(null); } };
+  return <div className="synth-amount" onContextMenu={(event) => ctx.menu?.(event, param)} title={`${param.name}：${Math.round(value * 100)}%（双击归零）`}>
+    <div className="track">
+      <i style={{ left: `${50 + Math.min(0, value) * 50}%`, width: `${Math.abs(value) * 50}%` }} className={value < 0 ? "neg" : ""} />
+      <input type="range" min={-1} max={1} step={.005} value={value} aria-label={param.name} disabled={!!param.macroId}
+        onChange={(event) => setDraft(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}
+        onDoubleClick={() => { setDraft(null); void ctx.set(param, normalize(param, 0)); }} />
+    </div>
+    <output>{value > 0 ? "+" : ""}{Math.round(value * 100)}%</output>
+  </div>;
+}
+
+/** Curve stroke with a soft glow and a fill fading towards the baseline. */
+function glowStroke(g: CanvasRenderingContext2D, colour: string, width = 2) {
+  g.save();
+  g.strokeStyle = colour; g.lineWidth = width; g.shadowColor = colour; g.shadowBlur = 6; g.lineJoin = "round";
+  g.stroke();
+  g.restore();
+}
+function fadeFill(g: CanvasRenderingContext2D, colour: string, top: number, bottom: number, alpha = .28) {
+  const gradient = g.createLinearGradient(0, top, 0, bottom);
+  gradient.addColorStop(0, colour); gradient.addColorStop(1, "transparent");
+  g.save(); g.globalAlpha = alpha; g.fillStyle = gradient; g.fill(); g.restore();
+}
+
+// ---------------- oscillators ----------------
+function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext; p: Lookup; index: number; telemetry: BuiltinTelemetry; big?: boolean }) {
+  const k = OSC[index];
+  const drag = useDisplayDrag(ctx);
+  const position = drag.view(p(`${k}.position`));
+  const table = choiceIndex(p(`${k}.table`)), warp = choiceIndex(p(`${k}.warp`));
+  const x = valueOf(position), amount = valueOf(p(`${k}.warpAmount`));
+  const customName = telemetry.userTables?.[index];
+  const frames = useWavetableFrames(ctx.plugin, table, index, customName);
+  const [dropping, setDropping] = useState(false);
+  const hostShape = telemetry.oscillatorShapes?.[index];
+  const shape = useMemo(() => drag.dragging || !hostShape?.length ? warpedShape(table, x, warp, amount, 128) : hostShape,
+    [drag.dragging, hostShape, table, x, warp, amount]);
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, k);
+    const rows = frames ?? [];
+    const depth = Math.min(big ? 46 : 28, h * .36), skew = Math.min(big ? 70 : 40, w * .16);
+    // Stacked frames recede to the upper right; the ones near the scan position light up.
+    rows.forEach((row, f) => {
+      const t = f / Math.max(1, rows.length - 1), ox = t * skew, oy = (1 - t) * depth;
+      const distance = Math.abs(t - x);
+      g.strokeStyle = distance < .5 / Math.max(1, rows.length - 1) ? colour : paint(g, "--dev-grid-strong");
+      g.globalAlpha = distance < .5 / Math.max(1, rows.length - 1) ? .9 : .35 + .35 * (1 - t);
+      g.lineWidth = 1;
+      if (tracePath(g, row.map((v, i): [number, number] => [ox + i / row.length * (w - skew - 6), oy + (h - depth) / 2 + 4 - v * (h - depth) * .3]))) g.stroke();
+    });
+    g.globalAlpha = 1;
+    const top = 6, plot = h - 12, mid = top + plot / 2;
+    const points = shape.map((v, i): [number, number] => [i / (shape.length - 1) * w, mid - v * plot * .42]);
+    if (tracePath(g, points)) {
+      glowStroke(g, colour, big ? 2.2 : 2);
+      g.lineTo(w, mid); g.lineTo(0, mid); g.closePath(); fadeFill(g, colour, top, mid, .22);
+    }
+    g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
+    g.fillText(`${Math.round(x * 100)}%`, w - 30, h - 4);
+    if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 4, 10);
+  }), { signature: () => [shape, frames, x, table, customName, big] });
+  const dragPosition = (event: React.PointerEvent) => {
+    const param = p(`${k}.position`); if (!param) return;
+    const start = valueOf(param);
+    drag.begin(event, [param], (_dx, dy, fine) => [normalize(param, start - dy / (fine ? 600 : 120))]);
+  };
+  const knob = (id: string, label: string, extra?: { scale?: "log"; bipolar?: boolean }) =>
+    <DeviceKnob ctx={ctx} param={id === "position" ? position : p(`${k}.${id}`)} label={label} size="s" color={toneVar(k)} {...extra} />;
+  return <Card title={`振荡器 ${k.toUpperCase()}`} on={p(`${k}.on`)} ctx={ctx} className={big ? "osc big" : "fixed"} tone={k}
+    extra={<><Choice ctx={ctx} param={p(`${k}.table`)} title="波表" /><Choice ctx={ctx} param={p(`${k}.warp`)} title="扭曲模式" narrow />
+      <Choice ctx={ctx} param={p(`${k}.route`)} title="输出到" narrow /></>}>
+    <div className={"dev-display synth-wave drag-y" + (dropping ? " dropping" : "")} onPointerDown={dragPosition}
+      aria-label={`振荡器 ${k.toUpperCase()} 波表，上下拖动扫描位置，拖入音频生成自定义波表`}
+      onDoubleClick={() => { const param = p(`${k}.position`); if (param?.defaultValue !== undefined) void ctx.set(param, normalize(param, param.defaultValue)); }}
+      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
+      onDragLeave={() => setDropping(false)}
+      onDrop={(event) => { event.preventDefault(); setDropping(false); const file = event.dataTransfer.files[0]; if (file) void importWavetable(ctx, k, file); }}>
+      <canvas ref={canvas} />
+      {(warp === 7 || warp === 8) && <div className="synth-fm-source" onPointerDown={(event) => event.stopPropagation()}>
+        <Choice ctx={ctx} param={p(`${k}.fmSource`)} label={warp === 7 ? "调频来源" : "环调来源"} /></div>}
+      <button type="button" className="synth-import" title="把一段音频转换成这个振荡器的自定义波表（也可以直接拖入）"
+        onPointerDown={(event) => event.stopPropagation()} onClick={() => void importWavetable(ctx, k, null)}>导入</button>
+    </div>
+    <Knobs>
+      {knob("position", "位置")}{knob("warpAmount", "扭曲量")}{knob("octave", "八度", { bipolar: true })}
+      {knob("semi", "半音", { bipolar: true })}{knob("fine", "微调", { bipolar: true })}{knob("level", "音量")}
+      {knob("unison", "齐奏")}{knob("detune", "失谐")}{knob("blend", "混合")}
+      {knob("width", "宽度")}{knob("pan", "声像", { bipolar: true })}{knob("randomPhase", "随机相位")}
+    </Knobs>
+  </Card>;
+}
+
+function SubNoiseCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
+  return <div className="synth-stack">
+    <Card title="次振荡器" on={p("sub.on")} ctx={ctx} tone="sub" className="sub"
+      extra={<><Choice ctx={ctx} param={p("sub.shape")} title="波形" narrow /><Choice ctx={ctx} param={p("sub.route")} title="输出到" narrow /></>}>
+      <Knobs>
+        <DeviceKnob ctx={ctx} param={p("sub.octave")} label="八度" size="s" color={toneVar("sub")} />
+        <DeviceKnob ctx={ctx} param={p("sub.level")} label="音量" size="s" color={toneVar("sub")} />
+        <DeviceKnob ctx={ctx} param={p("sub.pan")} label="声像" size="s" bipolar color={toneVar("sub")} />
+      </Knobs>
+    </Card>
+    <Card title="噪声" on={p("noise.on")} ctx={ctx} tone="noise" className="sub"
+      extra={<><Choice ctx={ctx} param={p("noise.type")} title="噪声类型" narrow /><Choice ctx={ctx} param={p("noise.route")} title="输出到" narrow /></>}>
+      <Knobs>
+        <DeviceKnob ctx={ctx} param={p("noise.color")} label="音色" size="s" bipolar color={toneVar("noise")} />
+        <DeviceKnob ctx={ctx} param={p("noise.level")} label="音量" size="s" color={toneVar("noise")} />
+        <DeviceKnob ctx={ctx} param={p("noise.pan")} label="声像" size="s" bipolar color={toneVar("noise")} />
+      </Knobs>
+    </Card>
+  </div>;
+}
+
+// ---------------- filters ----------------
+function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; index: number; big?: boolean }) {
+  const k = `f${index + 1}`;
+  const drag = useDisplayDrag(ctx);
+  const cutoff = drag.view(p(`${k}.cutoff`)), resonance = drag.view(p(`${k}.resonance`));
+  const type = choiceIndex(p(`${k}.type`)), fc = valueOf(cutoff, 1000), q = valueOf(resonance, .1);
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, "filter");
+    const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - db / 30 * (h / 2 - 6);
+    for (const f of [100, 1000, 10000]) {
+      g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke();
+      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x(f) + 3, h - 4);
+    }
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(y(0)) + .5); g.lineTo(w, Math.round(y(0)) + .5); g.stroke();
+    const points: [number, number][] = [];
+    for (let i = 0; i <= 200; i++) { const f = logValue(i / 200, 20, 20000); points.push([x(f), Math.max(2, Math.min(h - 2, y(filterResponseDb(type, fc, q, f))))]); }
+    if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, h); g.lineTo(0, h); g.closePath(); fadeFill(g, colour, 0, h, .3); }
+    g.save(); g.fillStyle = colour; g.shadowColor = colour; g.shadowBlur = 8;
+    g.beginPath(); g.arc(x(fc), y(Math.min(24, filterResponseDb(type, fc, q, fc))), 4.5, 0, Math.PI * 2); g.fill(); g.restore();
+  }), { signature: () => [type, fc, q] });
+  const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
+    const cp = p(`${k}.cutoff`), rp = p(`${k}.resonance`); if (!cp || !rp) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const start = logPosition(valueOf(cp), 20, 20000), startQ = valueOf(rp);
+    drag.begin(event, [cp, rp], (dx, dy, fine) => [normalize(cp, logValue(start + dx / rect.width * (fine ? .2 : 1), 20, 20000)),
+      normalize(rp, startQ - dy / rect.height * (fine ? .2 : 1))]);
+  };
+  const colour = toneVar("filter");
+  return <Card title={`滤波器 ${index + 1}`} on={p(`${k}.on`)} ctx={ctx} wide tone="filter" className={big ? "filter big" : undefined}
+    extra={<>{index === 1 && <span className="synth-routing-inline" title="两个滤波器并联（各自处理后相加）或串联（滤波1 → 滤波2）">
+        <Segmented ctx={ctx} param={p("filterRouting")} ariaLabel="滤波连接" /></span>}
+      <Choice ctx={ctx} param={p(`${k}.fmSource`)} title="音频调制来源" narrow /><Choice ctx={ctx} param={p(`${k}.type`)} /></>}>
+    <div className="synth-filter-body">
+      <div className="dev-display synth-curve drag-x" onPointerDown={dragCurve} aria-label={`滤波器 ${index + 1} 响应：左右拖动截止频率，上下拖动共振`}>
+        <canvas ref={canvas} />
+        <span className="dev-tag">{fc >= 1000 ? `${(fc / 1000).toFixed(2)} kHz` : `${Math.round(fc)} Hz`} · 共振 {Math.round(q * 100)}%</span>
+      </div>
+      <Knobs>
+        <DeviceKnob ctx={ctx} param={cutoff} label="截止" size="s" scale="log" color={colour} />
+        <DeviceKnob ctx={ctx} param={resonance} label="共振" size="s" color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.drive`)} label="驱动" size="s" color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.envAmount`)} label="包络2" size="s" bipolar color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.keytrack`)} label="键位跟踪" size="s" color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.mix`)} label="混合" size="s" color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.fm`)} label="音频调制" size="s" bipolar color={colour} />
+      </Knobs>
+    </div>
+  </Card>;
+}
+
+// ---------------- envelopes ----------------
+function EnvelopeCard({ ctx, p, index, level, compact }: { ctx: DeviceContext; p: Lookup; index: number; level: number; compact?: boolean }) {
+  const k = `env${index + 1}`;
+  const v = (id: string, fallback: number) => valueOf(p(`${k}.${id}`), fallback);
+  const a = v("attack", 2), hd = v("hold", 0), d = v("decay", 300), s = v("sustain", 1), r = v("release", 150), c = v("curve", .5);
+  const gate = Math.max(.25, (a + hd + d) / 1000 * 1.3);
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, "env");
+    const points = envelopeCurve(a, hd, d, s, r, c, gate, 160), total = points[points.length - 1][0];
+    const X = (t: number) => t / total * (w - 8) + 4, Y = (l: number) => h - 6 - l * (h - 14);
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(gate), 0); g.lineTo(X(gate), h); g.stroke(); g.setLineDash([]);
+    if (tracePath(g, points.map(([t, l]): [number, number] => [X(t), Y(l)]))) {
+      glowStroke(g, colour); g.lineTo(X(total), Y(0)); g.lineTo(X(0), Y(0)); g.closePath(); fadeFill(g, colour, 0, h, .3);
+    }
+    if (level > .001) { g.strokeStyle = paint(g, "--dev-gr"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, Y(level)); g.lineTo(w, Y(level)); g.stroke(); }
+  }), { signature: () => [a, hd, d, s, r, c, level.toFixed(3)] });
+  const colour = toneVar("env");
+  return <Card title={index === 0 ? "包络 1 · 音量" : index === 1 ? "包络 2 · 滤波" : "包络 3"} ctx={ctx} tone="env" className={compact ? "env compact" : "env fixed"}>
+    <div className="dev-display synth-env" aria-label={`包络 ${index + 1} 形状`}><canvas ref={canvas} /></div>
+    <Knobs>
+      <DeviceKnob ctx={ctx} param={p(`${k}.attack`)} label="起音" size="s" scale="log" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.hold`)} label="保持" size="s" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.decay`)} label="衰减" size="s" scale="log" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.sustain`)} label="延音" size="s" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.release`)} label="释放" size="s" scale="log" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.curve`)} label="曲线" size="s" color={colour} />
+    </Knobs>
+  </Card>;
+}
+
+// ---------------- LFOs ----------------
+const CUSTOM_LFO = 7;
+const STARTER: CurvePoint[] = [[0, 0, 0], [.25, 1, 0], [.75, -1, 0], [1, 0, 0]];
+
+function LfoCard({ ctx, p, index, value, phase, stored, tabs }: {
+  ctx: DeviceContext; p: Lookup; index: number; value: number; phase: number; stored: CurvePoint[] | null | undefined;
+  /** Window layout: one card with LFO 1-4 tabs. */ tabs?: { select: (index: number) => void };
+}) {
+  const k = `lfo${index + 1}`;
+  const shape = choiceIndex(p(`${k}.shape`)), synced = valueOf(p(`${k}.sync`)) >= .5;
+  const custom = shape === CUSTOM_LFO;
+  const [draft, setDraft] = useState<CurvePoint[] | null>(null);
+  const points = draft ?? (stored?.length ? stored : STARTER);
+  const at = (x: number) => custom ? curveValue(points, x) : lfoValue(shape, Math.min(.9999, x));
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, "lfo");
+    const Y = (v: number) => h / 2 - v * (h / 2 - 6);
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(h / 2) + .5); g.lineTo(w, Math.round(h / 2) + .5); g.stroke();
+    if (tracePath(g, Array.from({ length: 241 }, (_, i): [number, number] => [i / 240 * w, Y(at(i / 240))]))) {
+      glowStroke(g, colour); g.lineTo(w, h / 2); g.lineTo(0, h / 2); g.closePath(); fadeFill(g, colour, 0, h / 2, .2);
+    }
+    if (custom) {
+      g.fillStyle = colour;
+      for (const [x, y] of points) { g.beginPath(); g.arc(x * w, Y(y), 3.5, 0, Math.PI * 2); g.fill(); }
+    }
+    g.save(); g.fillStyle = paint(g, "--dev-gr"); g.shadowColor = paint(g, "--dev-gr"); g.shadowBlur = 8;
+    g.beginPath(); g.arc(phase * w, Y(value), 4, 0, Math.PI * 2); g.fill(); g.restore();
+  }), { signature: () => [shape, phase.toFixed(3), value.toFixed(3), JSON.stringify(points)] });
+  const commit = (next: CurvePoint[]) => void cmd("plugin.synth_lfo_shape", { instanceId: ctx.plugin.id, lfo: index + 1,
+    points: next.map(([x, y, bend = 0]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4, Math.round(bend * 1e4) / 1e4]) })
+    .then(() => ctx.reload()).catch(report).finally(() => setDraft(null));
+  const locate = (event: React.MouseEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    // On the window's convex CRT glass, map the pointer back through the barrel distortion.
+    const [px, py] = isCrt(event.currentTarget) ? crtSource(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
+      : [event.clientX - rect.left, event.clientY - rect.top];
+    const x = px / rect.width, y = 1 - 2 * (py - 6) / (rect.height - 12);
+    const near = points.findIndex(([px, py]) => Math.abs(px - x) * rect.width < 7 && Math.abs(py - y) * (rect.height - 12) / 2 < 7);
+    return { rect, x: Math.max(0, Math.min(1, x)), y: Math.max(-1, Math.min(1, y)), near };
+  };
+  /** Drag a point (x stays between its neighbours); Shift-drag a segment to bend it. */
+  const edit = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!custom || event.button !== 0) return;
+    const { rect, x, near } = locate(event);
+    const start = points.map((point) => [...point] as CurvePoint);
+    if (near < 0 && !event.shiftKey) return;
+    event.preventDefault();
+    let latest = start;
+    const segment = Math.max(0, start.findIndex((_point, i) => i + 1 < start.length && start[i + 1][0] >= x));
+    dragPointer(event, (dx, dy) => {
+      latest = start.map((point) => [...point] as CurvePoint);
+      if (near >= 0) {
+        const lo = near === 0 ? 0 : start[near - 1][0], hi = near === start.length - 1 ? 1 : start[near + 1][0];
+        latest[near][0] = near === 0 ? 0 : near === start.length - 1 ? 1 : Math.max(lo, Math.min(hi, start[near][0] + dx / rect.width));
+        latest[near][1] = Math.max(-1, Math.min(1, start[near][1] - dy / ((rect.height - 12) / 2)));
+      } else {
+        latest[segment][2] = Math.max(-1, Math.min(1, (start[segment][2] ?? 0) + dy / 60));
+      }
+      setDraft(latest);
+    }, () => commit(latest), () => setDraft(null));
+  };
+  const toggle = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!custom) return;
+    const { x, y, near } = locate(event);
+    if (near >= 0) { if (points.length > 2 && near > 0 && near < points.length - 1) commit(points.filter((_, i) => i !== near)); return; }
+    const next = [...points, [x, y, 0] as CurvePoint].sort((a, b) => a[0] - b[0]);
+    commit(next);
+  };
+  const colour = toneVar("lfo");
+  const title = tabs ? "LFO" : `LFO ${index + 1}`;
+  return <Card title={title} ctx={ctx} tone="lfo" className={tabs ? "lfo tabbed" : "narrow"}
+    extra={<>{tabs && <div className="dev-seg synth-lfo-tabs" role="tablist" aria-label="选择 LFO">
+      {[0, 1, 2, 3].map((n) => <button key={n} type="button" role="tab" aria-pressed={n === index} aria-selected={n === index}
+        onClick={() => tabs.select(n)}>{n + 1}</button>)}</div>}<Choice ctx={ctx} param={p(`${k}.shape`)} /></>}>
+    <div className={"dev-display synth-lfo" + (custom ? " editable" : "")} onPointerDown={edit} onDoubleClick={toggle}
+      aria-label={custom ? `LFO ${index + 1} 自定义波形：拖动点、双击添加或删除点、按住 Shift 上下拖动线段改变弯曲` : `LFO ${index + 1} 波形`}
+      title={custom ? "拖动点 · 双击添加/删除点 · Shift+拖动线段改变弯曲" : undefined}><canvas ref={canvas} /></div>
+    <div className="synth-row">
+      <Segmented ctx={ctx} param={p(`${k}.mode`)} />
+      <Toggle ctx={ctx} param={p(`${k}.sync`)} label="同步" />
+      {synced && <Choice ctx={ctx} param={p(`${k}.division`)} />}
+      {tabs && <Knobs>
+        {!synced && <DeviceKnob ctx={ctx} param={p(`${k}.rate`)} label="速率" size="s" scale="log" color={colour} />}
+        <DeviceKnob ctx={ctx} param={p(`${k}.phase`)} label="相位" size="s" color={colour} />
+        <DeviceKnob ctx={ctx} param={p(`${k}.fade`)} label="淡入" size="s" color={colour} />
+      </Knobs>}
+    </div>
+    {!tabs && <Knobs>
+      {!synced && <DeviceKnob ctx={ctx} param={p(`${k}.rate`)} label="速率" size="s" scale="log" color={colour} />}
+      <DeviceKnob ctx={ctx} param={p(`${k}.phase`)} label="相位" size="s" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.fade`)} label="淡入" size="s" color={colour} />
+    </Knobs>}
+  </Card>;
+}
+
+// ---------------- matrix ----------------
+function MatrixRow({ ctx, p, slot }: { ctx: DeviceContext; p: Lookup; slot: number }) {
+  const k = `m${slot + 1}`;
+  const active = choiceIndex(p(`${k}.source`)) > 0 && choiceIndex(p(`${k}.target`)) > 0 && Math.abs(valueOf(p(`${k}.amount`))) > 1e-4;
+  return <div className={"synth-matrix-row" + (active ? " active" : "")}>
+    <span className="n">{slot + 1}</span>
+    <Choice ctx={ctx} param={p(`${k}.source`)} />
+    <Choice ctx={ctx} param={p(`${k}.via`)} title="辅助来源（相乘）" />
+    <span className="arrow">→</span>
+    <Choice ctx={ctx} param={p(`${k}.target`)} />
+    <AmountSlider ctx={ctx} param={p(`${k}.amount`)} />
+  </div>;
+}
+
+// ---------------- tuning ----------------
+function TuningCard({ ctx, tuning }: { ctx: DeviceContext; tuning: BuiltinTelemetry["tuning"] }) {
+  const [dropping, setDropping] = useState(false);
+  const apply = (params: Record<string, unknown>) => void cmd("plugin.synth_tuning", { instanceId: ctx.plugin.id, ...params })
+    .then(() => ctx.reload()).catch(report);
+  const drop = async (event: React.DragEvent) => {
+    event.preventDefault(); setDropping(false);
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    if (!/\.scl$/i.test(file.name)) { report(new Error("请拖入 Scala 音阶文件（.scl）")); return; }
+    apply({ scala: await file.text() });
+  };
+  const edo = tuning?.name?.match(/^(\d+)-EDO$/)?.[1];
+  return <Card title="调律" ctx={ctx}>
+    <div className={"synth-tuning" + (dropping ? " dropping" : "")} onDragOver={(event) => { event.preventDefault(); setDropping(true); }}
+      onDragLeave={() => setDropping(false)} onDrop={(event) => void drop(event)} title="拖入 Scala 音阶文件（.scl）">
+      <strong>{tuning ? tuning.name : "12 平均律"}</strong>
+      <small>{tuning ? `${tuning.degrees} 级 · 根音 ${tuning.rootNote} = ${Number(tuning.rootFrequency).toFixed(2)} Hz` : "拖入 .scl 音阶文件或选择等分律"}</small>
+    </div>
+    <div className="dev-seg" role="group" aria-label="快速调律">
+      {[12, 19, 24, 31, 53].map((n) => <button key={n} type="button" aria-pressed={n === 12 ? !tuning : edo === String(n)}
+        onClick={() => apply(n === 12 ? { clear: true } : { edo: n })}>{n === 12 ? "12 平均" : `${n}-EDO`}</button>)}
+    </div>
+  </Card>;
+}
+
+// ---------------- FX chain ----------------
+const FX_UNITS = { dist: "失真", comp: "多段压缩", eq: "均衡", chorus: "合唱", phaser: "移相", delay: "延迟", reverb: "混响" } as const;
+type FxUnit = keyof typeof FX_UNITS;
+const DEFAULT_ORDER: FxUnit[] = ["dist", "comp", "eq", "chorus", "phaser", "delay", "reverb"];
+
+/** The processing order as draggable chips (drag one onto another to move it; arrows for the keyboard). */
+function FxOrderStrip({ ctx, p, order, changed }: { ctx: DeviceContext; p: Lookup; order: FxUnit[]; changed: () => void }) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  const save = (next: FxUnit[]) => void cmd("plugin.synth_fx_order", { instanceId: ctx.plugin.id, order: next })
+    .then(changed).catch(report);
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= order.length) return;
+    const next = [...order];
+    const [unit] = next.splice(from, 1);
+    next.splice(to, 0, unit);
+    save(next);
+  };
+  return <div className="synth-fx-order" role="list" aria-label="效果顺序（拖动排序）">
+    <span className="synth-fx-order-label">信号顺序</span>
+    {order.map((unit, index) => {
+      const on = valueOf(p(`${unit}.on`)) >= .5;
+      return <span key={unit} role="listitem" className={"synth-fx-chip" + (on ? " on" : "") + (dragging === index ? " dragging" : "")}
+        draggable onDragStart={(event) => { setDragging(index); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", unit); }}
+        onDragEnd={() => setDragging(null)} onDragOver={(event) => { if (dragging !== null) event.preventDefault(); }}
+        onDrop={(event) => { event.preventDefault(); if (dragging !== null) move(dragging, index); setDragging(null); }}
+        title="拖动改变处理顺序">
+        <I.Grip size={10} />
+        <button type="button" className="synth-fx-step" aria-label={`${FX_UNITS[unit]} 前移`} disabled={index === 0} onClick={() => move(index, index - 1)}>‹</button>
+        <b>{index + 1}</b>{FX_UNITS[unit]}
+        <button type="button" className="synth-fx-step" aria-label={`${FX_UNITS[unit]} 后移`} disabled={index === order.length - 1} onClick={() => move(index, index + 1)}>›</button>
+        {index < order.length - 1 && <i className="synth-fx-arrow" aria-hidden>→</i>}
+      </span>;
+    })}
+    {order.join() !== DEFAULT_ORDER.join() && <button type="button" className="btn flat small" onClick={() => void cmd("plugin.synth_fx_order",
+      { instanceId: ctx.plugin.id, reset: true }).then(changed).catch(report)}>恢复默认顺序</button>}
+  </div>;
+}
+
+function EqCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: boolean }) {
+  const v = (id: string, fallback: number) => valueOf(p(`eq.${id}`), fallback);
+  const eq = { lowFreq: v("lowFreq", 120), lowGain: v("lowGain", 0), midFreq: v("midFreq", 1000), midGain: v("midGain", 0), midQ: v("midQ", .9),
+    highFreq: v("highFreq", 6000), highGain: v("highGain", 0) };
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, "filter");
+    const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - db / 20 * (h / 2 - 4);
+    for (const f of [100, 1000, 10000]) { g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke(); }
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(y(0)) + .5); g.lineTo(w, Math.round(y(0)) + .5); g.stroke();
+    const points = Array.from({ length: 161 }, (_, i): [number, number] => { const f = logValue(i / 160, 20, 20000); return [x(f), y(eqResponseDb(eq, f))]; });
+    if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, y(0)); g.lineTo(0, y(0)); g.closePath(); fadeFill(g, colour, 0, h, .25); }
+    for (const [f, gain] of [[eq.lowFreq, eq.lowGain], [eq.midFreq, eq.midGain], [eq.highFreq, eq.highGain]] as const) {
+      g.fillStyle = colour; g.beginPath(); g.arc(x(f), y(gain / (f === eq.midFreq ? 1 : 2)), 3.5, 0, Math.PI * 2); g.fill();
+    }
+  }), { signature: () => Object.values(eq) });
+  return <Card title="均衡" on={p("eq.on")} ctx={ctx} tone="filter" className={"fx-unit eq" + (big ? " big" : "")}>
+    <div className="dev-display synth-fx-display" aria-label="均衡响应"><canvas ref={canvas} /></div>
+    <Knobs>
+      <DeviceKnob ctx={ctx} param={p("eq.lowFreq")} label="低频" size="s" scale="log" />
+      <DeviceKnob ctx={ctx} param={p("eq.lowGain")} label="低增益" size="s" bipolar />
+      <DeviceKnob ctx={ctx} param={p("eq.midFreq")} label="中频" size="s" scale="log" />
+      <DeviceKnob ctx={ctx} param={p("eq.midGain")} label="中增益" size="s" bipolar />
+      <DeviceKnob ctx={ctx} param={p("eq.midQ")} label="中频 Q" size="s" scale="log" />
+      <DeviceKnob ctx={ctx} param={p("eq.highFreq")} label="高频" size="s" scale="log" />
+      <DeviceKnob ctx={ctx} param={p("eq.highGain")} label="高增益" size="s" bipolar />
+    </Knobs>
+  </Card>;
+}
+
+function CompressorCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: boolean }) {
+  const up = valueOf(p("comp.upward"), .7), down = valueOf(p("comp.downward"), 1), depth = valueOf(p("comp.depth"), .7);
+  const canvas = useCanvas(crt((g, w, h) => {
+    const colour = toneHex(g, "fx");
+    const X = (db: number) => (db + 72) / 72 * w, Y = (db: number) => h - (db + 72) / 72 * h;
+    for (const db of [-24, -36]) {
+      g.strokeStyle = paint(g, "--dev-grid-strong"); g.setLineDash([2, 3]);
+      g.beginPath(); g.moveTo(X(db), 0); g.lineTo(X(db), h); g.stroke(); g.setLineDash([]);
+    }
+    g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
+    const points = Array.from({ length: 145 }, (_, i): [number, number] => { const input = -72 + i * .5; return [X(input), Y(Math.max(-72, Math.min(0, ottCurveDb(input, up, down, depth))))]; });
+    if (tracePath(g, points)) glowStroke(g, colour);
+    g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText("输入 →", w - 40, h - 4); g.fillText("下压", X(-24) + 3, 10); g.fillText("上压", X(-36) - 26, 10);
+  }), { signature: () => [up, down, depth] });
+  return <Card title="多段压缩" on={p("comp.on")} ctx={ctx} tone="fx" className={"fx-unit comp" + (big ? " big" : "")}>
+    <div className="dev-display synth-fx-display" aria-label="三段压缩的静态曲线（单段）"><canvas ref={canvas} /></div>
+    <Knobs>
+      <DeviceKnob ctx={ctx} param={p("comp.depth")} label="深度" size="s" />
+      <DeviceKnob ctx={ctx} param={p("comp.upward")} label="上压" size="s" />
+      <DeviceKnob ctx={ctx} param={p("comp.downward")} label="下压" size="s" />
+      <DeviceKnob ctx={ctx} param={p("comp.time")} label="时间" size="s" scale="log" />
+      <DeviceKnob ctx={ctx} param={p("comp.gain")} label="输出" size="s" bipolar />
+    </Knobs>
+  </Card>;
+}
+
+function FxUnitCard({ unit, ctx, p, big }: { unit: FxUnit; ctx: DeviceContext; p: Lookup; big?: boolean }) {
+  if (unit === "eq") return <EqCard ctx={ctx} p={p} big={big} />;
+  if (unit === "comp") return <CompressorCard ctx={ctx} p={p} big={big} />;
+  const knob = (id: string, label: string, scale?: "log") => <DeviceKnob ctx={ctx} param={p(`${unit}.${id}`)} label={label} size="s" scale={scale} />;
+  const className = "fx-unit " + unit + (big ? " big" : "");
+  if (unit === "dist") return <Card title="失真" on={p("dist.on")} ctx={ctx} className={className} extra={<Choice ctx={ctx} param={p("dist.type")} narrow />}>
+    <Knobs>{knob("drive", "驱动")}{knob("mix", "混合")}</Knobs></Card>;
+  if (unit === "chorus") return <Card title="合唱" on={p("chorus.on")} ctx={ctx} className={className}>
+    <Knobs>{knob("rate", "速率", "log")}{knob("depth", "深度")}{knob("mix", "混合")}</Knobs></Card>;
+  if (unit === "phaser") return <Card title="移相" on={p("phaser.on")} ctx={ctx} className={className}>
+    <Knobs>{knob("rate", "速率", "log")}{knob("depth", "深度")}{knob("feedback", "反馈")}{knob("mix", "混合")}</Knobs></Card>;
+  if (unit === "delay") return <Card title="延迟" on={p("delay.on")} ctx={ctx} className={className}
+    extra={<><Toggle ctx={ctx} param={p("delay.sync")} label="同步" /><Toggle ctx={ctx} param={p("delay.pingPong")} label="乒乓" /></>}>
+    <div className="synth-row">{valueOf(p("delay.sync")) >= .5 ? <Choice ctx={ctx} param={p("delay.division")} label="节拍" />
+      : knob("time", "时间", "log")}</div>
+    <Knobs>{knob("feedback", "反馈")}{knob("tone", "音色", "log")}{knob("mix", "混合")}</Knobs></Card>;
+  return <Card title="混响" on={p("reverb.on")} ctx={ctx} className={className}>
+    <Knobs>{knob("size", "大小")}{knob("decay", "衰减", "log")}{knob("damping", "阻尼")}{knob("mix", "混合")}</Knobs></Card>;
+}
+
+function FxPage({ ctx, p, telemetry, refresh, big }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry; refresh: () => void; big?: boolean }) {
+  const order = ((telemetry.fxOrder?.length === 7 ? telemetry.fxOrder : DEFAULT_ORDER) as FxUnit[]).filter((unit) => unit in FX_UNITS);
+  return <div className={"synth-fx" + (big ? " big" : "")}>
+    <FxOrderStrip ctx={ctx} p={p} order={order} changed={() => { refresh(); void ctx.reload(); }} />
+    <div className="synth-fx-units">{order.map((unit) => <FxUnitCard key={unit} unit={unit} ctx={ctx} p={p} big={big} />)}</div>
+  </div>;
+}
+
+// ---------------- FX rack (window) ----------------
+// Like Vital's effects page and Serum's FX rack: the units are full-width rows stacked in processing order (top to
+// bottom), each with its own small display and its knobs; drag a row by its grip (or use ▲▼) to reorder.
+const softClip = (type: number, x: number) => type === 1 ? Math.max(-1, Math.min(1, x)) : type === 2 ? Math.sin(x * Math.PI / 2)
+  : type === 3 ? Math.tanh(x + .2) - Math.tanh(.2) : Math.tanh(x);
+function fxDisplay(unit: FxUnit, v: (id: string, fallback: number) => number) {
+  return (g: CanvasRenderingContext2D, w: number, h: number) => {
+    const colour = paint(g, unit === "eq" ? "--synth-filter" : unit === "reverb" || unit === "delay" ? "--synth-b" : "--synth-fx");
+    const grid = paint(g, "--dev-grid"), strong = paint(g, "--dev-grid-strong");
+    const line = (points: [number, number][], fill = true, base = h) => {
+      if (!tracePath(g, points)) return;
+      glowStroke(g, colour);
+      if (fill) { g.lineTo(points[points.length - 1][0], base); g.lineTo(points[0][0], base); g.closePath(); fadeFill(g, colour, 0, h, .25); }
+    };
+    g.strokeStyle = grid; g.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(Math.round(w * i / 4) + .5, 0); g.lineTo(Math.round(w * i / 4) + .5, h); g.stroke(); }
+    g.strokeStyle = strong; g.beginPath(); g.moveTo(0, Math.round(h / 2) + .5); g.lineTo(w, Math.round(h / 2) + .5); g.stroke();
+    if (unit === "dist") {
+      const type = Math.round(v("dist.type", 0)), gain = 10 ** (v("dist.drive", 12) / 20), mix = v("dist.mix", 1), comp = gain ** -.4;
+      line(Array.from({ length: 121 }, (_, i): [number, number] => {
+        const x = i / 60 - 1;
+        let y = type >= 4 ? (type === 4 ? Math.round(x * 2 ** (16 - v("dist.drive", 12) / 36 * 14) ) / 2 ** (16 - v("dist.drive", 12) / 36 * 14) : x)
+          : softClip(type, x * gain) * comp;
+        y = x + mix * (y - x);
+        return [i / 120 * w, h / 2 - y * (h / 2 - 5)];
+      }), false);
+    } else if (unit === "comp") {
+      const up = v("comp.upward", .7), down = v("comp.downward", 1), depth = v("comp.depth", .7);
+      g.setLineDash([2, 3]); g.strokeStyle = strong;
+      for (const db of [-24, -36]) { const x = (db + 72) / 72 * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+      g.setLineDash([]);
+      line(Array.from({ length: 145 }, (_, i): [number, number] => { const input = -72 + i * .5;
+        return [(input + 72) / 72 * w, h - (Math.max(-72, Math.min(0, ottCurveDb(input, up, down, depth))) + 72) / 72 * h]; }), false);
+    } else if (unit === "eq") {
+      const eq = { lowFreq: v("eq.lowFreq", 120), lowGain: v("eq.lowGain", 0), midFreq: v("eq.midFreq", 1000), midGain: v("eq.midGain", 0),
+        midQ: v("eq.midQ", .9), highFreq: v("eq.highFreq", 6000), highGain: v("eq.highGain", 0) };
+      line(Array.from({ length: 161 }, (_, i): [number, number] => { const f = logValue(i / 160, 20, 20000);
+        return [i / 160 * w, h / 2 - eqResponseDb(eq, f) / 20 * (h / 2 - 4)]; }), true, h / 2);
+    } else if (unit === "chorus" || unit === "phaser") {
+      if (unit === "chorus") {
+        const depth = v("chorus.depth", .5);
+        for (const [offset, alpha] of [[0, 1], [.25, .55]] as const) {
+          g.globalAlpha = alpha;
+          line(Array.from({ length: 121 }, (_, i): [number, number] => [i / 120 * w, h / 2 - Math.sin(2 * Math.PI * (i / 120 * 2 + offset)) * depth * (h / 2 - 6)]), false);
+        }
+        g.globalAlpha = 1;
+      } else {
+        const depth = v("phaser.depth", .6), mix = v("phaser.mix", .5), f0 = 150 * 2 ** (depth * 3.5);
+        line(Array.from({ length: 161 }, (_, i): [number, number] => {
+          const f = logValue(i / 160, 20, 20000), phase = 6 * -2 * Math.atan(f / f0);
+          const re = 1 - mix + mix * Math.cos(phase), im = mix * Math.sin(phase);
+          return [i / 160 * w, 6 + (1 - Math.hypot(re, im)) * (h - 12)];
+        }), true, 0);
+      }
+    } else if (unit === "delay") {
+      const feedback = v("delay.feedback", .35), pingPong = v("delay.pingPong", 1) >= .5;
+      g.fillStyle = colour;
+      for (let n = 0; n < 9; n++) {
+        const level = n === 0 ? 1 : feedback ** n, x = 8 + n * (w - 16) / 8, top = h - 6 - level * (h - 14);
+        g.globalAlpha = .35 + .65 * level;
+        g.fillRect(x - 3, pingPong && n % 2 ? (h + top) / 2 : top, 6, pingPong && n % 2 ? (h - 6 - top) / 2 : h - 6 - top);
+      }
+      g.globalAlpha = 1;
+    } else {
+      const decay = v("reverb.decay", 2.5), size = v("reverb.size", .6), seconds = Math.max(4, decay * 1.6);
+      line(Array.from({ length: 161 }, (_, i): [number, number] => {
+        const t = i / 160 * seconds, attack = Math.min(1, t / (.02 + size * .08));
+        return [i / 160 * w, h - 4 - attack * 10 ** (-3 * t / decay) * (h - 10)];
+      }));
+    }
+  };
+}
+
+function FxDisplay({ unit, p }: { unit: FxUnit; p: Lookup }) {
+  const v = (id: string, fallback: number) => valueOf(p(id), fallback);
+  const ids = { dist: ["dist.type", "dist.drive", "dist.mix"], comp: ["comp.upward", "comp.downward", "comp.depth"],
+    eq: ["eq.lowFreq", "eq.lowGain", "eq.midFreq", "eq.midGain", "eq.midQ", "eq.highFreq", "eq.highGain"],
+    chorus: ["chorus.depth"], phaser: ["phaser.depth", "phaser.mix"], delay: ["delay.feedback", "delay.pingPong"],
+    reverb: ["reverb.decay", "reverb.size"] }[unit];
+  const canvas = useCanvas(crt(fxDisplay(unit, v)), { signature: () => ids.map((id) => v(id, 0)) });
+  return <div className="dev-display synth-fx-row-display" aria-label={`${FX_UNITS[unit]} 显示`}><canvas ref={canvas} /></div>;
+}
+
+function FxRowControls({ unit, ctx, p }: { unit: FxUnit; ctx: DeviceContext; p: Lookup }) {
+  const knob = (id: string, label: string, extra?: { scale?: "log"; bipolar?: boolean }) =>
+    <DeviceKnob ctx={ctx} param={p(`${unit}.${id}`)} label={label} size="m" {...extra} />;
+  if (unit === "dist") return <><Choice ctx={ctx} param={p("dist.type")} label="类型" />{knob("drive", "驱动")}{knob("mix", "混合")}</>;
+  if (unit === "comp") return <>{knob("depth", "深度")}{knob("upward", "上压")}{knob("downward", "下压")}{knob("time", "时间", { scale: "log" })}{knob("gain", "输出", { bipolar: true })}</>;
+  if (unit === "eq") return <>{knob("lowFreq", "低频", { scale: "log" })}{knob("lowGain", "低增益", { bipolar: true })}{knob("midFreq", "中频", { scale: "log" })}
+    {knob("midGain", "中增益", { bipolar: true })}{knob("midQ", "中频 Q", { scale: "log" })}{knob("highFreq", "高频", { scale: "log" })}{knob("highGain", "高增益", { bipolar: true })}</>;
+  if (unit === "chorus") return <>{knob("rate", "速率", { scale: "log" })}{knob("depth", "深度")}{knob("mix", "混合")}</>;
+  if (unit === "phaser") return <>{knob("rate", "速率", { scale: "log" })}{knob("depth", "深度")}{knob("feedback", "反馈")}{knob("mix", "混合")}</>;
+  if (unit === "delay") return <><Toggle ctx={ctx} param={p("delay.sync")} label="同步" /><Toggle ctx={ctx} param={p("delay.pingPong")} label="乒乓" />
+    {valueOf(p("delay.sync")) >= .5 ? <Choice ctx={ctx} param={p("delay.division")} label="节拍" /> : knob("time", "时间", { scale: "log" })}
+    {knob("feedback", "反馈")}{knob("tone", "音色", { scale: "log" })}{knob("mix", "混合")}</>;
+  return <>{knob("size", "大小")}{knob("decay", "衰减", { scale: "log" })}{knob("damping", "阻尼")}{knob("mix", "混合")}</>;
+}
+
+function FxRack({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry; refresh: () => void }) {
+  const order = ((telemetry.fxOrder?.length === 7 ? telemetry.fxOrder : DEFAULT_ORDER) as FxUnit[]).filter((unit) => unit in FX_UNITS);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const save = (next: FxUnit[] | null) => void cmd("plugin.synth_fx_order", next ? { instanceId: ctx.plugin.id, order: next } : { instanceId: ctx.plugin.id, reset: true })
+    .then(() => { refresh(); void ctx.reload(); }).catch(report);
+  const move = (from: number, to: number) => {
+    if (from === to || to < 0 || to >= order.length) return;
+    const next = [...order];
+    const [unit] = next.splice(from, 1);
+    next.splice(to, 0, unit);
+    save(next);
+  };
+  return <div className="synth-fx-rack" role="list" aria-label="效果架：从上到下依次处理，拖动排序">
+    {order.map((unit, index) => {
+      const on = p(`${unit}.on`);
+      return <section key={unit} role="listitem" className={"synth-fx-row" + (valueOf(on) >= .5 ? " on" : " off") + (dragging === index ? " dragging" : "")}
+        onDragOver={(event) => { if (dragging !== null) event.preventDefault(); }}
+        onDrop={(event) => { event.preventDefault(); if (dragging !== null) move(dragging, index); setDragging(null); }}>
+        <div className="synth-fx-row-head">
+          <span className="synth-fx-grip" draggable title="拖动改变处理顺序"
+            onDragStart={(event) => { setDragging(index); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", unit); }}
+            onDragEnd={() => setDragging(null)}><I.Grip size={12} /></span>
+          <b className="synth-fx-index">{index + 1}</b>
+          <Toggle ctx={ctx} param={on} label={FX_UNITS[unit]} />
+          <span className="synth-fx-steps">
+            <button type="button" aria-label={`${FX_UNITS[unit]} 上移`} disabled={index === 0} onClick={() => move(index, index - 1)}>▲</button>
+            <button type="button" aria-label={`${FX_UNITS[unit]} 下移`} disabled={index === order.length - 1} onClick={() => move(index, index + 1)}>▼</button>
+          </span>
+        </div>
+        <FxDisplay unit={unit} p={p} />
+        <div className="synth-fx-row-controls"><FxRowControls unit={unit} ctx={ctx} p={p} /></div>
+      </section>;
+    })}
+    {order.join() !== DEFAULT_ORDER.join() && <button type="button" className="synth-tool synth-fx-reset" onClick={() => save(null)}>恢复默认顺序</button>}
+  </div>;
+}
+
+// ---------------- global page (window) ----------------
+function GlobalPage({ ctx, p, telemetry }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry }) {
+  const voices = telemetry.voices ?? 0, peak = telemetry.peak ?? 0;
+  const peakDb = peak > 0 ? 20 * Math.log10(peak) : -120;
+  const leds = 24, lit = Math.round(Math.max(0, Math.min(1, (peakDb + 48) / 54)) * leds);
+  const knob = (id: string, label: string, bipolar?: boolean) => <DeviceKnob ctx={ctx} param={p(id)} label={label} size="l" bipolar={bipolar} />;
+  return <div className="synth-global">
+    <Card title="发声" ctx={ctx} className="global-voice">
+      <div className="synth-global-row"><span>模式</span><Segmented ctx={ctx} param={p("voiceMode")} /></div>
+      <div className="synth-global-row"><span>MPE</span><Toggle ctx={ctx} param={p("mpe")} label={valueOf(p("mpe")) >= .5 ? "已开启" : "关闭"} /></div>
+      <div className="synth-global-knobs">
+        {knob("polyphony", "复音数")}{knob("glide", "滑音")}{knob("bendRange", "弯音范围")}
+        {knob("velocity", "力度灵敏")}{knob("transpose", "移调", true)}{knob("mpeBendRange", "MPE 弯音")}
+      </div>
+    </Card>
+    <TuningCard ctx={ctx} tuning={telemetry.tuning} />
+    <Card title="输出" ctx={ctx} className="global-output">
+      <div className="synth-global-output">
+        <DeviceKnob ctx={ctx} param={p("master")} label="主音量" size="l" />
+        <div className="synth-global-meter" role="meter" aria-label="输出峰值" aria-valuemin={-48} aria-valuemax={6} aria-valuenow={Math.round(peakDb)}>
+          {Array.from({ length: leds }, (_, i) => <i key={i} className={leds - 1 - i < lit ? (leds - 1 - i >= leds - 3 ? "on hot" : leds - 1 - i >= leds - 6 ? "on warm" : "on") : ""} />)}
+        </div>
+        <div className="synth-global-readouts">
+          <Readout label="峰值" value={formatDb(peakDb)} unit="dB" tone={peak >= 1 ? "over" : peak > .7 ? "warn" : "ok"} />
+          <Readout label="发声数" value={String(voices)} />
+        </div>
+      </div>
+      <div className="synth-global-row"><span>音质</span><Segmented ctx={ctx} param={p("quality")} labels={["标准", "高品质 2x"]} /></div>
+      <small className="synth-note">高品质让振荡器、扭曲和滤波器以两倍采样率运行：混叠更少，CPU 约翻倍；切换时正在发声的音符会重新开始。</small>
+    </Card>
+  </div>;
+}
+
+// ---------------- sound design: presets, random, AI match ----------------
+const lastPreset = new Map<string, string>();
+type PresetEntry = { id: string; category: string; name: string };
+function useSynthPresets(plugin: Plugin) {
+  const revision = useStore((s) => s.session?.presetLibraryRevision ?? 0);
+  const [presets, setPresets] = useState<PresetEntry[]>(() => SYNTH_PRESETS.map(([category, name], i) => ({ id: `factory-${i}`, category, name })));
+  useEffect(() => {
+    if (!backend.native) return;
+    let active = true;
+    void backend.request<{ presets: SoundPreset[] }>("preset.list", { includeFactory: true }).then((r) => {
+      if (!active || !r.ok || !r.result) return;
+      const own = r.result.presets.filter((preset) => preset.kind === "device" && preset.devices[0]?.key === plugin.presetKey);
+      setPresets(own.map((preset) => {
+        const [category, ...rest] = preset.name.split(" · ");
+        return rest.length ? { id: preset.id, category, name: rest.join(" · ") } : { id: preset.id, category: "我的预设", name: preset.name };
+      }));
+    });
+    return () => { active = false; };
+  }, [plugin.presetKey, revision]);
+  return presets;
+}
+
+function PresetBar({ ctx }: { ctx: DeviceContext }) {
+  const presets = useSynthPresets(ctx.plugin);
+  const [, rerender] = useState(0);
+  // Random sounds and matches rename the sound too; the parent re-renders after every reload.
+  const current = lastPreset.get(ctx.plugin.id) ?? "初始化";
+  const index = presets.findIndex((preset) => `${preset.category} · ${preset.name}` === current || preset.name === current);
+  const load = async (preset: PresetEntry) => {
+    if (!backend.native) { useStore.getState().toast(`预览：在桌面程序中载入 ${preset.name}`); }
+    else if (!await cmd("preset.apply", { presetId: preset.id, instanceId: ctx.plugin.id })) return;
+    lastPreset.set(ctx.plugin.id, preset.name);
+    rerender((n) => n + 1);
+    await ctx.reload();
+  };
+  const step = (delta: number) => { if (presets.length) void load(presets[((index < 0 ? 0 : index + delta) + presets.length) % presets.length]); };
+  const browse = (event: React.MouseEvent) => {
+    const items: MenuItem[] = [];
+    let category = "";
+    for (const preset of presets) {
+      if (preset.category !== category) { if (items.length) items.push({ sep: true }); category = preset.category; items.push({ header: category } as MenuItem); }
+      items.push({ label: preset.name, checked: preset.name === current, action: () => void load(preset) });
+    }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, items);
+  };
+  return <div className="synth-preset" role="group" aria-label="音色预设">
+    <button type="button" className="synth-preset-step" aria-label="上一个预设" onClick={() => step(-1)}>‹</button>
+    <button type="button" className="synth-preset-name" onClick={browse} title="浏览出厂与已保存的音色">
+      <small>{index >= 0 ? presets[index].category : "音色"}</small>
+      <span>{current}</span>
+      <I.Chevron size={11} style={{ transform: "rotate(90deg)" }} />
+    </button>
+    <button type="button" className="synth-preset-step" aria-label="下一个预设" onClick={() => step(1)}>›</button>
+  </div>;
+}
+
+const STYLES = [["any", "任意"], ["bass", "贝斯"], ["lead", "主音"], ["pad", "铺底"], ["pluck", "拨弦"], ["keys", "键盘"], ["fx", "音效"]] as const;
+async function randomize(ctx: DeviceContext, params: Record<string, unknown>) {
+  try {
+    await cmd("plugin.synth_randomize", { instanceId: ctx.plugin.id, ...params });
+    lastPreset.set(ctx.plugin.id, "随机音色");
+    await ctx.reload();
+  } catch (error) { report(error); }
+}
+function randomMenu(ctx: DeviceContext, event: React.MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  openMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, [
+    { header: "随机生成（自动平衡音量）" } as MenuItem,
+    ...STYLES.map(([style, label]): MenuItem => ({ label: `新的${label === "任意" ? "" : label}音色`, note: style === "any" ? "风格随机" : undefined,
+      action: () => void randomize(ctx, { style }) })),
+    { sep: true },
+    { label: "轻微变化", note: "保留整体，微调参数（25%）", action: () => void randomize(ctx, { amount: .25 }) },
+    { label: "只换振荡器", action: () => void randomize(ctx, { groups: ["osc"] }) },
+    { label: "只换效果", action: () => void randomize(ctx, { groups: ["fx"] }) },
+    { label: "只换调制", action: () => void randomize(ctx, { groups: ["lfo", "matrix"] }) },
+  ]);
+}
+
+async function startMatch(ctx: DeviceContext, file: File | null, done: () => void) {
+  try {
+    if (file) {
+      if (!isAudioSampleFile(file)) throw new Error("请拖入 WAV、AIFF、FLAC、MP3 或 OGG 音频");
+      await withUploadedSample(file, ({ path }) => cmd("plugin.synth_match", { instanceId: ctx.plugin.id, action: "start", path }));
+    } else {
+      const path = await backend.dialog("import_audio", "选择要模仿的音频（单个音符，最多 3 秒）");
+      if (!path) return;
+      await cmd("plugin.synth_match", { instanceId: ctx.plugin.id, action: "start", path });
+    }
+    done();
+  } catch (error) { report(error); }
+}
+
+function MatchButton({ ctx, telemetry, refresh }: { ctx: DeviceContext; telemetry: BuiltinTelemetry; refresh: () => void }) {
+  const status = telemetry.match;
+  const [dropping, setDropping] = useState(false);
+  const [seen, setSeen] = useState<string | null>(null);
+  const finished = status && !status.running ? `${status.source}:${status.distance}:${status.applied}` : null;
+  useEffect(() => {
+    if (!finished || finished === seen || !status) return;
+    setSeen(finished);
+    if (status.applied) { lastPreset.set(ctx.plugin.id, `匹配：${status.source}`); void ctx.reload(); }
+  }, [finished]);
+  const running = !!status?.running;
+  const label = running ? `匹配中 ${Math.round((status?.progress ?? 0) * 100)}%` : "AI 匹配";
+  const title = status?.error ? `上次匹配失败：${status.error}` : status && !status.running && status.startDistance !== undefined
+    ? `上次：${status.source} · 距离 ${status.startDistance.toFixed(1)} → ${status.distance.toFixed(1)}（起点：${status.startedFrom}）`
+    : "拖入或选择一段单音录音，自动搜索振荡器、滤波和包络来模仿它";
+  return <button type="button" className={"synth-tool" + (running ? " busy" : "") + (dropping ? " dropping" : "")} title={title}
+    style={running ? { "--progress": `${(status?.progress ?? 0) * 100}%` } as React.CSSProperties : undefined}
+    onClick={() => running ? void cmd("plugin.synth_match", { instanceId: ctx.plugin.id, action: "cancel" }).then(refresh) : void startMatch(ctx, null, refresh)}
+    onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
+    onDragLeave={() => setDropping(false)}
+    onDrop={(event) => { event.preventDefault(); setDropping(false); const file = event.dataTransfer.files[0]; if (file) void startMatch(ctx, file, refresh); }}>
+    <I.Wave size={13} />{label}{running && <small>点击取消</small>}
+  </button>;
+}
+
+/** Top bar of the synth window: brand plate, the amber preset screen (with voices and level), tools, macros, output. */
+function SynthHeader({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry; refresh: () => void }) {
+  const voices = telemetry.voices ?? 0, peak = telemetry.peak ?? 0;
+  const peakDb = peak > 0 ? 20 * Math.log10(peak) : -120;
+  const leds = 14, lit = Math.round(Math.max(0, Math.min(1, (peakDb + 48) / 54)) * leds);
+  return <div className="synth-top">
+    <div className="synth-brand" aria-hidden>
+      <b>AFM</b><span>SYNTHESIZER</span>
+      <i className="synth-stripes"><em /><em /><em /></i>
+    </div>
+    <div className="synth-screen">
+      <PresetBar ctx={ctx} />
+      <div className="synth-screen-status" aria-live="off">
+        <span>发声 <b>{voices}</b></span>
+        <span className="synth-leds" role="meter" aria-label="输出峰值" aria-valuemin={-48} aria-valuemax={6} aria-valuenow={Math.round(peakDb)}>
+          {Array.from({ length: leds }, (_, i) => <i key={i} className={i < lit ? (i >= leds - 2 ? "on hot" : i >= leds - 4 ? "on warm" : "on") : ""} />)}
+        </span>
+        <span><b>{formatDb(peakDb)}</b> dB</span>
+      </div>
+    </div>
+    <div className="synth-tools">
+      <button type="button" className="synth-tool" onClick={(event) => randomMenu(ctx, event)} title="受约束的随机音色：选择风格或只换一部分">
+        <I.Sparkle size={13} />随机<I.Chevron size={10} style={{ transform: "rotate(90deg)" }} />
+      </button>
+      <MatchButton ctx={ctx} telemetry={telemetry} refresh={refresh} />
+    </div>
+    <div className="synth-macros" role="group" aria-label="宏">
+      {[1, 2, 3, 4].map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} size="m" />)}
+    </div>
+    <div className="synth-quality" title="高品质：振荡器、扭曲和滤波器以两倍采样率运行，混叠更少，CPU 约翻倍">
+      <span>音质</span><Segmented ctx={ctx} param={p("quality")} labels={["标准", "高品质"]} vertical />
+    </div>
+    <DeviceKnob ctx={ctx} param={p("master")} label="主音量" size="l" />
+  </div>;
+}
+
+// ---------------- keyboard ----------------
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+/** Ribbed performance wheel. value 0..1 (mod) or -1..1 (bend, springs back to the centre on release). */
+function Wheel({ label, value, bipolar, onChange }: { label: string; value: number; bipolar?: boolean; onChange: (value: number) => void }) {
+  const travel = 64;  // px of drag from end to end
+  const position = bipolar ? (value + 1) / 2 : value;  // 0 bottom .. 1 top
+  const grab = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = value;
+    dragPointer(event, (_dx, dy) => {
+      const span = bipolar ? 2 : 1;
+      onChange(Math.max(bipolar ? -1 : 0, Math.min(1, start - dy / travel * span)));
+    }, () => { if (bipolar) onChange(0); }, () => { if (bipolar) onChange(0); });
+  };
+  return <div className="synth-wheel" role="slider" aria-label={label} aria-valuemin={bipolar ? -1 : 0} aria-valuemax={1}
+    aria-valuenow={Number(value.toFixed(2))} title={`${label}：上下拖动${bipolar ? "（松手回中）" : ""}`}>
+    <div className="synth-wheel-slot" onPointerDown={grab} onDoubleClick={() => onChange(0)}>
+      <div className="synth-wheel-drum" style={{ backgroundPositionY: `${-position * 40}px` }}>
+        <i style={{ top: `${(1 - position) * 78 + 6}%` }} />
+      </div>
+    </div>
+    <span>{label}</span>
+  </div>;
+}
+
+/** Keyboard with pitch/mod wheels and performance knobs, like a hardware synth. Keys play through the synth's
+ *  track (note.preview); higher on a key = softer. Drag across keys to glide; ‹ › move the five-octave range. */
+function SynthKeyboard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
+  const trackId = useStore((s) => s.session?.tracks.find((t) => leafPlugins(t.plugins).some((plugin) => plugin.id === ctx.plugin.id))?.id);
+  const [low, setLow] = useState(() => Number(localStorage.getItem("afm.synthKeyboardLow")) || 36);  // C2..C7 by default
+  const [held, setHeld] = useState<number | null>(null);
+  const [bend, setBend] = useState(0), [wheel, setWheel] = useState(0);
+  const octaves = 5;
+  const keys = Array.from({ length: octaves * 12 + 1 }, (_, i) => low + i);
+  const whites = keys.filter((n) => !BLACK.has(n % 12));
+  // Live input goes straight to the host (no session refresh per message).
+  const send = (method: string, params: Record<string, unknown>) => void backend.request(method, params);
+  const play = (note: number | null, velocity = 100) => {
+    if (!trackId) return;
+    send("note.preview", { trackId, on: false });
+    if (note !== null) send("note.preview", { trackId, on: true, pitch: note, velocity });
+    setHeld(note);
+  };
+  const controls = (values: { bend?: number; modWheel?: number }) => send("plugin.synth_controls", { instanceId: ctx.plugin.id, ...values });
+  const velocityAt = (event: React.PointerEvent<HTMLElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return Math.max(20, Math.min(127, Math.round(30 + 97 * (event.clientY - rect.top) / rect.height)));
+  };
+  const down = (note: number) => (event: React.PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    play(note, velocityAt(event));
+    const up = () => { play(null); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  };
+  const enter = (note: number) => (event: React.PointerEvent<HTMLElement>) => { if (held !== null && event.buttons & 1 && note !== held) play(note, velocityAt(event)); };
+  const shift = (delta: number) => setLow((value) => {
+    const next = Math.max(0, Math.min(127 - octaves * 12, value + delta));
+    localStorage.setItem("afm.synthKeyboardLow", String(next));
+    return next;
+  });
+  const whiteWidth = 100 / whites.length;
+  return <div className="synth-keyboard" aria-label="试音键盘">
+    <div className="synth-perform">
+      <Wheel label="弯音" value={bend} bipolar onChange={(v) => { setBend(v); controls({ bend: v }); }} />
+      <Wheel label="调制" value={wheel} onChange={(v) => { setWheel(v); controls({ modWheel: v }); }} />
+      <div className="synth-perform-knobs">
+        <DeviceKnob ctx={ctx} param={p("glide")} label="滑音" size="s" />
+        <DeviceKnob ctx={ctx} param={p("bendRange")} label="弯音范围" size="s" />
+        <DeviceKnob ctx={ctx} param={p("velocity")} label="力度" size="s" />
+        <DeviceKnob ctx={ctx} param={p("transpose")} label="移调" size="s" bipolar />
+      </div>
+      <div className="synth-octave" role="group" aria-label="键盘八度">
+        <button type="button" aria-label="键盘升八度" disabled={low + octaves * 12 >= 127} onClick={() => shift(12)}>▲</button>
+        <span>C{Math.floor(low / 12) - 1}</span>
+        <button type="button" aria-label="键盘降八度" disabled={low <= 0} onClick={() => shift(-12)}>▼</button>
+      </div>
+    </div>
+    <div className="synth-keybed">
+      {!trackId && <small className="synth-keybed-note">放到乐器轨上才能试音</small>}
+      <div className="synth-keys">
+        {whites.map((note, index) => <button key={note} type="button" className={"synth-key white" + (held === note ? " down" : "")}
+          style={{ left: `${index * whiteWidth}%`, width: `${whiteWidth}%` }} aria-label={`${NOTE_NAMES[note % 12]}${Math.floor(note / 12) - 1}`}
+          onPointerDown={down(note)} onPointerEnter={enter(note)}>
+          {note % 12 === 0 && <span>C{Math.floor(note / 12) - 1}</span>}
+        </button>)}
+        {keys.filter((n) => BLACK.has(n % 12)).map((note) => {
+          const before = whites.filter((w) => w < note).length;
+          return <button key={note} type="button" className={"synth-key black" + (held === note ? " down" : "")}
+            style={{ left: `${(before - .31) * whiteWidth}%`, width: `${whiteWidth * .62}%` }} aria-label={`${NOTE_NAMES[note % 12]}${Math.floor(note / 12) - 1}`}
+            onPointerDown={down(note)} onPointerEnter={enter(note)} />;
+        })}
+      </div>
+    </div>
+  </div>;
+}
+
+// ---------------- window layout ----------------
+const WINDOW_PAGES = [["synth", "合成"], ["fx", "效果"], ["mod", "调制"], ["global", "全局"]] as const;
+type WindowPage = typeof WINDOW_PAGES[number][0];
+
+export function SynthWindow({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
+  const p = paramMap(params);
+  const [page, setPage] = useState<WindowPage>("synth");
+  const [lfo, setLfo] = useState(0);
+  const { telemetry, refresh } = useSynthTelemetry(ctx.plugin, params);
+  return <div className="synth-window-body">
+    <SynthHeader ctx={ctx} p={p} telemetry={telemetry} refresh={refresh} />
+    <nav className="synth-window-tabs" role="tablist" aria-label="合成器页面">
+      {WINDOW_PAGES.map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={page === id} onClick={() => setPage(id)}>{label}</button>)}
+    </nav>
+    <div className="synth-window-page" role="tabpanel">
+      {page === "synth" && <>
+        <div className="synth-row-osc">
+          {OSC.map((_, index) => <OscillatorCard key={index} ctx={ctx} p={p} index={index} telemetry={telemetry} big />)}
+          <SubNoiseCard ctx={ctx} p={p} />
+        </div>
+        <div className="synth-row-filter">
+          <FilterCard ctx={ctx} p={p} index={0} big />
+            <FilterCard ctx={ctx} p={p} index={1} big />
+        </div>
+        <div className="synth-row-mod">
+          {[0, 1, 2].map((index) => <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0} compact />)}
+          <LfoCard key={lfo} ctx={ctx} p={p} index={lfo} value={telemetry.lfos?.[lfo] ?? 0} phase={telemetry.lfoPhases?.[lfo] ?? 0}
+            stored={telemetry.lfoCurves?.[lfo] as CurvePoint[] | null | undefined} tabs={{ select: setLfo }} />
+        </div>
+      </>}
+      {page === "fx" && <FxRack ctx={ctx} p={p} telemetry={telemetry} refresh={refresh} />}
+      {page === "mod" && <div className="synth-mod-page">
+        <div className="synth-matrix-grid">
+          <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot} />)}</div>
+          <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot + 8} />)}</div>
+        </div>
+        <div className="synth-lfo-grid">{[0, 1, 2, 3].map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
+          value={telemetry.lfos?.[index] ?? 0} phase={telemetry.lfoPhases?.[index] ?? 0} stored={telemetry.lfoCurves?.[index] as CurvePoint[] | null | undefined} />)}</div>
+      </div>}
+      {page === "global" && <GlobalPage ctx={ctx} p={p} telemetry={telemetry} />}
+    </div>
+    <SynthKeyboard ctx={ctx} p={p} />
+  </div>;
+}
+
+function PlayCards({ ctx, p, telemetry, voices, peak }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry; voices: number; peak: number }) {
+  return <>
+    <Card title="发声" ctx={ctx}>
+      <div className="synth-row"><Segmented ctx={ctx} param={p("voiceMode")} />
+        <Toggle ctx={ctx} param={p("mpe")} label="MPE" /></div>
+      <Knobs><DeviceKnob ctx={ctx} param={p("polyphony")} label="复音数" size="s" /><DeviceKnob ctx={ctx} param={p("glide")} label="滑音" size="s" />
+        <DeviceKnob ctx={ctx} param={p("bendRange")} label="弯音范围" size="s" /><DeviceKnob ctx={ctx} param={p("velocity")} label="力度灵敏" size="s" />
+        <DeviceKnob ctx={ctx} param={p("transpose")} label="移调" size="s" bipolar />
+        {valueOf(p("mpe")) >= .5 && <DeviceKnob ctx={ctx} param={p("mpeBendRange")} label="MPE 弯音" size="s" />}</Knobs>
+    </Card>
+    <Card title="音质" ctx={ctx}>
+      <Segmented ctx={ctx} param={p("quality")} labels={["标准", "高品质 2x"]} />
+      <small className="synth-note">高品质让振荡器、扭曲和滤波器以两倍采样率运行（混叠更少，CPU 约翻倍）。切换时正在发声的音符会重新开始。</small>
+    </Card>
+    <TuningCard ctx={ctx} tuning={telemetry.tuning} />
+    <Card title="输出" ctx={ctx}>
+      <div className="synth-row"><DeviceKnob ctx={ctx} param={p("master")} label="主音量" size="l" />
+        <Readout label="发声数" value={String(voices)} /><Readout label="峰值" value={formatDb(peak > 0 ? 20 * Math.log10(peak) : -120)} unit="dB"
+          tone={peak >= 1 ? "over" : peak > .7 ? "warn" : "ok"} /></div>
+    </Card>
+  </>;
+}
+
+// ---------------- docked panel ----------------
+export function SynthPanel({ ctx, params }: { ctx: DeviceContext; params: Param[] }) {
+  const p = paramMap(params);
+  const [page, setPage] = useState<Page>("osc");
+  const { telemetry, refresh } = useSynthTelemetry(ctx.plugin, params);
+  const voices = telemetry.voices ?? 0, peak = telemetry.peak ?? 0;
+  return <div className="synth-panel">
+    <nav className="synth-tabs" role="tablist" aria-label="合成器页面" aria-orientation="vertical">
+      {PAGES.map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={page === id} onClick={() => setPage(id)}>{label}</button>)}
+      <span className="synth-status" aria-live="off">发声 {voices}<br />{formatDb(peak > 0 ? 20 * Math.log10(peak) : -120)} dB</span>
+    </nav>
+    <div className="synth-page" role="tabpanel">
+      {page === "osc" && <>{OSC.map((_, index) => <OscillatorCard key={index} ctx={ctx} p={p} index={index} telemetry={telemetry} />)}
+        <SubNoiseCard ctx={ctx} p={p} /></>}
+      {page === "filter" && <>
+        <FilterCard ctx={ctx} p={p} index={0} />
+        <FilterCard ctx={ctx} p={p} index={1} />
+      </>}
+      {page === "env" && [0, 1, 2].map((index) => <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0} />)}
+      {page === "lfo" && [0, 1, 2, 3].map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
+        value={telemetry.lfos?.[index] ?? 0} phase={telemetry.lfoPhases?.[index] ?? 0}
+        stored={telemetry.lfoCurves?.[index] as CurvePoint[] | null | undefined} />)}
+      {page === "matrix" && <>
+        <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot} />)}</div>
+        <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot + 8} />)}</div>
+        <Card title="宏" ctx={ctx}><Knobs>{[1, 2, 3, 4].map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} />)}</Knobs></Card>
+      </>}
+      {page === "fx" && <FxPage ctx={ctx} p={p} telemetry={telemetry} refresh={refresh} />}
+      {page === "play" && <>
+        <Card title="音色" ctx={ctx} className="tools">
+          <PresetBar ctx={ctx} />
+          <div className="synth-row">
+            <button type="button" className="synth-tool" onClick={(event) => randomMenu(ctx, event)}><I.Sparkle size={13} />随机</button>
+            <MatchButton ctx={ctx} telemetry={telemetry} refresh={refresh} />
+          </div>
+        </Card>
+        <PlayCards ctx={ctx} p={p} telemetry={telemetry} voices={voices} peak={peak} />
+      </>}
+    </div>
+  </div>;
+}

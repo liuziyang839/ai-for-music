@@ -759,6 +759,9 @@ select.input { padding: 0 4px; }
 .crossfade-actions { display: flex; justify-content: flex-end; gap: 7px; }
 .stem-dialog { width: min(610px, calc(100vw - 32px)); }
 .app:has(.map-dialog, .macro-modal) .menu { z-index: 160; }
+/* Floating device windows sit at 160+; menus opened from them (presets, random, matrix) must stay on top. */
+.app:has(.builtin-floating) .menu { z-index: 190; }
+.app:has(.builtin-floating) .menu-tip { z-index: 191; }
 .map-dialog { width: min(580px, calc(100vw - 32px)); }
 .harmony-dialog { width: min(750px, calc(100vw - 32px)); }
 .harmony-body { display: flex; flex-direction: column; min-height: 0; overflow: auto; }

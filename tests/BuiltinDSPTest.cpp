@@ -7,6 +7,8 @@
 using namespace juce;
 using namespace afm::builtin;
 juce::var runSamplerFixture(const juce::var&);
+juce::var runSynthFixture(const juce::var&);
+juce::var runMultisampleFixture(const juce::var&);
 namespace {
 void check(bool valid, const String& message) { if (!valid) throw std::runtime_error(message.toStdString()); }
 DynamicsKind kindFor(const String& type) {
@@ -203,6 +205,8 @@ var run(const var& request) {
     const auto type = request["type"].toString();
     if (type == "describe") return describe();
     if (type == "afm_sampler" || type == "afm_drum_machine") return runSamplerFixture(request);
+    if (type == "afm_synth") return runSynthFixture(request);
+    if (type == "afm_multisample") return runMultisampleFixture(request);
     if (type == analysisTypeName(AnalysisKind::equaliser) || type == analysisTypeName(AnalysisKind::loudness)
         || type == analysisTypeName(AnalysisKind::spectrum)) return runAnalysis(request);
     return runDynamics(request);
