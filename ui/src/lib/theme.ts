@@ -185,6 +185,8 @@ export const useTheme = create<ThemeState>((set, get) => {
     const score = { ...SCORE_DEFAULT, ...s.score };
     T = derive(base);
     applyCss(T, score);
+    // Preset-specific styling hooks (e.g. the parchment theme's amber LCD in lcd.css).
+    document.documentElement.dataset.themePreset = (PRESETS.find((x) => x.id === s.preset) ?? defaultPreset()).id;
     try { localStorage.setItem(STORAGE, JSON.stringify(s)); } catch { /* ignore */ }
     set({ ...s, base, score });
   };
