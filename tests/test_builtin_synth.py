@@ -194,8 +194,8 @@ def specs(synth, report):
     check(all(len(r['choices']) == r['maximum'] + 1 and r['minimum'] == 0 and r['step'] == 1 for r in choice),
           'choice parameters map one index per option', report, choices=len(choice))
     by_id = {r['id']: r for r in rows}
-    check(len(by_id['m1.target']['choices']) == 48 and len(by_id['m1.source']['choices']) == 19,
-          'modulation matrix lists 48 targets and 19 sources', report)
+    check(len(by_id['m1.target']['choices']) == 53 and len(by_id['m1.source']['choices']) == 26,
+          'modulation matrix lists 53 targets and 26 sources', report)
     check(all(f'{p}.{k}' in by_id for p in 'abc' for k in ('table', 'position', 'warp', 'unison', 'detune', 'level'))
           and all(f'f{i}.{k}' in by_id for i in (1, 2) for k in ('type', 'cutoff', 'resonance', 'drive', 'envAmount'))
           and all(f'lfo{i}.rate' in by_id for i in range(1, 5)) and all(f'm{i}.amount' in by_id for i in range(1, 17)),
@@ -509,6 +509,83 @@ def scope(synth, report):
     check(len(values) == 0 and found == 0, 'silence draws nothing', report, points=len(values))
     found, values = trace(shape='noise')
     check(len(values) == 192 and np.all(np.isfinite(values)), 'noise still draws a finite trace', report, hz=found)
+
+
+def serum2(synth, report):
+    """Serum 2-style additions: arpeggiator, second warp, LFO delay/smoothing, glide curve and mode, velocity curve,
+    ENV 4 / LFO 6 / macros 5-8 as modulation sources."""
+    def pitch(y, start, end):
+        times, freq = zero_crossing_frequency(y[:, 0])
+        window = freq[(times > start) & (times < end)]
+        return float(np.median(window)) if len(window) else 0.0
+    arp = {**SINE, 'arp.on': 1, 'arp.rate': 6, 'arp.gate': .5, 'env1.attack': 1, 'env1.release': 5}  # 1/16 at 120 BPM = 125 ms
+    chord = [on(60), on(64), on(67)]
+    y, _ = synth.render(arp, chord, 1.0)
+    heard = [12 * np.log2(pitch(y, k * .125 + .012, k * .125 + .055) / 440) + 69 for k in range(6)]
+    check(all(abs(h - n) < .3 for h, n in zip(heard, [60, 64, 67, 60, 64, 67])), 'arpeggiator plays the held chord upwards on 1/16 steps',
+          report, notes=[round(h, 2) for h in heard])
+    gap = max(rms(y[at(k * .125 + .085):at(k * .125 + .12), 0]) for k in range(6))
+    check(gap < .02 * rms(y[at(.015):at(.055), 0]), 'arpeggiator gate 50 % leaves the second half of each step silent', report, gap_rms=gap)
+    y, _ = synth.render({**arp, 'arp.mode': 2}, chord, 1.0)
+    heard = [round(12 * np.log2(pitch(y, k * .125 + .012, k * .125 + .055) / 440) + 69) for k in range(6)]
+    check(heard == [60, 64, 67, 64, 60, 64], 'up-down turns at the ends without repeating them', report, notes=heard)
+    y, _ = synth.render({**arp, 'arp.octaves': 2}, chord, 1.0)
+    heard = [round(12 * np.log2(pitch(y, k * .125 + .012, k * .125 + .055) / 440) + 69) for k in range(6)]
+    check(heard == [60, 64, 67, 72, 76, 79], 'two arpeggiator octaves', report, notes=heard)
+    y, _ = synth.render({**arp, 'arp.mode': 6}, chord, .5)
+    x = y[at(.012):at(.055), 0]
+    weakest = min(band_power(x, hz(n) - 25, hz(n) + 25) for n in (60, 64, 67)) / band_power(x, 20, 20000)
+    check(weakest > .15, 'chord mode plays every held key on each step', report, weakest_share=weakest)
+    released = chord + [off(60, at(.3)), off(64, at(.3)), off(67, at(.3))]
+    latched, _ = synth.render({**arp, 'arp.latch': 1}, released, 1.0)
+    unlatched, _ = synth.render(arp, released, 1.0)
+    check(rms(latched[at(.5):at(1.0), 0]) > .05 and rms(unlatched[at(.4):at(1.0), 0]) < 1e-3, 'latch keeps the pattern after the keys are let go',
+          report, latched=rms(latched[at(.5):, 0]), released=rms(unlatched[at(.4):, 0]))
+
+    saw = {'f1.on': 0, 'a.position': 2 / 3}
+    first, _ = synth.render({**saw, 'a.warp': 1, 'a.warpAmount': .5}, [on(57)], .4)
+    second, _ = synth.render({**saw, 'a.warp2': 1, 'a.warp2Amount': .5}, [on(57)], .4)
+    both, _ = synth.render({**saw, 'a.warp': 1, 'a.warpAmount': .5, 'a.warp2': 5, 'a.warp2Amount': .8}, [on(57)], .4)
+    check(np.max(np.abs(first - second)) < 1e-5 and np.max(np.abs(both - first)) > .05, 'warp 2 alone equals warp 1; both stages chain', report,
+          same=float(np.max(np.abs(first - second))), chained=float(np.max(np.abs(both - first))))
+
+    vibrato = {**SINE, 'lfo1.rate': 5, 'm1.source': 4, 'm1.target': 1, 'm1.amount': 1 / 24}
+    y, _ = synth.render({**vibrato, 'lfo1.delay': 500}, [on(69)], 1.2)
+    times, freq = zero_crossing_frequency(y[:, 0])
+    early = np.ptp(freq[(times > .1) & (times < .45)])
+    late = np.ptp(freq[(times > .7) & (times < 1.1)])
+    check(early < 1 and late > 20, 'LFO delay holds the vibrato back for 500 ms', report, early_spread_hz=float(early), late_spread_hz=float(late))
+    tremolo = {**SINE, 'lfo1.shape': 4, 'lfo1.rate': 4, 'm1.source': 4, 'm1.target': 44, 'm1.amount': -.5}
+    sharp, _ = synth.render(tremolo, [on(69)], 1.0)
+    soft, _ = synth.render({**tremolo, 'lfo1.smooth': .6}, [on(69)], 1.0)
+    steepest = lambda y: float(np.max(np.abs(np.diff(envelope(y[at(.1):, 0], .002)))))
+    check(steepest(soft) < steepest(sharp) / 3, 'LFO smoothing rounds a square into gentle slopes', report, sharp=steepest(sharp), smooth=steepest(soft))
+
+    def glide_offset(curve):
+        y, _ = synth.render({**SINE, 'voiceMode': 2, 'glide': 200, 'glideCurve': curve}, [on(57), on(69, at(.5))], .9)
+        return 12 * np.log2(pitch(y, .548, .553) / 220)
+    late_start, early_rush, linear = glide_offset(1), glide_offset(-1), glide_offset(0)
+    check(late_start < 1.5 and early_rush > 6 and abs(linear - 3) < .7, 'glide curve: + leaves slowly, - rushes towards the new key',
+          report, plus=late_start, minus=early_rush, linear=linear)
+    apart = [on(57), off(57, at(.3)), on(69, at(.5))]
+    always, _ = synth.render({**SINE, 'glide': 200, 'env1.release': 5}, apart, .9)
+    legato, _ = synth.render({**SINE, 'glide': 200, 'glideMode': 1, 'env1.release': 5}, apart, .9)
+    check(pitch(always, .53, .56) < 400 and abs(pitch(legato, .53, .56) - 440) < 2, '仅连奏: no glide from a key already let go', report,
+          always_hz=pitch(always, .53, .56), legato_hz=pitch(legato, .53, .56))
+
+    loud, _ = synth.render({**SINE, 'velocity': 1, 'velocityCurve': 1}, [on(69, 0, 1.0)], .5)
+    soft, _ = synth.render({**SINE, 'velocity': 1, 'velocityCurve': 1}, [on(69, 0, .5)], .5)
+    change = db(rms(soft[at(.1):]) / rms(loud[at(.1):]))
+    check(abs(change - 20 * np.log10(.5 ** (4 * 1.6))) < .8, 'velocity curve +1 bends v to v^4 before the level response', report, change_db=change)
+
+    silent = lambda y: rms(y[at(.2):, 0]) < 1e-3
+    y, _ = synth.render({**SINE, 'macro8': 1, 'm1.source': 25, 'm1.target': 8, 'm1.amount': -1}, [on(69)], .5)
+    check(silent(y), 'macro 8 is a modulation source', report, rms=rms(y[at(.2):, 0]))
+    y, _ = synth.render({**SINE, 'env4.attack': 1, 'env4.sustain': 1, 'm1.source': 19, 'm1.target': 8, 'm1.amount': -1}, [on(69)], .5)
+    check(silent(y), 'envelope 4 is a modulation source', report, rms=rms(y[at(.2):, 0]))
+    y, _ = synth.render({**SINE, 'lfo6.shape': 4, 'lfo6.rate': 4, 'm1.source': 21, 'm1.target': 8, 'm1.amount': -1}, [on(69)], 1.0)
+    e = envelope(y[at(.1):, 0], .01)
+    check(np.min(e) < .05 * np.max(e), 'LFO 6 is a modulation source', report, ratio=float(np.min(e) / np.max(e)))
 
 
 def stability(synth, report):
@@ -939,7 +1016,7 @@ def design(synth, report):
 
 
 GROUPS = dict(specs=specs, presets=presets, oscillator=oscillator, wavetables=wavetables, lfoshapes=lfoshapes, audiorate=audiorate, tuning=tuning, mpe=mpe, filter=filter_, envelopes=envelopes, voices=voices, lfo=lfo,
-              fx=fx, quality=quality, fxchain=fxchain, design=design, scope=scope, stability=stability, cpu=cpu)
+              fx=fx, quality=quality, fxchain=fxchain, design=design, scope=scope, serum2=serum2, stability=stability, cpu=cpu)
 
 
 def main():

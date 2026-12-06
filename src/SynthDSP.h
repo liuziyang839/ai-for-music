@@ -8,8 +8,10 @@
 //     up to 16 unison voices with detune/blend/stereo width), a sub oscillator
 //     and a noise generator;
 //   * two filters (12/24 dB SVF modes, ladder, comb, formant) in series or parallel;
-//   * three ADSR envelopes, four LFOs (free/retrigger/one-shot, tempo sync);
-//   * a 16-slot modulation matrix with an auxiliary "via" source, four macros;
+//   * four AHDSR envelopes, six LFOs (free/retrigger/one-shot, tempo sync incl. dotted/triplet, delay, rise,
+//     smoothing, drawable shapes), velocity and key-tracking curves;
+//   * a 16-slot modulation matrix with an auxiliary "via" source, eight macros;
+//   * two warp stages per oscillator, a glide curve, and an arpeggiator (Serum 2-style feature set);
 //   * a reorderable FX chain: distortion, OTT-style 3-band compressor, 3-band EQ,
 //     chorus, phaser, tempo-synced delay, reverb;
 //   * a high-quality mode that runs the voices at 2x and decimates with a halfband FIR.
@@ -26,21 +28,26 @@
 namespace afm::synth {
 using builtin::ParameterSpec;
 
-inline constexpr int oscillators = 3, filters = 2, envelopes = 3, lfos = 4, slots = 16, macros = 4;
+inline constexpr int oscillators = 3, filters = 2, envelopes = 4, lfos = 6, slots = 16, macros = 8;
 inline constexpr int maxPolyphony = 32, extraVoices = 8, maxUnison = 16;
 inline constexpr int tableCount = 10, tableFrames = 31, tableSize = 2048, tableLevels = 11;
 inline constexpr int customTable = tableCount;  // the "自定义" choice: the oscillator's own user wavetable
 inline constexpr int controlBlock = 16;
 
-enum Global { master, polyphony, voiceMode, glide, bendRange, velocity, transpose, filterRouting, mpe, mpeBendRange, quality, globalCount };
+// New parameters go at the end of their block: settings are stored by id, but matrix sources/targets and choice
+// lists are stored by index, so existing entries never move.
+enum Global { master, polyphony, voiceMode, glide, bendRange, velocity, transpose, filterRouting, mpe, mpeBendRange, quality,
+    glideCurve, glideMode, velocityCurve, noteCurve,
+    arpOn, arpMode, arpRate, arpOctaves, arpGate, arpSwing, arpLatch, globalCount };
 enum Oscillator { oscOn, oscTable, oscPosition, oscWarp, oscWarpAmount, oscOctave, oscSemi, oscFine, oscUnison,
-    oscDetune, oscBlend, oscWidth, oscPhase, oscRandomPhase, oscLevel, oscPan, oscRoute, oscFmSource, oscCount };
+    oscDetune, oscBlend, oscWidth, oscPhase, oscRandomPhase, oscLevel, oscPan, oscRoute, oscFmSource,
+    oscWarp2, oscWarp2Amount, oscCount };
 enum Sub { subOn, subShape, subOctave, subLevel, subPan, subRoute, subCount };
 enum Noise { noiseOn, noiseType, noiseColor, noiseLevel, noisePan, noiseRoute, noiseCount };
 enum Filter { filterOn, filterType, filterCutoff, filterResonance, filterDrive, filterKeytrack, filterEnvAmount, filterMix,
     filterFm, filterFmSource, filterCount };
 enum Envelope { envAttack, envHold, envDecay, envSustain, envRelease, envCurve, envCount };
-enum Lfo { lfoShape, lfoRate, lfoSync, lfoDivision, lfoMode, lfoPhase, lfoFade, lfoCount };
+enum Lfo { lfoShape, lfoRate, lfoSync, lfoDivision, lfoMode, lfoPhase, lfoFade, lfoDelay, lfoSmooth, lfoCount };
 enum Slot { slotSource, slotVia, slotTarget, slotAmount, slotCount };
 enum Fx { distOn, distType, distDrive, distMix, chorusOn, chorusRate, chorusDepth, chorusMix,
     phaserOn, phaserRate, phaserDepth, phaserFeedback, phaserMix,
@@ -83,7 +90,8 @@ inline constexpr auto displayName = "合成器";
 
 // Modulation sources (matrix "source"/"via" choices, in this order).
 enum Source { srcNone, srcEnv1, srcEnv2, srcEnv3, srcLfo1, srcLfo2, srcLfo3, srcLfo4, srcVelocity, srcNote,
-    srcBend, srcModWheel, srcAftertouch, srcRandom, srcMacro1, srcMacro2, srcMacro3, srcMacro4, srcSlide, sourceCount };
+    srcBend, srcModWheel, srcAftertouch, srcRandom, srcMacro1, srcMacro2, srcMacro3, srcMacro4, srcSlide,
+    srcEnv4, srcLfo5, srcLfo6, srcMacro5, srcMacro6, srcMacro7, srcMacro8, sourceCount };
 // Modulation targets (matrix "target" choices, in this order).
 enum Target { tgtNone, tgtPitch,
     tgtAPitch, tgtAPosition, tgtAWarp, tgtADetune, tgtABlend, tgtAPan, tgtALevel,
@@ -93,7 +101,8 @@ enum Target { tgtNone, tgtPitch,
     tgtF1Cutoff, tgtF1Resonance, tgtF1Drive, tgtF1Mix, tgtF2Cutoff, tgtF2Resonance, tgtF2Drive, tgtF2Mix,
     tgtLfo1Rate, tgtLfo2Rate, tgtLfo3Rate, tgtLfo4Rate,
     tgtDistDrive, tgtDistMix, tgtChorusMix, tgtPhaserMix, tgtDelayMix, tgtDelayFeedback, tgtReverbMix,
-    tgtAmp, tgtPan, tgtEqMidGain, tgtCompDepth, targetCount };
+    tgtAmp, tgtPan, tgtEqMidGain, tgtCompDepth,
+    tgtAWarp2, tgtBWarp2, tgtCWarp2, tgtLfo5Rate, tgtLfo6Rate, targetCount };
 inline constexpr int oscTargetStride = tgtBPitch - tgtAPitch;
 
 // Band-limited wavetables, built once and shared by every instance. Each of
@@ -221,16 +230,31 @@ public:
     void render(float* left, float* right, int frames, const Settings&, const SynthContext&) noexcept;
 
     int activeVoices() const noexcept;
+    // Display telemetry, from the newest voice (or the free-running LFOs when no voice sounds).
     std::array<float, envelopes> envelopeLevels() const noexcept { return telemetryEnvelopes; }
     std::array<float, lfos> lfoValues() const noexcept { return telemetryLfos; }
     std::array<float, lfos> lfoPhases() const noexcept { return telemetryPhases; }
+    // Envelope stage (0 idle, 1 attack, 2 hold, 3 decay, 4 sustain, 5 release) and seconds spent in it.
+    std::array<float, envelopes> envelopeStages() const noexcept { return telemetryStages; }
+    std::array<float, envelopes> envelopeTimes() const noexcept { return telemetryStageTimes; }
+    // Wavetable position after modulation (-1 when the oscillator is off or no voice sounds), filter cutoff in Hz.
+    std::array<float, oscillators> oscillatorPositions() const noexcept { return telemetryPositions; }
+    std::array<float, filters> filterCutoffs() const noexcept { return telemetryCutoffs; }
+    int arpNote() const noexcept { return telemetryArpNote; }  // the note the arpeggiator is playing, -1 none
     float peak() const noexcept { return telemetryPeak; }
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+    // The voice allocator behind noteOn/noteOff; with the arpeggiator on, keys go to it and it plays these.
+    void startNote(int note, float velocity, const Settings&, int channel) noexcept;
+    void stopNote(int note, const Settings&, int channel) noexcept;
+    void arpTick(const Settings&, double beat) noexcept;
     float wheel = 0;
-    std::array<float, envelopes> telemetryEnvelopes{};
+    std::array<float, envelopes> telemetryEnvelopes{}, telemetryStages{}, telemetryStageTimes{};
     std::array<float, lfos> telemetryLfos{}, telemetryPhases{};
+    std::array<float, oscillators> telemetryPositions{-1, -1, -1};
+    std::array<float, filters> telemetryCutoffs{};
+    int telemetryArpNote = -1;
     float telemetryPeak = 0;
 };
 

@@ -14,11 +14,19 @@ constexpr const char* warpChoices = "无|同步|弯曲+|弯曲-|脉宽挤压|镜
 constexpr const char* routeChoices = "滤波1|滤波2|两个滤波|直出";
 constexpr const char* filterChoices = "低通12|低通24|高通12|高通24|带通|陷波|峰值|梯形低通|梳状+|梳状-|元音";
 constexpr const char* lfoShapeChoices = "正弦|三角|锯齿上升|锯齿下降|方波|采样保持|平滑随机|自定义";
-constexpr const char* lfoDivisionChoices = "8小节|4小节|2小节|1小节|1/2|1/4附点|1/4|1/4三连|1/8附点|1/8|1/8三连|1/16|1/16三连|1/32";
-constexpr double lfoDivisionBeats[]{32, 16, 8, 4, 2, 1.5, 1, 2.0 / 3, .75, .5, 1.0 / 3, .25, 1.0 / 6, .125};
+// Appended entries keep stored indices meaning the same: dotted and triplet halves, dotted 1/16, 1/32 triplet, 1/64.
+constexpr const char* lfoDivisionChoices = "8小节|4小节|2小节|1小节|1/2|1/4附点|1/4|1/4三连|1/8附点|1/8|1/8三连|1/16|1/16三连|1/32"
+    "|1/2附点|1/2三连|1/16附点|1/32三连|1/64";
+constexpr double lfoDivisionBeats[]{32, 16, 8, 4, 2, 1.5, 1, 2.0 / 3, .75, .5, 1.0 / 3, .25, 1.0 / 6, .125, 3, 4.0 / 3, .375, 1.0 / 12, .0625};
+constexpr int lfoDivisionCount = (int)std::size(lfoDivisionBeats);
+constexpr const char* arpRateChoices = "1/1|1/2|1/4|1/4三连|1/8|1/8三连|1/16|1/16三连|1/32|1/4附点|1/8附点|1/16附点";
+constexpr double arpRateBeats[]{4, 2, 1, 2.0 / 3, .5, 1.0 / 3, .25, 1.0 / 6, .125, 1.5, .75, .375};
+constexpr const char* arpModeChoices = "上行|下行|上下|下上|按弹奏|随机|和弦";
+enum ArpMode { arpUp, arpDown, arpUpDown, arpDownUp, arpPlayed, arpRandom, arpChord };
 constexpr const char* delayDivisionChoices = "1/1|1/2|1/4附点|1/4|1/4三连|1/8附点|1/8|1/8三连|1/16|1/16三连|1/32";
 constexpr double delayDivisionBeats[]{4, 2, 1.5, 1, 2.0 / 3, .75, .5, 1.0 / 3, .25, 1.0 / 6, .125};
-constexpr const char* sourceChoices = "无|包络1|包络2|包络3|LFO1|LFO2|LFO3|LFO4|力度|音符|弯音|调制轮|触后|随机|宏1|宏2|宏3|宏4|MPE 滑动";
+constexpr const char* sourceChoices = "无|包络1|包络2|包络3|LFO1|LFO2|LFO3|LFO4|力度|音符|弯音|调制轮|触后|随机|宏1|宏2|宏3|宏4|MPE 滑动"
+    "|包络4|LFO5|LFO6|宏5|宏6|宏7|宏8";
 enum Warp { warpNone, warpSync, warpBendPlus, warpBendMinus, warpSqueeze, warpMirror, warpQuantize, warpFm, warpRing };
 enum Route { routeFilter1, routeFilter2, routeBoth, routeDirect };
 enum FilterKind { fLp12, fLp24, fHp12, fHp24, fBandpass, fNotch, fPeak, fLadder, fCombPlus, fCombMinus, fFormant };
@@ -32,7 +40,7 @@ std::string targetChoices() {
     for (const char* name : {"次振荡器音量", "噪声音量", "滤波1 截止", "滤波1 共振", "滤波1 驱动", "滤波1 混合",
              "滤波2 截止", "滤波2 共振", "滤波2 驱动", "滤波2 混合", "LFO1 速率", "LFO2 速率", "LFO3 速率", "LFO4 速率",
              "失真驱动", "失真混合", "合唱混合", "移相混合", "延迟混合", "延迟反馈", "混响混合", "音量", "声像",
-             "均衡中频增益", "压缩深度"})
+             "均衡中频增益", "压缩深度", "A 扭曲2量", "B 扭曲2量", "C 扭曲2量", "LFO5 速率", "LFO6 速率"})
         text += std::string("|") + name;
     return text;
 }
@@ -65,6 +73,20 @@ void build(SpecTable& t) {
     t.number("mpeBendRange", "MPE 弯音范围", 0, 96, 48, "st", 1);
     // 高品质: the voices (oscillators, warps, filters) run at twice the sample rate.
     t.choice("quality", "音质", "标准|高品质 2x", 0);
+    // Glide curve: -1 fast start (exponential approach), 0 linear in pitch, +1 slow start. 仅连奏: glide only from a held key.
+    t.number("glideCurve", "滑音曲线", -1, 1, 0);
+    t.choice("glideMode", "滑音方式", "总是|仅连奏", 0);
+    // Velocity / key curves shape the 力度 and 音符 modulation sources and the velocity-to-level response:
+    // 0 linear, + bends towards the top (soft notes weaker), - towards the bottom.
+    t.number("velocityCurve", "力度曲线", -1, 1, 0);
+    t.number("noteCurve", "音符曲线", -1, 1, 0);
+    t.toggle("arp.on", "琶音器开关", false);
+    t.choice("arp.mode", "琶音模式", arpModeChoices, 0);
+    t.choice("arp.rate", "琶音速率", arpRateChoices, 6);
+    t.number("arp.octaves", "琶音八度", 1, 4, 1, "oct", 1);
+    t.number("arp.gate", "琶音时值", .05f, 1, .5f);
+    t.number("arp.swing", "琶音摇摆", 0, .75f, 0);
+    t.toggle("arp.latch", "琶音保持", false);
     for (int i = 0; i < oscillators; ++i) {
         const std::string letter(1, (char)('a' + i)), p = letter + ".", n = std::string("振荡器") + (char)('A' + i) + " ";
         t.toggle(p + "on", n + "开关", i == 0);
@@ -86,6 +108,9 @@ void build(SpecTable& t) {
         t.choice(p + "route", n + "输出", routeChoices, 0);
         // Source of the FM / ring-mod warps. 默认: A <- B, B and C <- A (each falls back to its own sine when the source is off).
         t.choice(p + "fmSource", n + "调频来源", "默认|A|B|C|次振荡器|噪声", 0);
+        // Second warp stage, applied after the first (phase warps chain; quantize and ring act on the output).
+        t.choice(p + "warp2", n + "扭曲模式2", warpChoices, 0);
+        t.number(p + "warp2Amount", n + "扭曲量2", 0, 1, 0);
     }
     t.toggle("sub.on", "次振荡器开关", false);
     t.choice("sub.shape", "次振荡器波形", "正弦|三角|锯齿|方波", 0);
@@ -131,6 +156,8 @@ void build(SpecTable& t) {
         t.choice(p + "mode", n + "触发", "自由|重触发|单次", 1);
         t.number(p + "phase", n + "相位", 0, 360, 0, "°");
         t.number(p + "fade", n + "淡入", 0, 10000, 0, "ms");
+        t.number(p + "delay", n + "延迟", 0, 10000, 0, "ms");
+        t.number(p + "smooth", n + "平滑", 0, 1, 0);
     }
     for (int i = 0; i < macros; ++i) t.number("macro" + std::to_string(i + 1), "宏" + std::to_string(i + 1), 0, 1, 0);
     const char* targets = t.keep(targetChoices());
@@ -727,21 +754,28 @@ std::vector<float> oscillatorShape(const Settings& s, int index, int points, con
     auto table = jlimit(0, customTable, roundToInt(s[(size_t)osc(index, oscTable)]));
     if (table == customTable && !user) table = 0;
     const auto position = s[(size_t)osc(index, oscPosition)];
-    const auto warp = roundToInt(s[(size_t)osc(index, oscWarp)]);
-    const auto amount = s[(size_t)osc(index, oscWarpAmount)];
+    const auto warp = roundToInt(s[(size_t)osc(index, oscWarp)]), warp2 = roundToInt(s[(size_t)osc(index, oscWarp2)]);
+    const auto amount = s[(size_t)osc(index, oscWarpAmount)], amount2 = s[(size_t)osc(index, oscWarp2Amount)];
     std::vector<float> result((size_t)std::max(2, points));
     for (size_t i = 0; i < result.size(); ++i) {
         const auto phase = (float)i / (float)result.size();
         bool silent = false;
-        auto p = warpPhase(warp, amount, phase, silent);
         const auto own = std::sin(MathConstants<float>::twoPi * phase);
-        if (warp == warpFm) { p += amount * own; p -= std::floor(p); }
+        auto p = phase;
+        const auto phaseWarp = [&](int w, float a) {
+            if (w == warpFm) { p += a * std::sin(MathConstants<float>::twoPi * p); p -= std::floor(p); }
+            else p = warpPhase(w, a, p, silent);
+        };
+        phaseWarp(warp, amount);
+        if (!silent && warp2 != warpNone) phaseWarp(warp2, amount2);
         auto v = silent ? 0.0f : table == customTable ? user->read(position, 2, p) : tables.read(table, position, 2, p);
-        if (warp == warpQuantize && amount > .001f) {
-            const auto levels = std::exp2(1 + (1 - amount) * 7);
-            v = std::round(v * levels) / levels;
+        for (const auto [w, a] : {std::pair{warp, amount}, std::pair{warp2, amount2}}) {
+            if (w == warpQuantize && a > .001f) {
+                const auto levels = std::exp2(1 + (1 - a) * 7);
+                v = std::round(v * levels) / levels;
+            }
+            if (w == warpRing) v *= 1 + (own - 1) * a;
         }
-        if (warp == warpRing) v *= 1 + (own - 1) * amount;
         result[i] = v;
     }
     return result;
@@ -820,6 +854,7 @@ struct EnvState {
     Stage stage = idle;
     float level = 0;
     int holdLeft = 0;
+    int stageSamples = 0;  // samples spent in the current stage (display telemetry)
 };
 struct EnvelopeShape {
     float attackCoef = 0, attackBase = 1, decayCoef = 0, decayBase = 0, releaseCoef = 0, releaseBase = 0, sustain = 1;
@@ -844,6 +879,12 @@ struct EnvelopeShape {
         hold = (int)(s[(size_t)env(index, envHold)] * .001 * rate);
     }
     float step(EnvState& e) const noexcept {
+        const auto before = e.stage;
+        stepStage(e);
+        e.stageSamples = e.stage == before ? e.stageSamples + 1 : 0;
+        return e.level;
+    }
+    void stepStage(EnvState& e) const noexcept {
         switch (e.stage) {
             case EnvState::attack:
                 e.level = attackBase + e.level * attackCoef;
@@ -861,7 +902,6 @@ struct EnvelopeShape {
                 break;
             case EnvState::idle: e.level = 0; break;
         }
-        return e.level;
     }
 };
 
@@ -1000,8 +1040,8 @@ struct FilterTarget {
 struct OscTarget {
     bool on = false;
     double increment = 0;
-    float position = 0, warpAmount = 0, gainL = 0, gainR = 0;
-    int table = 0, warp = 0, level = 0, unison = 1, route = 0, fmSource = 0;  // fmSource 0..2 oscillator, 3 sub, 4 noise
+    float position = 0, warpAmount = 0, warp2Amount = 0, gainL = 0, gainR = 0;
+    int table = 0, warp = 0, warp2 = 0, level = 0, unison = 1, route = 0, fmSource = 0;  // fmSource 0..2 oscillator, 3 sub, 4 noise
     const UserWavetable* user = nullptr;
     std::array<float, maxUnison> ratio{}, panL{}, panR{}, weight{};
 };
@@ -1012,11 +1052,11 @@ struct Voice {
     double targetPitch = 60;  // tuned pitch of note (fractional MIDI note)
     float velocity = 1, random = 0;
     uint64_t age = 0;
-    double pitch = 60, glideStep = 0;
-    int glideRemaining = 0;
+    double pitch = 60, glideFrom = 60;
+    int glideRemaining = 0, glideTotal = 0;
     std::array<EnvState, envelopes> env;
     std::array<float, lfos> lfoPhase{}, lfoHeld{}, lfoPrevious{}, lfoValue{};
-    std::array<bool, lfos> lfoDone{};
+    std::array<bool, lfos> lfoDone{}, lfoPrimed{};
     double samplesSinceOn = 0;
     std::array<std::array<double, maxUnison>, oscillators> phase{};
     std::array<float, oscillators> last{};
@@ -1029,7 +1069,8 @@ struct Voice {
     std::array<FilterVoice, filters> filter;
     // Interpolated per-block values.
     std::array<double, oscillators> increment{};
-    std::array<float, oscillators> position{}, warpAmount{}, gainL{}, gainR{};
+    std::array<float, oscillators> position{}, warpAmount{}, warp2Amount{}, gainL{}, gainR{};
+    std::array<float, filters> cutoffHz{};  // after key tracking, envelope and matrix (display telemetry)
     double subIncrement = 0;
     float subGainL = 0, subGainR = 0, noiseGainL = 0, noiseGainR = 0, ampL = 0, ampR = 0;
     float fade = 1, fadeStep = 0;
@@ -1095,6 +1136,18 @@ struct SynthEngine::Impl {
     std::array<int, 128> stack{};
     int stackSize = 0;
     bool pedal = false;
+    // Arpeggiator: the keys it cycles through and the notes it is sounding.
+    struct ArpKey { int note = 60, channel = 1; float velocity = 1; uint64_t order = 0; };
+    struct Arp {
+        std::array<ArpKey, 64> keys{};
+        int count = 0, pressed = 0;     // keys in the pattern, keys physically down
+        std::array<int, 64> sounding{};
+        int soundingCount = 0, soundingChannel = 1;
+        double clock = 0, offAt = 0;   // beats: free-running clock (transport stopped), end of the current gate
+        int64_t lastStep = 0, steps = 0;
+        bool restart = false, wasOn = false;
+        uint64_t serial = 0;
+    } arp;
     juce::AudioBuffer<float> mix, fxScratch;
     // FX state
     juce::dsp::Oversampling<float> oversampling{2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false};
@@ -1110,21 +1163,30 @@ struct SynthEngine::Impl {
     LfoCurves lfoCurves;
 
     // ---- modulation ----
+    /** 0 = linear; + bends the response towards the top of the range, - towards the bottom (bipolar values keep their sign). */
+    static float shaped(float x, float curve) noexcept {
+        if (curve == 0) return x;
+        const auto magnitude = std::pow(std::abs(x), std::exp2(curve * 2));
+        return x < 0 ? -magnitude : magnitude;
+    }
+    float lfoSource(const Voice* v, int l, const Settings& s) const noexcept {
+        return v ? v->lfoValue[(size_t)l] : roundToInt(s[(size_t)lfo(l, lfoMode)]) == 0 ? globalValue[(size_t)l] : 0.0f;
+    }
     float sourceValue(const Voice* v, int source, const Expression& e, const Settings& s) const noexcept {
         switch (source) {
             case srcEnv1: case srcEnv2: case srcEnv3: return v ? v->env[(size_t)(source - srcEnv1)].level : 0.0f;
-            case srcLfo1: case srcLfo2: case srcLfo3: case srcLfo4: {
-                const auto l = (size_t)(source - srcLfo1);
-                return v ? v->lfoValue[l] : roundToInt(s[(size_t)lfo((int)l, lfoMode)]) == 0 ? globalValue[l] : 0.0f;
-            }
-            case srcVelocity: return v ? v->velocity : 0.0f;
-            case srcNote: return v ? jlimit(-1.0f, 1.0f, (float)(v->targetPitch - 60) / 64.0f) : 0.0f;
+            case srcEnv4: return v ? v->env[3].level : 0.0f;
+            case srcLfo1: case srcLfo2: case srcLfo3: case srcLfo4: return lfoSource(v, source - srcLfo1, s);
+            case srcLfo5: case srcLfo6: return lfoSource(v, 4 + source - srcLfo5, s);
+            case srcVelocity: return v ? shaped(v->velocity, s[velocityCurve]) : 0.0f;
+            case srcNote: return v ? shaped(jlimit(-1.0f, 1.0f, (float)(v->targetPitch - 60) / 64.0f), s[noteCurve]) : 0.0f;
             case srcBend: return e.bend;
             case srcModWheel: return e.wheel;
             case srcAftertouch: return e.pressure;
             case srcSlide: return e.slide;
             case srcRandom: return v ? v->random : 0.0f;
             case srcMacro1: case srcMacro2: case srcMacro3: case srcMacro4: return s[(size_t)(macroBase + source - srcMacro1)];
+            case srcMacro5: case srcMacro6: case srcMacro7: case srcMacro8: return s[(size_t)(macroBase + 4 + source - srcMacro5)];
             default: return 0;
         }
     }
@@ -1142,10 +1204,20 @@ struct SynthEngine::Impl {
         }
     }
 
+    static int lfoRateTarget(int l) noexcept { return l < 4 ? tgtLfo1Rate + l : tgtLfo5Rate + l - 4; }
+    static float warpFactor(int warp, float a) noexcept {
+        return warp == warpSync ? 1 + a * 7 : warp == warpMirror ? 1 + a : warp == warpSqueeze ? 1 / (1 - a * .95f)
+            : warp == warpBendPlus ? 1 + a * 3 : warp == warpBendMinus ? 1 + a * 4 : 1.0f;
+    }
+    /** Starts a glide from the voice's current pitch to its target over `samples` (0: jump). */
+    static void beginGlide(Voice& v, int samples) noexcept {
+        if (samples > 0 && std::abs(v.pitch - v.targetPitch) > 1.0e-6) { v.glideFrom = v.pitch; v.glideTotal = v.glideRemaining = samples; }
+        else { v.pitch = v.targetPitch; v.glideRemaining = 0; }
+    }
     double lfoHz(const Settings& s, int l, double bpm, float mod) const noexcept {
         double hz = s[(size_t)lfo(l, lfoRate)];
         if (s[(size_t)lfo(l, lfoSync)] >= .5f)
-            hz = bpm / 60.0 / lfoDivisionBeats[jlimit(0, 13, roundToInt(s[(size_t)lfo(l, lfoDivision)]))];
+            hz = bpm / 60.0 / lfoDivisionBeats[jlimit(0, lfoDivisionCount - 1, roundToInt(s[(size_t)lfo(l, lfoDivision)]))];
         return hz * std::exp2(mod * 4.0);
     }
 
@@ -1157,14 +1229,14 @@ struct SynthEngine::Impl {
         v.note = note; v.velocity = velocityValue; v.age = ++serial;
         v.random = rng.bipolar();
         v.rng.state = rng.next() | 1u;
-        const auto glideMs = s[glide];
+        // 仅连奏: glide only while another key is still held (a fresh phrase starts on pitch).
+        bool othersHeld = stackSize > 1;
+        for (const auto& other : voices) if (&other != &v && other.active && other.held) othersHeld = true;
+        const auto glideMs = s[glideMode] >= .5f && !othersHeld ? 0.0f : s[glide];
         v.targetPitch = tuned(note);
         const auto from = lastPitch >= 0 && glideMs > 0 ? lastPitch : v.targetPitch;
         if (!wasActive) v.pitch = from;
-        const auto glideSamples = (int)(glideMs * .001 * rate);
-        if (glideSamples > 0 && std::abs(v.pitch - note) > 1.0e-6) {
-            v.glideRemaining = glideSamples; v.glideStep = (v.targetPitch - v.pitch) / glideSamples;
-        } else { v.pitch = v.targetPitch; v.glideRemaining = 0; }
+        beginGlide(v, (int)(glideMs * .001 * rate));
         for (auto& e : v.env) { if (!wasActive) e.level = 0; e.stage = EnvState::attack; }
         v.samplesSinceOn = 0;
         for (int l = 0; l < lfos; ++l) {
@@ -1174,6 +1246,7 @@ struct SynthEngine::Impl {
                 v.lfoHeld[(size_t)l] = rng.bipolar(); v.lfoPrevious[(size_t)l] = rng.bipolar();
                 v.lfoDone[(size_t)l] = false;
             }
+            v.lfoPrimed[(size_t)l] = false;
         }
         if (!wasActive) {
             for (int o = 0; o < oscillators; ++o) {
@@ -1244,6 +1317,8 @@ struct SynthEngine::Impl {
             target.user = target.table == customTable ? userTables[(size_t)o].get() : nullptr;
             if (target.table == customTable && !target.user) target.table = 0;  // nothing loaded yet: basic table
             target.warp = jlimit(0, 8, roundToInt(s[at(oscWarp)]));
+            target.warp2 = jlimit(0, 8, roundToInt(s[at(oscWarp2)]));
+            target.warp2Amount = clamp01(s[at(oscWarp2Amount)] + m[(size_t)(tgtAWarp2 + o)]);
             target.route = jlimit(0, 3, roundToInt(s[at(oscRoute)]));
             constexpr int defaultSource[]{1, 0, 0};
             const auto chosen = jlimit(0, 5, roundToInt(s[at(oscFmSource)]));
@@ -1278,10 +1353,7 @@ struct SynthEngine::Impl {
                 target.panR[(size_t)u] *= target.weight[(size_t)u];
             }
             // Phase warps read the table faster than the played pitch: pick the mip level for the steepest slope.
-            const auto a = target.warpAmount;
-            const auto syncFactor = target.warp == warpSync ? 1 + a * 7 : target.warp == warpMirror ? 1 + a
-                : target.warp == warpSqueeze ? 1 / (1 - a * .95f) : target.warp == warpBendPlus ? 1 + a * 3
-                : target.warp == warpBendMinus ? 1 + a * 4 : 1.0f;
+            const auto syncFactor = warpFactor(target.warp, target.warpAmount) * warpFactor(target.warp2, target.warp2Amount);
             target.level = mipLevel(target.increment * highest * syncFactor, rate);
             const auto gains = panGains(pan);
             target.gainL = levelValue * gains.left; target.gainR = levelValue * gains.right;
@@ -1322,6 +1394,7 @@ struct SynthEngine::Impl {
                 + s[(size_t)flt(f, filterEnvAmount)] / 12.0f * v.env[1].level + mod(0) * 10;
             const auto nyquistSafe = (float)std::min(20000.0, .45 * rate);
             const auto cutoff = jlimit(20.0f, nyquistSafe, s[(size_t)flt(f, filterCutoff)] * std::exp2(octaves));
+            v.cutoffHz[(size_t)f] = cutoff;
             const auto resonance = clamp01(s[(size_t)flt(f, filterResonance)] + mod(1));
             const auto driveDb = jlimit(0.0f, 36.0f, s[(size_t)flt(f, filterDrive)] + mod(2) * 36);
             target.drive = dbToGain(driveDb);
@@ -1356,30 +1429,43 @@ struct SynthEngine::Impl {
         // 6 dB of fixed per-voice headroom: a three-note chord of full-level saws peaks near -4 dBFS at the default -6 dB master.
         const auto amp = .5f * jlimit(0.0f, 2.0f, 1 + m[tgtAmp]);
         const auto velocitySens = s[velocity];
-        const auto velocityGain = 1 + (std::pow(v.velocity, 1.6f) - 1) * velocitySens;
+        const auto velocityGain = 1 + (std::pow(shaped(v.velocity, s[velocityCurve]), 1.6f) - 1) * velocitySens;
         const auto gains = panGains(m[tgtPan] * 2);
         t.ampL = amp * velocityGain * gains.left; t.ampR = amp * velocityGain * gains.right;
     }
 
-    void evaluateLfos(Voice& v, const Settings& s) const noexcept {
+    /** Per-voice LFO outputs for the next `count` samples: silent during the delay, then rising over the fade (rise)
+     *  time, then smoothed (a one-pole lag up to ~250 ms that rounds off steps and corners). */
+    void evaluateLfos(Voice& v, const Settings& s, int count) const noexcept {
         for (int l = 0; l < lfos; ++l) {
             const auto mode = roundToInt(s[(size_t)lfo(l, lfoMode)]);
             const auto shape = roundToInt(s[(size_t)lfo(l, lfoShape)]);
+            const auto delaySamples = s[(size_t)lfo(l, lfoDelay)] * .001 * rate;
+            const auto running = v.samplesSinceOn - delaySamples;
             const auto fadeMs = s[(size_t)lfo(l, lfoFade)];
-            const auto fade = fadeMs <= 0 ? 1.0f : (float)std::min(1.0, v.samplesSinceOn / (fadeMs * .001 * rate));
-            if (mode == 0) { v.lfoValue[(size_t)l] = globalValue[(size_t)l] * fade; continue; }
-            const auto phase = v.lfoDone[(size_t)l] ? .99999f : v.lfoPhase[(size_t)l];
-            const auto* curve = shape == customLfoShape ? lfoCurves[(size_t)l].get() : nullptr;
-            v.lfoValue[(size_t)l] = (curve ? curve->value(phase) : lfoShapeValue(shape == customLfoShape ? 0 : shape, phase,
-                v.lfoHeld[(size_t)l], v.lfoPrevious[(size_t)l])) * fade;
+            const auto fade = running < 0 ? 0.0f : fadeMs <= 0 ? 1.0f : (float)std::min(1.0, running / (fadeMs * .001 * rate));
+            float raw;
+            if (mode == 0) raw = globalValue[(size_t)l] * fade;
+            else {
+                const auto phase = v.lfoDone[(size_t)l] ? .99999f : v.lfoPhase[(size_t)l];
+                const auto* curve = shape == customLfoShape ? lfoCurves[(size_t)l].get() : nullptr;
+                raw = (curve ? curve->value(phase) : lfoShapeValue(shape == customLfoShape ? 0 : shape, phase,
+                    v.lfoHeld[(size_t)l], v.lfoPrevious[(size_t)l])) * fade;
+            }
+            const auto smooth = s[(size_t)lfo(l, lfoSmooth)];
+            auto& value = v.lfoValue[(size_t)l];
+            if (smooth <= 0 || !v.lfoPrimed[(size_t)l]) value = raw;
+            else value += (raw - value) * (float)(1 - std::exp(-count / (smooth * smooth * .25 * rate)));
+            v.lfoPrimed[(size_t)l] = true;
         }
     }
     void advanceLfos(Voice& v, const Settings& s, const std::array<float, targetCount>& m, double bpm, int frames) noexcept {
         for (int l = 0; l < lfos; ++l) {
             const auto mode = roundToInt(s[(size_t)lfo(l, lfoMode)]);
             if (mode == 0 || v.lfoDone[(size_t)l]) continue;
+            if (v.samplesSinceOn < s[(size_t)lfo(l, lfoDelay)] * .001 * rate) continue;  // held at its start phase while delayed
             auto& phase = v.lfoPhase[(size_t)l];
-            phase += (float)(lfoHz(s, l, bpm, m[(size_t)(tgtLfo1Rate + l)]) * frames / rate);
+            phase += (float)(lfoHz(s, l, bpm, m[(size_t)lfoRateTarget(l)]) * frames / rate);
             if (phase >= 1) {
                 if (mode == 2) { v.lfoDone[(size_t)l] = true; phase = .99999f; }
                 else {
@@ -1393,7 +1479,7 @@ struct SynthEngine::Impl {
 
     void renderVoice(Voice& v, const Settings& s, float wheel, double bpm,
                      float* outL, float* outR, int count) noexcept {
-        evaluateLfos(v, s);
+        evaluateLfos(v, s, count);
         std::array<float, targetCount> m{};
         const auto e = expression(&v, s, wheel);
         modulation(&v, s, e, m);
@@ -1402,7 +1488,7 @@ struct SynthEngine::Impl {
         if (!v.primed) {
             for (int o = 0; o < oscillators; ++o) {
                 v.increment[(size_t)o] = t.osc[(size_t)o].increment; v.position[(size_t)o] = t.osc[(size_t)o].position;
-                v.warpAmount[(size_t)o] = t.osc[(size_t)o].warpAmount;
+                v.warpAmount[(size_t)o] = t.osc[(size_t)o].warpAmount; v.warp2Amount[(size_t)o] = t.osc[(size_t)o].warp2Amount;
                 v.gainL[(size_t)o] = t.osc[(size_t)o].gainL; v.gainR[(size_t)o] = t.osc[(size_t)o].gainR;
             }
             v.subIncrement = t.subIncrement; v.subGainL = t.subGainL; v.subGainR = t.subGainR;
@@ -1415,11 +1501,12 @@ struct SynthEngine::Impl {
         }
         const auto inv = 1.0f / (float)count;
         std::array<double, oscillators> incStep{};
-        std::array<float, oscillators> posStep{}, warpStep{}, gainLStep{}, gainRStep{};
+        std::array<float, oscillators> posStep{}, warpStep{}, warp2Step{}, gainLStep{}, gainRStep{};
         for (int o = 0; o < oscillators; ++o) {
             incStep[(size_t)o] = (t.osc[(size_t)o].increment - v.increment[(size_t)o]) * inv;
             posStep[(size_t)o] = (t.osc[(size_t)o].position - v.position[(size_t)o]) * inv;
             warpStep[(size_t)o] = (t.osc[(size_t)o].warpAmount - v.warpAmount[(size_t)o]) * inv;
+            warp2Step[(size_t)o] = (t.osc[(size_t)o].warp2Amount - v.warp2Amount[(size_t)o]) * inv;
             gainLStep[(size_t)o] = (t.osc[(size_t)o].gainL - v.gainL[(size_t)o]) * inv;
             gainRStep[(size_t)o] = (t.osc[(size_t)o].gainR - v.gainR[(size_t)o]) * inv;
         }
@@ -1452,10 +1539,11 @@ struct SynthEngine::Impl {
                 v.increment[(size_t)o] += incStep[(size_t)o];
                 v.position[(size_t)o] += posStep[(size_t)o];
                 v.warpAmount[(size_t)o] += warpStep[(size_t)o];
+                v.warp2Amount[(size_t)o] += warp2Step[(size_t)o];
                 v.gainL[(size_t)o] += gainLStep[(size_t)o];
                 v.gainR[(size_t)o] += gainRStep[(size_t)o];
                 const auto inc = v.increment[(size_t)o];
-                const auto amount = v.warpAmount[(size_t)o];
+                const auto amount = v.warpAmount[(size_t)o], amount2 = v.warp2Amount[(size_t)o];
                 const auto framePosition = clamp01(v.position[(size_t)o]) * (tableFrames - 1);
                 const auto first = std::min(tableFrames - 2, (int)framePosition);
                 const auto between = framePosition - first;
@@ -1469,11 +1557,16 @@ struct SynthEngine::Impl {
                     auto& ph = phases[(size_t)u];
                     auto p = (float)ph;
                     bool silent = false;
-                    if (target.warp >= warpSync && target.warp <= warpMirror) p = warpPhase(target.warp, amount, p, silent);
-                    else if (target.warp == warpFm) {
-                        const auto modulator = hasSource ? source : std::sin(MathConstants<float>::twoPi * p);
-                        p += amount * modulator; p -= std::floor(p);
-                    }
+                    // Two warp stages in series: phase warps and FM bend the read position, then quantize / ring act on the output.
+                    const auto phaseWarp = [&](int warp, float a) {
+                        if (warp >= warpSync && warp <= warpMirror) p = warpPhase(warp, a, p, silent);
+                        else if (warp == warpFm) {
+                            const auto modulator = hasSource ? source : std::sin(MathConstants<float>::twoPi * p);
+                            p += a * modulator; p -= std::floor(p);
+                        }
+                    };
+                    phaseWarp(target.warp, amount);
+                    if (!silent && target.warp2 != warpNone) phaseWarp(target.warp2, amount2);
                     float value = 0;
                     if (!silent) {
                         const auto index = p * tableSize;
@@ -1483,13 +1576,17 @@ struct SynthEngine::Impl {
                         const auto vb = fb[at] + fraction * (fb[at + 1] - fb[at]);
                         value = va + between * (vb - va);
                     }
-                    if (target.warp == warpQuantize && amount > .001f) {
-                        const auto levels = std::exp2(1 + (1 - amount) * 7);
-                        value = std::round(value * levels) / levels;
-                    } else if (target.warp == warpRing) {
-                        const auto modulator = hasSource ? source : std::sin(MathConstants<float>::twoPi * (float)ph);
-                        value *= 1 + (modulator - 1) * amount;
-                    }
+                    const auto outputWarp = [&](int warp, float a) {
+                        if (warp == warpQuantize && a > .001f) {
+                            const auto levels = std::exp2(1 + (1 - a) * 7);
+                            value = std::round(value * levels) / levels;
+                        } else if (warp == warpRing) {
+                            const auto modulator = hasSource ? source : std::sin(MathConstants<float>::twoPi * (float)ph);
+                            value *= 1 + (modulator - 1) * a;
+                        }
+                    };
+                    outputWarp(target.warp, amount);
+                    outputWarp(target.warp2, amount2);
                     sumL += value * target.panL[(size_t)u];
                     sumR += value * target.panR[(size_t)u];
                     mono += value * target.weight[(size_t)u];
@@ -1628,9 +1725,12 @@ struct SynthEngine::Impl {
         }
         v.samplesSinceOn += count;
         if (v.glideRemaining > 0) {
-            const auto steps = std::min(v.glideRemaining, count);
-            v.pitch += v.glideStep * steps;
-            v.glideRemaining -= steps;
+            v.glideRemaining -= std::min(v.glideRemaining, count);
+            // Progress 0..1 bent by the glide curve: - races towards the new key and settles, + leaves slowly.
+            const auto x = 1 - (double)v.glideRemaining / std::max(1, v.glideTotal);
+            const auto c = (double)s[glideCurve];
+            const auto bent = c > 0 ? std::pow(x, 1 + 3 * c) : c < 0 ? 1 - std::pow(1 - x, 1 - 3 * c) : x;
+            v.pitch = v.glideFrom + (v.targetPitch - v.glideFrom) * bent;
             if (v.glideRemaining == 0) v.pitch = v.targetPitch;
         }
         advanceLfos(v, s, m, bpm, count);
@@ -1916,6 +2016,8 @@ void SynthEngine::reset() noexcept {
     telemetryPeak = 0;
     impl->stackSize = 0;
     impl->pedal = false;
+    impl->arp = {};
+    telemetryArpNote = -1;
     impl->lastPitch = -1;
     impl->globalPhase = {};
     impl->resetFx();
@@ -1941,6 +2043,29 @@ void SynthEngine::slide(float value, int channel) noexcept {
 void SynthEngine::setTuning(std::shared_ptr<const Tuning> tuning) noexcept { impl->tuning = std::move(tuning); }
 
 void SynthEngine::noteOn(int note, float velocityValue, const Settings& s, int channel) noexcept {
+    if (!isPositiveAndBelow(note, 128)) return;
+    if (s[arpOn] < .5f) { startNote(note, velocityValue, s, channel); return; }
+    auto& a = impl->arp;
+    // A new chord after every key was let go replaces a latched one.
+    if (a.pressed == 0 && a.count > 0 && s[arpLatch] >= .5f) a.count = 0;
+    ++a.pressed;
+    for (int i = 0; i < a.count; ++i) if (a.keys[(size_t)i].note == note) { a.keys[(size_t)i].velocity = jlimit(0.0f, 1.0f, velocityValue); return; }
+    if (a.count == 0) a.restart = true;
+    if (a.count < (int)a.keys.size()) a.keys[(size_t)a.count++] = {note, jlimit(1, 16, channel), jlimit(0.0f, 1.0f, velocityValue), ++a.serial};
+}
+
+void SynthEngine::noteOff(int note, const Settings& s, int channel) noexcept {
+    auto& a = impl->arp;
+    if (s[arpOn] < .5f) { stopNote(note, s, channel); return; }
+    a.pressed = std::max(0, a.pressed - 1);
+    if (s[arpLatch] >= .5f) return;
+    for (int i = 0; i < a.count; ++i) if (a.keys[(size_t)i].note == note) {
+        std::copy(a.keys.begin() + i + 1, a.keys.begin() + a.count, a.keys.begin() + i);
+        --a.count; break;
+    }
+}
+
+void SynthEngine::startNote(int note, float velocityValue, const Settings& s, int channel) noexcept {
     if (!isPositiveAndBelow(note, 128)) return;
     auto& d = *impl;
     d.syncQuality(s);
@@ -1972,8 +2097,7 @@ void SynthEngine::noteOn(int note, float velocityValue, const Settings& s, int c
         // Legato: glide to the new key without retriggering envelopes.
         const auto glideSamples = (int)(s[glide] * .001 * d.rate);
         v.note = note; v.velocity = velocityValue; v.channel = channel; v.targetPitch = d.tuned(note);
-        if (glideSamples > 0) { v.glideRemaining = glideSamples; v.glideStep = (v.targetPitch - v.pitch) / glideSamples; }
-        else { v.pitch = v.targetPitch; v.glideRemaining = 0; }
+        Impl::beginGlide(v, glideSamples);
         d.lastPitch = v.targetPitch;
         return;
     }
@@ -1981,7 +2105,7 @@ void SynthEngine::noteOn(int note, float velocityValue, const Settings& s, int c
     d.startVoice(v, note, velocityValue, s, sounding);
 }
 
-void SynthEngine::noteOff(int note, const Settings& s, int channel) noexcept {
+void SynthEngine::stopNote(int note, const Settings& s, int channel) noexcept {
     auto& d = *impl;
     const auto mode = roundToInt(s[voiceMode]);
     const bool mpeOn = s[mpe] >= .5f;
@@ -2004,8 +2128,7 @@ void SynthEngine::noteOff(int note, const Settings& s, int channel) noexcept {
         if (mode == 1) { d.startVoice(v, previous, v.velocity, s, true); return; }
         const auto glideSamples = (int)(s[glide] * .001 * d.rate);
         v.note = previous; v.targetPitch = d.tuned(previous);
-        if (glideSamples > 0) { v.glideRemaining = glideSamples; v.glideStep = (v.targetPitch - v.pitch) / glideSamples; }
-        else { v.pitch = v.targetPitch; v.glideRemaining = 0; }
+        Impl::beginGlide(v, glideSamples);
         d.lastPitch = v.targetPitch;
         return;
     }
@@ -2034,6 +2157,75 @@ void SynthEngine::allNotesOff() noexcept {
     for (auto& v : impl->voices) if (v.active) { v.sustained = false; impl->release(v); }
     impl->stackSize = 0;
     impl->pedal = false;
+    impl->arp.count = impl->arp.pressed = impl->arp.soundingCount = 0;
+}
+
+/** One arpeggiator check per control block. `beat` is the song position while the transport runs, otherwise the
+ *  arpeggiator's own clock, so it plays in time whether or not the project is playing. */
+void SynthEngine::arpTick(const Settings& s, double beat) noexcept {
+    auto& d = *impl;
+    auto& a = d.arp;
+    const bool on = s[arpOn] >= .5f;
+    const auto stopSounding = [&] {
+        for (int i = 0; i < a.soundingCount; ++i) stopNote(a.sounding[(size_t)i], s, a.soundingChannel);
+        a.soundingCount = 0;
+    };
+    if (on != a.wasOn) {
+        a.wasOn = on;
+        stopSounding();
+        if (on) {
+            // Notes started before the arpeggiator was switched on let go; keys pressed since are already its pattern.
+            for (auto& v : d.voices) if (v.active) { v.sustained = false; d.release(v); }
+        } else a.count = a.pressed = 0;
+    }
+    if (!on) return;
+    if (s[arpLatch] < .5f && a.pressed == 0) a.count = 0;  // latch switched off with no key down
+    if (a.soundingCount > 0 && (beat >= a.offAt || a.count == 0)) stopSounding();
+    if (a.count == 0) return;
+    const auto length = arpRateBeats[jlimit(0, (int)std::size(arpRateBeats) - 1, roundToInt(s[arpRate]))];
+    const auto swingDelay = s[arpSwing] * length * .5;
+    const auto step = (int64_t)std::floor(beat / length);
+    const bool due = step != a.lastStep && ((step & 1) == 0 || beat - (double)step * length >= swingDelay);
+    if (!a.restart && !due) return;
+    a.lastStep = step;
+    const bool fresh = a.restart;  // first key: play at once, off the grid
+    if (fresh) a.steps = 0;
+    a.restart = false;
+    // The pattern: held keys by pitch (or in the order played), repeated up the chosen number of octaves.
+    auto keys = a.keys;
+    using ArpKey = Impl::ArpKey;
+    const auto mode = jlimit(0, (int)arpChord, roundToInt(s[arpMode]));
+    if (mode == arpPlayed) std::sort(keys.begin(), keys.begin() + a.count, [](auto& x, auto& y) { return x.order < y.order; });
+    else std::sort(keys.begin(), keys.begin() + a.count, [](auto& x, auto& y) { return x.note < y.note; });
+    const auto octaves = jlimit(1, 4, roundToInt(s[arpOctaves]));
+    const int n = a.count * octaves;
+    const auto noteAt = [&](int i) { const auto& k = keys[(size_t)(i % a.count)]; return std::pair{std::min(127, k.note + 12 * (i / a.count)), k}; };
+    stopSounding();
+    const auto onset = fresh ? beat : (double)step * length + ((step & 1) ? swingDelay : 0);
+    a.offAt = std::max(beat + length * .02, onset + std::max(.05f, s[arpGate]) * length);
+    const auto play = [&](int note, const ArpKey& key) {
+        startNote(note, key.velocity, s, key.channel);
+        a.soundingChannel = key.channel;
+        if (a.soundingCount < (int)a.sounding.size()) a.sounding[(size_t)a.soundingCount++] = note;
+    };
+    const auto k = a.steps++;
+    if (mode == arpChord) {
+        const auto octave = (int)(k % octaves);
+        for (int i = 0; i < a.count; ++i) play(std::min(127, keys[(size_t)i].note + 12 * octave), keys[(size_t)i]);
+        return;
+    }
+    int index = 0;
+    const auto bounce = std::max<int64_t>(1, 2 * n - 2);  // up-down without repeating the top and bottom notes
+    switch (mode) {
+        case arpUp: case arpPlayed: index = (int)(k % n); break;
+        case arpDown: index = n - 1 - (int)(k % n); break;
+        case arpUpDown: { const auto i = n == 1 ? 0 : (int)(k % bounce); index = i < n ? i : (int)bounce - i; break; }
+        case arpDownUp: { const auto i = n == 1 ? 0 : (int)(k % bounce); index = n - 1 - (i < n ? i : (int)bounce - i); break; }
+        case arpRandom: index = (int)(d.rng.next() % (uint32_t)n); break;
+        default: break;
+    }
+    const auto [note, key] = noteAt(index);
+    play(note, key);
 }
 
 void SynthEngine::sustainPedal(bool down, const Settings&) noexcept {
@@ -2055,6 +2247,7 @@ void SynthEngine::render(float* left, float* right, int frames, const Settings& 
     for (int e = 0; e < envelopes; ++e) d.shapes[(size_t)e].configure(s, e, d.rate);
     const auto masterGain = dbToGain(s[master]);
     double beat = context.beat;
+    const bool arpOnNow = s[arpOn] >= .5f;
     for (int offset = 0; offset < frames;) {
         const auto chunk = std::min(frames - offset, d.maximumBlock);
         auto* l = d.mix.getWritePointer(0);
@@ -2067,13 +2260,18 @@ void SynthEngine::render(float* left, float* right, int frames, const Settings& 
         std::fill(vr, vr + voiceFrames, 0.0f);
         for (int start = 0; start < voiceFrames; start += controlBlock) {
             const auto count = std::min(controlBlock, voiceFrames - start);
+            if (arpOnNow || d.arp.wasOn) {
+                if (!context.playing && d.arp.restart) d.arp.clock = 0;  // stopped: the first key starts the grid
+                arpTick(s, context.playing ? beat : d.arp.clock);
+                if (!context.playing) d.arp.clock += count / d.rate * context.bpm / 60.0;
+            }
             // Global (free-running) LFOs.
             for (int i = 0; i < lfos; ++i) {
                 const auto shape = roundToInt(s[(size_t)lfo(i, lfoShape)]);
                 const auto rateHz = d.lfoHz(s, i, context.bpm, 0);
                 double phase;
                 if (s[(size_t)lfo(i, lfoSync)] >= .5f && context.playing) {
-                    const auto beats = lfoDivisionBeats[jlimit(0, 13, roundToInt(s[(size_t)lfo(i, lfoDivision)]))];
+                    const auto beats = lfoDivisionBeats[jlimit(0, lfoDivisionCount - 1, roundToInt(s[(size_t)lfo(i, lfoDivision)]))];
                     phase = beat / beats + s[(size_t)lfo(i, lfoPhase)] / 360.0;
                 } else phase = d.globalPhase[(size_t)i] + s[(size_t)lfo(i, lfoPhase)] / 360.0;
                 phase -= std::floor(phase);
@@ -2126,12 +2324,26 @@ void SynthEngine::render(float* left, float* right, int frames, const Settings& 
         std::copy(r, r + chunk, right + offset);
         telemetryPeak = std::max(peakValue, telemetryPeak * .9f);
         if (newest) {
-            for (int e = 0; e < envelopes; ++e) telemetryEnvelopes[(size_t)e] = newest->env[(size_t)e].level;
-            for (int i = 0; i < lfos; ++i) telemetryLfos[(size_t)i] = newest->lfoValue[(size_t)i];
+            for (int e = 0; e < envelopes; ++e) {
+                const auto& state = newest->env[(size_t)e];
+                telemetryEnvelopes[(size_t)e] = state.level;
+                telemetryStages[(size_t)e] = (float)state.stage;
+                telemetryStageTimes[(size_t)e] = (float)(state.stageSamples / d.rate);
+            }
+            for (int i = 0; i < lfos; ++i) {
+                telemetryLfos[(size_t)i] = newest->lfoValue[(size_t)i];
+                // A retriggered LFO runs per voice: show the playing voice's phase, not the free-running one.
+                if (roundToInt(s[(size_t)lfo(i, lfoMode)]) != 0) telemetryPhases[(size_t)i] = newest->lfoPhase[(size_t)i];
+            }
+            for (int o = 0; o < oscillators; ++o)
+                telemetryPositions[(size_t)o] = s[(size_t)osc(o, oscOn)] >= .5f ? clamp01(newest->position[(size_t)o]) : -1.0f;
+            for (int f = 0; f < filters; ++f) telemetryCutoffs[(size_t)f] = s[(size_t)flt(f, filterOn)] >= .5f ? newest->cutoffHz[(size_t)f] : 0.0f;
         } else {
-            telemetryEnvelopes = {};
+            telemetryEnvelopes = {}; telemetryStages = {}; telemetryStageTimes = {};
             for (int i = 0; i < lfos; ++i) telemetryLfos[(size_t)i] = d.globalValue[(size_t)i];
+            telemetryPositions = {-1, -1, -1}; telemetryCutoffs = {};
         }
+        telemetryArpNote = d.arp.soundingCount > 0 ? d.arp.sounding[0] : -1;
         offset += chunk;
     }
 }

@@ -258,8 +258,15 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
     const value = (id: string) => { const [, , min, max, initial] = spec(id); return min + (values[id] ?? (initial - min) / (max - min)) * (max - min); };
     const shapes = ["a", "b", "c"].map((k) => warpedShape(Math.round(value(`${k}.table`)), value(`${k}.position`), Math.round(value(`${k}.warp`)),
       value(`${k}.warpAmount`), 128));
-    const phases = [0, 1, 2, 3].map((i) => (t * value(`lfo${i + 1}.rate`)) % 1);
-    return { ...base, voices: 3, peak: .35 + .1 * Math.sin(t * 2), envelopes: [.8 + .1 * Math.sin(t), wobble(1), wobble(2)],
+    const phases = [0, 1, 2, 3, 4, 5].map((i) => (t * value(`lfo${i + 1}.rate`)) % 1);
+    // A note played every two seconds: envelope stages and times, a swept wavetable position and cutoff, an arp step.
+    const cycle = t % 2, stage = cycle < .05 ? 1 : cycle < 1.4 ? 4 : 5, stageTime = stage === 1 ? cycle : stage === 4 ? cycle - .05 : cycle - 1.4;
+    const swing = .5 + .5 * Math.sin(t * 1.7);
+    return { ...base, voices: 3, peak: .35 + .1 * Math.sin(t * 2), envelopes: [.8 + .1 * Math.sin(t), wobble(1), wobble(2), wobble(3)],
+      envelopeStages: [stage, stage, stage, stage], envelopeTimes: [stageTime, stageTime, stageTime, stageTime],
+      oscillatorPositions: ["a", "b", "c"].map((k) => value(`${k}.on`) >= .5 ? Math.max(0, Math.min(1, value(`${k}.position`) * .6 + swing * .4)) : -1),
+      filterCutoffs: [1, 2].map((f) => value(`f${f}.on`) >= .5 ? Math.min(20000, value(`f${f}.cutoff`) * (.25 + .5 * swing)) : 0),
+      arpNote: value("arp.on") >= .5 ? 60 + [0, 4, 7, 12][Math.floor(t * 4) % 4] : -1,
       lfos: phases.map((phase) => Math.sin(phase * Math.PI * 2)), lfoPhases: phases, oscillatorShapes: shapes,
       // Two cycles of oscillator A, breathing a little, stand in for the engine's live output.
       scope: Array.from({ length: 192 }, (_, i) => (.45 + .12 * Math.sin(t * 1.3)) * shapes[0][Math.floor((i / 96) % 1 * 128)]), scopeHz: 220 };

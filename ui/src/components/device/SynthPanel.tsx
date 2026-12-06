@@ -35,6 +35,8 @@ type Lookup = (id: string) => Param | undefined;
 const PAGES = [["osc", "振荡器"], ["filter", "滤波器"], ["env", "包络"], ["lfo", "LFO"], ["matrix", "调制矩阵"], ["fx", "效果"], ["play", "全局"]] as const;
 type Page = typeof PAGES[number][0];
 const OSC = ["a", "b", "c"] as const;
+const MACROS = [1, 2, 3, 4, 5, 6, 7, 8];
+const ENVELOPES = [0, 1, 2, 3];
 /** Module colours (device.css --synth-*): earth tones derived from the active theme (terracotta accent, slate, ochre,
  *  olive, sepia, teal-green, brick, umber), so the synth follows the parchment look and every other theme. */
 const TONE = { a: "a", b: "b", c: "c", sub: "sub", noise: "noise", filter: "filter", env: "env", lfo: "lfo", fx: "fx", matrix: "lfo" } as const;
@@ -257,12 +259,14 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
   const k = OSC[index];
   const drag = useDisplayDrag(ctx);
   const position = drag.view(p(`${k}.position`));
-  const table = choiceIndex(p(`${k}.table`)), warp = choiceIndex(p(`${k}.warp`));
+  const table = choiceIndex(p(`${k}.table`)), warp = choiceIndex(p(`${k}.warp`)), warp2 = choiceIndex(p(`${k}.warp2`));
   const x = valueOf(position), amount = valueOf(p(`${k}.warpAmount`));
   const customName = telemetry.userTables?.[index];
   const frames = useWavetableFrames(ctx.plugin, table, index, customName);
   const [dropping, setDropping] = useState(false);
   const hostShape = telemetry.oscillatorShapes?.[index];
+  // The playing voice's scan position after modulation (LFO, envelope, macros ...), -1 when nothing sounds.
+  const livePosition = telemetry.oscillatorPositions?.[index] ?? -1;
   const shape = useMemo(() => drag.dragging || !hostShape?.length ? warpedShape(table, x, warp, amount, 128) : hostShape,
     [drag.dragging, hostShape, table, x, warp, amount]);
   const canvas = useCanvas(plot((g, w, h) => {
@@ -290,8 +294,18 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
         glowStroke(g, colour, 2.2);
         g.lineTo(live[live.length - 1][0], base); g.lineTo(live[0][0], base); g.closePath(); fadeFill(g, colour, 0, h, .3);
       }
+      // Modulated scan position of the note being played: that frame traced in the accent, like Serum's moving table line.
+      if (livePosition >= 0 && Math.abs(livePosition - x) > .004 && rows.length > 1) {
+        const f = livePosition * (rows.length - 1), i0 = Math.min(rows.length - 2, Math.floor(f)), mix = f - i0;
+        const frame = rows[i0].map((v, i) => v + (rows[i0 + 1][i] - v) * mix);
+        const moved = row(frame, livePosition);
+        if (tracePath(g, moved)) glowStroke(g, paint(g, "--dev-gr"), 1.6);
+        const end = moved[moved.length - 1];
+        marker(g, end[0], end[1], paint(g, "--dev-gr"), { r: 2.6, solid: true });
+      }
       g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
-      g.fillText(`位置 ${Math.round(x * 100)}%`, w - 58, h - 5);
+      g.fillText(livePosition >= 0 && Math.abs(livePosition - x) > .004 ? `位置 ${Math.round(x * 100)}% → ${Math.round(livePosition * 100)}%`
+        : `位置 ${Math.round(x * 100)}%`, livePosition >= 0 && Math.abs(livePosition - x) > .004 ? w - 96 : w - 58, h - 5);
       if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 18, 12);
       return;
     }
@@ -314,7 +328,7 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
     g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
     g.fillText(`${Math.round(x * 100)}%`, w - 30, h - 4);
     if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 4, 10);
-  }), { signature: () => [shape, frames, x, table, customName, big] });
+  }), { signature: () => [shape, frames, x, table, customName, big, livePosition.toFixed(3)] });
   const dragPosition = (event: React.PointerEvent) => {
     const param = p(`${k}.position`); if (!param) return;
     const start = valueOf(param);
@@ -323,8 +337,7 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
   const knob = (id: string, label: string, extra?: { scale?: "log"; bipolar?: boolean }) =>
     <DeviceKnob ctx={ctx} param={id === "position" ? position : p(`${k}.${id}`)} label={label} size="s" color={toneVar(k)} {...extra} />;
   return <Card title={`振荡器 ${k.toUpperCase()}`} on={p(`${k}.on`)} ctx={ctx} className={big ? "osc big" : "fixed"} tone={k}
-    extra={<><Choice ctx={ctx} param={p(`${k}.table`)} title="波表" /><Choice ctx={ctx} param={p(`${k}.warp`)} title="扭曲模式" narrow />
-      <Choice ctx={ctx} param={p(`${k}.route`)} title="输出到" narrow /></>}>
+    extra={<><Choice ctx={ctx} param={p(`${k}.table`)} title="波表" /><Choice ctx={ctx} param={p(`${k}.route`)} title="输出到" narrow /></>}>
     <div className={"dev-display synth-wave drag-y" + (dropping ? " dropping" : "")} onPointerDown={dragPosition}
       aria-label={`振荡器 ${k.toUpperCase()} 波表，上下拖动扫描位置，拖入音频生成自定义波表`}
       onDoubleClick={() => { const param = p(`${k}.position`); if (param?.defaultValue !== undefined) void ctx.set(param, normalize(param, param.defaultValue)); }}
@@ -332,13 +345,18 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => { event.preventDefault(); setDropping(false); const file = event.dataTransfer.files[0]; if (file) void importWavetable(ctx, k, file); }}>
       <canvas ref={canvas} />
-      {(warp === 7 || warp === 8) && <div className="synth-fm-source" onPointerDown={(event) => event.stopPropagation()}>
-        <Choice ctx={ctx} param={p(`${k}.fmSource`)} label={warp === 7 ? "调频来源" : "环调来源"} /></div>}
+      {[warp, warp2].some((w) => w === 7 || w === 8) && <div className="synth-fm-source" onPointerDown={(event) => event.stopPropagation()}>
+        <Choice ctx={ctx} param={p(`${k}.fmSource`)} label={[warp, warp2].includes(7) ? "调频来源" : "环调来源"} /></div>}
       <button type="button" className="synth-import" title="把一段音频转换成这个振荡器的自定义波表（也可以直接拖入）"
         onPointerDown={(event) => event.stopPropagation()} onClick={() => void importWavetable(ctx, k, null)}>导入</button>
     </div>
+    {/* Two warp stages in series, like Serum 2's WARP 1 / WARP 2. */}
+    <div className="synth-warps">
+      <Choice ctx={ctx} param={p(`${k}.warp`)} label="扭曲 1" title="扭曲模式 1" narrow />
+      <Choice ctx={ctx} param={p(`${k}.warp2`)} label="扭曲 2" title="扭曲模式 2（接在扭曲 1 之后）" narrow />
+    </div>
     <Knobs>
-      {knob("position", "位置")}{knob("warpAmount", "扭曲量")}{knob("octave", "八度", { bipolar: true })}
+      {knob("position", "位置")}{knob("warpAmount", "扭曲 1")}{knob("warp2Amount", "扭曲 2")}{knob("octave", "八度", { bipolar: true })}
       {knob("semi", "半音", { bipolar: true })}{knob("fine", "微调", { bipolar: true })}{knob("level", "音量")}
       {knob("unison", "齐奏")}{knob("detune", "失谐")}{knob("blend", "混合")}
       {knob("width", "宽度")}{knob("pan", "声像", { bipolar: true })}{knob("randomPhase", "随机相位")}
@@ -368,7 +386,8 @@ function SubNoiseCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
 }
 
 // ---------------- filters ----------------
-function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; index: number; big?: boolean }) {
+function FilterCard({ ctx, p, index, big, live = 0 }: { ctx: DeviceContext; p: Lookup; index: number; big?: boolean;
+  /** The playing voice's cutoff after key tracking, envelope 2 and the matrix (Hz, 0 = nothing sounding). */ live?: number }) {
   const k = `f${index + 1}`;
   const drag = useDisplayDrag(ctx);
   const cutoff = drag.view(p(`${k}.cutoff`)), resonance = drag.view(p(`${k}.resonance`));
@@ -391,7 +410,17 @@ function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; ind
     if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, h); g.lineTo(0, h); g.closePath(); fadeFill(g, colour, 0, h, .3); }
     axes(g, w, h, [100, 1000, 10000].map(x));
     marker(g, x(fc), y(Math.min(24, filterResponseDb(type, fc, q, fc))), colour, { r: figure(g) ? 3.5 : 4.5, solid: true });
-  }), { signature: () => [type, fc, q] });
+    // Where the cutoff actually is for the note being played (envelope, key tracking, LFOs): the curve's ghost there.
+    if (live > 0 && Math.abs(Math.log2(live / fc)) > .02) {
+      const accent = paint(g, "--dev-gr");
+      const moved: [number, number][] = [];
+      for (let i = 0; i <= 120; i++) { const f = logValue(i / 120, 20, 20000); moved.push([x(f), Math.max(2, Math.min(h - 2, y(filterResponseDb(type, live, q, f))))]); }
+      g.save(); g.setLineDash([3, 2.5]); g.globalAlpha = .8;
+      if (tracePath(g, moved)) { g.strokeStyle = accent; g.lineWidth = 1.1; g.stroke(); }
+      g.restore();
+      marker(g, x(live), y(Math.min(24, filterResponseDb(type, live, q, live))), accent, { r: 2.6, solid: true });
+    }
+  }), { signature: () => [type, fc, q, Math.round(live)] });
   const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
     const cp = p(`${k}.cutoff`), rp = p(`${k}.resonance`); if (!cp || !rp) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -423,7 +452,24 @@ function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; ind
 }
 
 // ---------------- envelopes ----------------
-function EnvelopeCard({ ctx, p, index, level, compact }: { ctx: DeviceContext; p: Lookup; index: number; level: number; compact?: boolean }) {
+/** Where the playing voice is on an envelope drawn with a gate at `gate` seconds: stage 1 attack .. 5 release, `time`
+ *  seconds into it (synth telemetry). Sustain walks along the plateau up to the gate line. */
+function envelopeSeconds(stage: number, time: number, a: number, hd: number, d: number, r: number, gate: number) {
+  const A = a / 1000, H = hd / 1000, D = d / 1000;
+  switch (stage) {
+    case 1: return Math.min(time, A);
+    case 2: return A + Math.min(time, H);
+    case 3: return A + H + Math.min(time, D);
+    case 4: return Math.min(gate, A + H + D + time);
+    case 5: return gate + Math.min(time, r / 1000);
+    default: return null;
+  }
+}
+
+function EnvelopeCard({ ctx, p, index, level, stage = 0, time = 0, compact, tabs }: {
+  ctx: DeviceContext; p: Lookup; index: number; level: number; stage?: number; time?: number; compact?: boolean;
+  /** Window layout: one card switching between envelopes (e.g. 3 and 4). */ tabs?: { indices: number[]; select: (index: number) => void };
+}) {
   const k = `env${index + 1}`;
   const v = (id: string, fallback: number) => valueOf(p(`${k}.${id}`), fallback);
   const a = v("attack", 2), hd = v("hold", 0), d = v("decay", 300), s = v("sustain", 1), r = v("release", 150), c = v("curve", .5);
@@ -444,10 +490,20 @@ function EnvelopeCard({ ctx, p, index, level, compact }: { ctx: DeviceContext; p
       const at = (seconds: number) => X(seconds);
       for (const [t, l] of [[a / 1000, 1], [(a + hd) / 1000, 1], [(a + hd + d) / 1000, s], [gate, s]] as const) marker(g, at(t), Y(l), colour, { r: 2.6 });
     }
-    if (level > .001) { g.save(); g.setLineDash([]); g.strokeStyle = paint(g, "--dev-gr"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, Y(level)); g.lineTo(w, Y(level)); g.stroke(); g.restore(); }
-  }), { signature: () => [a, hd, d, s, r, c, level.toFixed(3)] });
+    // The playing voice: a playhead line and a solid dot riding the curve (Serum-style), whether or not the project plays.
+    const at = stage > 0 ? envelopeSeconds(stage, time, a, hd, d, r, gate) : null;
+    if (at !== null && level > .0005) {
+      const accent = paint(g, "--dev-gr");
+      guide(g, X(at), 0, X(at), h, accent, .55);
+      marker(g, X(at), Y(level), accent, { r: figure(g) ? 3.2 : 4, solid: true });
+    }
+  }), { signature: () => [a, hd, d, s, r, c, level.toFixed(3), stage, time.toFixed(3)] });
   const colour = toneVar("env");
-  return <Card title={index === 0 ? "包络 1 · 音量" : index === 1 ? "包络 2 · 滤波" : "包络 3"} ctx={ctx} tone="env" className={compact ? "env compact" : "env fixed"}>
+  const title = tabs ? "包络" : index === 0 ? "包络 1 · 音量" : index === 1 ? "包络 2 · 滤波" : `包络 ${index + 1}`;
+  return <Card title={title} ctx={ctx} tone="env" className={compact ? "env compact" : "env fixed"}
+    extra={tabs && <div className="dev-seg synth-lfo-tabs" role="tablist" aria-label="选择包络">
+      {tabs.indices.map((n) => <button key={n} type="button" role="tab" aria-pressed={n === index} aria-selected={n === index}
+        onClick={() => tabs.select(n)}>{n + 1}</button>)}</div>}>
     <div className="dev-display synth-env" aria-label={`包络 ${index + 1} 形状`}><canvas ref={canvas} /></div>
     <Knobs>
       <DeviceKnob ctx={ctx} param={p(`${k}.attack`)} label="起音" size="s" scale="log" color={colour} />
@@ -462,6 +518,7 @@ function EnvelopeCard({ ctx, p, index, level, compact }: { ctx: DeviceContext; p
 
 // ---------------- LFOs ----------------
 const CUSTOM_LFO = 7;
+const LFO_INDICES = [0, 1, 2, 3, 4, 5];
 const STARTER: CurvePoint[] = [[0, 0, 0], [.25, 1, 0], [.75, -1, 0], [1, 0, 0]];
 
 function LfoCard({ ctx, p, index, value, phase, stored, tabs }: {
@@ -531,7 +588,7 @@ function LfoCard({ ctx, p, index, value, phase, stored, tabs }: {
   const title = tabs ? "LFO" : `LFO ${index + 1}`;
   return <Card title={title} ctx={ctx} tone="lfo" className={tabs ? "lfo tabbed" : "narrow"}
     extra={<>{tabs && <div className="dev-seg synth-lfo-tabs" role="tablist" aria-label="选择 LFO">
-      {[0, 1, 2, 3].map((n) => <button key={n} type="button" role="tab" aria-pressed={n === index} aria-selected={n === index}
+      {LFO_INDICES.map((n) => <button key={n} type="button" role="tab" aria-pressed={n === index} aria-selected={n === index}
         onClick={() => tabs.select(n)}>{n + 1}</button>)}</div>}<Choice ctx={ctx} param={p(`${k}.shape`)} /></>}>
     <div className={"dev-display synth-lfo" + (custom ? " editable" : "")} onPointerDown={edit} onDoubleClick={toggle}
       aria-label={custom ? `LFO ${index + 1} 自定义波形：拖动点、双击添加或删除点、按住 Shift 上下拖动线段改变弯曲` : `LFO ${index + 1} 波形`}
@@ -539,18 +596,15 @@ function LfoCard({ ctx, p, index, value, phase, stored, tabs }: {
     <div className="synth-row">
       <Segmented ctx={ctx} param={p(`${k}.mode`)} />
       <Toggle ctx={ctx} param={p(`${k}.sync`)} label="同步" />
-      {synced && <Choice ctx={ctx} param={p(`${k}.division`)} />}
-      {tabs && <Knobs>
-        {!synced && <DeviceKnob ctx={ctx} param={p(`${k}.rate`)} label="速率" size="s" scale="log" color={colour} />}
-        <DeviceKnob ctx={ctx} param={p(`${k}.phase`)} label="相位" size="s" color={colour} />
-        <DeviceKnob ctx={ctx} param={p(`${k}.fade`)} label="淡入" size="s" color={colour} />
-      </Knobs>}
+      {synced && <Choice ctx={ctx} param={p(`${k}.division`)} narrow />}
     </div>
-    {!tabs && <Knobs>
+    <Knobs>
       {!synced && <DeviceKnob ctx={ctx} param={p(`${k}.rate`)} label="速率" size="s" scale="log" color={colour} />}
       <DeviceKnob ctx={ctx} param={p(`${k}.phase`)} label="相位" size="s" color={colour} />
-      <DeviceKnob ctx={ctx} param={p(`${k}.fade`)} label="淡入" size="s" color={colour} />
-    </Knobs>}
+      <DeviceKnob ctx={ctx} param={p(`${k}.delay`)} label="延迟" size="s" scale="log" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.fade`)} label="渐入" size="s" scale="log" color={colour} />
+      <DeviceKnob ctx={ctx} param={p(`${k}.smooth`)} label="平滑" size="s" color={colour} />
+    </Knobs>
   </Card>;
 }
 
@@ -878,21 +932,73 @@ function FxRack({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lookup;
   </div>;
 }
 
+// ---------------- velocity / note curves and arpeggiator ----------------
+/** Velocity and key curves (Serum 2's VELO / NOTE): the response each one feeds the 力度 / 音符 sources and the level. */
+function VelocityCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
+  const velocityBend = valueOf(p("velocityCurve")), noteBend = valueOf(p("noteCurve")), sensitivity = valueOf(p("velocity"), .5);
+  const curve = (x: number, c: number) => { const m = Math.pow(Math.abs(x), Math.pow(2, c * 2)); return x < 0 ? -m : m; };
+  const canvas = useCanvas(plot((g, w, h) => {
+    const half = w / 2 - 6, ink = paint(g, "--dev-ink");
+    for (const [x0, c, bipolar] of [[0, velocityBend, false], [w / 2 + 6, noteBend, true]] as const) {
+      g.save(); g.translate(x0, 0);
+      const X = (t: number) => 18 + t * (half - 22), Y = (v: number) => bipolar ? h / 2 - v * (h / 2 - 6) : h - 4 - v * (h - 10);
+      guide(g, X(0), Y(bipolar ? -1 : 0), X(1), Y(1), ink, .3);
+      const points = Array.from({ length: 49 }, (_, i): [number, number] => { const t = i / 48; return [X(t), Y(curve(bipolar ? t * 2 - 1 : t, c))]; });
+      if (tracePath(g, points)) glowStroke(g, toneHex(g, bipolar ? "lfo" : "env"), 2);
+      axes(g, half - 4, h, [], 18);
+      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText(bipolar ? "音符" : "力度", half - 30, 11);
+      g.restore();
+    }
+  }), { signature: () => [velocityBend, noteBend, sensitivity] });
+  return <Card title="力度 / 音符曲线" ctx={ctx} className="velocity-curves">
+    <div className="dev-display synth-curves"><canvas ref={canvas} /></div>
+    <Knobs>
+      <DeviceKnob ctx={ctx} param={p("velocity")} label="力度灵敏" size="s" color={toneVar("env")} />
+      <DeviceKnob ctx={ctx} param={p("velocityCurve")} label="力度曲线" size="s" bipolar color={toneVar("env")} />
+      <DeviceKnob ctx={ctx} param={p("noteCurve")} label="音符曲线" size="s" bipolar color={toneVar("lfo")} />
+    </Knobs>
+  </Card>;
+}
+
+/** Arpeggiator: plays the held keys in a pattern, in time with the project (or its own clock when stopped). */
+function ArpCard({ ctx, p, note }: { ctx: DeviceContext; p: Lookup; note?: number }) {
+  const on = valueOf(p("arp.on")) >= .5;
+  const playing = on && note !== undefined && note >= 0 ? `${NOTE_NAMES[note % 12]}${Math.floor(note / 12) - 1}` : "—";
+  return <Card title="琶音器" on={p("arp.on")} ctx={ctx} className="arp"
+    extra={<span className="synth-arp-note" aria-live="off" title="琶音器正在弹的音">{playing}</span>}>
+    <div className="synth-row">
+      <Choice ctx={ctx} param={p("arp.mode")} label="模式" />
+      <Choice ctx={ctx} param={p("arp.rate")} label="速率" narrow />
+      <Toggle ctx={ctx} param={p("arp.latch")} label="保持" />
+    </div>
+    <Knobs>
+      <DeviceKnob ctx={ctx} param={p("arp.octaves")} label="八度" size="s" />
+      <DeviceKnob ctx={ctx} param={p("arp.gate")} label="时值" size="s" />
+      <DeviceKnob ctx={ctx} param={p("arp.swing")} label="摇摆" size="s" />
+    </Knobs>
+  </Card>;
+}
+
 // ---------------- global page (window) ----------------
 function GlobalPage({ ctx, p, telemetry }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry }) {
   const voices = telemetry.voices ?? 0, peak = telemetry.peak ?? 0;
   const peakDb = peak > 0 ? 20 * Math.log10(peak) : -120;
   const leds = 24, lit = Math.round(Math.max(0, Math.min(1, (peakDb + 48) / 54)) * leds);
-  const knob = (id: string, label: string, bipolar?: boolean) => <DeviceKnob ctx={ctx} param={p(id)} label={label} size="l" bipolar={bipolar} />;
+  const knob = (id: string, label: string, bipolar?: boolean) => <DeviceKnob ctx={ctx} param={p(id)} label={label} size="m" bipolar={bipolar} />;
   return <div className="synth-global">
     <Card title="发声" ctx={ctx} className="global-voice">
       <div className="synth-global-row"><span>模式</span><Segmented ctx={ctx} param={p("voiceMode")} /></div>
+      <div className="synth-global-row"><span>滑音</span><Segmented ctx={ctx} param={p("glideMode")} /></div>
       <div className="synth-global-row"><span>MPE</span><Toggle ctx={ctx} param={p("mpe")} label={valueOf(p("mpe")) >= .5 ? "已开启" : "关闭"} /></div>
       <div className="synth-global-knobs">
-        {knob("polyphony", "复音数")}{knob("glide", "滑音")}{knob("bendRange", "弯音范围")}
-        {knob("velocity", "力度灵敏")}{knob("transpose", "移调", true)}{knob("mpeBendRange", "MPE 弯音")}
+        {knob("polyphony", "复音数")}{knob("glide", "滑音")}{knob("glideCurve", "滑音曲线", true)}
+        {knob("bendRange", "弯音范围")}{knob("transpose", "移调", true)}{knob("mpeBendRange", "MPE 弯音")}
       </div>
     </Card>
+    <div className="synth-global-stack">
+      <VelocityCard ctx={ctx} p={p} />
+      <ArpCard ctx={ctx} p={p} note={telemetry.arpNote} />
+    </div>
     <TuningCard ctx={ctx} tuning={telemetry.tuning} />
     <Card title="输出" ctx={ctx} className="global-output">
       <div className="synth-global-output">
@@ -1085,9 +1191,15 @@ function SynthHeader({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lo
         <I.Sparkle size={13} />随机<I.Chevron size={10} style={{ transform: "rotate(90deg)" }} />
       </button>
       <MatchButton ctx={ctx} telemetry={telemetry} refresh={refresh} />
+      <div className="synth-history" role="group" aria-label="撤销与重做">
+        <button type="button" className="synth-tool" title="撤销 (Ctrl+Z)" onClick={() => void cmd("edit.undo", { steps: 1 }).then(() => ctx.reload()).catch(report)}>
+          <I.Undo size={12} />撤销</button>
+        <button type="button" className="synth-tool" title="重做 (Ctrl+Shift+Z)" onClick={() => void cmd("edit.redo", { steps: 1 }).then(() => ctx.reload()).catch(report)}>
+          <I.Redo size={12} />重做</button>
+      </div>
     </div>
     <div className="synth-macros" role="group" aria-label="宏">
-      {[1, 2, 3, 4].map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} size="m" />)}
+      {MACROS.map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} size="s" />)}
     </div>
     <div className="synth-quality" title="高品质：振荡器、扭曲和滤波器以两倍采样率运行，混叠更少，CPU 约翻倍">
       <span>音质</span><Segmented ctx={ctx} param={p("quality")} labels={["标准", "高品质"]} vertical />
@@ -1204,7 +1316,11 @@ export function SynthWindow({ ctx, params }: { ctx: DeviceContext; params: Param
   const p = paramMap(params);
   const [page, setPage] = useState<WindowPage>("synth");
   const [lfo, setLfo] = useState(0);
+  const [envelope, setEnvelope] = useState(2);
   const { telemetry, refresh } = useSynthTelemetry(ctx.plugin, params);
+  const envelopeCard = (index: number, extra?: { tabs?: { indices: number[]; select: (index: number) => void } }) =>
+    <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0} stage={telemetry.envelopeStages?.[index]}
+      time={telemetry.envelopeTimes?.[index]} compact {...extra} />;
   return <div className="synth-window-body">
     <SynthHeader ctx={ctx} p={p} telemetry={telemetry} refresh={refresh} />
     <nav className="synth-window-tabs" role="tablist" aria-label="合成器页面">
@@ -1217,11 +1333,11 @@ export function SynthWindow({ ctx, params }: { ctx: DeviceContext; params: Param
           <SubNoiseCard ctx={ctx} p={p} />
         </div>
         <div className="synth-row-filter">
-          <FilterCard ctx={ctx} p={p} index={0} big />
-            <FilterCard ctx={ctx} p={p} index={1} big />
+          <FilterCard ctx={ctx} p={p} index={0} big live={telemetry.filterCutoffs?.[0]} />
+          <FilterCard ctx={ctx} p={p} index={1} big live={telemetry.filterCutoffs?.[1]} />
         </div>
         <div className="synth-row-mod">
-          {[0, 1, 2].map((index) => <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0} compact />)}
+          {envelopeCard(0)}{envelopeCard(1)}{envelopeCard(envelope, { tabs: { indices: [2, 3], select: setEnvelope } })}
           <LfoCard key={lfo} ctx={ctx} p={p} index={lfo} value={telemetry.lfos?.[lfo] ?? 0} phase={telemetry.lfoPhases?.[lfo] ?? 0}
             stored={telemetry.lfoCurves?.[lfo] as CurvePoint[] | null | undefined} tabs={{ select: setLfo }} />
         </div>
@@ -1232,7 +1348,7 @@ export function SynthWindow({ ctx, params }: { ctx: DeviceContext; params: Param
           <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot} />)}</div>
           <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot + 8} />)}</div>
         </div>
-        <div className="synth-lfo-grid">{[0, 1, 2, 3].map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
+        <div className="synth-lfo-grid">{LFO_INDICES.map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
           value={telemetry.lfos?.[index] ?? 0} phase={telemetry.lfoPhases?.[index] ?? 0} stored={telemetry.lfoCurves?.[index] as CurvePoint[] | null | undefined} />)}</div>
       </div>}
       {page === "global" && <GlobalPage ctx={ctx} p={p} telemetry={telemetry} />}
@@ -1247,9 +1363,13 @@ function PlayCards({ ctx, p, telemetry, voices, peak }: { ctx: DeviceContext; p:
       <div className="synth-row"><Segmented ctx={ctx} param={p("voiceMode")} />
         <Toggle ctx={ctx} param={p("mpe")} label="MPE" /></div>
       <Knobs><DeviceKnob ctx={ctx} param={p("polyphony")} label="复音数" size="s" /><DeviceKnob ctx={ctx} param={p("glide")} label="滑音" size="s" />
+        <DeviceKnob ctx={ctx} param={p("glideCurve")} label="滑音曲线" size="s" bipolar />
         <DeviceKnob ctx={ctx} param={p("bendRange")} label="弯音范围" size="s" /><DeviceKnob ctx={ctx} param={p("velocity")} label="力度灵敏" size="s" />
+        <DeviceKnob ctx={ctx} param={p("velocityCurve")} label="力度曲线" size="s" bipolar />
+        <DeviceKnob ctx={ctx} param={p("noteCurve")} label="音符曲线" size="s" bipolar />
         <DeviceKnob ctx={ctx} param={p("transpose")} label="移调" size="s" bipolar />
         {valueOf(p("mpe")) >= .5 && <DeviceKnob ctx={ctx} param={p("mpeBendRange")} label="MPE 弯音" size="s" />}</Knobs>
+      <div className="synth-row"><span className="synth-row-label">滑音</span><Segmented ctx={ctx} param={p("glideMode")} /></div>
     </Card>
     <Card title="音质" ctx={ctx}>
       <Segmented ctx={ctx} param={p("quality")} labels={["标准", "高品质 2x"]} />
@@ -1279,17 +1399,18 @@ export function SynthPanel({ ctx, params }: { ctx: DeviceContext; params: Param[
       {page === "osc" && <>{OSC.map((_, index) => <OscillatorCard key={index} ctx={ctx} p={p} index={index} telemetry={telemetry} />)}
         <SubNoiseCard ctx={ctx} p={p} /></>}
       {page === "filter" && <>
-        <FilterCard ctx={ctx} p={p} index={0} />
-        <FilterCard ctx={ctx} p={p} index={1} />
+        <FilterCard ctx={ctx} p={p} index={0} live={telemetry.filterCutoffs?.[0]} />
+        <FilterCard ctx={ctx} p={p} index={1} live={telemetry.filterCutoffs?.[1]} />
       </>}
-      {page === "env" && [0, 1, 2].map((index) => <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0} />)}
-      {page === "lfo" && [0, 1, 2, 3].map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
+      {page === "env" && ENVELOPES.map((index) => <EnvelopeCard key={index} ctx={ctx} p={p} index={index} level={telemetry.envelopes?.[index] ?? 0}
+        stage={telemetry.envelopeStages?.[index]} time={telemetry.envelopeTimes?.[index]} />)}
+      {page === "lfo" && LFO_INDICES.map((index) => <LfoCard key={index} ctx={ctx} p={p} index={index}
         value={telemetry.lfos?.[index] ?? 0} phase={telemetry.lfoPhases?.[index] ?? 0}
         stored={telemetry.lfoCurves?.[index] as CurvePoint[] | null | undefined} />)}
       {page === "matrix" && <>
         <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot} />)}</div>
         <div className="synth-matrix">{Array.from({ length: 8 }, (_, slot) => <MatrixRow key={slot} ctx={ctx} p={p} slot={slot + 8} />)}</div>
-        <Card title="宏" ctx={ctx}><Knobs>{[1, 2, 3, 4].map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} />)}</Knobs></Card>
+        <Card title="宏" ctx={ctx} className="macros"><Knobs>{MACROS.map((m) => <DeviceKnob key={m} ctx={ctx} param={p(`macro${m}`)} label={`宏 ${m}`} size="s" />)}</Knobs></Card>
       </>}
       {page === "fx" && <FxPage ctx={ctx} p={p} telemetry={telemetry} refresh={refresh} />}
       {page === "play" && <>
@@ -1301,6 +1422,7 @@ export function SynthPanel({ ctx, params }: { ctx: DeviceContext; params: Param[
           </div>
         </Card>
         <PlayCards ctx={ctx} p={p} telemetry={telemetry} voices={voices} peak={peak} />
+        <ArpCard ctx={ctx} p={p} note={telemetry.arpNote} />
       </>}
     </div>
   </div>;

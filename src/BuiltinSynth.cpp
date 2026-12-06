@@ -305,6 +305,16 @@ public:
             lfoLevels[i].store(lfoValues[i], std::memory_order_relaxed);
             lfoPhase[i].store(lfoPhases[i], std::memory_order_relaxed);
         }
+        const auto stages = voiceEngine.envelopeStages(), stageTimes = voiceEngine.envelopeTimes();
+        for (size_t i = 0; i < stages.size(); ++i) {
+            envelopeStage[i].store(stages[i], std::memory_order_relaxed);
+            envelopeTime[i].store(stageTimes[i], std::memory_order_relaxed);
+        }
+        const auto positions = voiceEngine.oscillatorPositions();
+        for (size_t i = 0; i < positions.size(); ++i) oscillatorPosition[i].store(positions[i], std::memory_order_relaxed);
+        const auto cutoffs = voiceEngine.filterCutoffs();
+        for (size_t i = 0; i < cutoffs.size(); ++i) filterCutoff[i].store(cutoffs[i], std::memory_order_relaxed);
+        arpNote.store(voiceEngine.arpNote(), std::memory_order_relaxed);
     }
     void restorePluginStateFromValueTree(const ValueTree& source) override {
         for (auto& p : parameters) p.setFromValueTree(source);
@@ -369,10 +379,19 @@ public:
             lfoValues.add(lfoLevels[i].load(std::memory_order_relaxed));
             lfoPhases.add(lfoPhase[i].load(std::memory_order_relaxed));
         }
+        // What the newest voice is doing, so the displays follow the keys being played (with or without the transport).
+        juce::Array<var> stages, stageTimes, positions, cutoffs;
+        for (size_t i = 0; i < envelopeStage.size(); ++i) {
+            stages.add(roundToInt(envelopeStage[i].load(std::memory_order_relaxed)));
+            stageTimes.add(std::round((double)envelopeTime[i].load(std::memory_order_relaxed) * 1000.0) / 1000.0);
+        }
+        for (const auto& value : oscillatorPosition) positions.add(std::round((double)value.load(std::memory_order_relaxed) * 1000.0) / 1000.0);
+        for (const auto& value : filterCutoff) cutoffs.add(std::round((double)value.load(std::memory_order_relaxed)));
         return object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"sampleRate", preparedRate.load(std::memory_order_relaxed)},
             {"latencySamples", 0}, {"voices", voices.load(std::memory_order_relaxed)}, {"peak", peak.load(std::memory_order_relaxed)},
             {"envelopes", envelopes}, {"lfos", lfoValues}, {"lfoPhases", lfoPhases}, {"oscillatorShapes", shapes},
-            {"scope", scope}, {"scopeHz", scopeHz},
+            {"scope", scope}, {"scopeHz", scopeHz}, {"envelopeStages", stages}, {"envelopeTimes", stageTimes},
+            {"oscillatorPositions", positions}, {"filterCutoffs", cutoffs}, {"arpNote", arpNote.load(std::memory_order_relaxed)},
             {"userTables", userTables}, {"fxOrder", [this] {
                 juce::Array<var> ids;
                 for (const auto unit : fxOrder()) ids.add(String(synth::fxUnitId(unit)));
@@ -404,6 +423,10 @@ private:
     std::atomic<float> peak{0};
     std::array<std::atomic<float>, synth::envelopes> envelopeLevels{};
     std::array<std::atomic<float>, synth::lfos> lfoLevels{}, lfoPhase{};
+    std::array<std::atomic<float>, synth::envelopes> envelopeStage{}, envelopeTime{};
+    std::array<std::atomic<float>, synth::oscillators> oscillatorPosition{};
+    std::array<std::atomic<float>, synth::filters> filterCutoff{};
+    std::atomic<int> arpNote{-1};
     static constexpr uint32_t scopeSize = 8192;  // power of two: the write index wraps with a mask
     static constexpr int scopeSpan = 4096;       // newest samples handed to scopeTrace (it uses ~43 ms of them)
     std::array<std::atomic<float>, scopeSize> scopeRing{};

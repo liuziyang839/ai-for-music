@@ -298,6 +298,15 @@ void WebHost::pushState() {
     ++syncMessages; syncBytes += (int64)JSON::toString(state, true).getNumBytesAsUTF8();
     browser->emitEventIfBrowserIsVisible(patch ? "afm_state_patch" : "afm_state", state);
 }
+/** Does any built-in device in a meter sample report sounding voices or a live scope trace? */
+static bool instrumentsSounding(const var& levels) {
+    if (const auto* devices = levels["plugins"].getDynamicObject())
+        for (const auto& entry : devices->getProperties()) {
+            if ((int)entry.value.getProperty("voices", 0) > 0) return true;
+            if (const auto* trace = entry.value.getProperty("scope", var()).getArray(); trace && !trace->isEmpty()) return true;
+        }
+    return false;
+}
 void WebHost::timerCallback() {
     const juce::MessageManager::ScopedTaskObservation task("webhost.timer");
     if (session.isRequestActive()) return;
@@ -307,7 +316,11 @@ void WebHost::timerCallback() {
     auto levels = meters.sample(session, playing);
     const auto collected = Time::getMillisecondCounterHiRes();
     double emissionMicros = 0;
-    const bool emitMeters = loaded && (playing || wasPlaying) && browser->isVisible();
+    // Built-in instruments played live (keyboard / MIDI input, transport stopped) keep their displays moving: meters
+    // flow while any of them sounds and for half a second after, so envelopes and scopes settle back to rest.
+    if (instrumentsSounding(levels)) liveTail = 15;
+    else if (liveTail > 0) --liveTail;
+    const bool emitMeters = loaded && (playing || wasPlaying || liveTail > 0) && browser->isVisible();
     if (loaded) {
         browser->emitEventIfBrowserIsVisible("afm_transport", transport);
         if (emitMeters) {

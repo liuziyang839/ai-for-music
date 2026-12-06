@@ -38,6 +38,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     Meters meters;
     bool loaded = false, wasPlaying = false;
+    int liveTail = 0;  // timer ticks left to keep pushing meters after a live-played instrument falls silent
     int ticks = 0;
     double syncMilliseconds = 0;
     juce::int64 syncCalls = 0, syncMessages = 0, syncBytes = 0;

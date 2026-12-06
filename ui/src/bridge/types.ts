@@ -1602,6 +1602,14 @@ export interface BuiltinTelemetry {
   /** afm_synth: the output, about two cycles from a rising zero crossing (empty when silent), and its detected pitch in Hz (0 = none). */
   scope?: number[];
   scopeHz?: number;
+  /** afm_synth, newest voice: envelope stage (0 idle, 1 attack, 2 hold, 3 decay, 4 sustain, 5 release) and seconds in it,
+   *  each oscillator's wavetable position after modulation (-1 off / silent), each filter's cutoff in Hz (0 off / silent),
+   *  and the note the arpeggiator is playing (-1 none). */
+  envelopeStages?: number[];
+  envelopeTimes?: number[];
+  oscillatorPositions?: number[];
+  filterCutoffs?: number[];
+  arpNote?: number;
   /** afm_synth: one cycle per oscillator at its current table position and warp (absent from meter pushes). */
   oscillatorShapes?: number[][];
   /** afm_synth: name of each oscillator's custom wavetable, null when none is loaded. */

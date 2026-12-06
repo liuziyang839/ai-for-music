@@ -2746,11 +2746,13 @@ def set_plugin_parameters(instance_id: Id,
     minimum/maximum/unit from get_plugin_parameters, and choice parameters accept their option label (choice='梯形低通');
     third-party plugins take normalized 0..1. One native request/undo transaction per parameter; partial failures are reported.
 
-    afm_synth IDs: global master/polyphony/voiceMode/glide/bendRange/velocity/transpose/filterRouting/mpe/mpeBendRange; oscillators a./b./c.
-    (on, table, position, warp, warpAmount, octave, semi, fine, unison, detune, blend, width, phase, randomPhase, level, pan,
-    route, fmSource = source of the FM/ring warps), quality (标准 / 高品质 2x: voices at twice the sample rate); sub.* and noise.*; filters f1./f2. (on, type, cutoff Hz, resonance,
-    drive dB, keytrack, envAmount semitones of envelope 2, mix, fm = audio-rate cutoff modulation +/-4 octaves, fmSource); env1 (amplitude), env2, env3 (attack/hold/decay/release ms, sustain, curve); lfo1-4 (shape, rate Hz,
-    sync, division, mode, phase, fade); macro1-4; matrix slots m1-m16 (source, via, target, amount -1..1); FX dist./chorus./
+    afm_synth IDs: global master/polyphony/voiceMode/glide/glideCurve (-1..1)/glideMode (总是/仅连奏)/bendRange/velocity/velocityCurve/
+    noteCurve (-1..1, shape the 力度/音符 sources)/transpose/filterRouting/mpe/mpeBendRange; arpeggiator arp.on/mode (上行 下行 上下 下上
+    按弹奏 随机 和弦)/rate/octaves/gate/swing/latch; oscillators a./b./c.
+    (on, table, position, warp, warpAmount, warp2, warp2Amount (second warp stage), octave, semi, fine, unison, detune, blend, width,
+    phase, randomPhase, level, pan, route, fmSource = source of the FM/ring warps), quality (标准 / 高品质 2x: voices at twice the sample rate); sub.* and noise.*; filters f1./f2. (on, type, cutoff Hz, resonance,
+    drive dB, keytrack, envAmount semitones of envelope 2, mix, fm = audio-rate cutoff modulation +/-4 octaves, fmSource); env1 (amplitude), env2, env3, env4 (attack/hold/decay/release ms, sustain, curve); lfo1-6 (shape, rate Hz,
+    sync, division, mode, phase, fade, delay ms, smooth 0..1); macro1-8; matrix slots m1-m16 (source, via, target, amount -1..1); FX dist./chorus./
     phaser./delay./reverb.*, eq.* (3-band: low/high shelf, mid peak) and comp.* (OTT-style 3-band up/down compressor);
     reorder them with set_synth_fx_order. Matrix amount 1.0 means: pitch targets +24 semitones, cutoff +10 octaves, LFO rate x16,
     amplitude x2, every other target its full parameter range."""

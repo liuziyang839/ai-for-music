@@ -55,17 +55,17 @@ close(env[env.length - 1][1], 0, .02, "release end");
 close(shapes.lfoValue(0, .25), 1, 1e-9, "sine LFO quarter");
 close(shapes.lfoValue(3, 0), 1, 1e-9, "saw down starts high");
 
-// Preview spec table mirrors the native one: 236 unique ids, defaults in range, choice counts.
-assert.equal(SYNTH_SPECS.length, 251);
-assert.equal(new Set(SYNTH_SPECS.map((s) => s[0])).size, 251);
+// Preview spec table mirrors the native one: 304 unique ids, defaults in range, choice counts.
+assert.equal(SYNTH_SPECS.length, 304);
+assert.equal(new Set(SYNTH_SPECS.map((s) => s[0])).size, 304);
 for (const [id, , min, max, initial, step, , choices] of SYNTH_SPECS) {
   assert.ok(min <= initial && initial <= max, `${id} default in range`);
   if (choices) assert.equal(choices.split("|").length, max - min + 1, `${id} choice count`);
   if (choices) assert.equal(step, 1, `${id} choice step`);
 }
 const byId = Object.fromEntries(SYNTH_SPECS.map((s) => [s[0], s]));
-assert.equal(byId["m1.target"][7].split("|").length, 48);
-assert.equal(byId["m16.source"][7].split("|").length, 19);
+assert.equal(byId["m1.target"][7].split("|").length, 53);
+assert.equal(byId["m16.source"][7].split("|").length, 26);
 assert.equal(byId["f1.type"][7].split("|")[7], "梯形低通");
 // Drawn LFO curves: same maths as LfoCurve::fromPoints (straight, bend, hard steps).
 close(shapes.curveValue([[0, -1], [1, 1]], .5), 0, 1e-9, "curve ramp midpoint");
@@ -83,7 +83,7 @@ close(shapes.eqResponseDb({ ...flatEq, highGain: -12 }, 20000), -12, .6, "high s
 close(shapes.ottCurveDb(-30, 1, 1, 0), -30, 1e-9, "OTT depth 0 is the identity");
 close(shapes.ottCurveDb(-12, 0, 1, 1, 0), -24 + 12 / 30, 1e-6, "OTT downward 30:1 above -24 dBFS");
 close(shapes.ottCurveDb(-44, 1, 0, 1, 0), -44 + 8 * .75, 1e-6, "OTT upward 4:1 below -36 dBFS");
-assert.equal(SYNTH_SPECS.length, 251);
+assert.equal(SYNTH_SPECS.length, 304);
 console.log("builtin-synth eq/ott ok");
 // CRT glass maths (the window currently uses flat glass, CRT_BARREL = 0): the barrel keeps the centre and edge
 // midpoints, bulges the middle, and with k = 0 pointer mapping is the identity.

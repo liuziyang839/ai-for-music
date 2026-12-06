@@ -453,7 +453,7 @@
 .synth-row-osc > .synth-stack { justify-content: space-between; }
 .synth-card.osc.big { width: 336px; }
 .synth-card.osc.big .synth-wave { width: 100%; height: 104px; min-height: 104px; }
-.synth-card.fixed .synth-knobs, .synth-card.osc.big .synth-knobs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 2px; }
+.synth-card.fixed .synth-knobs, .synth-card.osc.big .synth-knobs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0 1px; }
 .synth-card.fixed .synth-knobs .dev-knob, .synth-card.osc.big .synth-knobs .dev-knob { width: auto; }
 .synth-card.filter.big .synth-filter-body { flex-direction: row; align-items: center; gap: 10px; }
 .synth-card.filter.big .synth-curve { width: 300px; height: 104px; min-height: 104px; }
@@ -723,12 +723,15 @@
 .synth-matrix-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; padding: 8px 10px; border-radius: 10px;
   background: var(--grain), linear-gradient(180deg, #fdfcf9, #f1eee7); box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px rgba(60,50,40,.12); }
 .synth-window .synth-matrix-grid .synth-matrix-row { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 14px minmax(0, 1.2fr) minmax(0, 1.3fr); height: 26px; }
-.synth-window .synth-lfo-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.synth-window .synth-lfo-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 8px 10px; }
 .synth-window .synth-lfo-grid .synth-card.narrow { width: auto; }
 .synth-window .synth-lfo-grid .synth-lfo { flex: 1; width: auto; height: auto; min-height: 80px; }
 .synth-window .synth-lfo-grid .synth-knobs { justify-content: space-around; }
 /* global page: three full-height columns */
-.synth-global { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 10px; height: 100%; }
+.synth-global { display: grid; grid-template-columns: 1.1fr 1.15fr 1fr .8fr; gap: 10px; height: 100%; }
+.synth-global-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.synth-global-stack > .synth-card { flex: 1; }
+.synth-global .synth-card .dev-seg { flex-wrap: wrap; }
 .synth-global > .synth-card { gap: 10px; padding: 12px 14px; }
 .synth-global .synth-tuning { flex: 1; justify-content: center; align-items: center; text-align: center; border-radius: 10px; min-width: 0;
   background: radial-gradient(120% 140% at 50% 0%, #2a1f15, #140f0a 70%); color: #ffb04d; box-shadow: inset 0 0 0 1px #000, inset 0 3px 10px rgba(0,0,0,.85); }
@@ -890,6 +893,36 @@
   box-shadow: inset 0 0 0 1px rgba(67,81,85,.16), inset 0 1px 2px rgba(70,55,30,.12); }
 .synth-window .synth-window-body .synth-window-tabs button[aria-selected="true"] { color: var(--text); font-weight: 700; background: var(--sel-bg);
   box-shadow: var(--sel-shadow), 0 2px 3px rgba(70,55,30,.14); }
+
+/* Serum 2-style additions (2026-12-06): two warp selectors under each wavetable, eight macros in two rows, undo/redo,
+   velocity/note curves, the arpeggiator with an LCD showing the note it plays. */
+.synth-warps { display: flex; gap: 8px; align-items: center; padding: 0 2px; }
+.synth-warps .synth-choice { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; }
+.synth-warps .synth-choice > span { font: 600 9.5px var(--retro-font, var(--font)); letter-spacing: .06em; color: var(--engrave, var(--text-2)); white-space: nowrap; }
+.synth-warps .synth-choice .input { flex: 1; width: auto; min-width: 0; }
+.synth-history { display: flex; gap: 4px; }
+.synth-history .synth-tool { flex: 1; justify-content: center; padding: 0 7px; height: 22px; font-size: 10.5px; }
+.synth-window .synth-macros { display: grid; grid-template-columns: repeat(4, auto); gap: 0 4px; align-items: center; }
+.synth-window .synth-macros .dev-knob .label { font-size: 9px; }
+.synth-arp-note { min-width: 34px; padding: 2px 6px; border-radius: 3px; text-align: center; font: 600 11px var(--mono);
+  color: var(--lcd-readout-ink); background: var(--lcd-readout); box-shadow: inset 0 0 0 1px #8f937b, inset 0 1px 3px rgba(40,50,30,.3);
+  text-shadow: 1px 1px 0 rgba(38,48,34,.16); }
+.synth-card.arp .synth-row { flex-wrap: wrap; gap: 6px; }
+.synth-card.arp .synth-choice { display: flex; align-items: center; gap: 4px; }
+.synth-card.arp .synth-choice > span, .synth-row-label { font: 600 9.5px var(--retro-font, var(--font)); letter-spacing: .06em; color: var(--engrave, var(--text-2)); }
+.synth-card.arp .synth-choice .input { width: 84px; }
+.synth-card.arp .synth-choice.narrow .input { width: 64px; }
+.synth-card.arp .synth-knobs, .synth-card.velocity-curves .synth-knobs { justify-content: space-around; }
+.synth-curves { flex: 1; min-height: 64px; }
+.synth-panel .synth-curves { width: 220px; height: 64px; flex: none; }
+.synth-card.macros .synth-knobs { display: grid; grid-template-columns: repeat(4, auto); }
+.synth-window .synth-lfo-grid .synth-lfo { min-height: 44px; }
+/* room for the warp row: the window's wavetable and filter displays give up a little height */
+.synth-window .synth-card.osc.big .synth-wave { height: 84px; min-height: 84px; }
+.synth-window .synth-window-body .synth-window-page { height: 652px; }
+.synth-window .synth-card.filter.big .synth-curve { min-height: 92px; }
+.synth-window .synth-lfo-grid .synth-card .synth-knobs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.synth-window .synth-card.lfo.tabbed .synth-knobs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 
 /* ---------- synth dock: the same design as the window (2026-12-06) ----------
    Warm plastic page, moulded cards without a colour strip, ivory knob caps with a slate pointer, journal-figure paper
