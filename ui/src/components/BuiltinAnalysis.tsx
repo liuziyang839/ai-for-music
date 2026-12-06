@@ -87,7 +87,7 @@ function Loudness({ data, props }: { data?: BuiltinTelemetry; props: Props }) {
       ctx2d.strokeStyle = token("--text"); ctx2d.lineWidth = 1.75;
       if (tracePath(ctx2d, history.map((row, index): [number, number] => [x(index), y(row[2])]))) ctx2d.stroke();
     }
-  }, { signature: () => [data] });
+  }, { followZoom: true, signature: () => [data] });
   const truePeakTone = (value?.truePeakDbTP ?? -120) > -1 ? "over" : undefined;
   return <section className="loudness-panel dev-body" aria-label="响度测量">
     <div className="dev-col" style={{ gap: 10, flex: "none" }}>
@@ -153,7 +153,7 @@ function SpectrumPanel({ plugin, params, setParameter, reload, menu, data }: Pro
       ctx.strokeStyle = token("--dev-signal-peak"); ctx.lineWidth = 1;
       if (tracePath(ctx, points(spectrum.peakHoldDb))) ctx.stroke();
     }
-  }, { signature: () => [data, maximum] });
+  }, { followZoom: true, signature: () => [data, maximum] });
   const ctx: DeviceContext = { plugin, set: setParameter, reload, menu };
   const p = lookup(params);
   const peak = data?.spectrum?.channels.at(-1);

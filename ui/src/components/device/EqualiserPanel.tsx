@@ -251,7 +251,7 @@ export function EqualiserPanel({ plugin, params, setParameter, reload, selectBan
     ctx.strokeStyle = token("--text"); ctx.lineWidth = 2.25; ctx.lineJoin = "round";
     if (tracePath(ctx, curve)) ctx.stroke();
     ctx.restore();
-  }, { signature: () => [data?.spectrum, maximum, view, range, selected, hover, dragging, bandsKey] });
+  }, { followZoom: true, signature: () => [data?.spectrum, maximum, view, range, selected, hover, dragging, bandsKey] });
 
   const target = (parameter: Param) => ({ method: "plugin.parameter_set", params: { instanceId: plugin.id, parameterId: parameter.id } });
   const gesture = (entries: Param[]) => new LiveParameterGesture(entries.length === 1 ? target(entries[0]) : entries.map(target), {

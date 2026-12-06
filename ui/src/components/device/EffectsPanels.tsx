@@ -51,7 +51,7 @@ export function DelayPanel({ ctx, params, telemetry }: PanelProps) {
       g.fillStyle = token("--dev-curve"); g.fillText("L", w - 34, top + 8);
       g.fillStyle = bandColor(1); g.fillText("R", w - 20, top + 8);
     }
-  }, { signature: () => [ms, feedback, mix, pingPong] });
+  }, { followZoom: true, signature: () => [ms, feedback, mix, pingPong] });
   const dragFeedback = (event: React.PointerEvent) => {
     const param = p("feedback"); if (!param) return;
     const start = valueOf(param);
@@ -110,7 +110,7 @@ export function ModulationPanel({ ctx, params }: PanelProps) {
       g.strokeStyle = channel ? bandColor(1) : token("--dev-curve"); g.lineWidth = v === 0 ? 2 : 1;
       if (tracePath(g, points)) g.stroke();
     }
-  }, { signature: () => [mode, rate, depth, base, spread, voices] });
+  }, { followZoom: true, signature: () => [mode, rate, depth, base, spread, voices] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="调制曲线：左右声道">
       <canvas ref={canvas} />
@@ -208,11 +208,13 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
       g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy + reach); g.stroke(); g.globalAlpha = 1;
       g.fillStyle = bandColor(n); g.beginPath(); g.arc(cx, cy, n === selected ? 6 : 4.5, 0, Math.PI * 2); g.fill();
     });
-  }, { signature: () => [selected, ...bands.flatMap((b) => [b.enabled, b.type, b.frequency, b.q, b.gain, b.range]), ...dynamic] });
+  }, { followZoom: true, signature: () => [selected, ...bands.flatMap((b) => [b.enabled, b.type, b.frequency, b.q, b.gain, b.range]), ...dynamic] });
   const dragNode = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
-    const yOf = (db: number) => rect.height / 2 - db / 24 * (rect.height / 2 - 12);
+    // the plot keeps a 12 px margin in its own pixels; a window's corner zoom scales it on screen
+    const pad = 12 * rect.width / (event.currentTarget.offsetWidth || rect.width);
+    const yOf = (db: number) => rect.height / 2 - db / 24 * (rect.height / 2 - pad);
     let nearest = selected, best = Infinity;
     bands.forEach((band, n) => {
       if (!band.enabled) return;
@@ -225,7 +227,7 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
     const startF = logPosition(valueOf(fp), DEQ_MIN, DEQ_MAX), startG = valueOf(gp);
     drag.begin(event, [fp, gp], (dx, dy, fine) => [
       normalize(fp, logValue(startF + dx / rect.width * (fine ? .2 : 1), DEQ_MIN, DEQ_MAX)),
-      normalize(gp, startG - dy / (rect.height / 2 - 12) * 24 * (fine ? .2 : 1)),
+      normalize(gp, startG - dy / (rect.height / 2 - pad) * 24 * (fine ? .2 : 1)),
     ]);
   };
   const b = (id: string) => bandParam(selected, id);
@@ -333,7 +335,7 @@ export function ConvolutionPanel({ ctx, params, telemetry }: PanelProps) {
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 1.5;
     if (tracePath(g, points)) g.stroke();
     g.fillStyle = token("--dev-axis"); g.fillText(`${seconds.toFixed(2)} s`, w - 44, h - 4);
-  }, { signature: () => [envelope.length, envelope[0], envelope[envelope.length >> 1], seconds] });
+  }, { followZoom: true, signature: () => [envelope.length, envelope[0], envelope[envelope.length >> 1], seconds] });
   const load = async () => {
     const path = await backend.dialog("import_audio", "选择脉冲响应文件（WAV / AIFF / FLAC）");
     if (!path) return;
@@ -392,7 +394,7 @@ export function AmpPanel({ ctx, params }: PanelProps) {
       + (cab > 0 ? cabinets[cab - 1].reduce((sum, [type, f0, q, gainDb]) => sum + biquadDb(type, f0, q, gainDb, f), 0) : 0);
     frequencyCurve(g, w - left, h, response, 30);
     g.restore();
-  }, { signature: () => [model, gain, cab, valueOf(p("bass")), valueOf(p("mid")), valueOf(p("treble")), valueOf(p("presence"))] });
+  }, { followZoom: true, signature: () => [model, gain, cab, valueOf(p("bass")), valueOf(p("mid")), valueOf(p("treble")), valueOf(p("presence"))] });
   const dragGain = (event: React.PointerEvent) => {
     const param = p("gain"); if (!param) return;
     const start = valueOf(param);
@@ -427,7 +429,7 @@ export function TapePanel({ ctx, params }: PanelProps) {
       ? biquadDb("highPass", 25 + 120 * wear, .7, 0, f) + biquadDb("lowPass", 18000 - 12000 * wear, .7, 0, f)
       : biquadDb("peak", bump, 1.2, 2.5, f) + biquadDb("lowPass", top, .7, 0, f) + biquadDb("lowPass", top, .55, 0, f);
     frequencyCurve(g, w, h, response, 18);
-  }, { signature: () => [vinyl, speed, wear] });
+  }, { followZoom: true, signature: () => [vinyl, speed, wear] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="频率响应">
       <canvas ref={canvas} />
@@ -459,7 +461,7 @@ export function AutoFilterPanel({ ctx, params, telemetry }: PanelProps) {
   const live = Math.max(20, Math.min(21600, cutoff * 2 ** octaves));
   const sync = (p("sync")?.normalized ?? 0) >= .5;
   const canvas = useCanvas((g, w, h) => frequencyCurve(g, w, h, (f) => svfDb(type, live, q, f), 24, (f) => svfDb(type, cutoff, q, f)),
-    { signature: () => [type, q, cutoff, live] });
+    { followZoom: true, signature: () => [type, q, cutoff, live] });
   const dragCutoff = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("cutoff"); if (!param) return;
     const width = event.currentTarget.getBoundingClientRect().width, start = logPosition(valueOf(param), 20, 20000);
@@ -510,7 +512,7 @@ export function TremoloPanel({ ctx, params, telemetry }: PanelProps) {
       g.strokeStyle = channel ? bandColor(1) : token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, points)) g.stroke();
     }
     g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText("1 s", w - 18, h - 4);
-  }, { signature: () => [pan, shape, depth, spread, rate] });
+  }, { followZoom: true, signature: () => [pan, shape, depth, spread, rate] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="左右声道增益，1 秒">
       <canvas ref={canvas} />
@@ -545,7 +547,7 @@ export function LofiPanel({ ctx, params }: PanelProps) {
     }
     g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([3, 3]); if (tracePath(g, exact)) g.stroke(); g.setLineDash([]);
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, crushed)) g.stroke();
-  }, { signature: () => [bits, rate] });
+  }, { followZoom: true, signature: () => [bits, rate] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="一个 440 Hz 正弦周期的处理结果" style={{ maxWidth: 300 }}>
       <canvas ref={canvas} />

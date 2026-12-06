@@ -76,7 +76,7 @@ function LimiterPanel({ ctx, params, telemetry }: PanelProps) {
     g.lineTo((history.length - 1) * step, top); g.closePath(); g.fill(); g.globalAlpha = 1;
     g.strokeStyle = token("--dev-gr"); g.lineWidth = 1.5;
     if (tracePath(g, history.map((value, i): [number, number] => [i * step, y(value)]))) g.stroke();
-  }, { signature: () => [history.length, history[history.length - 1]] });
+  }, { followZoom: true, signature: () => [history.length, history[history.length - 1]] });
   const dragCeiling = (event: React.PointerEvent) => {
     const param = p("ceiling"); if (!param) return;
     const [min, max] = range(param), start = valueOf(param);
@@ -134,7 +134,7 @@ function GatePanel({ ctx, params, telemetry }: PanelProps) {
     if (tracePath(g, points)) g.stroke();
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 1;
     g.beginPath(); g.moveTo(Math.round(x(thresholdDb)) + .5, 0); g.lineTo(Math.round(x(thresholdDb)) + .5, h); g.stroke();
-  }, { signature: () => [thresholdDb, closeDb, rangeDb, duck] });
+  }, { followZoom: true, signature: () => [thresholdDb, closeDb, rangeDb, duck] });
   const dragThreshold = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("threshold"); if (!param) return;
     const width = event.currentTarget.getBoundingClientRect().width, start = valueOf(param);
@@ -200,7 +200,7 @@ function SaturatorPanel({ ctx, params, telemetry }: PanelProps) {
     if (tracePath(g, [[x(-1), y(0)], ...points, [x(1), y(0)]])) g.fill();
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
     if (tracePath(g, points)) g.stroke();
-  }, { signature: () => [shape, gain, bias, mix, output] });
+  }, { followZoom: true, signature: () => [shape, gain, bias, mix, output] });
   const dragDrive = (event: React.PointerEvent) => {
     const param = p("drive"); if (!param) return;
     const start = valueOf(param);
@@ -260,7 +260,7 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
       const label = `${reduction ? "−" + reduction.toFixed(1) : "0.0"}${lift > .05 ? ` / +${lift.toFixed(1)}` : ""} dB`;
       g.fillText(label, Math.max(left + 4, (left + right) / 2 - g.measureText(label).width / 2), Math.max(12, down + 12));
     }
-  }, { signature: () => [count, band, ...edges, ...gr.slice(0, count), ...up.slice(0, count)] });
+  }, { followZoom: true, signature: () => [count, band, ...edges, ...gr.slice(0, count), ...up.slice(0, count)] });
   const dragCrossover = (event: React.PointerEvent<HTMLDivElement>, index: number) => {
     const param = p(`crossover${index + 1}`); if (!param) return;
     const width = event.currentTarget.parentElement!.getBoundingClientRect().width;

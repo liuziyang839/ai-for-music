@@ -64,7 +64,7 @@ export function CompressorPanel({ ctx, params, telemetry }: PanelProps) {
     g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
     const label = "衰减历史 0–24 dB"; g.fillText(label, w - left - g.measureText(label).width - 4, h - 4);
     g.restore();
-  }, { signature: () => [t, r, knee, history.length, history[history.length - 1]] });
+  }, { followZoom: true, signature: () => [t, r, knee, history.length, history[history.length - 1]] });
   const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
     const tp = p("threshold"), rp = p("ratio"); if (!tp || !rp) return;
     const rect = event.currentTarget.getBoundingClientRect(), startT = valueOf(tp), startR = valueOf(rp);
@@ -121,7 +121,7 @@ export function DeesserPanel({ ctx, params, telemetry }: PanelProps) {
     drawHistory(g, w, 14, h - 30, history, Math.max(6, range));
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
     g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke();
-  }, { signature: () => [f, split, range, history.length, history[history.length - 1]] });
+  }, { followZoom: true, signature: () => [f, split, range, history.length, history[history.length - 1]] });
   const dragFrequency = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("frequency"); if (!param) return;
     const width = event.currentTarget.getBoundingClientRect().width, start = logPosition(valueOf(param), DE_MIN, DE_MAX);
@@ -163,7 +163,7 @@ export function TransientPanel({ ctx, params, telemetry }: PanelProps) {
     g.fillStyle = token("--dev-gr");
     downs.forEach((value, i) => { const v = Math.min(span, value) * scale; g.fillRect(i * step, mid, Math.max(1, step - .5), v); });
     g.globalAlpha = 1;
-  }, { signature: () => [ups.length, ups[ups.length - 1], downs[downs.length - 1]] });
+  }, { followZoom: true, signature: () => [ups.length, ups[ups.length - 1], downs[downs.length - 1]] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="增益历史：上方为起音提升，下方为衰减">
       <canvas ref={canvas} />
@@ -207,7 +207,7 @@ export function ImagerPanel({ ctx, params, telemetry }: PanelProps) {
     g.beginPath(); g.moveTo(x(-1), barY); g.lineTo(x(1), barY); g.stroke();
     g.fillStyle = token(correlation < 0 ? "--dev-gr" : "--dev-curve");
     g.fillRect(Math.min(x(0), x(correlation)), barY - 3, Math.abs(x(correlation) - x(0)), 6);
-  }, { signature: () => [w100, correlation] });
+  }, { followZoom: true, signature: () => [w100, correlation] });
   const dragWidth = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("width"); if (!param) return;
     const rect = event.currentTarget.getBoundingClientRect(), start = valueOf(param);
@@ -309,7 +309,7 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
         g.beginPath(); g.arc(at, y(level), 2.2, 0, Math.PI * 2); g.fill(); g.stroke();
       }
     }
-  }, { signature: () => [rt, rtHigh, rtBass, predelay, early, earlyScale, frozen] });
+  }, { followZoom: true, signature: () => [rt, rtHigh, rtBass, predelay, early, earlyScale, frozen] });
   // b: decay against frequency. The shaded ends are cut by the wet filters.
   const lineScale = (.35 + 1.3 * size) * TYPE_LINE_SCALE[type];
   const fx = (f: number, w: number) => 4 + logPosition(f, 20, 20000) * (w - 8);
@@ -334,7 +334,7 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
     const at = Math.round(fx(crossover, w)) + .5;
     g.strokeStyle = token("--dev-axis"); g.lineWidth = 1; g.setLineDash([3, 3]);
     g.beginPath(); g.moveTo(at, plotTop); g.lineTo(at, h - 14); g.stroke(); g.setLineDash([]);
-  }, { signature: () => [rt, damping, bass, crossover, lineScale, lowCut, highCut, frozen] });
+  }, { followZoom: true, signature: () => [rt, damping, bass, crossover, lineScale, lowCut, highCut, frozen] });
   const dragDecay = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("decay"); if (!param) return;
     const width = event.currentTarget.getBoundingClientRect().width, start = logPosition(valueOf(param), .1, 20);
