@@ -31,28 +31,31 @@
 .topbar.fit-6 .mcp, .topbar.fit-6 .map-btn .lbl { display: none; }
 .topbar.fit-7 .outmeter, .topbar.fit-7 .undo-redo { display: none; }
 
-/* Parchment only: the built-in synth's screen — dark amber glass in a moulded bezel, scanlines, a soft top glare
-   and phosphor digits (same colours as .synth-window .dev-display in device.css). Other themes keep the plain LCD. */
-:root[data-theme-preset="parchment"] .topbar .lcd { border-radius: 9px;
-  background: radial-gradient(110% 160% at 50% 35%, #2a2017, #120e0a 72%, #080605);
-  box-shadow: inset 0 0 0 1px #000, inset 0 3px 8px rgba(0,0,0,.85), inset 0 0 12px rgba(0,0,0,.55),
-    0 0 0 2px color-mix(in srgb, var(--panel) 70%, #b8a98e), 0 0 0 3px rgba(0,0,0,.16), 0 1px 0 2px rgba(255,255,255,.5); }
+/* Parchment only: the synth window's reflective LCD (device.css, "small readouts") — no backlight, a flat grey-green
+   cell recessed into the plastic, dark segments that cast a faint shadow onto the mirror behind them, and a glass
+   layer on top with a sheen, a dot-matrix weave and darker corners. Orange only for the live count-in. Other themes
+   keep the plain LCD. */
+:root[data-theme-preset="parchment"] .topbar .lcd {
+  --lcd-ink: #263022; --lcd-ink-2: #56604d; --lcd-cast: rgba(38,48,34,.18);
+  border-radius: 6px; background: linear-gradient(180deg, #cdd1b6, #bec3a6);
+  box-shadow: inset 0 0 0 1px #8f937b, inset 0 2px 5px rgba(40,50,30,.32), inset 0 -1px 0 rgba(255,255,255,.2),
+    0 1px 0 rgba(255,255,255,.85), 0 -1px 0 rgba(90,70,40,.14); }
 :root[data-theme-preset="parchment"] .topbar .lcd::after { content: ""; position: absolute; inset: 0; z-index: 2;
   border-radius: inherit; pointer-events: none;
   background:
-    radial-gradient(70% 60% at 50% -10%, rgba(255,245,225,.14), rgba(255,245,225,.03) 60%, transparent 72%),
-    repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px),
-    radial-gradient(130% 160% at 50% 50%, transparent 60%, rgba(0,0,0,.5) 100%); }
+    linear-gradient(112deg, rgba(255,255,255,.26) 0%, rgba(255,255,255,.09) 24%, rgba(255,255,255,0) 40%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.045) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(255,255,255,.045) 0 1px, transparent 1px 3px),
+    radial-gradient(140% 130% at 50% 30%, transparent 58%, rgba(24,32,16,.13) 100%); }
 :root[data-theme-preset="parchment"] .topbar .lcd .big,
 :root[data-theme-preset="parchment"] .topbar .lcd .bars .big,
-:root[data-theme-preset="parchment"] .topbar .lcd .time .big,
-:root[data-theme-preset="parchment"] .topbar .lcd input.big { color: #ffb34f; caret-color: #ffb34f;
-  text-shadow: 0 0 6px rgba(255,160,60,.75); }
-:root[data-theme-preset="parchment"] .topbar .lcd .bars .big { text-shadow: 0 0 7px rgba(255,160,60,.85); }
-:root[data-theme-preset="parchment"] .topbar .lcd .time .big { color: rgba(255,190,110,.85); text-shadow: 0 0 5px rgba(255,160,60,.5); }
-:root[data-theme-preset="parchment"] .topbar .lcd .position-cell.counting .big { color: #ff7a5c; text-shadow: 0 0 7px rgba(255,110,80,.8); }
-:root[data-theme-preset="parchment"] .topbar .lcd .position-cell.counting { background: rgba(255,90,60,.12); }
-:root[data-theme-preset="parchment"] .topbar .lcd .small { color: rgba(255,214,170,.62); }
-:root[data-theme-preset="parchment"] .topbar .lcd .cell + .cell::before { background: rgba(255,200,140,.16); }
+:root[data-theme-preset="parchment"] .topbar .lcd input.big { color: var(--lcd-ink); caret-color: var(--lcd-ink);
+  text-shadow: 1px 1px 0 var(--lcd-cast); }
+:root[data-theme-preset="parchment"] .topbar .lcd .bars .big { text-shadow: 1px 1.2px .6px rgba(20,30,14,.26); }
+:root[data-theme-preset="parchment"] .topbar .lcd .time .big { color: #3e4a38; text-shadow: 1px 1px 0 rgba(38,48,34,.13); }
+:root[data-theme-preset="parchment"] .topbar .lcd .position-cell.counting .big { color: #8a2e12; text-shadow: 1px 1px 0 rgba(90,30,10,.2); }
+:root[data-theme-preset="parchment"] .topbar .lcd .position-cell.counting { background: rgba(203,75,22,.12); }
+:root[data-theme-preset="parchment"] .topbar .lcd .small { color: var(--lcd-ink-2); }
+:root[data-theme-preset="parchment"] .topbar .lcd .cell + .cell::before { background: rgba(29,40,28,.22); }
 :root[data-theme-preset="parchment"] .topbar .lcd button.cell:hover,
-:root[data-theme-preset="parchment"] .topbar .lcd .cell.drag:hover { background: rgba(255,170,80,.12); }
+:root[data-theme-preset="parchment"] .topbar .lcd .cell.drag:hover { background: rgba(38,48,34,.08); }
