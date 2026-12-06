@@ -9,6 +9,7 @@ import { MixAssistantDialog, MixAssistantTask, openMixAssistant } from "./compon
 import { Recovery } from "./components/Recovery";
 import { openHub, openNewProject, ProjectDialogs, useHub } from "./components/ProjectHub";
 import { ChordMidiDialog } from "./components/ChordMidi";
+import { ArrangeDialog } from "./components/ArrangeFromChords";
 import { openShortcuts, ShortcutsDialog } from "./components/Shortcuts";
 import { rangeKey } from "./components/RangeTool";
 import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
@@ -499,6 +500,7 @@ export function App() {
       <Recovery />
       <ProjectDialogs />
       <ChordMidiDialog />
+      <ArrangeDialog />
       <ShortcutsDialog />
       <PluginIsolationSuggestion />
       <PluginProcesses />

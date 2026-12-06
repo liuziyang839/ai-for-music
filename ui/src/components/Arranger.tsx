@@ -35,6 +35,7 @@ import { openSmartTempo, SmartTempoClipBeats } from "./SmartTempo";
 import { openStemSeparation } from "./StemSeparation";
 import { openSongAnalysis } from "./SongAnalysis";
 import { openPlayer } from "./AiPlayers";
+import { openArrange } from "./ArrangeFromChords";
 import { drawPlayerClip, PLAYER_NAMES } from "../lib/aiPlayers";
 import { openPitch } from "./PitchEditor";
 import { openAra } from "./AraEditor";
@@ -1582,6 +1583,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
     { label: "显示设备链", icon: <I.Chain />, action: showDevices },
     ...(!isMixTrack(t.kind) ? [{ label: "轨道版本…", icon: <I.Layers />, action: () => openTrackVersions(t.id) }] : []),
     ...(t.kind === "instrument" ? [{ label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall(t.id) }] : []),
+    ...(t.kind === "instrument" && !t.frozen ? [{ label: "按和弦配 MIDI…", icon: <I.Midi />, action: () => openArrange(t.id) }] : []),
     ...(t.frozen ? [{ label: "解冻轨道", icon: <I.Freeze />, action: unfreeze }] : !isMixTrack(t.kind) ? [{
       label: "冻结轨道…", icon: <I.Freeze />, disabled: !canBounce || t.canFreeze === false, action: () => openTrackRender(t.id, "freeze"),
     }] : []),

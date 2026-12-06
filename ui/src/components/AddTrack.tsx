@@ -7,6 +7,7 @@ import { inputLabel, trackColors } from "../lib/music";
 import { groupPlugins, pluginCatalog } from "../lib/pluginGroups";
 import { usePreferences } from "../lib/preferences";
 import { addPlugin } from "../plugins";
+import { chordSources, openArrange } from "./ArrangeFromChords";
 import { cmd, useStore } from "../store";
 import { scanFolder, usePluginList } from "./Browser";
 import * as I from "./Icons";
@@ -60,6 +61,9 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const [output, setOutput] = useState("master");
   const [arm, setArm] = useState(memo.arm);
   const [openEditor, setOpenEditor] = useState(memo.openEditor);
+  // With chords in the project, a new instrument track offers a part that follows them ("按和弦配 MIDI").
+  const hasChords = useMemo(() => { const s = useStore.getState().session; return !!s && chordSources(s).length > 0; }, []);
+  const [arrangeAfter, setArrangeAfter] = useState(true);
   const [placeAfterSelection, setPlaceAfterSelection] = useState(true);
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -128,6 +132,7 @@ function Dialog({ initial }: { initial: DialogKind }) {
       }
       useStore.getState().selectTrack(created[0]);
       close();
+      if (kind === "instrument" && hasChords && arrangeAfter && created.length === 1) openArrange(created[0]);
     } finally {
       setBusy(false);
     }
@@ -189,6 +194,10 @@ function Dialog({ initial }: { initial: DialogKind }) {
                   <input type="checkbox" checked={openEditor} disabled={!choice || !!choice.builtin} onChange={(e) => setOpenEditor(e.target.checked)} />
                   添加后打开插件界面（在插件里选音色）
                 </label>
+                {hasChords && <label className="addtrack-check" title="工程里已有和弦（和弦轨或和弦 MIDI）：建好后一键生成贝斯、键盘、琶音、Pad 或 Pluck">
+                  <input type="checkbox" checked={arrangeAfter} onChange={(e) => setArrangeAfter(e.target.checked)} />
+                  建好后按和弦配 MIDI（贝斯根音、键盘、琶音、Pad…）
+                </label>}
               </div>
             )}
 

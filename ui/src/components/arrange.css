@@ -1,0 +1,23 @@
+/* "按和弦配 MIDI" dialog: same shell as 生成 MIDI (chord-pads.css .cm-*), selected items use the shared raised key. */
+.modal.arrange-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); border-radius: 14px; display: flex; flex-direction: column; }
+.arr-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px; overflow: auto; }
+.arr-row { display: flex; align-items: center; gap: 10px; }
+.arr-row.top { align-items: flex-start; }
+.arr-row > .input, .arr-row > [role="combobox"] { flex: 1; min-width: 0; }
+.arr-row input[type="range"] { flex: 1; }
+.arr-label { width: 64px; flex: none; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.arr-note { font: 11px var(--mono); color: var(--text-3); white-space: nowrap; }
+.arr-empty { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.arr-chords { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 74px; }
+.arr-chord { padding: 2px 7px; border-radius: 5px; font: 600 11.5px var(--mono); color: var(--text); background: var(--inset);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.14); }
+.arr-more { font-size: 11px; color: var(--text-3); align-self: center; }
+.arr-roles { flex-wrap: wrap; }
+.arr-styles { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.arr-style { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border: 0; border-radius: 8px; text-align: left;
+  color: var(--text-2); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); cursor: pointer; font: inherit; }
+.arr-style strong { font-size: 12.5px; font-weight: 600; }
+.arr-style span { font-size: 11px; color: var(--text-3); line-height: 1.35; }
+.arr-style:hover { background: var(--hover); }
+.arr-style.on { color: var(--text); background: var(--sel-bg); box-shadow: var(--sel-shadow); }
+.arr-style.on strong { font-weight: 700; }
