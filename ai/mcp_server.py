@@ -2638,7 +2638,11 @@ def add_plugin(track_id: MixTrackId | None = None,
     db2 db135 db113 db1 (0..8, 3 dB a step; registration "888000000" = 16' 5 1/3' 8' ...), perc (on/off), percHarmonic
     (0 second, 1 third), percDecay ms, percLevel dB, click %, vibrato (0 off, 1-3 V1-V3, 4-6 C1-C3), leakage dB, drive dB,
     leslie (0 off, 1 slow, 2 fast; CC 1 >= 64 = fast), hornRamp s, drumRamp s, width deg; 10 factory registrations
-    (list_sound_presets query="音轮风琴")."""
+    (list_sound_presets query="音轮风琴").
+    afm_physmod is the AI for Music physical-model instrument: model 0 plucked string (Karplus-Strong loop, exact tuning),
+    1 struck (modal) with material 0 tuned bar 1:4:10, 1 free bar, 2 bell, 3 membrane; decay s (fundamental T60 at
+    middle C), damping % (upper partials die faster), hardness % (pick / mallet), position % (pluck or strike point),
+    body %, release ms, velocity, tone dB, spread %, gain dB, tune cents; 10 factory sounds (list_sound_presets query="物理建模")."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:

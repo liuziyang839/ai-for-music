@@ -1575,6 +1575,14 @@
   box-shadow: inset 0 2px 4px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.5); }
 .ms-panel .dsy-pad.selected strong { font-weight: 800; color: #1f2a2e; }
 
+/* ---------- physical model (afm_physmod) ----------
+   Shares the electric piano's layout classes (.ep-panel / .ep-window: three screen cards, a name rail and a keyboard);
+   only the docked cards' widths are its own. */
+.pm-excite { width: 236px; }
+.pm-decay { width: 236px; }
+.pm-out { width: 122px; }
+.synth-window .pm-window .ep-card .ms-card-head .dev-seg button { padding: 0 6px; }
+
 /* ---------- built-in effects, docked and in their windows: Solarized plastic, paper figure displays, LCD readouts (2026-12-06) ----------
    Every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's final look, in the dock
    and in its window alike: warm off-white plastic with slate ink, the orange only where something is live; the big

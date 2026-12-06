@@ -19,6 +19,7 @@
 #include "BuiltinDrumSynth.h"
 #include "BuiltinEPiano.h"
 #include "BuiltinOrgan.h"
+#include "BuiltinPhysMod.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -305,6 +306,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerBuiltinDrumSynth(engine);
     registerBuiltinEPiano(engine);
     registerBuiltinOrgan(engine);
+    registerBuiltinPhysMod(engine);
     registerBuiltinAnalysis(engine);
     registerPitchTune(engine);
     registerCueMix(engine);

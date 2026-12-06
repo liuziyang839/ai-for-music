@@ -1,7 +1,8 @@
 """Host smoke test for the instrument windows' live scope (src/InstrumentScope.h).
 
 Starts a headless host with the test audio device (real-time playback, hardware MIDI disabled), puts the multisample
-player (a 440 Hz sine SFZ), the electric piano, the tonewheel organ (8' only: a pure wheel) and the drum synth on their
+player (a 440 Hz sine SFZ), the electric piano, the tonewheel organ (8' only: a pure wheel), the drum synth and the
+physical model (a long plucked string) on their
 own tracks, plays A4 (the drums a kick every beat) and reads each plugin's telemetry while the transport runs: the
 scope must hold 192 points within full scale and the pitched instruments must report 440 Hz. Stopping the transport
 must release every key: the organ (whose keys stop at once) then reports an empty scope, the piano no held notes.
@@ -50,7 +51,7 @@ def main():
         tool = lambda tool_name, **kw: getattr(mcp_server, tool_name)(**kw)
         h.edit('tempo.set', {'bpm': 120})
         instruments = {}
-        for kind, name in (('afm_multisample', 'Sampler'), ('afm_epiano', 'EPiano'), ('afm_organ', 'Organ'), ('afm_drumsynth', 'Drums')):
+        for kind, name in (('afm_multisample', 'Sampler'), ('afm_epiano', 'EPiano'), ('afm_organ', 'Organ'), ('afm_drumsynth', 'Drums'), ('afm_physmod', 'Physical')):
             tool('add_plugin', builtin_type=kind, new_track_name=name)
             track = next(t for t in h.read()['tracks'] if t['name'] == name)
             instruments[kind] = (track, next(p for p in track['plugins'] if p.get('builtinType') == kind))
@@ -60,7 +61,8 @@ def main():
             ParameterValue(parameter_id='db16', value=0), ParameterValue(parameter_id='db513', value=0),
             ParameterValue(parameter_id='leslie', value=0), ParameterValue(parameter_id='vibrato', value=0),
             ParameterValue(parameter_id='leakage', value=-100), ParameterValue(parameter_id='click', value=0)])
-        for kind in ('afm_multisample', 'afm_epiano', 'afm_organ'):
+        tool('set_plugin_parameters', instance_id=instruments['afm_physmod'][1]['id'], values=[ParameterValue(parameter_id='decay', value=20)])
+        for kind in ('afm_multisample', 'afm_epiano', 'afm_organ', 'afm_physmod'):
             tool('create_midi_clip', track_id=instruments[kind][0]['id'], start_beat=0, length_beats=16,
                  notes=[MidiNote(pitch=69, start_beat=0, length_beats=16, velocity=90)])
         tool('create_midi_clip', track_id=instruments['afm_drumsynth'][0]['id'], start_beat=0, length_beats=16,
@@ -71,7 +73,7 @@ def main():
         h.edit('transport.play', {})
         try:
             time.sleep(1.5)
-            for kind, pitched in (('afm_multisample', True), ('afm_epiano', True), ('afm_organ', True), ('afm_drumsynth', False)):
+            for kind, pitched in (('afm_multisample', True), ('afm_epiano', True), ('afm_organ', True), ('afm_drumsynth', False), ('afm_physmod', True)):
                 live = wait_until(lambda: (t := telemetry(kind)) and len(t.get('scope', [])) == 192 and t, f'{kind}: no live scope', timeout=6)
                 scope, hz = live['scope'], live.get('scopeHz', 0)
                 level = max(abs(v) for v in scope)

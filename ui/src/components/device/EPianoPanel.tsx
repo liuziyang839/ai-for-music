@@ -181,7 +181,7 @@ export function EPianoPanel({ ctx, params }: { ctx: DeviceContext; params: Param
 }
 
 // ---------------- window: name rail + keyboard ----------------
-function Keyboard({ telemetry, low, high, preview, trackId }: {
+export function Keyboard({ telemetry, low, high, preview, trackId }: {
   telemetry: BuiltinTelemetry | null; low: number; high: number; preview: Preview; trackId?: string;
 }) {
   const keys = Array.from({ length: high - low + 1 }, (_, i) => low + i);

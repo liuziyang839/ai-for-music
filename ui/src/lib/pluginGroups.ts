@@ -16,6 +16,7 @@ const BUILTINS: CatalogPlugin[] = [
   { key: "builtin:afm_drumsynth", builtin: "afm_drumsynth", name: "鼓合成器", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
   { key: "builtin:afm_epiano", builtin: "afm_epiano", name: "电钢琴", manufacturer: "内置", category: "键盘乐器", instrument: true },
   { key: "builtin:afm_organ", builtin: "afm_organ", name: "音轮风琴", manufacturer: "内置", category: "键盘乐器", instrument: true },
+  { key: "builtin:afm_physmod", builtin: "afm_physmod", name: "物理建模", manufacturer: "内置", category: "合成器", instrument: true },
   { key: "builtin:4osc", builtin: "4osc", name: "4OSC 合成器", manufacturer: "内置", category: "合成器", instrument: true },
   { key: "builtin:drum_rack", builtin: "drum_rack", name: "鼓组采样器", manufacturer: "内置", category: "鼓与打击乐", instrument: true },
   { key: "builtin:afm_sampler", builtin: "afm_sampler", name: "采样器", manufacturer: "内置", category: "采样音源", instrument: true },
