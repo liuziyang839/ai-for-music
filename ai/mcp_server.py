@@ -2558,7 +2558,11 @@ def add_plugin(track_id: MixTrackId | None = None,
     call load_multisample_instrument (find files with list_multisample_library).
     afm_drumsynth is the AI for Music drum synthesizer (kick, snare, clap, closed/open hat, three toms on the General MIDI
     drum notes 36/38/39/42/46/41/45/48); per drum <drum>Pitch Hz, Sweep st, SweepTime ms, Decay ms (T60), Tone Hz, Noise %,
-    Drive dB, Level dB, Pan (e.g. kickDecay, hatClosedTone); 11 factory kits (list_sound_presets query="鼓合成器")."""
+    Drive dB, Level dB, Pan (e.g. kickDecay, hatClosedTone); 11 factory kits (list_sound_presets query="鼓合成器").
+    afm_epiano is the AI for Music electric piano (physical model: model 0 tine like a Rhodes, 1 reed like a Wurlitzer);
+    voicing % (pickup offset), bark % (pickup drive), bell dB / bellDecay ms (6.267 f0 partial), decay s (T60 at middle C),
+    release ms, velocity, bass/treble dB, drive dB, tremRate Hz, tremDepth %, tremMode (0 stereo pan, 1 level), tune cents;
+    sustain pedal CC 64; 10 factory sounds (list_sound_presets query="电钢琴")."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:
