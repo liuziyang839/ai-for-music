@@ -660,6 +660,10 @@ export interface Track {
   gainDb: number;
   pan: number;
   polarityInverted?: boolean;
+  /** Track time offset in ms (−250…+250): positive plays later, negative earlier. */
+  delayMs?: number;
+  /** Solo safe: stays audible when other tracks are soloed (returns always are). */
+  soloSafe?: boolean;
   clips: Clip[];
   plugins: Plugin[];
   drumRack?: DrumRack;
@@ -1186,7 +1190,7 @@ export interface MixParameterChange {
   groupId: string;
   trackId: string;
   trackName: string;
-  actionKind: "track_gain" | "track_pan" | "track_polarity" | "send_level" | "insert_builtin" | "plugin_param";
+  actionKind: "track_gain" | "track_pan" | "track_polarity" | "send_level" | "insert_builtin" | "plugin_param" | "create_return";
   category: string;
   deviceType: string;
   deviceId: string;
@@ -1631,7 +1635,12 @@ export interface BuiltinTelemetry {
   frozen?: boolean;
   targetLUFS?: number;
   loudness?: { seconds: number; momentary: number; shortTerm: number; integrated: number; lra: number;
-    truePeakDbTP: number; maximumMomentary: number; maximumShortTerm: number; history: number[][] };
+    truePeakDbTP: number; maximumMomentary: number; maximumShortTerm: number; history: number[][];
+    /** 300 ms phase correlation (−1…+1) and sine-calibrated RMS per channel (dBFS) for K-System meters. */
+    correlation?: number; rmsDb?: [number, number] };
+  /** Spectral equaliser: phase mode, its latency, and the match EQ learning state. */
+  phase?: "minimum" | "linear"; ignoredBands?: number;
+  matchEq?: { learning: boolean; learnedSeconds: number };
   spectrum?: { fftSize: number; binWidthHz: number; frequenciesHz?: number[]; slopeDbPerOctave: number; channelMode: string;
     channels: { name: string; averageDb: number[]; peakHoldDb: number[]; peakFrequencyHz: number; peakLevelDbFS: number }[] };
   response?: { frequenciesHz: number[]; leftDb: number[]; rightDb: number[]; midDb: number[]; sideDb: number[];

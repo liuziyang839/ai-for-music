@@ -68,7 +68,8 @@ private:
     {"source", "频谱来源", 0, 2, SOURCE, 1, "", "输入前|输出后|两者"}, \
     {"peakHold", "峰值保持", 0, 1, 1, 1, "", "关闭|保持"}
 const ParameterSpec eqSpecs[]{EQ_BAND(1, 60), EQ_BAND(2, 120), EQ_BAND(3, 250), EQ_BAND(4, 500),
-    EQ_BAND(5, 1000), EQ_BAND(6, 2500), EQ_BAND(7, 6000), EQ_BAND(8, 12000), ANALYSIS_PARAMETERS(2)};
+    EQ_BAND(5, 1000), EQ_BAND(6, 2500), EQ_BAND(7, 6000), EQ_BAND(8, 12000), ANALYSIS_PARAMETERS(2),
+    {"phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"}};
 const ParameterSpec spectrumSpecs[]{ANALYSIS_PARAMETERS(1)};
 const ParameterSpec loudnessSpecs[]{
     {"target", "目标响度", -30, 0, -14, 0, "LUFS"},
@@ -185,6 +186,157 @@ void EqualiserDSP::configure(Band& band, const float* settings, bool soloing) no
     for (int section = 0; section < band.count; ++section)
         for (auto& filter : band.sections[(size_t)section]) assign(filter, design.sections[(size_t)section]);
 }
+//==============================================================================
+namespace {
+double sectionMagnitude(const Coefficients& k, double w) noexcept {
+    const std::complex<double> z1 = std::polar(1.0, -w), z2 = std::polar(1.0, -2 * w);
+    return std::abs((k[0] + k[1] * z1 + k[2] * z2) / (k[3] + k[4] * z1 + k[5] * z2));
+}
+}
+std::unique_ptr<LinearPhaseKernel> LinearPhaseEQ::build(const AnalysisValues& values, double sampleRate) {
+    const int length = firLength(sampleRate), order = juce::roundToInt(std::log2((double)length));
+    bool soloing = false;
+    for (int b = 0; b < eqBands; ++b)
+        soloing = soloing || (values[(size_t)(b*eqBandParameters+eqEnabled)] >= .5f && values[(size_t)(b*eqBandParameters+eqSolo)] >= .5f);
+    std::array<BandDesign, eqBands> designs;
+    bool midSideBands = false, sideOnlyBands = false;
+    for (int b = 0; b < eqBands; ++b) {
+        designs[(size_t)b] = designBand(values.data()+b*eqBandParameters, sampleRate, soloing);
+        if (!designs[(size_t)b].enabled) continue;
+        midSideBands |= designs[(size_t)b].channel == 1 || designs[(size_t)b].channel == 2;
+        sideOnlyBands |= designs[(size_t)b].channel == 3 || designs[(size_t)b].channel == 4;
+    }
+    auto kernel = std::make_unique<LinearPhaseKernel>();
+    kernel->midSide = midSideBands;
+    if (midSideBands && sideOnlyBands)
+        for (const auto& d : designs) kernel->ignoredBands += d.enabled && (d.channel == 3 || d.channel == 4) ? 1 : 0;
+    kernel->partitions = length / partition;
+    juce::dsp::FFT inverse(order), forward(9);
+    std::vector<float> work((size_t)length * 2), block(4 * partition);
+    std::vector<double> window((size_t)length);
+    for (int n = 0; n < length; ++n) {
+        const auto x = MathConstants<double>::twoPi * n / length;   // periodic Blackman, peak on the FIR centre
+        window[(size_t)n] = .42 - .5 * std::cos(x) + .08 * std::cos(2 * x);
+    }
+    for (int side = 0; side < 2; ++side) {
+        std::fill(work.begin(), work.end(), 0.0f);
+        for (int k = 0; k <= length / 2; ++k) {
+            const auto w = MathConstants<double>::twoPi * k / length;
+            double magnitude = 1;
+            for (const auto& d : designs) {
+                if (!d.enabled) continue;
+                const bool applies = d.channel == 0 || (midSideBands ? d.channel == 1 + side : d.channel == 3 + side);
+                if (!applies) continue;
+                for (int s = 0; s < d.count; ++s) magnitude *= sectionMagnitude(d.sections[(size_t)s], w);
+            }
+            work[(size_t)(2 * k)] = (float)magnitude;
+        }
+        inverse.performRealOnlyInverseTransform(work.data());     // zero-phase impulse, centred on sample 0
+        std::vector<float> fir((size_t)length);
+        for (int n = 0; n < length; ++n)
+            fir[(size_t)n] = (float)(work[(size_t)((n + length / 2) % length)] * window[(size_t)n]);
+        auto& spectra = kernel->spectra[(size_t)side];
+        spectra.assign((size_t)kernel->partitions * 2 * (partition + 1), 0.0f);
+        for (int p = 0; p < kernel->partitions; ++p) {
+            std::fill(block.begin(), block.end(), 0.0f);
+            std::copy_n(fir.data() + p * partition, partition, block.data());
+            forward.performRealOnlyForwardTransform(block.data(), true);
+            std::copy_n(block.data(), 2 * (partition + 1), spectra.data() + (size_t)p * 2 * (partition + 1));
+        }
+    }
+    return kernel;
+}
+void LinearPhaseEQ::prepare(double sampleRate) {
+    rate = sampleRate;
+    maximumPartitions = firLength(rate) / partition;
+    for (int c = 0; c < 2; ++c) {
+        history[(size_t)c].assign(2 * partition, 0.0f);
+        output[(size_t)c].assign(partition, 0.0f);
+        fading[(size_t)c].assign(partition, 0.0f);
+        fdl[(size_t)c].assign((size_t)maximumPartitions * 2 * (partition + 1), 0.0f);
+    }
+    scratch.assign(4 * partition, 0.0f);
+    mixed.assign(4 * partition, 0.0f);
+    reset();
+}
+void LinearPhaseEQ::reset() noexcept {
+    for (auto* channels : {&history, &output, &fading, &fdl}) for (auto& v : *channels) std::fill(v.begin(), v.end(), 0.0f);
+    fill = fdlPosition = 0;
+    crossfade = false;
+}
+void LinearPhaseEQ::offer(std::unique_ptr<LinearPhaseKernel> kernel) noexcept { delete incoming.exchange(kernel.release()); }
+std::unique_ptr<LinearPhaseKernel> LinearPhaseEQ::takeRetired() noexcept { return std::unique_ptr<LinearPhaseKernel>(retired.exchange(nullptr)); }
+void LinearPhaseEQ::convolve(const LinearPhaseKernel& k, std::array<std::vector<float>, 2>& out) noexcept {
+    const auto bins = 2 * (partition + 1);
+    const int parts = std::min(k.partitions, maximumPartitions);
+    std::array<float*, 2> results{scratch.data(), mixed.data()};
+    for (int side = 0; side < 2; ++side) {
+        auto* acc = results[(size_t)side];
+        std::fill(acc, acc + 4 * partition, 0.0f);
+        const auto* h = k.spectra[(size_t)side].data();
+        for (int part = 0; part < parts; ++part) {
+            auto slot = fdlPosition - part;
+            if (slot < 0) slot += maximumPartitions;
+            const auto* l = fdl[0].data() + (size_t)slot * bins;
+            const auto* r = fdl[1].data() + (size_t)slot * bins;
+            const auto* y = h + (size_t)part * bins;
+            for (int b = 0; b < bins; b += 2) {
+                float xr, xi;
+                if (k.midSide) {
+                    const float sign = side == 0 ? 1.0f : -1.0f;
+                    xr = .5f * (l[b] + sign * r[b]); xi = .5f * (l[b + 1] + sign * r[b + 1]);
+                } else {
+                    const auto* x = side == 0 ? l : r;
+                    xr = x[b]; xi = x[b + 1];
+                }
+                acc[b] += xr * y[b] - xi * y[b + 1];
+                acc[b + 1] += xr * y[b + 1] + xi * y[b];
+            }
+        }
+        fft.performRealOnlyInverseTransform(acc);
+    }
+    for (int i = 0; i < partition; ++i) {
+        const auto a = scratch[(size_t)(partition + i)], b = mixed[(size_t)(partition + i)];
+        out[0][(size_t)i] = k.midSide ? a + b : a;
+        out[1][(size_t)i] = k.midSide ? a - b : b;
+    }
+}
+void LinearPhaseEQ::process(juce::AudioBuffer<float>& audio, int frames) noexcept {
+    for (int i = 0; i < frames; ++i) {
+        for (int c = 0; c < 2; ++c) {
+            history[(size_t)c][(size_t)(partition + fill)] = audio.getSample(c, i);
+            float y = output[(size_t)c][(size_t)fill];
+            if (crossfade) {
+                const float t = (float)fill / partition;
+                y = fading[(size_t)c][(size_t)fill] * (1 - t) + y * t;
+            }
+            audio.setSample(c, i, current ? y : 0.0f);
+        }
+        if (++fill < partition) continue;
+        fill = 0;
+        crossfade = false;
+        const auto bins = 2 * (partition + 1);
+        for (int c = 0; c < 2; ++c) {
+            auto& h = history[(size_t)c];
+            std::copy(h.begin(), h.end(), scratch.begin());
+            std::fill(scratch.begin() + 2 * partition, scratch.end(), 0.0f);
+            fft.performRealOnlyForwardTransform(scratch.data(), true);
+            std::copy_n(scratch.data(), bins, fdl[(size_t)c].data() + (size_t)fdlPosition * bins);
+            std::copy_n(h.data() + partition, partition, h.data());
+        }
+        if (auto* next = incoming.exchange(nullptr)) {
+            if (current) {
+                convolve(*current, fading);
+                crossfade = true;
+            }
+            delete retired.exchange(current.release());
+            current.reset(next);
+        }
+        if (current) convolve(*current, output);
+        if (++fdlPosition == maximumPartitions) fdlPosition = 0;
+    }
+}
+
 var equaliserResponse(const AnalysisValues& values, double rate) {
 #if JUCE_MODULE_AVAILABLE_juce_events
     const juce::MessageManager::ScopedTaskObservation task("analysis.eq_response");
@@ -268,7 +420,7 @@ struct AnalysisPipeline::Impl {
         resetSpectrum();
     }
     struct Frame { std::array<float, 4> samples; unsigned generation; };
-    struct Packet { double energy; float peak; unsigned generation; bool integrating; };
+    struct Packet { double energy; float peak; unsigned generation; bool integrating; double ll, rr, lr; };
     const bool measureLoudness;
     double rate = 48000;
     std::atomic<bool> fftEnabled{false}, running{true};
@@ -283,8 +435,9 @@ struct AnalysisPipeline::Impl {
     std::array<juce::dsp::IIR::Filter<double>, 2> shelf, highpass;
     MeterTruePeakDetector detector;
     int packetFrames = 480, packetCount = 0;
-    double packetEnergy = 0;
+    double packetEnergy = 0, packetLL = 0, packetRR = 0, packetLR = 0;
     float packetPeak = 0;
+    std::array<std::array<double, 3>, 30> recentRaw{};
     bool packetRunning = true;
     std::array<double, 300> recent{};
     size_t recentAt = 0;
@@ -299,16 +452,19 @@ struct AnalysisPipeline::Impl {
     std::array<std::vector<float>, 4> sampleHistory, averagePower, heldPeak, averageDb, heldDb;
     std::array<double, 4> peakFrequency{}, peakDb{-120, -120, -120, -120};
     std::vector<float> window, transform;
+    bool learning = false;
+    std::vector<double> learnPower;
+    uint64_t learnTransforms = 0;
     double windowSum = 0, messageMicros = 0, messageMaximumMicros = 0;
     uint64_t fftFrames = 0, drains = 0;
 
     void resetAudio() noexcept {
         for (auto& filter : shelf) filter.reset();
         for (auto& filter : highpass) filter.reset();
-        detector.reset(); packetCount = 0; packetEnergy = 0; packetPeak = 0; packetRunning = true;
+        detector.reset(); packetCount = 0; packetEnergy = packetLL = packetRR = packetLR = 0; packetPeak = 0; packetRunning = true;
     }
     void resetMessage() {
-        recent = {}; recentAt = 0; packetNumber = consecutiveIntegrating = 0; integratedSum = shortSum = 0;
+        recent = {}; recentRaw = {}; recentAt = 0; packetNumber = consecutiveIntegrating = 0; integratedSum = shortSum = 0;
         integratedEnergies.clear(); shortEnergies.clear(); history.clear(); reading = {};
     }
     void resetSpectrum() {
@@ -351,7 +507,16 @@ struct AnalysisPipeline::Impl {
     void consume(const Packet& packet) {
         if (packet.generation != resetGeneration.load(std::memory_order_acquire)) return;
         recent[recentAt] = packet.energy;
+        recentRaw[recentAt%recentRaw.size()] = {packet.ll, packet.rr, packet.lr};
         recentAt = (recentAt+1)%recent.size();
+        {
+            double ll = 0, rr = 0, lr = 0;
+            for (const auto& row : recentRaw) { ll += row[0]; rr += row[1]; lr += row[2]; }
+            const auto frames = (double)packetFrames*recentRaw.size();
+            const auto rms = [&](double sum) { return sum > 0 ? 10*std::log10(sum/frames*2) : -120.0; };
+            reading.rmsLeft = std::max(-120.0, rms(ll)); reading.rmsRight = std::max(-120.0, rms(rr));
+            reading.correlation = ll > 1.e-12 && rr > 1.e-12 ? jlimit(-1.0, 1.0, lr/std::sqrt(ll*rr)) : 0.0;
+        }
         ++packetNumber;
         consecutiveIntegrating = packet.integrating ? consecutiveIntegrating+1 : 0;
         double momentary = 0, shortTerm = 0;
@@ -384,7 +549,7 @@ struct AnalysisPipeline::Impl {
 #endif
         const auto smoothing = std::exp(-(fftSamples*.25)/(rate*settings.averagingMs*.001));
         for (size_t c = 0; c < 4; ++c) {
-            if ((settings.source == 0 && c >= 2) || (settings.source == 1 && c < 2)) continue;
+            if ((settings.source == 0 && c >= 2) || (settings.source == 1 && c < 2 && !learning)) continue;
             std::fill(transform.begin(), transform.end(), 0.0f);
             for (int i = 0; i < fftSamples; ++i)
                 transform[(size_t)i] = sampleHistory[c][(size_t)((spectrumAt+i)%fftSamples)] * window[(size_t)i];
@@ -403,6 +568,18 @@ struct AnalysisPipeline::Impl {
                 : std::sin(MathConstants<double>::pi*delta)/(MathConstants<double>::pi*delta*(1-delta*delta));
             peakFrequency[c] = (peak+delta)*rate/fftSamples;
             peakDb[c] = peakLevel(transform[(size_t)peak]*(peak == 0 || peak == fftSamples/2 ? 1 : 2)/windowSum/correction);
+            if (learning && c < 2) {
+                if (learnPower.size() != averagePower[c].size()) { learnPower.assign(averagePower[c].size(), 0.0); learnTransforms = 0; }
+                double total = 0;
+                for (size_t bin = 0; bin < learnPower.size(); ++bin) total += (double)transform[bin]*transform[bin];
+                if (total > 1.e-12) {   // silence (stopped transport) would only dilute the average
+                    for (size_t bin = 0; bin < learnPower.size(); ++bin) {
+                        const double amplitude = transform[bin]*(bin == 0 || bin == (size_t)fftSamples/2 ? 1 : 2)/windowSum;
+                        learnPower[bin] += amplitude*amplitude;
+                    }
+                    ++learnTransforms;
+                }
+            }
             for (size_t bin = 0; bin < averagePower[c].size(); ++bin) {
                 const auto amplitude = transform[bin]*(bin == 0 || bin == (size_t)fftSamples/2 ? 1 : 2)/windowSum;
                 averagePower[c][bin] = (float)(smoothing*averagePower[c][bin]+(1-smoothing)*amplitude*amplitude);
@@ -491,6 +668,7 @@ void AnalysisPipeline::process(const float* beforeLeft, const float* beforeRight
     for (int i = 0; i < frames; ++i) {
         p.packetRunning = p.packetRunning && integrating;
         const std::array<float, 2> value{afterLeft[i], afterRight[i]};
+        p.packetLL += (double)value[0]*value[0]; p.packetRR += (double)value[1]*value[1]; p.packetLR += (double)value[0]*value[1];
         for (size_t c = 0; c < 2; ++c) {
             const auto weighted = p.highpass[c].processSample(p.shelf[c].processSample(value[c]));
             p.packetEnergy += weighted*weighted;
@@ -498,10 +676,10 @@ void AnalysisPipeline::process(const float* beforeLeft, const float* beforeRight
         }
         if (++p.packetCount == p.packetFrames) {
             if (p.packetQueue.getFreeSpace()) p.packetQueue.write(1).forEach([&](int index) {
-                p.packets[(size_t)index] = {p.packetEnergy/p.packetFrames, p.packetPeak, generation, p.packetRunning};
+                p.packets[(size_t)index] = {p.packetEnergy/p.packetFrames, p.packetPeak, generation, p.packetRunning, p.packetLL, p.packetRR, p.packetLR};
             });
             else p.droppedPackets.fetch_add(1, std::memory_order_relaxed);
-            p.packetCount = 0; p.packetEnergy = 0; p.packetPeak = 0; p.packetRunning = true;
+            p.packetCount = 0; p.packetEnergy = p.packetLL = p.packetRR = p.packetLR = 0; p.packetPeak = 0; p.packetRunning = true;
         }
     }
 }
@@ -517,6 +695,23 @@ void AnalysisPipeline::drain() {
     p.messageMicros += micros; p.messageMaximumMicros = std::max(p.messageMaximumMicros, micros); ++p.drains;
 }
 const LoudnessReading& AnalysisPipeline::loudness() const { return impl->reading; }
+void AnalysisPipeline::setLearning(bool enabled) {
+    auto& p = *impl;
+    if (enabled && !p.learning) { p.learnPower.clear(); p.learnTransforms = 0; }
+    p.learning = enabled;
+}
+bool AnalysisPipeline::learning() const { return impl->learning; }
+LearnedSpectrum AnalysisPipeline::learned() const {
+    const auto& p = *impl;
+    LearnedSpectrum result;
+    result.sampleRate = p.rate;
+    result.fftSize = p.learnPower.empty() ? 0 : ((int)p.learnPower.size() - 1) * 2;
+    // Two input channels per hop; hops are a quarter of the FFT.
+    result.seconds = result.fftSize > 0 ? p.learnTransforms / 2.0 * result.fftSize * .25 / p.rate : 0.0;
+    result.power = p.learnPower;
+    if (p.learnTransforms > 0) for (auto& value : result.power) value /= (double)p.learnTransforms;
+    return result;
+}
 var AnalysisPipeline::statistics() const {
     const auto& p = *impl;
     const auto& value = p.reading;
@@ -531,7 +726,8 @@ var AnalysisPipeline::statistics() const {
         result.getDynamicObject()->setProperty("loudness", fields({{"seconds", value.seconds}, {"momentary", value.momentary},
             {"shortTerm", value.shortTerm}, {"integrated", value.integrated}, {"lra", value.range},
             {"truePeakDbTP", value.truePeak}, {"maximumMomentary", value.maximumMomentary},
-            {"maximumShortTerm", value.maximumShortTerm}, {"history", history}}));
+            {"maximumShortTerm", value.maximumShortTerm}, {"history", history},
+            {"correlation", std::round(value.correlation*1000)/1000}, {"rmsDb", Array<var>{std::round(value.rmsLeft*10)/10, std::round(value.rmsRight*10)/10}}}));
     }
     if (p.subscribed) {
         Array<var> channels;

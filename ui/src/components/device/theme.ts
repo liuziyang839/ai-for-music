@@ -1,3 +1,5 @@
+import { paintingCanvas } from "../../lib/canvas";
+
 // Canvas painters read the same CSS tokens as the DOM so displays follow the
 // host theme. Values are cached briefly; outside a browser the fallbacks apply.
 const FALLBACK: Record<string, string> = {
@@ -10,10 +12,24 @@ const FALLBACK: Record<string, string> = {
 };
 let cache: { at: number; style?: CSSStyleDeclaration } = { at: -Infinity };
 const resolved = new Map<string, string>();
+const scoped = new WeakMap<Element, { at: number; style: CSSStyleDeclaration; resolved: Map<string, string> }>();
 
 export function token(name: string) {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return FALLBACK[name] ?? "#888";
   const now = performance.now();
+  // While a canvas paints, read the token where the canvas sits: skinned windows redefine --dev-* for their displays.
+  const element = paintingCanvas();
+  if (element?.isConnected) {
+    let entry = scoped.get(element);
+    if (!entry || now - entry.at > 1000) { entry = { at: now, style: getComputedStyle(element), resolved: new Map() }; scoped.set(element, entry); }
+    let value = entry.resolved.get(name);
+    if (value === undefined) {
+      value = entry.style.getPropertyValue(name).trim() || FALLBACK[name] || "#888";
+      if (value.startsWith("color-mix") || value.startsWith("var(")) value = probe(value) ?? FALLBACK[name] ?? "#888";
+      entry.resolved.set(name, value);
+    }
+    return value;
+  }
   if (now - cache.at > 1000) { cache = { at: now, style: getComputedStyle(document.documentElement) }; resolved.clear(); }
   let value = resolved.get(name);
   if (value === undefined) {

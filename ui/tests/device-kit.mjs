@@ -8,7 +8,7 @@ const stubs = {
   store: `export const useStore = Object.assign((selector) => selector({}), { getState: () => ({ toast() {} }) });
     export const backend = { native: false, request: async () => ({ ok: true }), dialog: async () => null };
     export const refreshSession = async () => {}; export const cmd = async () => undefined;`,
-  canvas: `export const useCanvas = () => ({ current: null }); export const dragPointer = () => () => {};`,
+  canvas: `export const useCanvas = () => ({ current: null }); export const dragPointer = () => () => {}; export const paintingCanvas = () => null;`,
 };
 async function bundle(path) {
   const result = await build({ entryPoints: [fileURLToPath(new URL(path, import.meta.url))], bundle: true, write: false,

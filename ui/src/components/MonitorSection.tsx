@@ -26,9 +26,23 @@ export async function setMonitor(patch: Partial<MonitorState>) {
   if (state) monitorStore.setState({ state });
 }
 
+/** Channel listen (AFL / PFL): exclusive by default, added to the current listens with Ctrl/Shift. */
+export async function toggleListen(trackId: string, additive: boolean) {
+  const current = monitorStore.getState().state?.listening ?? [];
+  const enabled = !current.includes(trackId) || (!additive && current.length > 1);
+  const state = await cmd<MonitorState>("monitor.listen", { trackId, enabled, exclusive: !additive });
+  if (state) monitorStore.setState({ state });
+}
+export async function clearListen() {
+  const state = await cmd<MonitorState>("monitor.listen", { clear: true });
+  if (state) monitorStore.setState({ state });
+}
+export const useListening = (trackId: string) => monitorStore((st) => !!st.state?.listening?.includes(trackId));
+export const useListenMode = () => monitorStore((st) => st.state?.listenMode ?? "afl");
+
 /** Reads the monitor state once, then every second while a reference is loaded and the transport runs
  *  (the mix loudness and the matching gain follow the music). */
-function useMonitor() {
+export function useMonitor() {
   const state = monitorStore((st) => st.state);
   const playing = useStore((st) => st.session?.playing);
   const hasReference = !!state?.reference;
@@ -55,11 +69,13 @@ async function loadReference() {
 export function MonitorAlert() {
   const state = useMonitor();
   if (!monitorAltered(state) || !state) return null;
-  const parts = [state.mode !== "stereo" && MONITOR_MODES.find((m) => m.mode === state.mode)?.label,
+  const listening = state.listening?.length ?? 0;
+  const parts = [listening > 0 && `${(state.listenMode ?? "afl").toUpperCase()} ${listening} 轨`,
+    state.mode !== "stereo" && MONITOR_MODES.find((m) => m.mode === state.mode)?.label,
     state.referenceOn && "参考曲", state.dim && "Dim", state.cut && "静音", Math.abs(state.levelDb) > .05 && `${state.levelDb > 0 ? "+" : ""}${state.levelDb.toFixed(1)} dB`]
     .filter(Boolean);
   return <button type="button" className="btn small monitor-alert" title="监听区不是普通立体声：只影响你听到的声音，不影响导出。点击恢复立体声、关闭 Dim/静音/参考曲"
-    onClick={() => void setMonitor({ mode: "stereo", dim: false, cut: false, referenceOn: false })}>
+    onClick={() => { void setMonitor({ mode: "stereo", dim: false, cut: false, referenceOn: false }); if (listening) void clearListen(); }}>
     <I.Headphones size={12} />监听：{parts.join(" · ")}
   </button>;
 }
@@ -82,6 +98,15 @@ export function MonitorStrip() {
       <div className="monitor-modes" role="group" aria-label="监听模式">
         {MONITOR_MODES.map((m) => <button key={m.mode} type="button" className="dev-toggle" aria-pressed={state.mode === m.mode} title={m.title}
           onClick={() => void setMonitor({ mode: m.mode })}>{m.label}</button>)}
+      </div>
+      <div className="monitor-listen" role="group" aria-label="通道监听方式">
+        {(["afl", "pfl"] as const).map((mode) => <button key={mode} type="button" className="dev-toggle" aria-pressed={(state.listenMode ?? "afl") === mode}
+          title={mode === "afl" ? "AFL：推子后监听，听到的是这条通道送进混音的声音（含推子、声像）" : "PFL：推子前监听，不受推子和声像影响，适合检查源信号"}
+          onClick={() => void setMonitor({ listenMode: mode })}>{mode.toUpperCase()}</button>)}
+        {(state.listening?.length ?? 0) > 0
+          ? <button type="button" className="btn flat small monitor-listening" title="正在单独监听这些通道（只影响你听到的声音，不改变混音和导出）；点击结束监听"
+              onClick={() => void clearListen()}>监听 {state.listening!.length} 轨 ✕</button>
+          : <span className="monitor-hint" title="点通道条上的 L 单独监听这条通道，Ctrl/Shift 点击可同时监听多条">点通道的 L 监听</span>}
       </div>
       <div className="monitor-row">
         <button type="button" className={"toggle monitor-dim" + (state.dim ? " on" : "")} aria-pressed={state.dim}

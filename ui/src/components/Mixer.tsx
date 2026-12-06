@@ -16,13 +16,15 @@ import { addTrack } from "./Arranger";
 import { OutputPicker, SidechainPicker } from "./Routing";
 import { openInstrumentOutputs } from "./InstrumentOutputs";
 import * as I from "./Icons";
-import { devicePresetItems } from "./Presets";
+import { devicePresetItems, openChannelStripMenu } from "./Presets";
 import { isolationMenuItems, PluginFault, pluginFaultLabel } from "./PluginIsolation";
 import { MasterLoudness } from "./BuiltinAnalysis";
 import { openMixAssistant } from "./MixAssistant";
 import { LatencyBadge, LatencyDialog } from "./LatencyView";
 import { MonitorButton } from "./MonitorButton";
-import { MonitorStrip, SnapshotBar, SnapshotDialog } from "./MonitorSection";
+import { MonitorStrip, SnapshotBar, SnapshotDialog, toggleListen, useListening, useListenMode } from "./MonitorSection";
+import { delayText } from "../lib/monitor";
+import { MasterMeters, MasterMetersDialog } from "./MasterMeters";
 import * as batchEdit from "../lib/batchEdit";
 
 /** A fader on a selected strip moves every selected strip by the same amount (Logic/Cubase-style), one undo step. */
@@ -67,6 +69,50 @@ function Slots({ plugins, trackId }: { plugins: Plugin[]; trackId: string }) {
   );
 }
 
+/** L: listen to this channel alone on the monitor (AFL or PFL, chosen in the monitor section). Ctrl/Shift adds to the listens. */
+function ListenButton({ track }: { track: Track }) {
+  const on = useListening(track.id), mode = useListenMode();
+  if (track.kind === "vca" || (track.kind === "folder" && track.folderType !== "summing")) return null;
+  return <button type="button" className={"toggle l" + (on ? " on" : "")} aria-pressed={on}
+    title={`单独监听这条通道（${mode === "pfl" ? "PFL 推子前" : "AFL 推子后"}，只影响你听到的声音，不改变混音）· Ctrl/Shift 点击同时监听多条`}
+    onClick={(e) => void toggleListen(track.id, e.ctrlKey || e.metaKey || e.shiftKey)}>L</button>;
+}
+
+/** Track time offset: drag up/down (Shift for fine steps), double-click for 0, right-click for common values. */
+function TrackDelay({ track }: { track: Track }) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  const value = dragging ?? track.delayMs ?? 0;
+  const commit = (ms: number) => cmd("track.delay", { trackId: track.id, ms: Math.max(-250, Math.min(250, Math.round(ms * 100) / 100)) });
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const start = { y: e.clientY, value: track.delayMs ?? 0 };
+    let latest = start.value;
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      latest = Math.max(-250, Math.min(250, start.value + (start.y - ev.clientY) * (ev.shiftKey ? .02 : .25)));
+      latest = Math.round(latest * (ev.shiftKey ? 100 : 4)) / (ev.shiftKey ? 100 : 4);
+      setDragging(latest);
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      setDragging(null);
+      if (Math.abs(latest - start.value) > .001) void commit(latest);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+  const menu = (e: React.MouseEvent) => { e.stopPropagation(); openMenu(e, [{ header: "通道时间偏移" },
+    ...[-20, -10, -5, -2, -1, 0, 1, 2, 5, 10, 20].map((ms) => ({ label: delayText(ms), checked: Math.abs((track.delayMs ?? 0) - ms) < .005, action: () => void commit(ms) }))]); };
+  return <button type="button" className={"strip-delay" + (Math.abs(value) >= .005 ? " on" : "")}
+    title={`通道时间偏移 ${delayText(value)}：正值让这条轨更晚发声，负值更早（导出也生效）。上下拖动调整，按住 Shift 微调，双击归零，右键选常用值`}
+    onPointerDown={onPointerDown} onDoubleClick={() => void commit(0)} onContextMenu={menu}>⏱ {delayText(value)}</button>;
+}
+
 function Peak({ id }: { id: string }) {
   const db = usePeak(id);
   return <div className={"db peak" + (db > 0 ? " clip" : "")} title="峰值，点击复位" onClick={() => resetPeak(id)}>{db <= -99 ? "-∞" : db.toFixed(1)}</div>;
@@ -75,8 +121,12 @@ function Peak({ id }: { id: string }) {
 export const Strip = memo(function Strip({ t, index, selected, showRouting }: { t: Track; index: number; selected: boolean; showRouting?: boolean }) {
   if (t.kind === "vca") return <VcaStrip track={t} selected={selected} />;
   const mute = <button {...midiProps({ method: "track.mute", params: { trackId: t.id } })} className={"toggle m" + (t.muted ? " on" : "")} title="静音" onClick={() => { const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>;
-  const solo = t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={() => { const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>;
-  const name = <div className="name" {...trackDragHandleProps(t)} title={`${t.name} · 拖动名称可调整顺序或放入文件夹`}>
+  const solo = t.kind !== "return" && <button {...midiProps({ method: "track.solo", params: { trackId: t.id } })} className={"toggle s" + (t.solo ? " on" : "") + (t.soloSafe ? " safe" : "")}
+    title={t.soloSafe ? "独奏 · 已开启独奏保护：别的轨独奏时这条轨仍然发声（右键关闭）" : "独奏（右键：独奏保护，别的轨独奏时这条轨不被静音）"}
+    onClick={() => { const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}
+    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); const enabled = !t.soloSafe; for (const id of selectionFor(t.id)) void cmd("track.solo_safe", { trackId: id, enabled }); }}>S</button>;
+  const name = <div className="name" {...trackDragHandleProps(t)} title={`${t.name} · 拖动名称可调整顺序或放入文件夹${t.kind === "audio" || t.kind === "instrument" ? "，右键存取通道条预设" : ""}`}
+    onContextMenu={t.kind === "audio" || t.kind === "instrument" ? (e) => { e.stopPropagation(); void openChannelStripMenu(e, t); } : undefined}>
     <div className="cb" style={{ background: t.kind === "folder" ? "var(--text-3)" : t.color }} />
     <span className="n">{t.name}</span>
     <span className="i">{index + 1}{isMixTrack(t.kind) ? ` · ${trackKindNames[t.kind]}` : ""}</span>
@@ -86,7 +136,7 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
     <div className="strip-controls">
       <div className="strip-meta"><FolderToggle track={t} /><VcaMembership track={t} /></div>
       <small className="folder-note">纯组织型文件夹</small>
-      <div className="btns">{mute}{solo}
+      <div className="btns">{mute}{solo}<ListenButton track={t} />
         <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => cmd("track.arm", { trackId: t.id, enabled: !t.armed })}>R</button>
       </div>
     </div>
@@ -106,14 +156,14 @@ export const Strip = memo(function Strip({ t, index, selected, showRouting }: { 
         }}>发送 {t.sends?.length ?? 0}</button>
       </div>}
       <div className="strip-controls">
-        <div className="strip-meta"><FolderToggle track={t} /><AutomationMode track={t} /><VcaMembership track={t} /></div>
+        <div className="strip-meta"><FolderToggle track={t} /><AutomationMode track={t} /><VcaMembership track={t} /><TrackDelay track={t} /></div>
         <div className="panrow">
           <Knob live={{ method: "track.pan", params: { trackId: t.id } }} automated={t.panAutomated} value={t.pan} min={-1} max={1} bipolar size={28} title={`声像 ${formatPan(t.pan)}：上下拖动，双击居中`}
             onCommit={(pan) => cmd("track.pan", { trackId: t.id, pan: Math.abs(pan) < 0.02 ? 0 : Math.round(pan * 100) / 100 })} />
           <div className="panv">{formatPan(t.pan)}</div>
         </div>
         <div className="btns">
-          {mute}{solo}
+          {mute}{solo}<ListenButton track={t} />
           {!isMixTrack(t.kind) && !t.frozen && <button {...midiProps({ method: "track.arm", params: { trackId: t.id } })} className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={() => { const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
           {!isMixTrack(t.kind) && !t.frozen && <MonitorButton track={t} ids={() => selectionFor(t.id)} />}
           <button className={"toggle pol" + (t.polarityInverted ? " on" : "")} title="极性反相 180°" aria-label="极性反相" aria-pressed={!!t.polarityInverted} onClick={() => cmd("track.polarity", { trackId: t.id, inverted: !t.polarityInverted })}>Ø</button>
@@ -140,7 +190,7 @@ export function MasterStrip() {
   return (
     <div className="strip master">
       <div className="strip-inserts"><Slots plugins={master.plugins} trackId="master" /></div>
-      <div className="strip-routing master-lufs"><MasterLoudness /></div>
+      <div className="strip-routing master-lufs"><MasterLoudness /><MasterMeters /></div>
       <div className="strip-controls">
         <div className="panrow">
           <Knob live={{ method: "track.pan", params: { trackId: "master" } }} automated={master.panAutomated} value={master.pan} min={-1} max={1} bipolar size={28} title="主输出声像" onCommit={(pan) => cmd("track.pan", { trackId: "master", pan })} />
@@ -215,6 +265,7 @@ export function Mixer() {
       </div>
       <LatencyDialog />
       <SnapshotDialog />
+      <MasterMetersDialog />
     </div>
   );
 }

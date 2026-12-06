@@ -2601,6 +2601,130 @@ MixSolveOutput solveMixPlan(const MixSolveRequest& request, const ProgressCallba
                          defaultLim.data(), current.master.limiterValues.data(), 0.92, evidenceMap["master:limiter"]);
     }
 
+    // Space: shared reverb and delay returns. The objective above can't hear returns that don't exist yet, so these
+    // are rule-based by role and goal: a send per track that suits it, onto an existing reverb / delay return, or
+    // onto a new one the plan creates (create_return, then its device settings, then the sends).
+    {
+        const ReturnSolveInfo* reverbReturn = nullptr;
+        const ReturnSolveInfo* delayReturn = nullptr;
+        for (const auto& r : request.returns) {
+            if (r.reverb && !reverbReturn) reverbReturn = &r;
+            if (r.delay && !delayReturn) delayReturn = &r;
+        }
+        const double none = std::numeric_limits<double>::quiet_NaN();
+        auto reverbFor = [&](TrackRole role) {
+            switch (role) {
+                case TrackRole::vocal: return -14.0;
+                case TrackRole::snare: return -19.0;
+                case TrackRole::pad: return -17.0;
+                case TrackRole::keys: return -20.0;
+                case TrackRole::guitar: return -21.0;
+                case TrackRole::synth: return -22.0;
+                case TrackRole::drums: return -24.0;
+                case TrackRole::fx: return -18.0;
+                default: return none;
+            }
+        };
+        auto delayFor = [&](TrackRole role) {
+            switch (role) {
+                case TrackRole::vocal: return -22.0;
+                case TrackRole::guitar: return -25.0;
+                case TrackRole::synth: return -25.0;
+                case TrackRole::fx: return -22.0;
+                default: return none;
+            }
+        };
+        const double goalOffset = request.goal == MixGoal::wide ? 2.0 : request.goal == MixGoal::punchy ? -3.0
+            : request.goal == MixGoal::vocalFocus ? -1.5 : 0.0;
+        auto planSpace = [&](bool reverb, const ReturnSolveInfo* existing) {
+            struct Send { size_t track; double db; };
+            std::vector<Send> sends;
+            for (size_t t = 0; t < request.tracks.size() && t < out.trackReports.size(); ++t) {
+                const auto& src = request.tracks[t];
+                if (src.kind == "group" || src.kind == "return" || src.vcaControlled) continue;
+                const auto role = out.trackReports[t].detectedRole;
+                double db = reverb ? reverbFor(role) : delayFor(role);
+                if (std::isnan(db)) continue;
+                if (reverb && role == TrackRole::vocal && request.goal == MixGoal::vocalFocus) db += 1.5;   // a little more air on the lead
+                db = std::round((db + goalOffset) * 2.0) / 2.0;
+                bool already = false;
+                for (const auto& s : src.sends)
+                    for (const auto& r : request.returns)
+                        if (s.returnId == r.returnId && (reverb ? r.reverb : r.delay)) already = true;
+                if (!already) sends.push_back({t, db});
+            }
+            if (sends.empty()) return;
+            const auto groupId = makeGroupId();
+            const auto placeholder = juce::String(reverb ? "new:reverb" : "new:delay");
+            const auto returnName = existing ? existing->name : juce::String::fromUTF8(reverb ? "混响" : "延迟");
+            const auto returnId = existing ? existing->returnId : placeholder;
+            if (!existing) {
+                MixParameterChange c;
+                c.changeId = makeChangeId(); c.groupId = groupId;
+                c.trackId = placeholder; c.trackName = returnName;
+                c.actionKind = "create_return"; c.category = "spatial";
+                c.deviceType = reverb ? "afm_reverb" : "afm_delay";
+                c.parameterName = juce::String::fromUTF8(reverb ? "新建混响返回轨" : "新建延迟返回轨");
+                c.beforeText = juce::String::fromUTF8("没有"); c.afterText = returnName;
+                c.afterValue = 1.0; c.confidence = .66;
+                c.evidence = juce::String::fromUTF8(reverb
+                    ? "工程里还没有混响返回轨；共用一个混响返回比逐轨插混响更省资源，也让各轨处在同一个空间里"
+                    : "工程里还没有延迟返回轨；给人声和主奏加一点同步延迟，可以在不加混响量的情况下增加纵深");
+                out.changes.push_back(std::move(c));
+                // The return's device runs fully wet; the sends set how much of each track goes in.
+                const auto specs = builtin::parameterSpecs(reverb ? builtin::DynamicsKind::reverb : builtin::DynamicsKind::delay);
+                const auto defaults = builtin::defaultValues(reverb ? builtin::DynamicsKind::reverb : builtin::DynamicsKind::delay);
+                auto values = defaults;
+                auto setValue = [&](const char* id, float value) {
+                    for (size_t i = 0; i < specs.size(); ++i) if (juce::String(specs[i].id) == id) values[i] = value;
+                };
+                setValue("mix", 1.0f);
+                if (reverb) {
+                    const float decay = request.goal == MixGoal::punchy ? 1.3f : request.goal == MixGoal::wide ? 2.4f
+                        : request.goal == MixGoal::warm ? 2.1f : 1.8f;
+                    setValue("decay", decay); setValue("predelay", 25); setValue("lowCut", 200); setValue("highCut", 9000);
+                } else {
+                    setValue("sync", 1); setValue("division", 6); setValue("feedback", 25); setValue("pingPong", 1);
+                    setValue("lowCut", 250); setValue("highCut", 6000);
+                }
+                for (size_t i = 0; i < specs.size(); ++i) {
+                    if (std::abs(values[i] - defaults[i]) <= 1.0e-4f) continue;
+                    MixParameterChange p;
+                    p.changeId = makeChangeId(); p.groupId = groupId;
+                    p.trackId = placeholder; p.trackName = returnName;
+                    p.actionKind = "plugin_param"; p.category = "spatial";
+                    p.deviceType = reverb ? "afm_reverb" : "afm_delay";
+                    p.parameterId = specs[i].id; p.parameterName = juce::String::fromUTF8(specs[i].name);
+                    p.unit = juce::String::fromUTF8(specs[i].unit);
+                    p.beforeValue = defaults[i]; p.afterValue = values[i];
+                    p.beforeText = juce::String(defaults[i], 2); p.afterText = juce::String(values[i], 2);
+                    p.confidence = .66;
+                    p.evidence = juce::String::fromUTF8("返回轨上的效果器全湿输出");
+                    out.changes.push_back(std::move(p));
+                }
+            }
+            for (const auto& s : sends) {
+                const auto& src = request.tracks[s.track];
+                MixParameterChange c;
+                c.changeId = makeChangeId(); c.groupId = groupId;
+                c.trackId = src.trackId; c.trackName = src.name;
+                c.actionKind = "send_level"; c.category = "spatial";
+                c.returnId = returnId;
+                c.parameterId = "send:" + returnId;
+                c.parameterName = juce::String::fromUTF8("发送至 ") + returnName;
+                c.unit = "dB";
+                c.beforeValue = -100.0; c.afterValue = s.db;
+                c.beforeText = juce::String::fromUTF8("无发送"); c.afterText = juce::String(s.db, 1) + " dB";
+                c.confidence = .62;
+                c.evidence = juce::String::fromUTF8("按「") + juce::String::fromUTF8(roleDisplayName(out.trackReports[s.track].detectedRole))
+                    + juce::String::fromUTF8("」的常用发送量") + (goalOffset != 0 ? juce::String::fromUTF8("，并按混音目标调整") : juce::String());
+                out.changes.push_back(std::move(c));
+            }
+        };
+        planSpace(true, reverbReturn);
+        planSpace(false, delayReturn);
+    }
+
     notify(1.0, "智能混音与母带方案计算完成");
     return out;
 }

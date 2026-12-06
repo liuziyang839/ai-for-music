@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Plugin, Session, SoundPreset } from "../bridge/types";
+import type { Plugin, Session, SoundPreset, Track } from "../bridge/types";
 import { backend, cmd, useStore, type PresetAction } from "../store";
 import { leafPlugins } from "../plugins";
 import * as I from "./Icons";
@@ -23,6 +23,29 @@ export function devicePresetItems(plugin: Plugin): MenuItem[] {
       action: () => openPresetSave({ kind: "device", instanceId: plugin.id, name: plugin.name }) },
     { label: "浏览此插件的预设", icon: <I.Folder />, action: () => openPresetBrowser(plugin.id) },
   ];
+}
+
+/** Channel-strip presets from the mixer: save the whole strip, or load one of the same track kind onto it. */
+export async function openChannelStripMenu(e: React.MouseEvent, track: Track) {
+  e.preventDefault();
+  const at = { clientX: e.clientX, clientY: e.clientY };
+  if (track.kind !== "audio" && track.kind !== "instrument") return;
+  const list = await cmd<{ presets: SoundPreset[] }>("preset.list");
+  const matching = (list?.presets ?? []).filter((p) => p.kind === "track" && p.trackKind === track.kind)
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name));
+  const busy = !!useStore.getState().session?.recording || !!track.frozen;
+  const items: MenuItem[] = [{ header: `${track.name} · 通道条` },
+    { label: "存为通道条预设…", icon: <I.Save />, disabled: busy, note: "音源、插入效果、推子、声像、极性、时间偏移和发送",
+      action: () => openPresetSave({ kind: "track", trackId: track.id, name: track.name }) }];
+  if (matching.length) {
+    items.push({ header: "载入到这条轨（替换整条通道）" });
+    for (const preset of matching.slice(0, 14))
+      items.push({ label: `${preset.favorite ? "★ " : ""}${preset.name}`, disabled: busy || preset.missingDevices.length > 0,
+        note: preset.missingDevices.length ? `缺少 ${preset.missingDevices.join("、")}` : undefined,
+        action: () => void loadPreset(preset, { trackId: track.id }) });
+  } else items.push({ label: `还没有${track.kind === "instrument" ? "乐器轨" : "音频轨"}的通道条预设`, disabled: true, action: () => {} });
+  items.push({ sep: true }, { label: "浏览全部预设…", icon: <I.Folder />, action: () => openPresetBrowser() });
+  openMenu(at, items);
 }
 
 function findDevice(session: Session | null, id: string | null) {
@@ -144,7 +167,7 @@ function NamePreset({ action }: { action: PresetAction }) {
   const [busy, setBusy] = useState(false);
   const close = () => useStore.getState().set({ presetAction: null });
   const title = action.kind === "rename" ? "重命名预设" : `保存${labels[action.kind]}预设`;
-  const detail = action.kind === "track" ? "保存音源、插入效果、推子和声像，方便在别的工程使用。"
+  const detail = action.kind === "track" ? "保存整条通道：音源、插入效果、推子、声像、极性、时间偏移和发送（按返回轨名称对应），方便在别的轨道或工程使用。"
     : action.kind === "effects" ? "保存插入效果的顺序和当前设置，可添加到别的轨道。"
       : action.kind === "device" ? "保存这个插件当前的声音，可在同款插件上直接换回。" : "";
   async function submit(e: React.FormEvent) {

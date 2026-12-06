@@ -207,6 +207,14 @@ struct MasterSolveInput {
     juce::AudioBuffer<float> residualAudio;
 };
 
+// A return track already in the project, and whether it hosts a reverb or a delay.
+struct ReturnSolveInfo {
+    juce::String returnId;
+    juce::String name;
+    bool reverb = false;
+    bool delay = false;
+};
+
 struct MixSolveRequest {
     double sampleRate = 48000.0;
     double startSeconds = 0.0;
@@ -223,6 +231,7 @@ struct MixSolveRequest {
 
     std::vector<TrackSolveInput> tracks;
     MasterSolveInput master;
+    std::vector<ReturnSolveInfo> returns;
 
     bool hasReference = false;
     juce::String referenceName;
@@ -235,7 +244,7 @@ struct MixParameterChange {
     juce::String groupId;
     juce::String trackId;
     juce::String trackName;
-    juce::String actionKind;   // track_polarity, track_gain, track_pan, send_level, insert_builtin, plugin_param
+    juce::String actionKind;   // track_polarity, track_gain, track_pan, send_level, insert_builtin, plugin_param, create_return
     juce::String category;     // phase, gain_staging, eq, masking, resonance, dynamics, spatial, mastering
     juce::String deviceType;   // afm_spectral_eq, afm_gate, afm_compressor, afm_deesser, afm_multiband, afm_saturator, afm_limiter
     juce::String deviceId;     // existing plugin ID or empty if inserted by groupId

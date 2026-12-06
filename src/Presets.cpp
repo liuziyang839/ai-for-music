@@ -16,6 +16,7 @@
 #include "TrackMacros.h"
 #include "Modulators.h"
 #include "ParallelRacks.h"
+#include "ChannelStrip.h"
 #include "PluginIsolation.h"
 #include "RemotePluginInstance.h"
 #include "RemotePluginRecovery.h"
@@ -495,6 +496,15 @@ var Session::executePresets(const String& method, const var& p) {
                 metadata->setProperty("color", "#" + owner->getColour().toDisplayString(false).toLowerCase());
                 metadata->setProperty("gainDb", jlimit(-100.0f, 12.0f, staticGain(owner->getVolumePlugin())));
                 metadata->setProperty("pan", staticPan(owner->getVolumePlugin()));
+                // The rest of the channel strip. Sends are matched to return tracks by name when the preset is loaded.
+                if (auto* volume = owner->getVolumePlugin(); volume && volume->polarity.get()) metadata->setProperty("polarityInverted", true);
+                if (const auto delay = trackDelayMs(*owner); std::abs(delay) >= 0.005) metadata->setProperty("delayMs", delay);
+                Array<var> sends;
+                for (const auto& send : sendSnapshot(*owner))
+                    if (auto* destination = track(send["returnId"].toString()))
+                        sends.add(object({{"returnName", destination->getName()}, {"db", send["db"]},
+                            {"preFader", send["preFader"]}, {"enabled", send["enabled"]}}));
+                if (!sends.isEmpty()) metadata->setProperty("sends", sends);
             }
             Array<var> layout;
             bool hasRack = false;
@@ -747,6 +757,22 @@ var Session::executePresets(const String& method, const var& p) {
         if (auto* volume = owner->getVolumePlugin()) {
             if (!volume->volParam->hasAutomationPoints()) execute("track.gain", object({{"trackId", trackId}, {"db", header["gainDb"]}}));
             if (!volume->panParam->hasAutomationPoints()) execute("track.pan", object({{"trackId", trackId}, {"pan", header["pan"]}}));
+            if (header.hasProperty("polarityInverted") || volume->polarity.get())
+                execute("track.polarity", object({{"trackId", trackId}, {"inverted", (bool)header["polarityInverted"]}}));
+        }
+        if (header.hasProperty("delayMs") || std::abs(trackDelayMs(*owner)) >= 0.005)
+            execute("track.delay", object({{"trackId", trackId}, {"ms", jlimit(-maxTrackDelayMs, maxTrackDelayMs, (double)header["delayMs"])}}));
+        if (const auto* sends = header["sends"].getArray()) for (const auto& send : *sends) {
+            const auto name = send["returnName"].toString();
+            te::AudioTrack* destination = nullptr;
+            for (auto* candidate : te::getAudioTracks(*edit))
+                if (isReturnTrack(*candidate) && candidate != owner && candidate->getName().equalsIgnoreCase(name)) { destination = candidate; break; }
+            if (!destination) {
+                warnings.add(String::fromUTF8("当前工程没有名为“") + name + String::fromUTF8("”的返回轨，这条发送没有载入"));
+                continue;
+            }
+            execute("routing.send_set", object({{"trackId", trackId}, {"returnId", destination->itemID.toString()},
+                {"db", jlimit(-100.0, 6.0, (double)send["db"])}, {"preFader", (bool)send["preFader"]}, {"enabled", (bool)send["enabled"]}}));
         }
         loadMacroBank(*owner, bank, prepared);
         loadModulatorBank(*owner, modBank, prepared, warnings);

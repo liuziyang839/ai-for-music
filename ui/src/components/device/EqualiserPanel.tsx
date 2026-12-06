@@ -7,7 +7,7 @@ import type { BuiltinTelemetry, Plugin } from "../../bridge/types";
 import { dragPointer, useCanvas } from "../../lib/canvas";
 import { bandResponse, eqResponse, isSoloing, logFrequencies, type EqBand } from "../../lib/eqResponse";
 import { LiveParameterGesture } from "../../lib/liveParameter";
-import { backend, refreshSession, useStore } from "../../store";
+import { backend, cmd, refreshSession, useStore } from "../../store";
 import type { Param } from "../Devices";
 import { DeviceKnob, Toggle, type DeviceContext } from "./kit";
 import { bandColor, bandVar, drawFrequencyGrid, token, tracePath } from "./theme";
@@ -42,6 +42,68 @@ const gainFraction = (gain: number, range: number) => .5 - Math.max(-range * 1.0
 const gainless = (type: number) => type >= 3 && type <= 6;
 /** Where a band's node sits vertically: its gain, or for cuts the level the band reaches at its corner. */
 const nodeGain = (band: EqBand, rate: number) => band.type === 3 || band.type === 4 ? bandResponse(band, rate, [band.frequency])[0] : gainless(band.type) ? 0 : band.gain;
+
+type MatchResult = { learning: boolean; learnedSeconds: number; monitorReference: string | null; reference?: string;
+  amount?: number; levelOffsetDb?: number; bands?: { band: number; gainDb: number }[] };
+
+/** Phase mode (minimum / linear) and the match EQ: learn this track's long-term spectrum, then fit the eight bands
+ *  to the reference (the monitor section's, or a file). The fit is one undo step; the bands stay editable. */
+function EqModes({ plugin, params, set, data, menu }: { plugin: Plugin; params: Param[]; set: (p: Param, n: number) => Promise<unknown>;
+  data?: BuiltinTelemetry; menu?: DeviceContext["menu"] }) {
+  const phase = params.find((p) => p.id === "phase");
+  const linear = (phase?.normalized ?? 0) >= .5;
+  const [status, setStatus] = useState<MatchResult | null>(null);
+  const [amount, setAmount] = useState(75);
+  const [busy, setBusy] = useState(false);
+  const learning = data?.matchEq?.learning ?? status?.learning ?? false;
+  const seconds = data?.matchEq?.learnedSeconds ?? status?.learnedSeconds ?? 0;
+  useEffect(() => { void cmd<MatchResult>("eq.match_status", { instanceId: plugin.id }).then((s) => s && setStatus(s)); }, [plugin.id]);
+  const learn = async (enabled: boolean) => {
+    const s = await cmd<MatchResult>("eq.match_learn", { instanceId: plugin.id, enabled });
+    if (s) setStatus(s);
+  };
+  const apply = async (referencePath?: string) => {
+    setBusy(true);
+    try {
+      const s = await cmd<MatchResult>("eq.match_apply", { instanceId: plugin.id, amount, ...(referencePath ? { referencePath } : {}) });
+      if (s) {
+        setStatus(s);
+        const used = s.bands?.filter((b) => Math.abs(b.gainDb) >= .1).length ?? 0;
+        useStore.getState().toast(`已按「${s.reference}」生成 ${used} 段曲线（整体电平差 ${(s.levelOffsetDb ?? 0) > 0 ? "+" : ""}${(s.levelOffsetDb ?? 0).toFixed(1)} dB 不计入）`, "info");
+      }
+    } finally { setBusy(false); }
+  };
+  const pickFile = async () => {
+    const path = await backend.dialog("import_audio", "选择参考曲");
+    if (path) await apply(path);
+  };
+  const reference = status?.monitorReference;
+  return <div className="eq-modes">
+    {phase && <div className="dev-seg" role="group" aria-label="相位模式" onContextMenu={(e) => menu?.(e, phase)}>
+      <button type="button" aria-pressed={!linear} disabled={!!phase.macroId} title="最小相位：没有延迟，和模拟 EQ 一样会有相位变化"
+        onClick={() => void set(phase, 0).catch(reportError)}>最小相位</button>
+      <button type="button" aria-pressed={linear} disabled={!!phase.macroId}
+        title="线性相位：只改频率平衡，不改相位，适合总线和母带；会增加约 50 ms 延迟（由延迟补偿自动对齐）"
+        onClick={() => void set(phase, 1).catch(reportError)}>线性相位</button>
+    </div>}
+    {linear && data?.latencySamples ? <span className="eq-mode-note">延迟 {(data.latencySamples / (data.sampleRate ?? 48000) * 1000).toFixed(0)} ms，已自动补偿</span> : null}
+    {linear && data?.ignoredBands ? <span className="eq-mode-note warn">线性相位下 Mid/Side 段和只左/只右段不能同时用，{data.ignoredBands} 个只左/只右段暂不生效</span> : null}
+    <span className="mixer-fill" />
+    <div className="eq-match" aria-label="匹配 EQ">
+      <span className="label">匹配</span>
+      <button type="button" className={"dev-toggle" + (learning ? " warn" : "")} aria-pressed={learning}
+        title={learning ? "正在学习这条轨的平均频谱：播放有代表性的段落，够了再点一下停止" : "开始学习这条轨的平均频谱（之后播放这首歌）"}
+        onClick={() => void learn(!learning)}>{learning ? "● 学习中" : "学习"}</button>
+      <span className="eq-mode-note" title="已学习的有声时长（静音不计）">{seconds.toFixed(0)} s</span>
+      <label className="eq-match-amount" title="匹配强度：100% 完全照搬参考曲的音色差异">
+        <input type="range" min={10} max={100} step={5} value={amount} onChange={(e) => setAmount(Number(e.target.value))} />{amount}%</label>
+      <button type="button" className="btn small" disabled={busy || seconds < 3 || !reference}
+        title={!reference ? "先在混音台的监听区载入参考曲，或点“选文件”" : seconds < 3 ? "先学习至少 3 秒" : `按监听区的参考曲「${reference}」生成 EQ 曲线`}
+        onClick={() => void apply()}>按参考曲生成</button>
+      <button type="button" className="btn small flat" disabled={busy || seconds < 3} title="选一个参考音频文件来匹配" onClick={() => void pickFile()}>选文件…</button>
+    </div>
+  </div>;
+}
 
 function Glyph({ path }: { path: string }) {
   return <svg viewBox="0 0 14 11" width="14" height="11" aria-hidden="true"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -326,6 +388,7 @@ export function EqualiserPanel({ plugin, params, setParameter, reload, selectBan
       </div>
       <span className="eq-hint">双击空白添加 · 拖动节点 · 滚轮调 Q · Shift 微调 · Alt 试听 · 双击节点移除</span>
     </div>
+    <EqModes plugin={plugin} params={params} set={set} data={data} menu={menu} />
 
     <div className="eq-strip" style={{ ["--accent" as string]: bandVar(selected) }}>
       <div className="eq-bands" role="tablist" aria-label="选择频段">

@@ -144,6 +144,7 @@ const spectralEq: Spec[] = [
     ];
   }),
   ...analysis(2),
+  ["phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"],
 ];
 const loudness: Spec[] = [["target", "目标响度", -30, 0, -14, 0, "LUFS"], ["running", "积分测量", 0, 1, 1, 1, "", "暂停|测量"]];
 const samplerSlot: Spec[] = [

@@ -360,6 +360,8 @@ var Session::execute(const String& method, const var& p) {
         }
         return object({{"changed", changed}});
     }
+    if (method == "track.delay" || method == "track.solo_safe") return executeChannelStrip(method, p);
+    if (method.startsWith("eq.match_")) return executeMatchEq(method, p);
     if (method.startsWith("track.")) {
         auto* t = track(stringField(p, "trackId"));
         if (method == "track.unfreeze") return unfreezeTrack(*t);

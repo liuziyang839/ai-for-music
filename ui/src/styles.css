@@ -1103,7 +1103,7 @@ kbd { font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; background: 
 /* ---------- controls ---------- */
 .strip .panrow { display: flex; align-items: center; justify-content: center; gap: 5px; height: 28px; }
 .strip .panv { font: 9.5px var(--mono); color: var(--text-3); min-width: 24px; }
-.strip .btns { display: grid; grid-auto-flow: column; grid-auto-columns: 18px; justify-content: center; gap: 2px; }
+.strip .btns { display: grid; grid-template-columns: repeat(4, 18px); justify-content: center; gap: 2px; }
 .strip .btns .toggle { width: 18px; height: 18px; padding: 0; font-size: 10px; }
 
 /* Automation mode: a compact pill that reads like the host's other chips; the colour is the mode. */
@@ -1417,6 +1417,54 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 .snapshot-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .snapshot-skipped { font-size: 11px; }
 .snapshot-actions { display: flex; align-items: center; gap: 6px; }
+/* Channel listen (AFL / PFL), solo safe and track time offset on the strips */
+.toggle.l.on { background: var(--accent); color: var(--on-accent, #fff); }
+.toggle.s.safe { box-shadow: inset 0 -3px 0 color-mix(in srgb, var(--solo) 70%, transparent); }
+.strip-delay { height: 18px; padding: 0 6px; border: 0; border-radius: 9px; font: 600 9.5px var(--mono); color: var(--text-3);
+  background: color-mix(in srgb, var(--text-3) 10%, var(--inset)); cursor: ns-resize; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strip-delay.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--inset)); }
+.monitor-listen { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.monitor-listen .dev-toggle { justify-content: center; padding: 0 2px; font-size: 10.5px; min-width: 0; }
+.monitor-listening, .monitor-hint { grid-column: 1 / -1; font-size: 10px; text-align: center; }
+.monitor-listening { color: var(--accent); justify-content: center; }
+.monitor-hint { color: var(--text-3); }
+/* Master metering: correlation bar + K reading on the strip, full panel in a dialog */
+.master-lufs { flex-direction: column; gap: 3px; }
+.master-meters { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; padding: 2px 6px; border: 0; background: none; cursor: pointer; }
+.corr-bar { position: relative; height: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--dev-over, #ff4d4f) 45%, var(--inset)) 0 25%,
+  color-mix(in srgb, var(--dev-warn, #e3b842) 35%, var(--inset)) 25% 55%, color-mix(in srgb, var(--dev-ok, #3fd17a) 35%, var(--inset)) 55% 100%); }
+.corr-bar .corr-mark, .corr-scale .corr-mark { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1.5px; border-radius: 1px; background: var(--text); transition: left .12s linear; }
+.corr-bar.idle .corr-mark { opacity: .25; }
+.k-read { font: 600 9.5px var(--mono); color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
+.k-read.ok { color: var(--dev-ok, #3fd17a); } .k-read.hot { color: var(--dev-warn, #e3b842); } .k-read.over { color: var(--dev-over, #ff4d4f); }
+.modal.master-meters-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(620px, calc(100vh - 40px)); }
+.mm-body { padding: 10px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.mm-readouts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.mm-readout { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: var(--r); background: var(--panel-2); }
+.mm-readout b { font: 600 16px var(--mono); font-variant-numeric: tabular-nums; }
+.mm-readout small { font-size: 10px; color: var(--text-3); }
+.mm-readout.warn b { color: var(--dev-over, #ff4d4f); }
+.mm-main { display: grid; grid-template-columns: 1fr 120px; gap: 12px; min-height: 220px; }
+.mm-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.mm-head select { height: 20px; font-size: 11px; }
+.mm-history { display: flex; flex-direction: column; min-width: 0; }
+.mm-history-canvas { flex: 1; width: 100%; min-height: 190px; border-radius: var(--r); }
+.mm-k { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.mm-k-scales { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; width: 100%; }
+.mm-k-scales .dev-toggle { padding: 0; justify-content: center; font-size: 10px; min-width: 0; }
+.mm-k-pair { flex: 1; display: flex; gap: 6px; min-height: 140px; }
+.k-meter { position: relative; width: 14px; border-radius: 3px; background: var(--inset); overflow: hidden; }
+.k-fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--dev-ok, #3fd17a); transition: height .1s linear; }
+.k-fill.hot { background: var(--dev-warn, #e3b842); } .k-fill.over { background: var(--dev-over, #ff4d4f); } .k-fill.low { background: color-mix(in srgb, var(--dev-ok, #3fd17a) 55%, var(--inset)); }
+.k-zero { position: absolute; left: -2px; right: -2px; height: 1px; background: var(--text-2); }
+.mm-k-value { font: 600 14px var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mm-k-value.ok { color: var(--dev-ok, #3fd17a); } .mm-k-value.hot { color: var(--dev-warn, #e3b842); } .mm-k-value.over { color: var(--dev-over, #ff4d4f); }
+.mm-corr { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; }
+.corr-scale { position: relative; height: 10px; border-radius: 5px; margin: 10px 8px 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--dev-over, #ff4d4f) 45%, var(--inset)) 0 25%,
+  color-mix(in srgb, var(--dev-warn, #e3b842) 35%, var(--inset)) 25% 55%, color-mix(in srgb, var(--dev-ok, #3fd17a) 35%, var(--inset)) 55% 100%); }
+.corr-tick { position: absolute; top: -13px; transform: translateX(-50%); font: 9px var(--mono); color: var(--text-3); }
+.corr-value { font: 600 15px var(--mono); font-variant-numeric: tabular-nums; }
+.corr-value.ok { color: var(--dev-ok, #3fd17a); } .corr-value.warn { color: var(--dev-warn, #e3b842); } .corr-value.over { color: var(--dev-over, #ff4d4f); }
 .modal.latency-dialog { width: min(880px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 40px)); }
 .latency-units { display: inline-flex; gap: 2px; margin-right: 6px; }
 .latency-body { padding: 10px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }

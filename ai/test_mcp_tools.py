@@ -294,11 +294,26 @@ class ToolTests(unittest.TestCase):
                 "referenceMatch": True, "referenceOffsetSeconds": 0, "reference": None, "mixLufs": None, "referenceGainDb": 0})
             if method == "monitor.set":
                 monitor.update(params)
+            elif method == "monitor.listen":
+                current = [] if params.get("clear") or params.get("exclusive") else list(monitor.get("listening", []))
+                if params.get("trackId") and params.get("enabled"):
+                    current.append(params["trackId"])
+                monitor["listening"] = current
             elif method == "monitor.reference_load":
                 monitor["reference"] = {"name": "ref.wav", "path": params["path"], "durationSeconds": 180, "lufs": -9.5}
             elif method == "monitor.reference_clear":
                 monitor.update(reference=None, referenceOn=False)
             result = copy.deepcopy(monitor)
+        elif method in ("eq.match_status", "eq.match_learn"):
+            self.assertIsNone(expected_revision)
+            result = {"instanceId": params["instanceId"], "learning": bool(params.get("enabled")), "learnedSeconds": 12.0, "monitorReference": None}
+        elif method in ("track.delay", "track.solo_safe", "eq.match_apply"):
+            self.assertEqual(expected_revision, self.state["revision"])
+            self.state["revision"] += 1
+            result = {"track.delay": lambda: {"trackId": params["trackId"], "delayMs": params["ms"]},
+                      "track.solo_safe": lambda: {"trackId": params["trackId"], "soloSafe": params["enabled"]},
+                      "eq.match_apply": lambda: {"reference": "ref.wav", "levelOffsetDb": 2.5, "curve": [],
+                                                 "bands": [{"band": i + 1, "gainDb": 1.0} for i in range(8)]}}[method]()
         elif method in ("mixer.snapshots", "mixer.snapshot_diff"):
             self.assertIsNone(expected_revision)
             result = {"snapshots": [{"id": "mix-1", "name": "Verse", "createdAt": 1, "tracks": 2, "plugins": 3}], "activeId": "mix-1"}                 if method == "mixer.snapshots" else {"matches": False, "steps": 2, "skipped": [],
@@ -767,7 +782,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 283)
+        self.assertEqual(len(tools), 287)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1085,7 +1100,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 283)
+                self.assertEqual(len(tools), 287)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -1682,6 +1697,34 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(loaded["reference"]["lufs"], -9.5)
         self.assertIsNone(self.tool("set_monitor_reference")["reference"])
         self.assertEqual(self.mutations(), [])
+
+    def test_channel_listen_delay_and_solo_safe(self):
+        state = self.tool("listen_to_channel", track_id="t1", mode="pfl")
+        self.assertEqual((state["listen_mode"], state["listening_track_ids"]), ("pfl", ["t1"]))
+        self.assertEqual(self.calls("monitor.listen")[-1].args, ("monitor.listen", {"trackId": "t1", "enabled": True, "exclusive": True}))
+        self.assertEqual(self.tool("listen_to_channel", clear=True)["listening_track_ids"], [])
+        self.assertEqual(self.mutations(), [], "listening never touches the project")
+        delayed = self.tool("set_track_delay", track_id="t1", ms=-3.5)
+        self.assert_request("track.delay", {"trackId": "t1", "ms": -3.5})
+        self.assertEqual(delayed["delay_ms"], -3.5)
+        with self.assertRaises(ToolError):
+            self.tool("set_track_delay", track_id="t1", ms=400)
+        safe = self.tool("set_solo_safe", track_id="t1", enabled=True)
+        self.assert_request("track.solo_safe", {"trackId": "t1", "enabled": True})
+        self.assertTrue(safe["solo_safe"])
+        self.tool("recall_mixer_snapshot", snapshot_id="mix-1", include=["delay"])
+        self.assert_request("mixer.snapshot_recall", {"snapshotId": "mix-1", "include": ["delay"]})
+
+    def test_match_eq(self):
+        self.assertFalse(self.tool("match_eq", instance_id="p1", action="status")["learning"])
+        self.assertTrue(self.tool("match_eq", instance_id="p1", action="learn")["learning"])
+        self.assertEqual(self.calls("eq.match_learn")[-1].args, ("eq.match_learn", {"instanceId": "p1", "enabled": True}))
+        with self.assertRaises(ToolError):
+            self.tool("match_eq", instance_id="p1", action="apply", reference_path="ref.wav")
+        matched = self.tool("match_eq", instance_id="p1", action="apply", amount=50, reference_path="C:/refs/ref.wav")
+        self.assert_request("eq.match_apply", {"instanceId": "p1", "amount": 50, "referencePath": "C:/refs/ref.wav"})
+        self.assertEqual(len(matched["bands"]), 8)
+        self.assertEqual(matched["level_offset_db"], 2.5)
 
     def test_mixer_snapshots(self):
         self.assertEqual(self.tool("list_mixer_snapshots")["snapshots"][0]["snapshot_id"], "mix-1")
@@ -3249,7 +3292,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 283)
+                self.assertEqual(len(tools.tools), 287)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

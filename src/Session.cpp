@@ -763,6 +763,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "file.save_text" || method == "file.save_binary" || method == "file.save_score_batch" || method == "score.get" || method == "font.outlines") return true;
     if (method == "logical.presets") return true;
     if (method == "cue.get" || method == "track.view" || method == "drum.pad_candidates") return true;
+    if (method == "eq.match_status") return true;
     if (method.startsWith("library.")) return true;
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
@@ -1231,7 +1232,7 @@ var Session::request(const var& envelope, Source source) {
         const bool engineOnly = projectHub::handles(method) || method.startsWith("template.")
             || method == "plugins.set_state" || method == "plugins.rescan"
             || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set"
-            || method.startsWith("monitor.");
+            || method.startsWith("monitor.") || method == "eq.match_learn";
         if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");
             require((int64)envelope["expectedRevision"] == revision, "Project changed; read state again");

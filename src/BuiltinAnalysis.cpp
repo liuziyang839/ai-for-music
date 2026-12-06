@@ -1,5 +1,7 @@
 #include "BuiltinAnalysis.h"
 #include "Commands.h"
+#include "BuiltinContinuity.h"
+#include <optional>
 
 namespace afm {
 using namespace juce;
@@ -9,7 +11,7 @@ class AnalysisPlugin : public te::Plugin, private Timer {
 public:
     AnalysisPlugin(te::PluginCreationInfo info, AnalysisKind type)
         : Plugin(info), kind(type), pipeline(type == AnalysisKind::loudness) {
-        if (kind == AnalysisKind::equaliser) equaliser = std::make_unique<EqualiserDSP>();
+        if (kind == AnalysisKind::equaliser) { equaliser = std::make_unique<EqualiserDSP>(); linear = std::make_unique<LinearPhaseEQ>(); }
         const auto specs = analysisParameterSpecs(kind);
         parameters.reserve(specs.size());
         for (const auto& spec : specs)
@@ -31,7 +33,11 @@ public:
     bool canBeAddedToClip() override { return false; }
     int getNumOutputChannelsGivenInputs(int) override { return 2; }
     BusLayout getBusses() const override { return BusLayout::singleStereoInOut(); }
-    double getLatencySeconds() override { return 0; }
+    double getLatencySeconds() override {
+        const auto rate = preparedRate > 0 ? preparedRate : 48000.0;
+        return linearMode() ? LinearPhaseEQ::latencySamples(rate) / rate : 0.0;
+    }
+    bool linearMode() const noexcept { return linear && parameters[(size_t)eqPhase].getCurrentValue() >= .5f; }
     AnalysisValues values() const noexcept {
         AnalysisValues result{};
         for (size_t i = 0; i < parameters.size(); ++i) result[i] = parameters[i].getCurrentValue();
@@ -41,13 +47,20 @@ public:
         blockSize = std::max(1, info.blockSizeSamples);
         if (equaliser) { audio.setSize(2, blockSize); equaliser->prepare(info.sampleRate); }
         if (preparedRate != info.sampleRate) { pipeline.prepare(info.sampleRate); preparedRate = info.sampleRate; response = var(); }
+        if (linear) {
+            linear->prepare(info.sampleRate);
+            kernelValues.reset();
+            if (linearMode()) refreshKernel();   // the first block already plays through the FIR
+            lastLatency = getLatencySeconds();
+        }
     }
     void deinitialise() override {}
     void reset() override { resetPending.store(true, std::memory_order_relaxed); }
     void applyToBuffer(const te::PluginRenderContext& context) override {
         auto* buffer = context.destBuffer;
         if (!buffer || buffer->getNumChannels() == 0 || blockSize == 0) return;
-        if (resetPending.exchange(false, std::memory_order_relaxed) && equaliser) equaliser->reset();
+        if (resetPending.exchange(false, std::memory_order_relaxed) && equaliser) { equaliser->reset(); linear->reset(); }
+        const bool linearPhase = linearMode() && linear->ready();
         const auto settings = values();
         if (kind == AnalysisKind::loudness) pipeline.setRunning(settings[1] >= .5f);
         for (int offset = 0; offset < context.bufferNumSamples; offset += blockSize) {
@@ -55,7 +68,8 @@ public:
             const auto first = context.bufferStartSample+offset;
             if (kind == AnalysisKind::equaliser) {
                 for (int c = 0; c < 2; ++c) audio.copyFrom(c, 0, *buffer, std::min(c, buffer->getNumChannels()-1), first, frames);
-                equaliser->process(audio, frames, settings);
+                if (linearPhase) linear->process(audio, frames);
+                else equaliser->process(audio, frames, settings);
                 pipeline.process(buffer->getReadPointer(0, first), buffer->getReadPointer(std::min(1, buffer->getNumChannels()-1), first),
                     audio.getReadPointer(0), audio.getReadPointer(1), frames);
                 for (int c = 0; c < std::min(2, buffer->getNumChannels()); ++c) buffer->copyFrom(c, first, audio, c, 0, frames);
@@ -74,7 +88,14 @@ public:
         result.getDynamicObject()->setProperty("instanceId", itemID.toString());
         result.getDynamicObject()->setProperty("type", getPluginType());
         if (kind == AnalysisKind::loudness) result.getDynamicObject()->setProperty("targetLUFS", parameters[0].getCurrentValue());
-        if (kind == AnalysisKind::equaliser) result.getDynamicObject()->setProperty("response", response);
+        if (kind == AnalysisKind::equaliser) {
+            result.getDynamicObject()->setProperty("response", response);
+            result.getDynamicObject()->setProperty("phase", linearMode() ? "linear" : "minimum");
+            result.getDynamicObject()->setProperty("latencySamples", roundToInt(getLatencySeconds() * (preparedRate > 0 ? preparedRate : 48000.0)));
+            if (linearMode() && ignoredBands > 0) result.getDynamicObject()->setProperty("ignoredBands", ignoredBands);
+            const auto learnt = pipeline.learned();
+            result.getDynamicObject()->setProperty("matchEq", object({{"learning", pipeline.learning()}, {"learnedSeconds", learnt.seconds}}));
+        }
         result.getDynamicObject()->setProperty("messageThreadMeanMicros", timerCount ? timerMicros/timerCount : 0);
         result.getDynamicObject()->setProperty("messageThreadMaximumMicros", timerMaximumMicros);
         return result;
@@ -91,6 +112,9 @@ public:
         return object({{"instanceId", itemID.toString()}, {"subscribers", (int)subscriptions.size()}, {"leaseMs", 2500}});
     }
     var resetMeasurement() { pipeline.requestReset(); return statistics(); }
+    void setLearning(bool enabled) { pipeline.setLearning(enabled); updateSettings(); }
+    bool learning() const { return pipeline.learning(); }
+    LearnedSpectrum learned() const { return pipeline.learned(); }
     void service() { timerCallback(); }
     const AnalysisKind kind;
 private:
@@ -103,10 +127,18 @@ private:
             const size_t at = kind == AnalysisKind::equaliser ? analysisFirst : 0;
             pipeline.configure({roundToInt(p[at]), roundToInt(p[at+5]), p[at+1], p[at+2],
                                 p[at+3] >= .5f, p[at+4] >= .5f, p[at+6] >= .5f});
-            pipeline.setSpectrumActive(!subscriptions.empty());
+            pipeline.setSpectrumActive(!subscriptions.empty() || pipeline.learning());
             if (kind == AnalysisKind::equaliser && (!response.isObject() || curveValues != p)) {
                 response = equaliserResponse(p, preparedRate > 0 ? preparedRate : 48000);
                 curveValues = p;
+            }
+            if (linear && preparedRate > 0) {
+                if (linearMode()) refreshKernel();
+                linear->takeRetired();
+                if (const auto latency = getLatencySeconds(); latency != lastLatency) {
+                    lastLatency = latency;
+                    requestBuiltinLatencyChange(edit);
+                }
             }
         }
     }
@@ -118,7 +150,21 @@ private:
         timerMicros += micros; timerMaximumMicros = std::max(timerMaximumMicros, micros); ++timerCount;
     }
     std::vector<te::ParameterWithStateValue> parameters;
+    // Rebuilds the FIR when the bands change (at most once per timer tick).
+    void refreshKernel() {
+        auto bands = values();
+        for (int i = analysisFirst; i < analysisParameterCount; ++i) bands[(size_t)i] = 0;   // display settings don't shape the FIR
+        if (kernelValues && *kernelValues == bands) return;
+        auto kernel = LinearPhaseEQ::build(bands, preparedRate);
+        ignoredBands = kernel->ignoredBands;
+        linear->offer(std::move(kernel));
+        kernelValues = bands;
+    }
     std::unique_ptr<EqualiserDSP> equaliser;
+    std::unique_ptr<LinearPhaseEQ> linear;
+    std::optional<AnalysisValues> kernelValues;
+    double lastLatency = 0;
+    int ignoredBands = 0;
     AnalysisPipeline pipeline;
     std::map<String, double> subscriptions;
     AudioBuffer<float> audio;
@@ -159,6 +205,14 @@ var subscribeBuiltinAnalysis(te::Plugin& plugin, const var& request) {
     require(analysis != nullptr, "Choose an AI for Music analysis plugin");
     return analysis->subscribe(request);
 }
+static AnalysisPlugin& spectralEqualiser(te::Plugin& plugin) {
+    auto* analysis = dynamic_cast<AnalysisPlugin*>(&plugin);
+    require(analysis != nullptr && analysis->kind == AnalysisKind::equaliser, "Choose an AI for Music spectral equaliser");
+    return *analysis;
+}
+void setBuiltinEqLearning(te::Plugin& plugin, bool enabled) { spectralEqualiser(plugin).setLearning(enabled); }
+bool builtinEqLearning(te::Plugin& plugin) { return spectralEqualiser(plugin).learning(); }
+LearnedSpectrum builtinEqLearned(te::Plugin& plugin) { return spectralEqualiser(plugin).learned(); }
 var resetBuiltinAnalysis(te::Plugin& plugin) {
     auto* analysis = dynamic_cast<AnalysisPlugin*>(&plugin);
     require(analysis != nullptr, "Choose an AI for Music analysis plugin");

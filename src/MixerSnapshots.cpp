@@ -15,7 +15,7 @@ const Identifier snapshotType("SNAPSHOT");
 const Identifier activeProperty("active");
 constexpr int maxSnapshots = 32;
 constexpr double parameterTolerance = 1.0e-5;
-const StringArray allScopes{"levels", "pans", "mutes", "polarity", "sends", "plugins"};
+const StringArray allScopes{"levels", "pans", "mutes", "polarity", "delay", "sends", "plugins"};
 
 ValueTree snapshotsRoot(te::Edit& edit, juce::UndoManager* um) {
     auto root = edit.state.getChildWithName(snapshotsType);
@@ -110,7 +110,7 @@ var Session::executeMixerSnapshots(const String& method, const var& p) {
                 sends.add(object({{"returnId", s["returnId"]}, {"db", s["db"]}, {"enabled", s["enabled"]}, {"preFader", s["preFader"]}}));
             tracks.add(object({{"trackId", t["id"]}, {"name", t["name"]}, {"gainDb", t["gainDb"]}, {"pan", t["pan"]},
                 {"muted", t["muted"]}, {"solo", t["solo"]}, {"polarityInverted", t["polarityInverted"]},
-                {"sends", sends}, {"plugins", pluginRows(t["plugins"])}}));
+                {"delayMs", (double)t["delayMs"]}, {"sends", sends}, {"plugins", pluginRows(t["plugins"])}}));
         }
         const auto& m = session["master"];
         return object({{"tracks", tracks}, {"master", object({{"gainDb", m["gainDb"]}, {"pan", m["pan"]},
@@ -146,6 +146,8 @@ var Session::executeMixerSnapshots(const String& method, const var& p) {
             }
             if (scopeIncludes(scope, "polarity") && (bool)cur["polarityInverted"] != (bool)old["polarityInverted"])
                 add("polarityInverted", "track.polarity", object({{"trackId", trackId}, {"inverted", (bool)old["polarityInverted"]}}));
+            if (!master && scopeIncludes(scope, "delay") && std::abs((double)cur["delayMs"] - (double)old["delayMs"]) > 0.005)
+                add("delayMs", "track.delay", object({{"trackId", trackId}, {"ms", jlimit(-250.0, 250.0, (double)old["delayMs"])}}));
             if (!master && scopeIncludes(scope, "mutes")) {
                 if ((bool)cur["muted"] != (bool)old["muted"])
                     add("muted", "track.mute", object({{"trackId", trackId}, {"enabled", (bool)old["muted"]}}));
@@ -219,7 +221,7 @@ var Session::executeMixerSnapshots(const String& method, const var& p) {
     auto readScope = [&p] {
         if (!p.hasProperty("include")) return allScopes;
         const auto* items = p["include"].getArray();
-        require(items != nullptr && !items->isEmpty(), "include must list levels, pans, mutes, polarity, sends or plugins");
+        require(items != nullptr && !items->isEmpty(), "include must list levels, pans, mutes, polarity, delay, sends or plugins");
         StringArray scope;
         for (const auto& item : *items) {
             require(allScopes.contains(item.toString()), "Unknown include item: " + item.toString());

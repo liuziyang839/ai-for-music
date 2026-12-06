@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
 
+/** The canvas being painted right now, so theme tokens can be read from its own CSS scope (a skinned window can
+ *  redefine --dev-* for its displays). Null outside a paint. */
+let painting: Element | null = null;
+export const paintingCanvas = () => painting;
+
 type CanvasOptions = {
   signature?: () => readonly unknown[] | null;
   pauseOffscreen?: boolean;
@@ -48,7 +53,8 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: nu
       if (w <= 0 || h <= 0) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      current.draw(ctx, w, h);
+      painting = canvas;
+      try { current.draw(ctx, w, h); } finally { painting = null; }
     };
     const intersection = pauseOffscreen && typeof IntersectionObserver !== "undefined"
       ? new IntersectionObserver(([entry]) => {

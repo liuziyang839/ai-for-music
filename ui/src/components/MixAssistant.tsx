@@ -77,7 +77,8 @@ function isEditableMixTrack(t: Track) {
 }
 
 function selectableChanges(changes: MixParameterChange[]) {
-  return changes.filter((ch) => ch.actionKind !== "insert_builtin");
+  // Inserting a device or creating a return follows from selecting any of its settings or sends.
+  return changes.filter((ch) => ch.actionKind !== "insert_builtin" && ch.actionKind !== "create_return");
 }
 
 export function MixAssistantTask({ jobId }: { jobId: string }) {

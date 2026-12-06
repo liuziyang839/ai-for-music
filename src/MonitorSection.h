@@ -17,6 +17,10 @@ var monitorState(te::Engine&);
 var monitorSet(te::Engine&, const var& params);
 var monitorReferenceLoad(te::Engine&, const juce::File&);
 var monitorReferenceClear(te::Engine&);
+// Runs `use` on the reference loaded in the monitor section (false when none), or on an audio file read
+// and resampled the same way. Used by the match EQ.
+bool withMonitorReference(te::Engine&, const std::function<void(const juce::AudioBuffer<float>&, double, const juce::String&)>& use);
+void withReferenceFile(te::Engine&, const juce::File&, const std::function<void(const juce::AudioBuffer<float>&, double, const juce::String&)>& use);
 
 // Gated integrated loudness (ITU-R BS.1770: K-weighting, 400 ms blocks, 75 % overlap, -70 LUFS absolute
 // and -10 LU relative gates) of a stereo signal; -120 when everything is gated away.

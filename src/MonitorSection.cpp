@@ -1,5 +1,6 @@
 #include "MonitorSection.h"
 #include "Commands.h"
+#include "ChannelStrip.h"
 #include <tracktion_graph/tracktion_graph/tracktion_TestUtilities.h>
 #include <tracktion_engine/playback/graph/tracktion_TracktionEngineNode.h>
 #include <array>
@@ -403,9 +404,37 @@ var monitorReferenceClear(te::Engine& engine) {
 }
 
 namespace afm {
+bool withMonitorReference(te::Engine&, const std::function<void(const AudioBuffer<float>&, double, const String&)>& use) {
+    auto& c = controller();
+    if (!c.current) return false;
+    use(c.current->audio, c.current->sampleRate, c.current->name);
+    return true;
+}
+
+void withReferenceFile(te::Engine& engine, const File& file, const std::function<void(const AudioBuffer<float>&, double, const String&)>& use) {
+    auto reference = loadReference(engine, file);
+    use(reference->audio, reference->sampleRate, reference->name);
+}
+
 var Session::executeMonitor(const String& method, const var& p) {
-    if (method == "monitor.get") return monitorState(engine);
-    if (method == "monitor.set") return monitorSet(engine, p);
+    // Channel listen (AFL / PFL) belongs to the open project's tracks; the rest of the monitor to the engine.
+    auto withListen = [this](var state) {
+        const auto listen = channelListenState(*edit);
+        state.getDynamicObject()->setProperty("listenMode", listen["listenMode"]);
+        state.getDynamicObject()->setProperty("listening", listen["listening"]);
+        return state;
+    };
+    if (method == "monitor.get") return withListen(monitorState(engine));
+    if (method == "monitor.set") {
+        if (p.hasProperty("listenMode")) channelListenSet(*edit, object({{"listenMode", p["listenMode"]}}));
+        return withListen(monitorSet(engine, p));
+    }
+    if (method == "monitor.listen") {
+        require(p.hasProperty("trackId") || (p.hasProperty("clear") && boolField(p, "clear")), "Choose a track to listen to, or clear");
+        if (p.hasProperty("trackId")) require(p.hasProperty("enabled"), "enabled is required");
+        channelListenSet(*edit, p);
+        return withListen(monitorState(engine));
+    }
     if (method == "monitor.reference_load") {
         const auto path = stringField(p, "path");
         require(juce::File::isAbsolutePath(path), "path must be an absolute audio file path");

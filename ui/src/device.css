@@ -34,7 +34,7 @@
   background: var(--dev-display); box-shadow: inset 0 0 0 1px var(--dev-display-edge);
 }
 .dev-display > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.dev-display .dev-hint { position: absolute; left: 8px; bottom: 5px; font: 9px var(--mono); color: var(--dev-axis); pointer-events: none; }
+.dev-display .dev-hint { position: absolute; left: 8px; bottom: 17px; font: 9px var(--mono); color: var(--dev-axis); pointer-events: none; }
 .dev-display .dev-tag { position: absolute; top: 6px; left: 8px; font: 600 10px var(--font); color: var(--text-3); pointer-events: none; }
 .dev-display.drag-x { cursor: ew-resize; } .dev-display.drag-y { cursor: ns-resize; }
 .dev-overlay, .dev-display .dev-overlay { position: absolute; top: 6px; right: 8px; display: flex; gap: 12px; text-align: right; pointer-events: none; }
@@ -162,6 +162,14 @@
 .eq-hint { position: absolute; left: 8px; top: 8px; font: 9.5px var(--font); color: var(--dev-axis); pointer-events: none; opacity: .8; }
 .eq-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font-size: 12px; color: var(--text-3); }
 
+.eq-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; min-width: 0; }
+.eq-modes .dev-seg button { height: 20px; padding: 0 8px; font-size: 10.5px; }
+.eq-mode-note { font: 10px var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.eq-mode-note.warn { color: var(--dev-warn); font-family: var(--font); }
+.eq-match { display: flex; align-items: center; gap: 5px; }
+.eq-match .dev-toggle.warn[aria-pressed="true"] { color: var(--dev-over); }
+.eq-match-amount { display: flex; align-items: center; gap: 4px; font: 10px var(--mono); color: var(--text-2); }
+.eq-match-amount input { width: 70px; }
 .eq-strip { display: flex; gap: 10px; align-items: stretch; flex: none; min-width: 0; }
 .eq-bands { display: grid; grid-template-columns: repeat(4, 62px); gap: 3px; flex: none; align-content: start; }
 .eq-band-tab {
@@ -1131,3 +1139,84 @@
 .ep-rail small { font: 600 9px var(--retro-font, var(--mono)); letter-spacing: .16em; color: #bdb4a3; }
 .ep-rail .ep-range { margin-left: auto; }
 .synth-window .ep-keybed .ms-keys-row { min-height: 96px; }
+
+/* ---------- built-in effect windows: Solarized plastic, paper figure displays, reflective LCD readouts (2026-12-06) ----------
+   The floating window of every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's
+   final look: warm off-white plastic with slate ink, the orange only where something is live; the big displays are
+   paper panels drawn like journal figures; numeric readouts and level meters are grey-green reflective LCDs (the
+   shared :root --lcd-* tokens). Canvases read these tokens from their own scope (theme.ts token). No panel letters:
+   effect displays are interactive (EQ nodes, threshold lines) and draw from their left edge, so a letter would sit on
+   data. The docked devices keep the host theme, as the synth's docked panel does. */
+.builtin-floating:not(.synth-window) {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --sol-ink: #435155; --sol-paper: #fbf8ef;
+  --accent: #cb4b16; --accent-soft: rgba(203,75,22,.12); --accent-text: #fff8ee; --on-accent: #fff8ee;
+  --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c;
+  --panel: #f3ede0; --panel-2: #ece5d4; --panel-3: #e3dbc8; --raised: #fcf9f1; --inset: #e7e0ce; --hover: rgba(67,81,85,.07);
+  --seam: rgba(67,81,85,.16); --border: #cdc2a6; --solo: #b58900; --mute: #268bd2;
+  --dev-display: var(--sol-paper); --dev-display-edge: #d6ccb5;
+  --dev-grid: rgba(67,81,85,.14); --dev-grid-strong: rgba(67,81,85,.3); --dev-axis: #6f7a78;
+  --dev-curve: var(--sol-ink); --dev-curve-fill: rgba(67,81,85,.1);
+  --dev-signal: rgba(67,81,85,.16); --dev-signal-peak: rgba(67,81,85,.38);
+  --dev-gr: #cb4b16; --dev-ok: var(--lcd-readout-ink); --dev-warn: #93701a; --dev-over: #cb4b16;
+  /* colour-blind-safe Solarized accents for bands and multi-curve plots (Bang Wong idea: hue + dash, never hue alone) */
+  --band-1: #cb4b16; --band-2: #b58900; --band-3: #6b8a00; --band-4: #2aa198;
+  --band-5: #268bd2; --band-6: #6c71c4; --band-7: #d33682; --band-8: #a0522d;
+  border: 1px solid #cdc2a6; border-radius: 14px; color: var(--text);
+  background: var(--grain), linear-gradient(180deg, #f6f0e1, #eee7d3 55%, #e6dec8);
+  box-shadow: 0 22px 60px rgba(0,0,0,.35), 0 3px 8px rgba(0,0,0,.2), inset 0 2px 0 rgba(255,255,255,.85), inset 0 -3px 0 rgba(0,0,0,.1);
+}
+.builtin-floating:not(.synth-window) .builtin-floating-title {
+  background: transparent; color: #4a575b; padding: 9px 14px 6px; border-bottom: 0;
+  box-shadow: inset 0 -2px 0 var(--accent), inset 0 -3px 0 var(--sol-ink); margin: 0 12px; }
+.builtin-floating:not(.synth-window) .builtin-floating-title strong {
+  font: 700 12px "Bahnschrift", "DIN Alternate", "Segoe UI", var(--font); letter-spacing: .2em; text-transform: uppercase; text-shadow: 0 1px 0 rgba(255,255,255,.8); }
+.builtin-floating:not(.synth-window) .builtin-floating-title .btn { color: #4a575b; }
+.builtin-floating:not(.synth-window) .device.builtin { background: transparent; box-shadow: none; }
+.builtin-floating:not(.synth-window) .device.builtin .dhead { background: transparent; border-bottom: 0; padding: 4px 14px 0; color: #4a575b; }
+.builtin-floating:not(.synth-window) .device.builtin .dhead .badge { background: var(--lcd-readout); color: var(--lcd-readout-ink); box-shadow: var(--lcd-bezel); }
+/* the controls sit on an inset plastic plate; displays are paper windows set into it */
+.builtin-floating:not(.synth-window) .dev-body, .builtin-floating:not(.synth-window) .analysis-panel {
+  margin: 8px 12px 12px; border-radius: 10px;
+  background: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.07), 0 2px 3px rgba(0,0,0,.14), 0 0 0 1px color-mix(in srgb, var(--text) 15%, transparent); }
+.builtin-floating:not(.synth-window) .dev-display, .builtin-floating:not(.synth-window) .analysis-plot {
+  border-radius: 6px; background: var(--sol-paper);
+  box-shadow: inset 0 0 0 1px #d6ccb5, inset 0 1px 3px rgba(70,55,30,.1), 0 1px 0 rgba(255,255,255,.85); }
+.builtin-floating:not(.synth-window) .dev-display .dev-tag { font: 500 10px var(--mono); color: #5e6a6c; }
+.builtin-floating:not(.synth-window) .dev-display .dev-hint { color: #6f7a78; }
+.builtin-floating:not(.synth-window) .dev-overlay .dev-readout .v { text-shadow: none; }
+/* knobs: light moulded caps with a slate pointer (Braun) */
+.builtin-floating:not(.synth-window) .knob::before { content: ""; position: absolute; inset: 6px; border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #fffdf7, #efe8d6 52%, #d6ccb4 90%);
+  box-shadow: 0 2px 3px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.38), inset 0 -2px 2px rgba(80,60,30,.1), inset 0 1px 0 #fff; }
+.builtin-floating:not(.synth-window) .knob svg { position: relative; z-index: 1; }
+.builtin-floating:not(.synth-window) .knob svg > circle { fill: transparent; }
+.builtin-floating:not(.synth-window) .knob svg > line { stroke: var(--sol-ink); }
+.builtin-floating:not(.synth-window) .dev-knob:hover { background: rgba(67,81,85,.05); }
+.builtin-floating:not(.synth-window) .dev-knob .label { font: 600 9.5px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .06em; color: #4a575b; }
+/* switches: plastic keys; the chosen one is lifted with an orange underline */
+.builtin-floating:not(.synth-window) .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.builtin-floating:not(.synth-window) .dev-seg button[aria-pressed="true"] { background: #fcf9f1; color: var(--text);
+  box-shadow: 0 1px 2px rgba(70,55,30,.22), inset 0 -2px 0 var(--accent); }
+.builtin-floating:not(.synth-window) .dev-toggle { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.16), 0 1px 0 rgba(255,255,255,.8); }
+.builtin-floating:not(.synth-window) .dev-toggle[aria-pressed="true"] { background: #fcf9f1; color: var(--accent);
+  box-shadow: 0 1px 2px rgba(70,55,30,.22), inset 0 0 0 1px rgba(203,75,22,.4); }
+/* small readouts and meters: reflective LCD, dark segments with a faint cast shadow */
+.builtin-floating:not(.synth-window) .dev-controls .dev-readout .v, .builtin-floating:not(.synth-window) .dev-group > .dev-readout .v {
+  display: inline-block; padding: 2px 7px 1px; border-radius: 3px; background: var(--lcd-readout); color: var(--lcd-readout-ink);
+  box-shadow: var(--lcd-bezel); text-shadow: 1px 1px 0 rgba(38,48,34,.18); }
+.builtin-floating:not(.synth-window) .dev-readout.ok .v, .builtin-floating:not(.synth-window) .dev-readout.gr .v { color: var(--lcd-readout-ink); }
+.builtin-floating:not(.synth-window) .dev-readout.warn .v { color: #6b4f0c; }
+.builtin-floating:not(.synth-window) .dev-readout.over .v { color: #8a2e12; }
+.builtin-floating:not(.synth-window) .dev-readout .v small { color: rgba(38,48,34,.6); }
+.builtin-floating:not(.synth-window) .dev-meter { background: var(--lcd-bg); box-shadow: var(--lcd-bezel); }
+.builtin-floating:not(.synth-window) .dev-meter > i { background: repeating-linear-gradient(to top, var(--lcd-ink) 0 3px, transparent 3px 4px);
+  filter: drop-shadow(1px 1px 0 rgba(38,48,34,.18)); }
+.builtin-floating:not(.synth-window) .dev-meter.gr > i { background: repeating-linear-gradient(to bottom, var(--lcd-ink) 0 3px, transparent 3px 4px); }
+.builtin-floating:not(.synth-window) .dev-band { background: var(--grain), linear-gradient(180deg, #faf5ea, #efe8d7); border-top: 0;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px rgba(67,81,85,.14); }
+.builtin-floating:not(.synth-window) .dev-band.selected { box-shadow: inset 0 -2px 0 var(--band, var(--accent)), 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px rgba(67,81,85,.24); }
+.builtin-floating:not(.synth-window) .dev-handle { box-shadow: 0 1px 2px rgba(70,55,30,.35); color: var(--sol-ink);
+  background: color-mix(in srgb, var(--handle, var(--accent)) 18%, var(--sol-paper)); }
+.builtin-floating:not(.synth-window) .dev-handle.selected { color: #fff8ee; }

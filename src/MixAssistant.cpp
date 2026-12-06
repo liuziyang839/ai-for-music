@@ -847,7 +847,25 @@ var Session::executeMixAssistant(const String& method, const var& p) {
             {"maxEvaluations", maxEvaluations},
             {"seed", (juce::int64)seed},
             {"tracks", trackSpecs},
-            {"master", masterSpec}
+            {"master", masterSpec},
+            {"returns", [&] {
+                // Existing reverb / delay returns, so the space plan reuses them instead of adding more.
+                Array<var> rows;
+                for (auto* tr : te::getAudioTracks(*edit)) {
+                    if (!isReturnTrack(*tr)) continue;
+                    const auto name = tr->getName().toLowerCase();
+                    bool reverb = name.contains(String::fromUTF8("混响")) || name.contains("reverb") || name.contains("verb") || name.contains("room") || name.contains("hall") || name.contains("plate");
+                    bool delay = name.contains(String::fromUTF8("延迟")) || name.contains("delay") || name.contains("echo");
+                    for (auto* up : userPlugins(tr->pluginList)) {
+                        const auto type = up->getPluginType();
+                        const auto device = up->getName().toLowerCase();
+                        reverb |= type == "afm_reverb" || type == "afm_convolution" || device.contains("reverb") || device.contains("verb");
+                        delay |= type == "afm_delay" || device.contains("delay") || device.contains("echo");
+                    }
+                    rows.add(object({{"returnId", tr->itemID.toString()}, {"name", tr->getName()}, {"reverb", reverb}, {"delay", delay}}));
+                }
+                return var(rows);
+            }()}
         });
         require(mj.configFile.replaceWithText(JSON::toString(config, false)), "Cannot write mix worker config");
 
@@ -916,7 +934,8 @@ var Session::executeMixAssistant(const String& method, const var& p) {
         for (const auto& ch : *allChanges) {
             const auto cid = ch["changeId"].toString();
             if (!filterIds || selectedIds.contains(cid)) {
-                if (ch["actionKind"].toString() == "plugin_param")
+                // A new return is created when any of its settings or sends is applied.
+                if (ch["actionKind"].toString() == "plugin_param" || ch["actionKind"].toString() == "send_level")
                     groupsWithSelectedParams.insert(ch["groupId"].toString());
             }
         }
@@ -926,7 +945,7 @@ var Session::executeMixAssistant(const String& method, const var& p) {
             const auto cid = ch["changeId"].toString();
             const auto kind = ch["actionKind"].toString();
             const auto gid = ch["groupId"].toString();
-            if (kind == "insert_builtin") {
+            if (kind == "insert_builtin" || kind == "create_return") {
                 if (groupsWithSelectedParams.contains(gid)) toApply.push_back(ch);
             } else if (!filterIds || selectedIds.contains(cid)) {
                 toApply.push_back(ch);
@@ -938,7 +957,9 @@ var Session::executeMixAssistant(const String& method, const var& p) {
         for (const auto& ch : toApply) {
             const auto tid = ch["trackId"].toString();
             const auto kind = ch["actionKind"].toString();
-            if (tid != "master") {
+            if (tid.startsWith("new:")) {
+                require(kind == "create_return" || kind == "plugin_param", "Unexpected change on a new return");
+            } else if (tid != "master") {
                 auto* tr = track(tid);
                 if (kind == "insert_builtin")
                     require(!isFrozenTrack(*tr) && tr->pluginList.canInsertPlugin(),
@@ -946,7 +967,7 @@ var Session::executeMixAssistant(const String& method, const var& p) {
             } else if (kind == "insert_builtin") {
                 require(edit->getMasterPluginList().canInsertPlugin(), String::fromUTF8("总输出母线插件插槽已满"));
             }
-            if (kind == "send_level") {
+            if (kind == "send_level" && !ch["returnId"].toString().startsWith("new:")) {
                 auto* ret = track(ch["returnId"].toString());
                 require(isReturnTrack(*ret), String::fromUTF8("返回母线不存在: ") + ch["returnId"].toString());
             }
@@ -962,7 +983,7 @@ var Session::executeMixAssistant(const String& method, const var& p) {
         auto* undo = &edit->getUndoManager();
         beginParameterEdit(*edit, {}, nullptr);
 
-        std::map<String, String> createdDevicesByGroup;
+        std::map<String, String> createdDevicesByGroup, createdReturns;
         Array<var> insertedDevices;
         int appliedCount = 0;
 
@@ -990,11 +1011,24 @@ var Session::executeMixAssistant(const String& method, const var& p) {
                 vol->state.setProperty("AFM_STATIC_PAN", vol->panParam->getCurrentExplicitValue(), undo);
                 ++appliedCount;
             } else if (kind == "send_level") {
+                auto returnId = ch["returnId"].toString();
+                if (returnId.startsWith("new:")) {
+                    require(createdReturns.contains(returnId), "The new return for this send was not created");
+                    returnId = createdReturns[returnId];
+                }
                 executeRouting("routing.send_set", object({
                     {"trackId", tid},
-                    {"returnId", ch["returnId"].toString()},
+                    {"returnId", returnId},
                     {"db", juce::jlimit(-100.0, 6.0, afterVal)}
                 }));
+                ++appliedCount;
+            } else if (kind == "create_return") {
+                const auto created = execute("track.add", object({{"kind", "return"}, {"name", ch["trackName"].toString()}}));
+                const auto returnId = created["trackId"].toString();
+                createdReturns[tid] = returnId;
+                auto inserted = executePlugins("plugin.builtin", object({{"trackId", returnId}, {"type", ch["deviceType"].toString()}}));
+                createdDevicesByGroup[gid] = inserted["instanceId"].toString();
+                insertedDevices.add(inserted);
                 ++appliedCount;
             } else if (kind == "insert_builtin") {
                 auto inserted = executePlugins("plugin.builtin", object({
@@ -1252,6 +1286,9 @@ var runMixWorkerProcess(const File& configFile, const File& settingsDir) {
         renderTarget("master_pre_fader", "master", masterPreFader);
         expectedFrames = std::max(expectedFrames, masterPreFader.getNumSamples());
 
+        if (const auto* returns = config["returns"].getArray())
+            for (const auto& r : *returns)
+                solveReq.returns.push_back({r["returnId"].toString(), r["name"].toString(), (bool)r["reverb"], (bool)r["delay"]});
         const auto masterCfg = config["master"];
         solveReq.master.gainDb = (double)masterCfg["gainDb"];
         solveReq.master.gainAutomated = (bool)masterCfg["gainAutomated"];

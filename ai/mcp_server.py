@@ -1530,7 +1530,7 @@ def get_latency_report() -> dict[str, Any]:
 
 
 MonitorMode = Literal["stereo", "mono", "side", "left", "right", "swap"]
-SnapshotScope = Literal["levels", "pans", "mutes", "polarity", "sends", "plugins"]
+SnapshotScope = Literal["levels", "pans", "mutes", "polarity", "delay", "sends", "plugins"]
 _MONITOR_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 
 
@@ -1541,7 +1541,8 @@ def _monitor(state: dict[str, Any]) -> dict[str, Any]:
             "reference_offset_seconds": state["referenceOffsetSeconds"],
             "reference": None if not reference else {"name": reference["name"], "path": reference["path"],
                                                      "duration_seconds": reference["durationSeconds"], "lufs": reference["lufs"]},
-            "mix_lufs": state.get("mixLufs"), "reference_gain_db": state.get("referenceGainDb", 0)}
+            "mix_lufs": state.get("mixLufs"), "reference_gain_db": state.get("referenceGainDb", 0),
+            "listen_mode": state.get("listenMode", "afl"), "listening_track_ids": state.get("listening", [])}
 
 
 @_tool(annotations=READ_ONLY)
@@ -1581,6 +1582,76 @@ def set_monitor_reference(path: Annotated[str | None, Field(min_length=1, descri
     if path is not None and not Path(path).is_absolute():
         raise ValueError("path must be absolute")
     return _monitor(_read("monitor.reference_load", {"path": path}) if path is not None else _read("monitor.reference_clear", {}))
+
+
+@_tool(annotations=_MONITOR_WRITE)
+def listen_to_channel(track_id: Annotated[TrackId | None, Field(description="Channel to listen to; omit with clear=true to stop listening.")] = None,
+                      enabled: Annotated[bool, Field(strict=True, description="Start (true) or stop (false) listening to this channel.")] = True,
+                      exclusive: Annotated[bool, Field(strict=True, description="Listen to this channel alone (true) or add it to the channels already listened to.")] = True,
+                      mode: Annotated[Literal["afl", "pfl"] | None, Field(description=(
+                          "afl: after the fader and pan (what the channel sends to the mix); pfl: before the fader (the source as it is). "
+                          "The mode applies to every listened channel."))] = None,
+                      clear: Annotated[bool, Field(strict=True, description="Stop listening to every channel first.")] = False) -> dict[str, Any]:
+    """Listen to one or more channels alone on the monitor (AFL / PFL), like a console's listen buttons. Unlike solo
+    this changes nothing in the mix: renders, exports and the project stay as they are, and nothing goes into the undo
+    history. While any channel is listened to, the monitor plays only those channels."""
+    if mode is not None:
+        _read("monitor.set", {"listenMode": mode})
+    params: dict[str, Any] = {}
+    if clear:
+        params["clear"] = True
+    if track_id is not None:
+        params.update({"trackId": track_id, "enabled": enabled, "exclusive": exclusive})
+    if not params:
+        return _monitor(_read("monitor.get", {}))
+    return _monitor(_read("monitor.listen", params))
+
+
+@_tool()
+def set_track_delay(track_id: TrackId, ms: Annotated[float, Field(strict=True, ge=-250, le=250, allow_inf_nan=False, description=(
+        "Time offset in milliseconds: positive plays the track later, negative earlier (0 removes it)."))]) -> dict[str, Any]:
+    """Shift one track in time by a few milliseconds (track delay), e.g. to tighten a late bass against the kick or to
+    line up a re-amped guitar. It is part of the mix (renders and exports follow it) and is undoable; negative values use
+    the delay compensation, so they add that much latency to live playback."""
+    response = _mutate("track.delay", {"trackId": track_id, "ms": ms})
+    return _result(response, f"Track delay on {track_id} is now {response['result']['delayMs']:+.2f} ms.", delay_ms=response["result"]["delayMs"])
+
+
+@_tool()
+def set_solo_safe(track_id: TrackId, enabled: Annotated[bool, Field(strict=True)]) -> dict[str, Any]:
+    """Solo safe: a solo-safe track stays audible when other tracks are soloed (useful for an FX bus, a reference or a
+    click). Return tracks are always solo safe. Undoable."""
+    response = _mutate("track.solo_safe", {"trackId": track_id, "enabled": enabled})
+    return _result(response, f"Solo safe {'on' if enabled else 'off'} for {track_id}.", solo_safe=response["result"]["soloSafe"])
+
+
+@_tool()
+def match_eq(instance_id: Annotated[Id, Field(description="An afm_spectral_eq (built-in spectral equaliser) on the track to match.")],
+             action: Annotated[Literal["status", "learn", "stop", "apply"], Field(description=(
+                 "learn: start collecting this track's long-term spectrum (then play the song); stop: stop collecting; "
+                 "apply: fit the equaliser's eight bands to the reference; status: what has been learned."))],
+             amount: Annotated[float, Field(strict=True, ge=0, le=100, allow_inf_nan=False, description="How much of the tonal difference to apply, in percent.")] = 75,
+             reference_path: Annotated[str | None, Field(min_length=1, description=(
+                 "Absolute path of a reference song; omit to use the reference loaded in the monitor section."))] = None) -> dict[str, Any]:
+    """Match EQ: make a track's (or the master's) tonal balance follow a reference song. Learn first while the music
+    plays (at least 3 seconds of audio), then apply. Only the tonal difference is matched: the overall level difference
+    is removed and corrections are limited to +-12 dB. The result is a low shelf, six bells and a high shelf in the same
+    equaliser, applied in one undo step and editable afterwards. Set the equaliser's 'phase' parameter to 1 for
+    linear phase (no phase shift, about 50 ms of compensated latency)."""
+    if action == "status":
+        return _read("eq.match_status", {"instanceId": instance_id})
+    if action in ("learn", "stop"):
+        return _read("eq.match_learn", {"instanceId": instance_id, "enabled": action == "learn"})
+    params: dict[str, Any] = {"instanceId": instance_id, "amount": amount}
+    if reference_path is not None:
+        if not Path(reference_path).is_absolute():
+            raise ValueError("reference_path must be absolute")
+        params["referencePath"] = reference_path
+    response = _mutate("eq.match_apply", params)
+    result = response["result"]
+    used = len([b for b in result["bands"] if abs(b["gainDb"]) >= 0.1])
+    return _result(response, f"Matched the equaliser to {result.get('reference')} ({used} bands).",
+                   bands=result["bands"], level_offset_db=result.get("levelOffsetDb"), curve=result.get("curve"))
 
 
 @_tool(annotations=READ_ONLY)

@@ -218,6 +218,8 @@ private:
     var executeCueMix(const String&, const var&);
     var executeMonitor(const String&, const var&);
     var executeMixerSnapshots(const String&, const var&);
+    var executeChannelStrip(const String&, const var&);
+    var executeMatchEq(const String&, const var&);
     String cueListen;
     var setInstrumentOutputs(const var&);
     var executePluginState(const String&, const var&);

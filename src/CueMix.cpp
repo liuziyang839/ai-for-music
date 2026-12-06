@@ -1,5 +1,6 @@
 #include "CueMix.h"
 #include "MonitorSection.h"
+#include "ChannelStrip.h"
 #include "Commands.h"
 #include "AudioDevices.h"
 #include "BuiltinContinuity.h"
@@ -581,6 +582,8 @@ void augmentLiveCues(te::EditPlaybackContext& epc, const te::CreateNodeParams& p
 
 void registerCueMix(te::Engine& engine) {
     engine.getPluginManager().createBuiltInType<CueSendPlugin>();
+    // Track delay and the AFL / PFL taps chain onto the modulator and sidechain hooks installed before this.
+    installChannelStripHooks();
 
     te::EditNodeBuilder::createCueSendNode = [](te::Plugin& plugin, std::unique_ptr<te::graph::Node> node,
                                                 const te::CreateNodeParams& params) -> std::unique_ptr<te::graph::Node> {
@@ -622,6 +625,7 @@ void registerCueMix(te::Engine& engine) {
                                                   std::unique_ptr<te::graph::Node>& defaultDeviceNode,
                                                   std::vector<std::unique_ptr<te::graph::Node>>& extraOutputNodes) {
         augmentLiveCues(epc, params, defaultDeviceNode, extraOutputNodes);
+        defaultDeviceNode = wrapChannelListen(epc.edit, params, std::move(defaultDeviceNode));
         defaultDeviceNode = wrapMonitorSection(epc.edit, params, std::move(defaultDeviceNode));
     };
 
@@ -653,11 +657,13 @@ void registerCueMix(te::Engine& engine) {
 }
 
 void attachCueMixEdit(te::Edit& edit, const String& cueListenId) {
+    attachChannelStrip(edit);
     getOrCreateRealtimeState(edit);
     syncCueMixRealtime(edit, cueListenId);
 }
 
 void detachCueMixEdit(te::Edit& edit) {
+    detachChannelStrip(edit);
     const std::scoped_lock lock(gCueRegistryMutex);
     gCueRegistry.erase(&edit);
 }

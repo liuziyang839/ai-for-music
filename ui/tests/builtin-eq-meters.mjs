@@ -23,11 +23,11 @@ const stubs = {
     if (props?.className?.includes("eq-plot")) props.ref.current = {getBoundingClientRect:()=>({left:0,top:0,width:600,height:205})};
     return {type, props}; }; export const jsxs = jsx; export const Fragment = "fragment";`,
   store: `const useStore = (selector) => selector(globalThis.analysisState); useStore.getState = () => globalThis.analysisState;
-    export {useStore}; export const refreshSession = async () => {};
+    export {useStore}; export const refreshSession = async () => {}; export const cmd = async () => null;
     export const backend = {request: async (method, params) => { globalThis.analysisRequests.push({method,params});
       return {ok:true,result:{fftFrames:1}}; }, on: (event, listener) => {
         globalThis.analysisMeterListener = listener; return () => {}; }};`,
-  canvas: `export const useCanvas = () => ({current:null});
+  canvas: `export const useCanvas = () => ({current:null}); export const paintingCanvas = () => null;
     export const dragPointer = (event, move, up, cancel) => { globalThis.analysisDrag = {move,up,cancel}; return cancel; };`,
 };
 const result = await build({entryPoints:[fileURLToPath(new URL("../src/components/BuiltinAnalysis.tsx",import.meta.url))],

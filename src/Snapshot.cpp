@@ -4,6 +4,7 @@
 #include "AraEdits.h"
 #include "AutomationModes.h"
 #include "TrackFolders.h"
+#include "ChannelStrip.h"
 #include "VcaControls.h"
 #include "PluginIsolation.h"
 #include "PluginManagement.h"
@@ -211,6 +212,7 @@ var describeTrack(te::AudioTrack& track, int index) {
         {"monitor", t->state.getProperty("AFM_INPUT_MONITOR", "auto")}, {"armed", (bool)t->state["AFM_ARMED"]}, {"input", t->state["AFM_INPUT"].toString().isEmpty() ? var() : t->state["AFM_INPUT"]},
         {"gainDb", staticGain(volume)}, {"pan", staticPan(volume)},
         {"polarityInverted", volume ? volume->polarity.get() : false},
+        {"delayMs", trackDelayMs(*t)}, {"soloSafe", isSoloSafe(*t)},
         {"gainAutomated", volume && volume->volParam->hasAutomationPoints()}, {"panAutomated", volume && volume->panParam->hasAutomationPoints()},
         {"automationMode", automationMode(*t)}, {"automationWriting", automationWriting(*t)},
         {"automation", automationSnapshot(*t)}, {"plugins", pluginSnapshot(t->pluginList)}});
