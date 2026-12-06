@@ -1,6 +1,7 @@
 // Browser preview of afm_multisample: a fake instrument library and the
 // multisample.* commands, so the panel can be designed without the native host.
 import type { BuiltinTelemetry, MultisampleInfo, MultisampleSummary } from "./types";
+import { mockScope } from "./mockScope";
 
 const ROOT = "E:/Workplace/AI for music/AIForMusic-Dev/.runtime/instruments";
 export const MOCK_INSTRUMENT_LIBRARY = [
@@ -60,7 +61,7 @@ export function mockMultisampleHandlers() {
     return { instanceId: id, type: "afm_multisample", latencySamples: 0, sampleRate: 48000, voices: keys.filter(Boolean).length * 2,
       peak: .3 + .1 * Math.sin(t * 2), underruns: 0, keys, keyswitch: s.path.includes("-KS") ? 24 : s.path.includes("Salamander") ? 12 : -1, status: st,
       progress: st === "loading" ? Math.min(.99, (performance.now() - s.loadedAt) / 900) : st === "ready" ? 1 : 0, error: "",
-      instrument: st === "ready" ? summary(s) : null, keyMap: st === "ready" ? keyMap(s) : undefined };
+      instrument: st === "ready" ? summary(s) : null, keyMap: st === "ready" ? keyMap(s) : undefined, ...(st === "ready" ? mockScope("multisample") : {}) };
   };
   return {
     telemetry,

@@ -11,6 +11,7 @@ juce::var runSynthFixture(const juce::var&);
 juce::var runMultisampleFixture(const juce::var&);
 juce::var runDrumSynthFixture(const juce::var&);
 juce::var runEPianoFixture(const juce::var&);
+juce::var runOrganFixture(const juce::var&);
 namespace {
 void check(bool valid, const String& message) { if (!valid) throw std::runtime_error(message.toStdString()); }
 DynamicsKind kindFor(const String& type) {
@@ -220,6 +221,7 @@ var run(const var& request) {
     if (type == "afm_multisample") return runMultisampleFixture(request);
     if (type == "afm_drumsynth") return runDrumSynthFixture(request);
     if (type == "afm_epiano") return runEPianoFixture(request);
+    if (type == "afm_organ") return runOrganFixture(request);
     if (type == analysisTypeName(AnalysisKind::equaliser) || type == analysisTypeName(AnalysisKind::loudness)
         || type == analysisTypeName(AnalysisKind::spectrum)) return runAnalysis(request);
     return runDynamics(request);

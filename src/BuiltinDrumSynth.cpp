@@ -3,6 +3,7 @@
 #include "BuiltinDrumSynth.h"
 #include "Commands.h"
 #include "DrumSynthDSP.h"
+#include "InstrumentScope.h"
 
 namespace afm {
 using namespace juce;
@@ -93,6 +94,7 @@ public:
         }
         renderTo(context.bufferNumSamples);
         if (!right) for (int i = 0; i < context.bufferNumSamples; ++i) left[i] = (left[i] + scratch[(size_t)i]) * .5f;
+        scope.push(left, right, context.bufferNumSamples);   // the window's live oscilloscope
         for (int c = 2; c < buffer->getNumChannels(); ++c) buffer->clear(c, first, context.bufferNumSamples);
         voices.store(engine.activeVoices(), std::memory_order_relaxed);
         peak.store(engine.peak(), std::memory_order_relaxed);
@@ -127,6 +129,7 @@ public:
             }
             result.getDynamicObject()->setProperty("drums", drums);
         }
+        scope.addTo(*result.getDynamicObject(), preparedRate.load(std::memory_order_relaxed));
         return result;
     }
     std::vector<te::ParameterWithStateValue> parameters;
@@ -137,6 +140,7 @@ private:
     std::atomic<bool> resetPending{false};
     std::atomic<int> voices{0};
     std::atomic<float> peak{0};
+    InstrumentScope scope;
     std::array<std::atomic<float>, ds::drumCount> levels{};
     std::array<std::atomic<uint32_t>, ds::drumCount> hitCounts{};
 };

@@ -25,6 +25,7 @@ import { mockChordPadHandlers } from "./mockChordPads";
 import { mockMultisampleHandlers } from "./mockMultisample";
 import { mockDrumSynthTelemetry } from "./mockDrumSynth";
 import { mockEPianoTelemetry } from "./mockEPiano";
+import { mockOrganTelemetry } from "./mockOrgan";
 import { mockChordBeat } from "./mockChordBeat";
 import { mockLatencyReport } from "./mockLatency";
 import { mockMonitorHandlers } from "./mockMonitor";
@@ -506,6 +507,7 @@ export function createMockBackend(): Backend {
       if (found.builtinType === "afm_multisample") return multisample.telemetry(found.id);
       if (found.builtinType === "afm_drumsynth") return mockDrumSynthTelemetry(found.id);
       if (found.builtinType === "afm_epiano") return mockEPianoTelemetry(found.id);
+      if (found.builtinType === "afm_organ") return mockOrganTelemetry(found.id);
       if (found.builtinType === "afm_synth" && p.wavetable !== undefined) return mockSynthWavetable(p.wavetable, p.frames, p.points);
       if (found.builtinType === "afm_synth") {
         const extras = synthExtras.get(found.id);

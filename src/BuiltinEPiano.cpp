@@ -3,6 +3,7 @@
 #include "BuiltinEPiano.h"
 #include "Commands.h"
 #include "EPianoDSP.h"
+#include "InstrumentScope.h"
 
 namespace afm {
 using namespace juce;
@@ -80,6 +81,7 @@ public:
             rendered = at;
         };
         auto* midi = context.bufferForMidiMessages;
+        if (midi && midi->isAllNotesOff) engine.allNotesOff();   // transport stop / loop jump: release every key
         if (midi && midi->size() > 1) midi->sortByTimestamp();
         if (midi) for (const auto& message : *midi) {
             const auto at = jlimit(rendered, context.bufferNumSamples,
@@ -94,6 +96,7 @@ public:
         }
         renderTo(context.bufferNumSamples);
         if (!right) for (int i = 0; i < context.bufferNumSamples; ++i) left[i] = (left[i] + scratch[(size_t)i]) * .5f;
+        scope.push(left, right, context.bufferNumSamples);   // the window's live oscilloscope
         for (int c = 2; c < buffer->getNumChannels(); ++c) buffer->clear(c, first, context.bufferNumSamples);
         voices.store(engine.activeVoices(), std::memory_order_relaxed);
         peak.store(engine.peak(), std::memory_order_relaxed);
@@ -124,6 +127,7 @@ public:
             result.getDynamicObject()->setProperty("bellRatio", ep::bellRatio);
             result.getDynamicObject()->setProperty("polyphony", ep::polyphony);
         }
+        scope.addTo(*result.getDynamicObject(), preparedRate.load(std::memory_order_relaxed));
         return result;
     }
     std::vector<te::ParameterWithStateValue> parameters;
@@ -134,6 +138,7 @@ private:
     std::atomic<bool> resetPending{false}, pedal{false};
     std::atomic<int> voices{0};
     std::atomic<float> peak{0};
+    InstrumentScope scope;
     std::array<std::atomic<float>, 128> keyLevels{};
 };
 }

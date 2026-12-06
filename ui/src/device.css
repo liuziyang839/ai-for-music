@@ -1329,6 +1329,245 @@
 .ep-rail .ep-range { margin-left: auto; }
 .synth-window .ep-keybed .ms-keys-row { min-height: 96px; }
 
+/* ---------- tonewheel organ (afm_organ) ----------
+   Docked: the nine drawbars, percussion, scanner and Leslie. Window: the instrument family's shell with B-3 console
+   parts: drawbars in a dark slot (brown, white and black tips, numbered shafts pulled out 0-8), percussion tablets, the
+   scanner selector, a half-moon Leslie switch, and a walnut name rail over the 61-key manual. */
+.og-panel { gap: 8px; padding: 4px 8px; align-items: stretch; }
+.og-drawbars { width: 252px; }
+.og-perc { width: 160px; }
+.og-vib { width: 236px; }
+.og-leslie { width: 250px; }
+.og-bars { display: flex; justify-content: space-between; gap: 4px; padding: 6px 8px 8px; border-radius: 6px;
+  background: linear-gradient(180deg, #2b2520, #171310); box-shadow: inset 0 2px 5px rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.5); }
+.og-bars.m { gap: 10px; padding: 8px 14px 10px; }
+.og-slot { position: relative; display: flex; flex-direction: column; align-items: center; width: 20px; border-radius: 3px; cursor: ns-resize;
+  touch-action: none; user-select: none; background: linear-gradient(90deg, #0f0c0a, #221d19 50%, #0f0c0a); box-shadow: inset 0 2px 3px rgba(0,0,0,.9); }
+.og-bar.m .og-slot { width: 30px; }
+.og-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.og-shaft { display: flex; flex-direction: column; width: 58%; background: linear-gradient(90deg, #b9b2a4, #f6f2e9 45%, #c4bdb0); }
+.og-shaft span { display: flex; align-items: center; justify-content: center; flex: none; font: 600 7.5px/1 var(--mono); color: #3a3229;
+  border-bottom: 1px solid rgba(0,0,0,.2); }
+.og-bar.m .og-shaft span { font-size: 9px; }
+.og-tip { display: flex; align-items: center; justify-content: center; flex: none; width: 100%; height: 18px; border-radius: 3px 3px 6px 6px;
+  box-shadow: 0 2px 2px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.35); }
+.og-bar.m .og-tip { height: 24px; }
+.og-tip b { font: 700 7.5px var(--mono); letter-spacing: -.02em; }
+.og-bar.m .og-tip b { font-size: 9.5px; }
+.og-tip.brown { background: linear-gradient(180deg, #8f5232, #5a2e18); color: #f3e2cf; }
+.og-tip.white { background: linear-gradient(180deg, #fdfaf3, #d9d1c1); color: #2a241f; }
+.og-tip.black { background: linear-gradient(180deg, #3d3833, #121010); color: #ece5d8; }
+.og-tablets { display: flex; flex-direction: column; gap: 6px; }
+.og-tablets .dev-toggle { justify-content: center; }
+.og-tablets .dev-seg { display: grid; grid-template-columns: 1fr 1fr; }
+.og-knobs { justify-content: space-around; margin-top: auto; }
+.og-vib .dev-seg { display: grid; grid-template-columns: repeat(7, 1fr); }
+.og-leslie-row { display: flex; gap: 6px; align-items: stretch; flex: 1; min-height: 0; }
+.og-screen-docked { flex: 1; height: auto; min-height: 100px; min-width: 0; }
+.og-grid { display: grid; grid-template-columns: 1fr; align-content: space-around; }
+.og-lamp { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ffb04d; box-shadow: 0 0 6px #ffa040; }
+/* window */
+.og-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 270px; gap: 12px; }
+.og-row.four { grid-template-columns: 1fr 1.25fr 1.35fr .8fr; }
+.og-card { width: auto; gap: 6px; }
+.og-drawbar-card .og-bars { flex: 1; align-items: flex-start; }
+.og-screen { flex: 1; height: auto; min-height: 190px; min-width: 0; }
+.synth-window .og-window .og-screen { margin: 3px 4px 4px; }
+.og-registration { font: 600 11px var(--retro-font, var(--mono)); letter-spacing: .14em; color: var(--engrave, var(--text-3)); }
+.og-halfmoon { display: flex; align-items: center; gap: 8px; flex: none; }
+.og-halfmoon small { font: 700 9px var(--retro-font, var(--mono)); letter-spacing: .2em; color: var(--engrave, var(--text-3)); }
+.synth-window .og-window .ms-style { flex: 1; width: auto; min-width: 0; margin-left: 12px; }
+.synth-window .og-halfmoon .dev-seg, .synth-window .og-window .og-card .dev-seg {
+  padding: 2px; border-radius: 7px; background: #e4ded2; box-shadow: inset 0 1px 3px rgba(0,0,0,.18), 0 1px 0 #ffffff; }
+.synth-window .og-halfmoon .dev-seg { border-radius: 16px 16px 7px 7px; }
+.synth-window .og-halfmoon .dev-seg button, .synth-window .og-window .og-card .dev-seg button {
+  height: 22px; padding: 0 9px; border: 0; border-radius: 5px; font: 600 10.5px var(--retro-font); letter-spacing: .06em; color: var(--engrave); background: transparent; }
+.synth-window .og-halfmoon .dev-seg button[aria-pressed="true"], .synth-window .og-window .og-card .dev-seg button[aria-pressed="true"] {
+  color: var(--text); background: linear-gradient(180deg, #fbfaf6, #ece7dd); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 0 0 1px var(--ms-seam); }
+.synth-window .og-window .og-tablets .dev-toggle { height: 26px; border: 0; border-radius: 6px; font: 600 10.5px var(--retro-font); letter-spacing: .08em;
+  color: var(--engrave); background: linear-gradient(180deg, #fbfaf6, #ebe6dc); box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(0,0,0,.18), 0 0 0 1px var(--ms-seam); }
+.synth-window .og-window .og-tablets .dev-toggle[aria-pressed="true"] { color: var(--text); background: linear-gradient(180deg, #f3e4c8, #fbf3e2);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.18), 0 0 0 1px var(--ms-seam); }
+.og-keyboard { flex-direction: column; gap: 6px; }
+.og-rail { background: repeating-linear-gradient(92deg, rgba(0,0,0,.08) 0 2px, transparent 2px 7px), linear-gradient(180deg, #6b3f24, #3f2312); }
+.og-rail small { color: #e8d3b8; }
+.synth-window .og-keybed .ms-keys-row { min-height: 92px; }
+
+/* ---------- instrument windows: Solarized plastic, paper figure screens, LCD readouts, live scope (2026-12-06) ----------
+   The multisample, drum, electric-piano and organ windows follow the synth window: warm Solarized-Light plastic, slate
+   ink #435155 for text and pointers, orange #CB4B16 only where something is live. The big screens are paper panels drawn
+   like journal figures, lettered a, b, c ... (plots start 18 px in, clear of the letter); the header nameplates and the
+   level meter are reflective LCDs (the shared --lcd-* tokens), and the header LCD carries a live scope of the output
+   (instrumentLcd.tsx). Scoped to the windows holding .ms-window. */
+.builtin-floating.synth-window:has(.ms-window) {
+  --accent: #cb4b16;
+  --sol-ink: #435155;
+  --shell: var(--grain), linear-gradient(180deg, #f6f0e1, #eee7d3 55%, #e6dec8);
+  --plate: var(--grain), linear-gradient(180deg, #f4eedf, #ebe4d0);
+  --wood: var(--grain), repeating-linear-gradient(180deg, rgba(255,255,255,.45) 0 1px, transparent 1px 4px, rgba(80,60,30,.05) 4px 5px, transparent 5px 7px),
+    linear-gradient(90deg, #dbd2bb, #e9e1cc 25%, #e2d9c3 65%, #d3c9b1);
+  --keybase: var(--grain), repeating-linear-gradient(180deg, rgba(255,255,255,.45) 0 1px, transparent 1px 4px), linear-gradient(180deg, #e8e0ca, #dad1b9);
+  --engrave: #4a575b;
+  border-color: #cdc2a6;
+}
+.synth-window .ms-window {
+  --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c;
+  --ms-raised: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc);
+  --ms-seam: rgba(67,81,85,.16);
+}
+/* the header's parting line and the brand stripes in accent and slate, like the synth */
+.synth-window .ms-window .ms-top { box-shadow: inset 0 -2px 0 var(--accent), inset 0 -3px 0 var(--sol-ink), 0 1px 0 rgba(255,255,255,.9); }
+.synth-window .ms-window .ms-stripes em:nth-child(2) { background: var(--sol-ink); }
+/* knobs: light moulded caps with a slate pointer (Braun) */
+.synth-window .ms-window .knob::before {
+  background: radial-gradient(circle at 38% 30%, #fffdf7, #efe8d6 52%, #d6ccb4 90%);
+  box-shadow: 0 2px 3px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.38), inset 0 -2px 2px rgba(80,60,30,.1), inset 0 1px 0 #fff; }
+.synth-window .ms-window .knob svg > line { stroke: var(--sol-ink); }
+.synth-window .ms-window .knob::after { background: repeating-conic-gradient(from -135deg, rgba(67,81,85,.45) 0 2deg, transparent 2deg 27deg); }
+/* switch lamps light in the accent */
+.synth-window .ms-window .ms-switches-row .dev-toggle[aria-pressed="true"]::before { background: var(--accent); box-shadow: 0 0 5px rgba(203,75,22,.7), inset 0 -1px 1px rgba(0,0,0,.3); }
+
+/* big screens: paper figure panels set into the plastic, in muted inks (slate curves, rust zones and bars, ochre
+   keyswitches and bell, brick release and damper) */
+.synth-window .ms-window .dev-display {
+  --dev-display: #fbf8ef; --dev-display-edge: #d6ccb5; --dev-ink: #435155;
+  --dev-grid: rgba(67,81,85,.16); --dev-grid-strong: rgba(67,81,85,.32); --dev-axis: #6f7a78; --dev-gr: #cb4b16;
+  --ms-curve: #435155; --ms-zone: #b4512a; --ms-env: #435155; --ms-switch: #93701a; --ms-release: #a4402d;
+  --panel: #fffdf6; --panel-2: rgba(67,81,85,.06);
+  border-radius: 6px; background: #fbf8ef;
+  box-shadow: inset 0 0 0 1px #d6ccb5, inset 0 1px 3px rgba(70,55,30,.1), 0 1px 0 rgba(255,255,255,.85);
+}
+.synth-window .ms-window .dev-display::after { content: none; }
+.synth-window .ms-window-main { counter-reset: panel; }
+.synth-window .ms-window-main .dev-display::before { counter-increment: panel; content: counter(panel, lower-alpha); position: absolute; left: 3px; top: 3px;
+  z-index: 2; padding: 1px 3px 2px; border-radius: 2px; background: #fbf8ef; font: 700 11px/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  color: #435155; pointer-events: none; }
+/* the plot starts 18 px in so the letter never covers data (the zone map keeps its own velocity gutter) */
+.synth-window .ms-window-main .dev-display:not(.ms-zone-display) > canvas { left: 18px; width: calc(100% - 18px); }
+.synth-window .ms-window .ms-legend i.zone { background: #b4512a; }
+.synth-window .ms-window .ms-legend i.release { background: #a4402d; }
+.synth-window .ms-window .ms-legend i.switch { background: #93701a; }
+
+/* header nameplates (the preset browsers): LCD instead of the amber VFD */
+.synth-window .ms-window .ms-plate, .synth-window .ms-window .ms-style {
+  color: var(--lcd-readout-ink); background: var(--lcd-readout);
+  box-shadow: inset 0 0 0 1px #8f937b, inset 0 2px 5px rgba(40,50,30,.32), 0 0 0 3px #e9e1cd, 0 0 0 4px var(--ms-seam), 0 2px 0 3px rgba(255,255,255,.85); }
+.synth-window .ms-window .ms-plate::after, .synth-window .ms-window .ms-style::after {
+  background: linear-gradient(112deg, rgba(255,255,255,.24), rgba(255,255,255,0) 38%),
+    radial-gradient(140% 130% at 50% 30%, transparent 60%, rgba(24,32,16,.1) 100%); }
+.synth-window .ms-window .ms-plate-pick .ms-pick-name, .synth-window .ms-window .ms-style-name { color: var(--lcd-readout-ink); }
+.synth-window .ms-window .ms-plate-pick .ms-pick-name strong, .synth-window .ms-window .ms-style-name span {
+  color: var(--lcd-readout-ink); text-shadow: 1px 1px 0 rgba(38,48,34,.16); }
+.synth-window .ms-window .ms-plate-pick .ms-pick-name em { color: var(--lcd-readout-ink); box-shadow: inset 0 0 0 1px rgba(29,40,28,.55); text-shadow: none; }
+.synth-window .ms-window .ms-plate-pick .ms-pick-step, .synth-window .ms-window .ms-style .ms-step,
+.synth-window .ms-window .ms-plate-pick .ms-pick-name svg, .synth-window .ms-window .ms-style-name svg, .synth-window .ms-window .ms-plate-meta { color: #4c5745; }
+.synth-window .ms-window .ms-plate-pick .ms-pick-step:hover:not(:disabled), .synth-window .ms-window .ms-style .ms-step:hover,
+.synth-window .ms-window .ms-plate-pick .ms-pick-name:hover { background: rgba(38,48,34,.08); color: #10160d; }
+.synth-window .ms-window .ms-style-name small { color: #4c5745; box-shadow: inset 0 0 0 1px rgba(29,40,28,.4); }
+.synth-window .ms-window .ms-plate-alert, .synth-window .ms-window .ms-plate .ms-warn, .synth-window .ms-window .ms-plate .ms-error { color: #8a2e12; }
+.synth-window .ms-window .ms-plate .ms-progress { background: rgba(29,40,28,.12); }
+.synth-window .ms-window .ms-plate .ms-progress i { background: var(--lcd-readout-ink); box-shadow: none; }
+/* the live scope shares the header LCD: its right end, after a printed divider */
+.synth-window .ms-window .ms-plate.has-scope, .synth-window .ms-window .ms-style.has-scope {
+  display: grid; grid-template-columns: minmax(0, 1fr) 176px; grid-template-rows: auto auto; align-content: center; column-gap: 10px; row-gap: 3px; }
+.synth-window .ms-window .has-scope > :not(.ms-scope):not(.ms-progress) { grid-column: 1; }
+.synth-window .ms-window .has-scope > .ms-scope { grid-column: 2; grid-row: 1 / 3; align-self: stretch; min-width: 0; min-height: 0; height: auto; margin: -3px -6px -4px 0;
+  border-radius: 0; background: transparent; box-shadow: -1px 0 0 rgba(29,40,28,.22); }
+.synth-window .ms-window .has-scope > .ms-scope::after { content: none; }
+.synth-window .ms-window .ms-scope { --dev-ink: var(--lcd-readout-ink); --dev-grid: var(--lcd-grid); --dev-grid-strong: var(--lcd-grid-strong); --dev-axis: var(--lcd-axis); }
+/* level meter: an LCD bar graph */
+.synth-window .ms-window .ms-out-meter { background: var(--lcd-readout); box-shadow: inset 0 0 0 1px #8f937b, inset 0 1px 3px rgba(40,50,30,.3), 0 1px 0 rgba(255,255,255,.8); }
+.synth-window .ms-window .ms-out-meter i { background: repeating-linear-gradient(0deg, var(--lcd-readout-ink) 0 2px, transparent 2px 3px); box-shadow: none; }
+.synth-window .ms-window .ms-out-meter i.over { background: repeating-linear-gradient(0deg, #8a2e12 0 2px, transparent 2px 3px); }
+
+/* keyboard: slate keybed and sharps, an orange-brown felt strip, ivory naturals (as the synth) */
+.synth-window .ms-window .ms-keybed { background: #2c3639; box-shadow: inset 0 3px 7px rgba(0,0,0,.75), 0 1px 0 rgba(255,255,255,.6), 0 0 0 1px var(--ms-seam); }
+.synth-window .ms-window .ms-keybed::before { background: repeating-linear-gradient(90deg, rgba(0,0,0,.12) 0 1px, transparent 1px 3px), linear-gradient(180deg, #b4501f, #873512); }
+.synth-window .ms-window .ms-leds i { background: #5c2410; }
+.synth-window .ms-window .ms-key.black {
+  background: linear-gradient(180deg, #161d1f, #3b474b 8%, #2c3639 70%, #4a575b 86%, #182022);
+  box-shadow: inset 1px 0 0 rgba(255,255,255,.12), inset -1px 0 0 rgba(0,0,0,.5), inset 0 -6px 0 #182022, 0 3px 4px rgba(0,0,0,.45); }
+.synth-window .ms-window .ms-key.black:not(.sampled):not(.switch) { background: linear-gradient(180deg, #27302f, #4b585b 8%, #3d494c 70%, #5a676a 86%, #27302f); }
+.synth-window .ms-window .ms-key.black:hover { background: linear-gradient(180deg, #161d1f, #46545a 8%, #36424a 70%, #56656b 86%, #182022); }
+.synth-window .ms-window .ms-key.black.down { box-shadow: inset 0 -3px 0 #182022, 0 1px 2px rgba(0,0,0,.5), inset 0 0 8px rgba(203,75,22,.35); }
+.synth-window .ms-window .ms-key.white span { color: #8a918c; }
+/* the name rails under the drawbars / above the keys: slate like the keybed */
+.synth-window .ms-window .ep-rail, .synth-window .ms-window .og-rail {
+  color: #e9dfc8; background: repeating-linear-gradient(90deg, rgba(255,255,255,.03) 0 1px, transparent 1px 3px), linear-gradient(180deg, #3b474b, #2c3639);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.3), 0 0 0 1px rgba(24,32,34,.5); }
+.synth-window .ms-window .ep-rail small, .synth-window .ms-window .og-rail small { color: #c9c3b2; }
+/* organ: the drawbar well in slate */
+.synth-window .og-window .og-bars { background: linear-gradient(180deg, #36424a, #232c2e); box-shadow: inset 0 2px 5px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.6); }
+.synth-window .og-window .og-slot { background: linear-gradient(90deg, #161d1f, #27302f 50%, #161d1f); }
+/* selected states: the shared ivory key (--sel-bg / --sel-shadow), bold ink text; unselected keys are plain grey text */
+.builtin-floating.synth-window .ms-window .dev-seg button { color: #7d8682; }
+.builtin-floating.synth-window .ms-window .dev-seg button[aria-pressed="true"] { color: var(--text); font-weight: 700; background: var(--sel-bg); box-shadow: var(--sel-shadow); }
+/* organ: the knobs of the lower cards sit in the middle of the card, not on its floor below an empty band */
+.synth-window .og-window .og-knobs { margin-block: auto; }
+
+/* ---------- instrument docks (multisample, drum synth, electric piano, organ): the windows' design (2026-12-06) ----------
+   Like the synth dock: warm plastic page, moulded cards without a colour strip, ivory knob caps with a slate pointer,
+   paper figure screens lettered a, b, c in muted inks, ivory selected keys, an LCD status readout. All under .ms-panel. */
+.ms-panel {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --retro-font: "Bahnschrift", "DIN Alternate", "Eurostile", "Segoe UI", var(--font);
+  --accent: #cb4b16; --sol-ink: #435155; --sol-paper: #fbf8ef; --engrave: #4a575b;
+  --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c; --dev-ok: var(--sol-ink); --dev-warn: #93701a; --dev-over: #cb4b16;
+  --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3);
+  --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
+  --ms-seam: rgba(67,81,85,.16);
+  margin: 2px 6px 4px; border-radius: 10px; color: var(--text);
+  background: var(--grain), linear-gradient(180deg, #f4eedf, #ebe4d0);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 -1px 0 rgba(0,0,0,.06), 0 0 0 1px #d8ceb6;
+}
+.ms-panel .ms-tabs { border-right: 1px solid rgba(67,81,85,.14); }
+.ms-panel .ms-tabs button { font: 600 10.5px var(--retro-font); letter-spacing: .06em; color: var(--text-3); }
+.ms-panel .ms-tabs button:hover { background: rgba(67,81,85,.06); color: var(--text); }
+.ms-panel .ms-tabs button[aria-selected="true"] { color: var(--text); font-weight: 700; }
+.ms-panel .ms-status { padding: 3px 5px; border-radius: 3px; background: var(--lcd-readout); color: var(--lcd-readout-ink);
+  box-shadow: inset 0 0 0 1px #8f937b, inset 0 1px 3px rgba(40,50,30,.3); text-shadow: 1px 1px 0 rgba(38,48,34,.16); }
+.ms-panel .ms-card { border-radius: 8px; background: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px rgba(67,81,85,.16); }
+.ms-panel .ms-card-head strong { font: 700 10px var(--retro-font); letter-spacing: .12em; color: var(--engrave); }
+.ms-panel .ms-legend, .ms-panel .ms-choice { font-family: var(--retro-font); letter-spacing: .04em; color: var(--engrave); }
+.ms-panel .dev-knob .label { font: 600 9.5px var(--retro-font); letter-spacing: .06em; color: var(--engrave); }
+.ms-panel .dev-knob:hover { background: rgba(67,81,85,.05); }
+.ms-panel .knob::before { content: ""; position: absolute; inset: 6px; border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #fffdf7, #efe8d6 52%, #d6ccb4 90%);
+  box-shadow: 0 2px 3px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.38), inset 0 -2px 2px rgba(80,60,30,.1), inset 0 1px 0 #fff; }
+.ms-panel .knob svg { position: relative; z-index: 1; }
+.ms-panel .knob svg > circle { fill: transparent; }
+.ms-panel .knob svg > line { stroke: var(--sol-ink); }
+.ms-panel .knob svg > path:first-of-type { stroke: rgba(67,81,85,.18); }
+.ms-panel .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.ms-panel .dev-seg button { color: #7d8682; }
+.ms-panel .dev-seg button[aria-pressed="true"] { color: var(--text); font-weight: 700; background: var(--sel-bg); box-shadow: var(--sel-shadow); }
+.ms-panel .dev-display {
+  --dev-display: var(--sol-paper); --dev-display-edge: #d6ccb5; --dev-ink: var(--sol-ink);
+  --dev-grid: rgba(67,81,85,.16); --dev-grid-strong: rgba(67,81,85,.32); --dev-axis: #6f7a78; --dev-gr: #cb4b16;
+  --ms-curve: #435155; --ms-zone: #b4512a; --ms-env: #435155; --ms-switch: #93701a; --ms-release: #a4402d;
+  --panel: #fffdf6; --panel-2: rgba(67,81,85,.06);
+  border-radius: 6px; background: var(--sol-paper);
+  box-shadow: inset 0 0 0 1px #d6ccb5, inset 0 1px 3px rgba(70,55,30,.1), 0 1px 0 rgba(255,255,255,.85);
+}
+.ms-panel .dev-display::after { content: none; }
+.ms-panel { counter-reset: panel; }
+.ms-panel .dev-display::before { counter-increment: panel; content: counter(panel, lower-alpha); position: absolute; left: 3px; top: 3px; z-index: 2;
+  padding: 1px 3px 2px; border-radius: 2px; background: var(--sol-paper);
+  font: 700 10px/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--sol-ink); pointer-events: none; }
+.ms-panel .dev-display > canvas { left: 16px; width: calc(100% - 16px); }
+.ms-panel .ms-legend i.zone { background: #b4512a; }
+.ms-panel .ms-legend i.release { background: #a4402d; }
+.ms-panel .ms-legend i.switch { background: #93701a; }
+.ms-panel .og-bars { background: linear-gradient(180deg, #36424a, #232c2e); box-shadow: inset 0 2px 5px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.6); }
+.ms-panel .og-slot { background: linear-gradient(90deg, #161d1f, #27302f 50%, #161d1f); }
+/* drum pads: raised plastic keys; the chosen one is latched down (sunk, darker, bold ink), no coloured ring */
+.ms-panel .dsy-pad { background: linear-gradient(180deg, #fbfaf6, #ebe6dc);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(70,55,30,.22), 0 0 0 1px rgba(67,81,85,.2); }
+.ms-panel .dsy-pad.selected { transform: translateY(1px); background: linear-gradient(180deg, #ddd5c2, #ebe4d3);
+  box-shadow: inset 0 2px 4px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.5); }
+.ms-panel .dsy-pad.selected strong { font-weight: 800; color: #1f2a2e; }
+
 /* ---------- built-in effects, docked and in their windows: Solarized plastic, paper figure displays, LCD readouts (2026-12-06) ----------
    Every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's final look, in the dock
    and in its window alike: warm off-white plastic with slate ink, the orange only where something is live; the big

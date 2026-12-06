@@ -6,6 +6,7 @@ import { SYNTH_SPECS } from "./synthSpecs";
 import { MULTISAMPLE_SPECS } from "./multisampleSpecs";
 import { DRUMSYNTH_SPECS } from "./drumSynthSpecs";
 import { EPIANO_SPECS } from "./epianoSpecs";
+import { ORGAN_SPECS } from "./organSpecs";
 import { tableFrame, warpedShape } from "../components/device/synthShapes";
 
 type Spec = [id: string, name: string, min: number, max: number, initial: number, step?: number, unit?: string, choices?: string];
@@ -198,6 +199,7 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_multisample: { name: "多采样乐器", instrument: true, specs: MULTISAMPLE_SPECS },
   afm_drumsynth: { name: "鼓合成器", instrument: true, specs: DRUMSYNTH_SPECS },
   afm_epiano: { name: "电钢琴", instrument: true, specs: EPIANO_SPECS },
+  afm_organ: { name: "音轮风琴", instrument: true, specs: ORGAN_SPECS },
 };
 
 /** Preview of plugin.telemetry {"wavetable": n}: frames of a built-in table. */

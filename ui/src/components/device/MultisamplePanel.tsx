@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BuiltinTelemetry, MultisampleInfo, Plugin, SoundPreset } from "../../bridge/types";
 import { MULTISAMPLE_PRESETS } from "../../bridge/multisampleSpecs";
 import { useCanvas } from "../../lib/canvas";
+import { LiveScope } from "./instrumentLcd";
 import { leafPlugins } from "../../plugins";
 import { backend, cmd, useStore } from "../../store";
 import type { Param } from "../Devices";
@@ -258,8 +259,8 @@ function useStyles(plugin: Plugin, fallback: [string, string][]) {
 }
 
 /** Preset screen: ‹ name › with a menu of factory and saved presets (preset.list for this device), "caption · category · n/N". */
-export function StyleBar({ ctx, fallback = MULTISAMPLE_PRESETS, caption = "演奏风格", initial = "原样", hint = "演奏风格：出厂与已保存的预设（只改演奏参数，不换乐器文件）" }: {
-  ctx: DeviceContext; fallback?: [string, string][]; caption?: string; initial?: string; hint?: string;
+export function StyleBar({ ctx, fallback = MULTISAMPLE_PRESETS, caption = "演奏风格", initial = "原样", hint = "演奏风格：出厂与已保存的预设（只改演奏参数，不换乐器文件）", scope }: {
+  ctx: DeviceContext; fallback?: [string, string][]; caption?: string; initial?: string; hint?: string; scope?: React.ReactNode;
 }) {
   const styles = useStyles(ctx.plugin, fallback);
   const [, rerender] = useState(0);
@@ -283,7 +284,7 @@ export function StyleBar({ ctx, fallback = MULTISAMPLE_PRESETS, caption = "演�
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     openMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, items);
   };
-  return <div className="ms-style" role="group" aria-label={`${caption}预设`}>
+  return <div className={"ms-style" + (scope ? " has-scope" : "")} role="group" aria-label={`${caption}预设`}>
     <div className="ms-plate-pick">
       <button type="button" className="ms-pick-step" aria-label="上一个风格" onClick={() => step(-1)}>‹</button>
       <button type="button" className="ms-pick-name" onClick={browse} title={hint}>
@@ -293,6 +294,7 @@ export function StyleBar({ ctx, fallback = MULTISAMPLE_PRESETS, caption = "演�
       <button type="button" className="ms-pick-step" aria-label="下一个风格" onClick={() => step(1)}>›</button>
     </div>
     <div className="ms-plate-line"><span className="ms-plate-meta">{caption} · {index >= 0 ? styles[index].category : "未保存"}{index >= 0 ? ` · ${index + 1}/${styles.length}` : ""}</span></div>
+    {scope}
   </div>;
 }
 
@@ -340,7 +342,7 @@ function EnvelopeCard({ ctx, p, size = "s" }: { ctx: DeviceContext; p: Lookup; s
       const left = marks[i], right = marks[i + 1];
       if (right - left >= 9) scaleText(g, stage, (left + right) / 2, h - 3.5, "center", stage === "R");
     });
-  }, { signature: () => [custom, ...["attack", "hold", "decay", "sustain", "release", "attackScale", "decayScale", "releaseScale"].map((id) => p(id)?.normalized.toFixed(4))] });
+  }, { followZoom: true, signature: () => [custom, ...["attack", "hold", "decay", "sustain", "release", "attackScale", "decayScale", "releaseScale"].map((id) => p(id)?.normalized.toFixed(4))] });
   return <Card title="音量包络" className="ms-env" extra={<Segmented ctx={ctx} param={p("ampMode")} />}>
     <div className="dev-display ms-env-display" title={custom ? "自定义 ADSR" : "乐器文件的包络 × 倍率（示意曲线）"}><canvas ref={canvas} /></div>
     <div className="ms-knobs">{custom ? <>
@@ -385,7 +387,7 @@ function FilterCard({ ctx, p, size = "s" }: { ctx: DeviceContext; p: Lookup; siz
     if (tracePath(g, points)) g.stroke();
     const cx = x(Math.max(20, Math.min(20000, cutoff)));
     g.fillStyle = paint(g, "--ms-curve"); g.beginPath(); g.arc(cx, y(hostFilterDb(mode, cutoff, resonance, cutoff)), 3.5, 0, Math.PI * 2); g.fill();
-  }, { signature: () => [mode, cutoff.toFixed(2), resonance.toFixed(2), valueOf(p("brightness")).toFixed(2)] });
+  }, { followZoom: true, signature: () => [mode, cutoff.toFixed(2), resonance.toFixed(2), valueOf(p("brightness")).toFixed(2)] });
   return <Card title="滤波" className="ms-filter" extra={<Choice ctx={ctx} param={p("filter")} />}>
     <div className="dev-display ms-filter-display" title={mode === 0 ? "使用乐器文件自带的滤波；亮度整体移动它的截止频率" : mode === 1 ? "滤波关闭（包括文件自带的滤波）" : "内置滤波的频率响应"}><canvas ref={canvas} /></div>
     <div className="ms-knobs">
@@ -479,7 +481,7 @@ function KeyOverview({ info, telemetry }: { info: MultisampleInfo | null; teleme
     }
     g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
     for (const { key, x } of layout) if (key % 12 === 0) g.fillText(noteName(key), x + 2, h - 2);
-  }, { signature: () => [low, high, keys.join(), current, map.length, maxLayers] });
+  }, { followZoom: true, signature: () => [low, high, keys.join(), current, map.length, maxLayers] });
   const label = switches.find((s) => s.key === current)?.label;
   return <div className="ms-keymap-wrap">
     <div className="dev-display ms-keymap" aria-label="键位图：柱高为力度层数，下方红线为释放采样，高亮键正在发声" title={`柱高 = 力度层数（最多 ${maxLayers} 层）；红线 = 释放采样`}><canvas ref={canvas} /></div>
@@ -523,7 +525,7 @@ function WindowHeader({ ctx, info, telemetry, refresh }: { ctx: DeviceContext; i
   const peakDb = peakDbOf(telemetry);
   return <div className="ms-top">
     <div className="ms-brand" aria-hidden><b>AFM</b><span>SAMPLER</span><i className="ms-stripes"><em /><em /><em /></i></div>
-    <div className="ms-plate">
+    <div className="ms-plate has-scope">
       <InstrumentBrowser ctx={ctx} refresh={refresh} telemetry={telemetry} info={info} className="ms-plate-pick" />
       <div className="ms-plate-line">
         {instrument?.format === "sf2"
@@ -536,6 +538,7 @@ function WindowHeader({ ctx, info, telemetry, refresh }: { ctx: DeviceContext; i
           ⚠ {problems.any ? problems.label : `欠载 ${telemetry!.underruns}`}</span>}
       </div>
       {status === "loading" && <div className="ms-progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${progress}%` }} /></div>}
+      <LiveScope trace={telemetry?.scope} hz={telemetry?.scopeHz} />
     </div>
     <StyleBar ctx={ctx} />
     <div className="ms-out" aria-live="off">
@@ -577,7 +580,8 @@ function ZoneMap({ info, telemetry, low, high, preview }: {
     for (const v of [127, 96, 64, 32, 1]) {
       const y = Math.round((1 - v / 127) * plot);
       g.beginPath(); g.moveTo(gutter - 4, y + .5); g.lineTo(gutter, y + .5); g.stroke();
-      scaleText(g, String(v), gutter - 6, Math.min(plot - 2, Math.max(9, y + 3)), "right");
+      // In the window the panel letter sits in the gutter's top corner, so the top label drops below it.
+      scaleText(g, String(v), gutter - 6, Math.min(plot - 2, Math.max(g.canvas.closest(".ms-window") ? 22 : 9, y + 3)), "right");
     }
     scaleText(g, "REL", gutter - 6, plot + 4 + lane - 3, "right");
     g.save(); g.translate(gutter, 0);
@@ -629,7 +633,7 @@ function ZoneMap({ info, telemetry, low, high, preview }: {
     }
     if (!zones.length) scaleText(g, info?.instrument ? "NO ZONE DATA" : "NO INSTRUMENT", w / 2, plot / 2 + 3, "center", true);
     g.restore();
-  }, { signature: () => [zones.length, low, high, current, keys.join(), hover?.key, hover?.velocity, info?.instrument?.path] });
+  }, { followZoom: true, signature: () => [zones.length, low, high, current, keys.join(), hover?.key, hover?.velocity, info?.instrument?.path] });
   const locate = (event: React.PointerEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     // The canvas draws in CSS pixels of the unzoomed window; rect is the zoomed size, so scale the fixed sizes alike.

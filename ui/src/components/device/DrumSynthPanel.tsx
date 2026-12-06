@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { BuiltinTelemetry } from "../../bridge/types";
 import { DRUMSYNTH_DRUMS, DRUMSYNTH_PRESETS } from "../../bridge/drumSynthSpecs";
 import { useCanvas } from "../../lib/canvas";
+import { LiveScope } from "./instrumentLcd";
 import type { Param } from "../Devices";
 import { DeviceKnob, formatDb, paramMap, Toggle, valueOf, type DeviceContext } from "./kit";
 import { Card, paint, peakDbOf, scaleText, StyleBar, useMultisampleTelemetry, usePreview, useTrackId } from "./MultisamplePanel";
@@ -55,10 +56,11 @@ function DrumScreen({ drum, p, className }: { drum: Drum; p: Lookup; className: 
       g.strokeStyle = paint(g, "--ms-curve"); g.lineWidth = 1.2;
       if (tracePath(g, bodyWave(pitch, sweep, sweepTime, decay, seconds, Math.max(200, Math.round(w * 2))).map(([t, y]) => [x(t), mid - y * (mid - 3)]))) g.stroke();
       const top = pitch * 2 ** (sweep / 12), span = Math.max(1e-6, Math.log2(top / pitch) || 1);
-      g.strokeStyle = paint(g, "--ms-switch"); g.lineWidth = 1.5;
+      g.strokeStyle = paint(g, "--ms-switch"); g.lineWidth = 1.5; g.setLineDash([4, 3]);   // the pitch law dashed, over the solid wave
       const curve: [number, number][] = [];
       for (let i = 0; i <= 80; i++) { const t = i / 80 * seconds; curve.push([x(t), 3 + (1 - Math.log2(pitchAt(pitch, sweep, sweepTime, t) / pitch) / span) * (mid - 6)]); }
       if (sweep > 0 && tracePath(g, curve)) g.stroke();
+      g.setLineDash([]);
     } else {
       g.strokeStyle = paint(g, "--ms-env"); g.lineWidth = 1.5;
       for (const sign of [1, -1]) {
@@ -74,8 +76,8 @@ function DrumScreen({ drum, p, className }: { drum: Drum; p: Lookup; className: 
     }
     if (drum.sweep && sweep > 0) scaleText(g, `${Math.round(pitch * 2 ** (sweep / 12))}→${Math.round(pitch)} Hz`, w / 2, h - 2.5, "center", true);
     else scaleText(g, `${Math.round(pitch)} Hz`, w / 2, h - 2.5, "center", true);
-  }, { signature: () => [drum.id, pitch.toFixed(2), sweep.toFixed(2), sweepTime.toFixed(2), decay.toFixed(1), v("Noise").toFixed(1)] });
-  return <div className={"dev-display " + className} title={drum.sweep ? "音色形状：波形、音高扫频（黄线）与衰减包络" : "衰减包络"}><canvas ref={canvas} /></div>;
+  }, { followZoom: true, signature: () => [drum.id, pitch.toFixed(2), sweep.toFixed(2), sweepTime.toFixed(2), decay.toFixed(1), v("Noise").toFixed(1)] });
+  return <div className={"dev-display " + className} title={drum.sweep ? "音色形状：波形、音高扫频（虚线）与衰减包络" : "衰减包络"}><canvas ref={canvas} /></div>;
 }
 
 // ---------------- pads ----------------
@@ -164,7 +166,8 @@ export function DrumSynthWindow({ ctx, params }: { ctx: DeviceContext; params: P
   return <div className="ms-window dsy-window">
     <div className="ms-top">
       <div className="ms-brand" aria-hidden><b>AFM</b><span>DRUMS</span><i className="ms-stripes"><em /><em /><em /></i></div>
-      <StyleBar ctx={ctx} fallback={DRUMSYNTH_PRESETS} caption="鼓组" initial="808 经典" hint="鼓组：出厂与已保存的整套鼓声音" />
+      <StyleBar ctx={ctx} fallback={DRUMSYNTH_PRESETS} caption="鼓组" initial="808 经典" hint="鼓组：出厂与已保存的整套鼓声音"
+        scope={<LiveScope trace={telemetry?.scope} hz={telemetry?.scopeHz} pitch={false} />} />
       <div className="dsy-globals" role="group" aria-label="全局">
         <DeviceKnob ctx={ctx} param={p("tune")} label="总音高" size="m" bipolar />
         <DeviceKnob ctx={ctx} param={p("velocity")} label="力度" size="m" />

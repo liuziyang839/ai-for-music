@@ -2633,7 +2633,12 @@ def add_plugin(track_id: MixTrackId | None = None,
     afm_epiano is the AI for Music electric piano (physical model: model 0 tine like a Rhodes, 1 reed like a Wurlitzer);
     voicing % (pickup offset), bark % (pickup drive), bell dB / bellDecay ms (6.267 f0 partial), decay s (T60 at middle C),
     release ms, velocity, bass/treble dB, drive dB, tremRate Hz, tremDepth %, tremMode (0 stereo pan, 1 level), tune cents;
-    sustain pedal CC 64; 10 factory sounds (list_sound_presets query="电钢琴")."""
+    sustain pedal CC 64; 10 factory sounds (list_sound_presets query="电钢琴").
+    afm_organ is the AI for Music tonewheel organ (Hammond B-3 model, 61 keys C2-C7): drawbars db16 db513 db8 db4 db223
+    db2 db135 db113 db1 (0..8, 3 dB a step; registration "888000000" = 16' 5 1/3' 8' ...), perc (on/off), percHarmonic
+    (0 second, 1 third), percDecay ms, percLevel dB, click %, vibrato (0 off, 1-3 V1-V3, 4-6 C1-C3), leakage dB, drive dB,
+    leslie (0 off, 1 slow, 2 fast; CC 1 >= 64 = fast), hornRamp s, drumRamp s, width deg; 10 factory registrations
+    (list_sound_presets query="音轮风琴")."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:

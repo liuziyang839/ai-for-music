@@ -9,6 +9,7 @@
 import type { BuiltinTelemetry } from "../../bridge/types";
 import { EPIANO_BELL_RATIO, EPIANO_MODELS, EPIANO_PRESETS } from "../../bridge/epianoSpecs";
 import { useCanvas } from "../../lib/canvas";
+import { LiveScope } from "./instrumentLcd";
 import type { Param } from "../Devices";
 import { choiceIndex, DeviceKnob, formatDb, paramMap, Segmented, valueOf, type DeviceContext } from "./kit";
 import { Card, paint, peakDbOf, scaleText, StyleBar, useMultisampleTelemetry, usePreview, useTrackId } from "./MultisamplePanel";
@@ -55,8 +56,8 @@ function PickupScreen({ p, className }: { p: Lookup; className: string }) {
     scaleText(g, model === 1 ? "PLATE" : "POLE", x(model === 1 ? 1 : 0) - 4, 10, "right");   // left of the line, clear of the swing
     scaleText(g, model === 1 ? "REED" : "TINE", 3, h - 2.5, "left");
     scaleText(g, `y0 ${rest.toFixed(2)} · ±${swing.toFixed(2)}`, w - 3, h - 2.5, "right", true);
-  }, { signature: () => [model, voicing.toFixed(1), bark.toFixed(1), sensitivity.toFixed(2)] });
-  return <div className={"dev-display " + className} title="拾音：磁场（或电容）随位移的曲线，黄线是静止偏移，阴影是满力度和半力度敲击时的摆动范围"><canvas ref={canvas} /></div>;
+  }, { followZoom: true, signature: () => [model, voicing.toFixed(1), bark.toFixed(1), sensitivity.toFixed(2)] });
+  return <div className={"dev-display " + className} title="拾音：磁场（或电容）随位移的曲线，竖线是静止偏移，阴影是满力度和半力度敲击时的摆动范围"><canvas ref={canvas} /></div>;
 }
 
 /** One steady cycle of the output at full and half strength, and the harmonic levels of the full strike. */
@@ -68,11 +69,12 @@ function WaveScreen({ p, className }: { p: Lookup; className: string }) {
     const scale = Math.max(1e-6, ...full.map(Math.abs));
     g.strokeStyle = paint(g, "--dev-grid"); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, Math.round(mid) + .5); g.lineTo(split - 6, Math.round(mid) + .5); g.stroke();
-    for (const [samples, colour, width] of [[half, "--ms-env", 1.1], [full, "--ms-curve", 1.6]] as const) {
-      g.strokeStyle = paint(g, colour); g.lineWidth = width;
+    for (const [samples, colour, width, dash] of [[half, "--ms-env", 1.1, [3, 2]], [full, "--ms-curve", 1.6, []]] as const) {
+      g.strokeStyle = paint(g, colour); g.lineWidth = width; g.setLineDash(dash);   // half strength dashed: tells apart on the one-ink LCD
       const points = samples.concat(samples[0]).map((v, i) => [i / samples.length * (split - 8) + 2, mid - v / scale * (mid - 4)] as [number, number]);
       if (tracePath(g, points)) g.stroke();
     }
+    g.setLineDash([]);
     const levels = harmonics(full, 8), reference = Math.max(1e-9, ...levels);
     const columns = 8, gap = 3, bar = (w - split - gap * (columns - 1) - 4) / columns;
     g.fillStyle = paint(g, "--ms-zone");
@@ -85,8 +87,8 @@ function WaveScreen({ p, className }: { p: Lookup; className: string }) {
     g.beginPath(); g.moveTo(0, plot + .5); g.lineTo(w, plot + .5); g.stroke();
     scaleText(g, "1 CYCLE", 3, h - 2.5, "left");
     for (const k of [1, 2, 4, 8]) scaleText(g, `H${k}`, split + (k - 1) * (bar + gap) + bar / 2, h - 2.5, "center");
-  }, { signature: () => [model, voicing.toFixed(1), bark.toFixed(1), sensitivity.toFixed(2)] });
-  return <div className={"dev-display " + className} title="波形：一个周期的输出（亮线满力度，暗线半力度）和满力度的谐波（0 到 -60 dB）"><canvas ref={canvas} /></div>;
+  }, { followZoom: true, signature: () => [model, voicing.toFixed(1), bark.toFixed(1), sensitivity.toFixed(2)] });
+  return <div className={"dev-display " + className} title="波形：一个周期的输出（实线满力度，虚线半力度）和满力度的谐波（0 到 -60 dB）"><canvas ref={canvas} /></div>;
 }
 
 /** Decay times across the model's keyboard: the fundamental, the bell, the damper; sounding keys as dots. */
@@ -104,10 +106,11 @@ function DecayScreen({ p, telemetry, className }: { p: Lookup; telemetry: Builti
     for (let n = low; n <= high; n++) if (n % 12 === 0) { g.beginPath(); g.moveTo(Math.round(x(n)) + .5, 2); g.lineTo(Math.round(x(n)) + .5, plot); g.stroke(); }
     g.strokeStyle = paint(g, "--ms-release"); g.lineWidth = 1.2; g.setLineDash([4, 3]);
     g.beginPath(); g.moveTo(0, y(release)); g.lineTo(w - gutter, y(release)); g.stroke(); g.setLineDash([]);
-    for (const [seconds, colour] of [[bellDecay, "--ms-switch"], [decay, "--ms-curve"]] as const) {
-      g.strokeStyle = paint(g, colour); g.lineWidth = 1.6;
+    for (const [seconds, colour, dash] of [[bellDecay, "--ms-switch", [1.5, 2.5]], [decay, "--ms-curve", []]] as const) {
+      g.strokeStyle = paint(g, colour); g.lineWidth = 1.6; g.setLineDash(dash);   // the bell dotted
       g.beginPath(); g.moveTo(x(low), y(t60At(seconds, low))); g.lineTo(x(high), y(t60At(seconds, high))); g.stroke();
     }
+    g.setLineDash([]);
     g.fillStyle = paint(g, "--ms-curve");
     for (const [note, level] of notes) {
       if (note < low || note > high) continue;
@@ -121,8 +124,8 @@ function DecayScreen({ p, telemetry, className }: { p: Lookup; telemetry: Builti
     scaleText(g, noteName(high), w - 3 - gutter, h - 2.5, "right");
     scaleText(g, "T60", (w - gutter) / 2, h - 2.5, "center", true);
     if (gutter) for (const s of [.1, 1, 10]) scaleText(g, s >= 1 ? `${s} s` : `${s * 1000} ms`, w - 3, y(s) + 3, "right");
-  }, { signature: () => [model, decay.toFixed(2), bellDecay.toFixed(3), release.toFixed(3), notes.map(([n, l]) => n + ":" + l.toFixed(2)).join(",")] });
-  return <div className={"dev-display " + className} title="延音：每个键的 -60 dB 时间（亮线基音、黄线钟声泛音、虚线放键后的制音），圆点是正在发声的键"><canvas ref={canvas} /></div>;
+  }, { followZoom: true, signature: () => [model, decay.toFixed(2), bellDecay.toFixed(3), release.toFixed(3), notes.map(([n, l]) => n + ":" + l.toFixed(2)).join(",")] });
+  return <div className={"dev-display " + className} title="延音：每个键的 -60 dB 时间（实线基音、点线钟声泛音、虚线放键后的制音），圆点是正在发声的键"><canvas ref={canvas} /></div>;
 }
 
 // ---------------- cards ----------------
@@ -233,7 +236,8 @@ export function EPianoWindow({ ctx, params }: { ctx: DeviceContext; params: Para
   return <div className="ms-window ep-window">
     <div className="ms-top">
       <div className="ms-brand" aria-hidden><b>AFM</b><span>EPIANO</span><i className="ms-stripes"><em /><em /><em /></i></div>
-      <StyleBar ctx={ctx} fallback={EPIANO_PRESETS} caption="音色" initial="舞台经典" hint="音色：出厂与已保存的电钢琴音色" />
+      <StyleBar ctx={ctx} fallback={EPIANO_PRESETS} caption="音色" initial="舞台经典" hint="音色：出厂与已保存的电钢琴音色"
+        scope={<LiveScope trace={telemetry?.scope} hz={telemetry?.scopeHz} />} />
       <div className="ep-model" role="group" aria-label="模型">
         <Segmented ctx={ctx} param={p("model")} labels={["音叉 TINE", "簧片 REED"]} vertical ariaLabel="模型" />
       </div>

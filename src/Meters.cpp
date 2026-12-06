@@ -6,6 +6,7 @@
 #include "BuiltinMultisample.h"
 #include "BuiltinDrumSynth.h"
 #include "BuiltinEPiano.h"
+#include "BuiltinOrgan.h"
 #include "BuiltinContinuity.h"
 #include <cmath>
 
@@ -82,6 +83,7 @@ var Meters::sample(Session& session, bool playing) {
         else if (isBuiltinMultisample(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinMultisampleStatistics(*plugin, object({{"light", true}})));
         else if (isBuiltinDrumSynth(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinDrumSynthStatistics(*plugin, object({{"light", true}})));
         else if (isBuiltinEPiano(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinEPianoStatistics(*plugin, object({{"light", true}})));
+        else if (isBuiltinOrgan(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinOrganStatistics(*plugin, object({{"light", true}})));
     return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels},
         {"cues", cueMetersSnapshot(edit, playing)}, {"plugins", devices},
         {"masterLoudness", session.builtinContinuity ? session.builtinContinuity->masterStatistics() : var()}});

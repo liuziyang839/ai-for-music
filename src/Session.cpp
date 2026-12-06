@@ -18,6 +18,7 @@
 #include "BuiltinMultisample.h"
 #include "BuiltinDrumSynth.h"
 #include "BuiltinEPiano.h"
+#include "BuiltinOrgan.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -303,6 +304,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerBuiltinMultisample(engine);
     registerBuiltinDrumSynth(engine);
     registerBuiltinEPiano(engine);
+    registerBuiltinOrgan(engine);
     registerBuiltinAnalysis(engine);
     registerPitchTune(engine);
     registerCueMix(engine);

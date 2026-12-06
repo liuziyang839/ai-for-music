@@ -29,6 +29,7 @@ import { SynthPanel, SynthWindow, SYNTH_WIDTH } from "./device/SynthPanel";
 import { MultisamplePanel, MultisampleWindow, MULTISAMPLE_WIDTH } from "./device/MultisamplePanel";
 import { DrumSynthPanel, DrumSynthWindow, DRUMSYNTH_WIDTH } from "./device/DrumSynthPanel";
 import { EPianoPanel, EPianoWindow, EPIANO_WIDTH } from "./device/EPianoPanel";
+import { OrganPanel, OrganWindow, ORGAN_WIDTH } from "./device/OrganPanel";
 import type { DeviceContext } from "./device/kit";
 import { Select } from "./Select";
 
@@ -89,6 +90,7 @@ function BuiltinPanel({ ctx, params, detached }: { ctx: DeviceContext; params: P
   if (ctx.plugin.builtinType === "afm_multisample") return detached ? <MultisampleWindow ctx={ctx} params={params} /> : <MultisamplePanel ctx={ctx} params={params} />;
   if (ctx.plugin.builtinType === "afm_drumsynth") return detached ? <DrumSynthWindow ctx={ctx} params={params} /> : <DrumSynthPanel ctx={ctx} params={params} />;
   if (ctx.plugin.builtinType === "afm_epiano") return detached ? <EPianoWindow ctx={ctx} params={params} /> : <EPianoPanel ctx={ctx} params={params} />;
+  if (ctx.plugin.builtinType === "afm_organ") return detached ? <OrganWindow ctx={ctx} params={params} /> : <OrganPanel ctx={ctx} params={params} />;
   return <DynamicsBuiltinPanel ctx={ctx} params={params} />;
 }
 
@@ -163,7 +165,8 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
   const multisampler = p.builtinType === "afm_multisample";
   const drummer = p.builtinType === "afm_drumsynth";
   const pianist = p.builtinType === "afm_epiano";
-  const dynamics = isDynamicsType(p.builtinType) || pitchTune || synthesizer || multisampler || drummer || pianist;
+  const organist = p.builtinType === "afm_organ";
+  const dynamics = isDynamicsType(p.builtinType) || pitchTune || synthesizer || multisampler || drummer || pianist || organist;
   const analysis = isAnalysisType(p.builtinType);
   const [allParams, showAllParams] = useState(false);
   const designed = dynamics && !allParams && p.ready && !p.error && !fault;
@@ -185,15 +188,15 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
     } },
   ]);
   const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
-  const instrument = synthesizer || multisampler || drummer || pianist;
+  const instrument = synthesizer || multisampler || drummer || pianist || organist;
   // Effect windows are drawn at the docked design width and zoomed as a whole (FloatingBuiltin), so both share one width.
-  const dockedWidth = dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : drummer ? DRUMSYNTH_WIDTH : pianist ? EPIANO_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
+  const dockedWidth = dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : drummer ? DRUMSYNTH_WIDTH : pianist ? EPIANO_WIDTH : organist ? ORGAN_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
     : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
-  const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : drummer && !allParams ? DRUMSYNTH_WIDTH : pianist && !allParams ? EPIANO_WIDTH : instrument || pitchTune ? "100%" : dockedWidth) : dockedWidth;
+  const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : drummer && !allParams ? DRUMSYNTH_WIDTH : pianist && !allParams ? EPIANO_WIDTH : organist && !allParams ? ORGAN_WIDTH : instrument || pitchTune ? "100%" : dockedWidth) : dockedWidth;
   // Effects never clip a control: the design width is a minimum, and the device grows if its controls need more.
   const effect = !!p.builtinType && (isDynamicsType(p.builtinType) || analysis) && !pitchTune;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (effect ? " fx-device" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist ? " analysis-device" : "") + (p.enabled ? "" : " off")}
+    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (effect ? " fx-device" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist || organist ? " analysis-device" : "") + (p.enabled ? "" : " off")}
       style={effect && typeof width === "number" ? { width: "max-content", minWidth: width } : { width }}>
       <div className={"dhead" + (head ? " window-head" : "")}
         onPointerDown={head ? (event) => { if (!(event.target as HTMLElement).closest("button, select, input")) head.drag(event); } : undefined}>
@@ -208,6 +211,7 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
           : multisampler ? <button className="btn flat small" title="在可拖动、可缩放的窗口中打开多采样乐器界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
           : drummer ? <button className="btn flat small" title="在可拖动、可缩放的窗口中打开鼓合成器界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
           : pianist ? <button className="btn flat small" title="在可拖动、可缩放的窗口中打开电钢琴界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
+          : organist ? <button className="btn flat small" title="在可拖动、可缩放的窗口中打开音轮风琴界面" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />打开界面</button>
           : <button className="btn flat small" title="弹出设备面板" onClick={() => floatBuiltinEditor(p.id)}><I.Window size={13} />弹出</button>)}
         {p.presetKey && <button className="btn flat icon small" title={`保存 ${p.name} 预设`} aria-label={`保存 ${p.name} 预设`}
           disabled={!p.ready || !!p.error} onClick={() => openPresetSave({ kind: "device", instanceId: p.id, name: p.name })}><I.Save size={12} /></button>}
@@ -226,7 +230,7 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
       {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set} menu={paramMenu}
         select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
       {designed && <BuiltinPanel ctx={ctx} params={params} detached={detached} />}
-      {p.builtinType && !sampler && !synthesizer && !multisampler && !drummer && !pianist && !designed && (isAnalysisType(p.builtinType)
+      {p.builtinType && !sampler && !synthesizer && !multisampler && !drummer && !pianist && !organist && !designed && (isAnalysisType(p.builtinType)
         ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} menu={paramMenu} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
@@ -294,7 +298,7 @@ function useSynthWindowScale(enabled: boolean, key = SYNTH_SCALE_KEY, initial = 
 }
 
 function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: string; order: number }) {
-  const synth = plugin.builtinType === "afm_synth" || plugin.builtinType === "afm_multisample" || plugin.builtinType === "afm_drumsynth" || plugin.builtinType === "afm_epiano";  // instrument windows scale as a whole
+  const synth = plugin.builtinType === "afm_synth" || plugin.builtinType === "afm_multisample" || plugin.builtinType === "afm_drumsynth" || plugin.builtinType === "afm_epiano" || plugin.builtinType === "afm_organ";  // instrument windows scale as a whole
   // Effect windows scale as a whole too (each type remembers its own size); the vocal pitch editor keeps a free frame.
   const scaled = synth || plugin.builtinType !== "afm_pitch_tune";
   const { scale, natural, choose, setChosen } = useSynthWindowScale(scaled, synth ? SYNTH_SCALE_KEY : `afm.effectWindowScale.${plugin.builtinType}`,
