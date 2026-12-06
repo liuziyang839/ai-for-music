@@ -28,7 +28,7 @@ BuiltinType = Literal["4osc", "eq", "reverb", "delay", "compressor", "chorus", "
                       "afm_delay", "afm_modulation", "afm_utility", "afm_dynamic_eq",
                       "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi",
                       "afm_spectral_eq", "afm_lufs", "afm_spectrum", "afm_sampler", "afm_drum_machine", "afm_synth",
-                      "afm_multisample"]
+                      "afm_multisample", "afm_drumsynth"]
 TrackKind = Literal["instrument", "audio", "group", "return"]
 AnalysisMode = Literal["melody", "harmony", "drums"]
 

@@ -18,6 +18,7 @@
 #include "BuiltinDynamics.h"
 #include "BuiltinSynth.h"
 #include "BuiltinMultisample.h"
+#include "BuiltinDrumSynth.h"
 #include "BuiltinAnalysis.h"
 #include "PitchTune.h"
 #include "DrumPattern.h"
@@ -65,6 +66,10 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
         result.getDynamicObject()->setProperty("multisample", builtinMultisampleSnapshot(device));
+    }
+    if (isBuiltinDrumSynth(device)) {
+        result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
+        result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
     }
     return result;
 }

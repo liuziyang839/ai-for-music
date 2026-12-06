@@ -3,6 +3,8 @@
 #include "BuiltinSynth.h"
 #include "BuiltinMultisample.h"
 #include "MultisampleDSP.h"
+#include "BuiltinDrumSynth.h"
+#include "DrumSynthDSP.h"
 #include "SynthDSP.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
@@ -35,6 +37,7 @@ String externalKey(const PluginDescription& desc) {
 
 bool supportedBuiltin(const String& type) {
     if (isBuiltinMultisampleType(type)) return true;
+    if (isBuiltinDrumSynthType(type)) return true;
     return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == pitchTuneType || isModernSamplerType(type) || isBuiltinSynthType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
@@ -129,6 +132,7 @@ void ensureBuiltinFactoryPresets(const File& directory) {
             {"devices", Array<var>{object({{"key", "builtin:" + String(type)}, {"name", String::fromUTF8(displayName)},
                 {"instrument", isModernSamplerType(type) || isBuiltinSynthType(type)}, {"manufacturer", "AI for Music"}, {"version", ""}})}}});
         if (isBuiltinMultisampleType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
+        if (isBuiltinDrumSynthType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
         ValueTree payload("PRESET_SOUND"), sound("DEVICE_SOUND"), parameters("HOST_PARAMETERS");
         sound.setProperty(te::IDs::enabled, true, nullptr);
         sound.addChild(ValueTree("BUILTIN_PROPERTIES"), -1, nullptr);
@@ -186,6 +190,12 @@ void ensureBuiltinFactoryPresets(const File& directory) {
     for (const auto& sound : multisample::factorySounds()) {
         const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
         write(multisample::typeName, multisample::displayName, name.toRawUTF8(), multisample::parameterSpecs(), sound.values);
+    }
+    // Drum synth kits: their own ID block too.
+    index = 0x2000000;
+    for (const auto& sound : drumsynth::factorySounds()) {
+        const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
+        write(drumsynth::typeName, drumsynth::displayName, name.toRawUTF8(), drumsynth::parameterSpecs(), sound.values);
     }
 }
 

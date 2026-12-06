@@ -505,7 +505,7 @@ export interface Plugin {
   builtinType?: "afm_limiter" | "afm_gate" | "afm_saturator" | "afm_multiband" | "afm_compressor" | "afm_deesser"
     | "afm_transient" | "afm_imager" | "afm_reverb" | "afm_delay" | "afm_modulation" | "afm_utility" | "afm_dynamic_eq"
     | "afm_convolution" | "afm_amp" | "afm_tape" | "afm_auto_filter" | "afm_tremolo" | "afm_lofi" | "afm_spectral_eq" | "afm_lufs" | "afm_spectrum" | "afm_sampler" | "afm_drum_machine" | "afm_pitch_tune"
-    | "afm_synth" | "afm_multisample";
+    | "afm_synth" | "afm_multisample" | "afm_drumsynth";
   enabled: boolean;
   ready: boolean;
   error: string;
@@ -1617,6 +1617,10 @@ export interface BuiltinTelemetry {
   error?: string;
   instrument?: MultisampleSummary | null;
   keyMap?: [number, number, number][];
+  /** afm_drumsynth: per-drum envelope level (0..1, pad lights), hit counters, and the drum list (full telemetry only). */
+  drumLevels?: number[];
+  drumHits?: number[];
+  drums?: { id: string; name: string; note: number; notes: number[]; sweep: boolean }[];
   fftFrames?: number;
   frozen?: boolean;
   targetLUFS?: number;

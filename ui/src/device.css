@@ -1039,3 +1039,54 @@
 .synth-window .ms-key.white.down { transform: translateY(2px); background: linear-gradient(180deg, #e0cfb0, #f2dcc0 70%, #e5c9a3);
   box-shadow: inset 1px 0 0 rgba(255,255,255,.6), inset -1px 0 0 rgba(0,0,0,.2), inset 0 -3px 0 #cfae84, 0 1px 1px rgba(0,0,0,.4), inset 0 0 12px rgba(255,140,60,.25); }
 .synth-window .ms-key.black.down { transform: translateY(2px); box-shadow: inset 0 -3px 0 #0a0807, 0 1px 2px rgba(0,0,0,.6), inset 0 0 8px rgba(255,140,60,.35); }
+/* ---------- drum synthesiser (afm_drumsynth) ----------
+   Docked: eight pads (lights follow each drum's envelope), the selected drum's screen and knobs, global controls.
+   Window: shares the instrument family's shell (.ms-window, .ms-top, .ms-card, .ms-style) and adds a drum-machine front
+   panel: one strip per drum with its own screen, a fixed knob grid and a pad. */
+.dsy-panel { gap: 8px; padding: 4px 8px; align-items: stretch; }
+.dsy-pads { display: grid; grid-template-columns: repeat(4, 64px); grid-template-rows: repeat(2, 1fr); gap: 6px; flex: none; }
+.dsy-pad {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0;
+  border: 0; border-radius: 8px; cursor: pointer; user-select: none; touch-action: none; color: var(--text);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel-3) 80%, #ffffff), var(--panel-2));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 1px 2px rgba(0,0,0,.25), 0 0 0 1px var(--dev-display-edge);
+}
+.dsy-pad strong { font-size: 11.5px; font-weight: 650; }
+.dsy-pad small { font: 500 9px var(--mono); color: var(--text-3); }
+.dsy-pad:active { transform: translateY(1px); box-shadow: inset 0 1px 3px rgba(0,0,0,.25), 0 0 0 1px var(--dev-display-edge); }
+.dsy-pad.selected { box-shadow: inset 0 0 0 2px var(--accent), 0 1px 2px rgba(0,0,0,.25); }
+.dsy-led { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #5d4a39; box-shadow: inset 0 1px 1px rgba(0,0,0,.6); }
+.dsy-led::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #ffb04d; box-shadow: 0 0 7px #ffa040; opacity: var(--light, 0); }
+.dsy-edit { width: 500px; }
+.dsy-screen { flex: none; height: 64px; min-height: 64px; }
+.dsy-edit-knobs { flex-wrap: nowrap; justify-content: space-between; gap: 0; }
+.dsy-global { width: 168px; gap: 6px; }
+.dsy-global .dev-toggle { align-self: flex-start; }
+
+/* window */
+.synth-window .dsy-window .ms-style { flex: 1; width: auto; }
+.synth-window .dsy-globals { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-left: 1px solid var(--ms-seam); border-right: 1px solid var(--ms-seam); }
+.synth-window .dsy-choke { display: grid; grid-template-columns: 1fr; width: 118px; }
+.dsy-strips { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
+.synth-window .dsy-strip { gap: 6px; padding: 8px 8px 9px; }
+.synth-window .dsy-strip .ms-card-head { justify-content: space-between; padding: 0 2px; }
+.synth-window .dsy-strip .ms-card-head strong { margin-right: 0; }
+.dsy-note { font: 600 9px var(--mono); color: var(--text-3); }
+.synth-window .dsy-note { color: var(--engrave); }
+.dsy-mini { flex: none; height: 58px; min-height: 58px; margin: 1px 2px 3px; }
+/* the base .dev-display has min-width 180px and flex 1, and floating windows add min-height 180px: size the strip screens explicitly */
+.synth-window .dsy-strip .dsy-mini { flex: none; width: auto; min-width: 0; height: 58px; min-height: 58px; }
+.dsy-screen { min-width: 0; }
+.dsy-strip { min-width: 0; }
+.dsy-grid { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; align-items: start; row-gap: 3px; }
+.dsy-grid .dev-knob { padding: 0; gap: 1px; }
+.dsy-blank { display: flex; align-items: center; justify-content: center; width: 44px; height: 54px; }
+.dsy-blank.unused { font: 600 13px var(--retro-font, var(--font)); color: color-mix(in srgb, var(--text) 22%, transparent); }
+.synth-window .dsy-strip > .dsy-pad { margin-top: auto; height: 60px; border-radius: 9px; color: var(--engrave);
+  background: linear-gradient(180deg, #f8f6f1, #e7e1d5);
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -2px 0 rgba(0,0,0,.06), 0 2px 3px rgba(0,0,0,.18), 0 0 0 1px var(--ms-seam); }
+.synth-window .dsy-strip > .dsy-pad strong { font: 700 11px var(--retro-font); letter-spacing: .12em; }
+.synth-window .dsy-strip > .dsy-pad:active { transform: translateY(1px); background: linear-gradient(180deg, #ebe5d9, #f6f3ec);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.2), 0 0 0 1px var(--ms-seam); }
+.synth-window .dsy-strip > .dsy-pad.lit { background: linear-gradient(180deg, #fbf3e4, #efe2c9); }
+.synth-window .dsy-strip > .dsy-pad .dsy-led { top: 8px; right: 8px; width: 8px; height: 8px; background: #8b7d6b; }

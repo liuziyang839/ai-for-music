@@ -2555,7 +2555,10 @@ def add_plugin(track_id: MixTrackId | None = None,
     (list_sound_presets query="合成器" include_factory=True, then load_sound_preset) or set
     its parameters with set_plugin_parameters.
     afm_multisample is the AI for Music SFZ/SF2 player (pianos, orchestral libraries, GM soundfonts); after adding it,
-    call load_multisample_instrument (find files with list_multisample_library)."""
+    call load_multisample_instrument (find files with list_multisample_library).
+    afm_drumsynth is the AI for Music drum synthesizer (kick, snare, clap, closed/open hat, three toms on the General MIDI
+    drum notes 36/38/39/42/46/41/45/48); per drum <drum>Pitch Hz, Sweep st, SweepTime ms, Decay ms (T60), Tone Hz, Noise %,
+    Drive dB, Level dB, Pan (e.g. kickDecay, hatClosedTone); 11 factory kits (list_sound_presets query="鼓合成器")."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:

@@ -4,6 +4,7 @@
 import type { BuiltinTelemetry } from "./types";
 import { SYNTH_SPECS } from "./synthSpecs";
 import { MULTISAMPLE_SPECS } from "./multisampleSpecs";
+import { DRUMSYNTH_SPECS } from "./drumSynthSpecs";
 import { tableFrame, warpedShape } from "../components/device/synthShapes";
 
 type Spec = [id: string, name: string, min: number, max: number, initial: number, step?: number, unit?: string, choices?: string];
@@ -190,6 +191,7 @@ export const MOCK_BUILTINS: Record<string, { name: string; instrument: boolean; 
   afm_drum_machine: { name: "鼓机", instrument: true, specs: [...samplerGlobals, ...slots(16, prefix).flat()] },
   afm_synth: { name: "合成器", instrument: true, specs: SYNTH_SPECS },
   afm_multisample: { name: "多采样乐器", instrument: true, specs: MULTISAMPLE_SPECS },
+  afm_drumsynth: { name: "鼓合成器", instrument: true, specs: DRUMSYNTH_SPECS },
 };
 
 /** Preview of plugin.telemetry {"wavetable": n}: frames of a built-in table. */

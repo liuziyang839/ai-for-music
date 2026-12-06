@@ -16,6 +16,7 @@
 #include "BuiltinDynamics.h"
 #include "BuiltinSynth.h"
 #include "BuiltinMultisample.h"
+#include "BuiltinDrumSynth.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -299,6 +300,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerBuiltinDynamics(engine);
     registerBuiltinSynth(engine);
     registerBuiltinMultisample(engine);
+    registerBuiltinDrumSynth(engine);
     registerBuiltinAnalysis(engine);
     registerPitchTune(engine);
     registerCueMix(engine);

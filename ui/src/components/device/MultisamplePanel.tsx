@@ -25,7 +25,8 @@ type LibraryItem = { path: string; name: string; format: string; relativePath: s
 type Zone = [number, number, number, number, number, number];
 
 // ---------------- data ----------------
-function useMultisampleTelemetry(plugin: Plugin) {
+/** plugin.telemetry: polled in the browser preview, pushed by the host meters in the app (any built-in instrument). */
+export function useMultisampleTelemetry(plugin: Plugin) {
   const [live, setLive] = useState<BuiltinTelemetry | null>(null);
   useEffect(() => {
     let active = true;
@@ -64,7 +65,7 @@ function useLibrary() {
   return library;
 }
 
-function useTrackId(plugin: Plugin) {
+export function useTrackId(plugin: Plugin) {
   return useStore((s) => s.session?.tracks.find((t) => leafPlugins(t.plugins).some((p) => p.id === plugin.id))?.id);
 }
 
@@ -78,7 +79,7 @@ async function browseInstrument(ctx: DeviceContext, refresh: () => void) {
 }
 
 /** Note preview through the instrument's track (the piano roll's audition path); one note at a time. */
-function usePreview(trackId: string | undefined) {
+export function usePreview(trackId: string | undefined) {
   const [held, setHeld] = useState<number | null>(null);
   const play = useCallback((note: number | null, velocity = 100) => {
     if (!trackId) return;
@@ -99,7 +100,7 @@ const instrumentOf = (telemetry: BuiltinTelemetry | null, info: MultisampleInfo 
   const status = telemetry?.status ?? info?.status ?? "empty";
   return { status, instrument: (status === "ready" ? telemetry?.instrument ?? info?.instrument : null) ?? null };
 };
-const peakDbOf = (telemetry: BuiltinTelemetry | null) => (telemetry?.peak ?? 0) > 0 ? 20 * Math.log10(telemetry!.peak!) : -120;
+export const peakDbOf = (telemetry: BuiltinTelemetry | null) => (telemetry?.peak ?? 0) > 0 ? 20 * Math.log10(telemetry!.peak!) : -120;
 function problemSummary(info: MultisampleInfo | null) {
   const count = info?.problems?.length ?? 0;
   const text = [...(info?.problems ?? []).slice(0, 8),
@@ -111,7 +112,7 @@ function problemSummary(info: MultisampleInfo | null) {
 
 /** A colour variable resolved at the canvas (so the window's CRT screens can redefine the palette), cached for 1 s. */
 const resolvedColours = new WeakMap<Element, { at: number; values: Map<string, string> }>();
-function paint(g: CanvasRenderingContext2D, name: string) {
+export function paint(g: CanvasRenderingContext2D, name: string) {
   // An offscreen draw (shared crt helper) leaves the visible display as afmScope; otherwise the canvas's own parent.
   const element = (g as CanvasRenderingContext2D & { afmScope?: Element | null }).afmScope ?? g.canvas.parentElement;
   if (!element) return token(name);
@@ -131,7 +132,7 @@ function paint(g: CanvasRenderingContext2D, name: string) {
 }
 
 /** Scale text on a screen: fine Latin monospace in the screen's axis colour, on a strip of its own (never over a curve). */
-function scaleText(g: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "center", strong = false) {
+export function scaleText(g: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "center", strong = false) {
   g.font = `${strong ? 700 : 600} 8.5px "JetBrains Mono", Consolas, monospace`;
   (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = ".6px";
   g.textAlign = align; g.fillStyle = paint(g, strong ? "--ms-env" : "--dev-axis");
@@ -140,7 +141,7 @@ function scaleText(g: CanvasRenderingContext2D, text: string, x: number, y: numb
 }
 
 // ---------------- small parts ----------------
-function Card({ title, children, className, extra }: { title: string; children: React.ReactNode; className?: string; extra?: React.ReactNode }) {
+export function Card({ title, children, className, extra }: { title: string; children: React.ReactNode; className?: string; extra?: React.ReactNode }) {
   return <section className={"ms-card" + (className ? " " + className : "")} aria-label={title}>
     <header className="ms-card-head"><strong>{title}</strong>{extra}</header>
     {children}
@@ -237,9 +238,9 @@ function ProgramPicker({ ctx, refresh, info, path, program, className }: {
 // ---------------- playing styles (factory and saved presets) ----------------
 type StyleEntry = { id: string; category: string; name: string };
 const lastStyle = new Map<string, string>();
-function useStyles(plugin: Plugin) {
+function useStyles(plugin: Plugin, fallback: [string, string][]) {
   const revision = useStore((s) => s.session?.presetLibraryRevision ?? 0);
-  const [styles, setStyles] = useState<StyleEntry[]>(() => MULTISAMPLE_PRESETS.map(([category, name], i) => ({ id: `factory-${i}`, category, name })));
+  const [styles, setStyles] = useState<StyleEntry[]>(() => fallback.map(([category, name], i) => ({ id: `factory-${i}`, category, name })));
   useEffect(() => {
     if (!backend.native) return;
     let active = true;
@@ -256,10 +257,13 @@ function useStyles(plugin: Plugin) {
   return styles;
 }
 
-function StyleBar({ ctx }: { ctx: DeviceContext }) {
-  const styles = useStyles(ctx.plugin);
+/** Preset screen: ‹ name › with a menu of factory and saved presets (preset.list for this device), "caption · category · n/N". */
+export function StyleBar({ ctx, fallback = MULTISAMPLE_PRESETS, caption = "演奏风格", initial = "原样", hint = "演奏风格：出厂与已保存的预设（只改演奏参数，不换乐器文件）" }: {
+  ctx: DeviceContext; fallback?: [string, string][]; caption?: string; initial?: string; hint?: string;
+}) {
+  const styles = useStyles(ctx.plugin, fallback);
   const [, rerender] = useState(0);
-  const current = lastStyle.get(ctx.plugin.id) ?? "原样";
+  const current = lastStyle.get(ctx.plugin.id) ?? initial;
   const index = styles.findIndex((style) => style.name === current);
   const apply = async (style: StyleEntry) => {
     if (!backend.native) useStore.getState().toast(`预览：在桌面程序中套用 ${style.name}`);
@@ -279,16 +283,16 @@ function StyleBar({ ctx }: { ctx: DeviceContext }) {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     openMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, items);
   };
-  return <div className="ms-style" role="group" aria-label="演奏风格预设">
+  return <div className="ms-style" role="group" aria-label={`${caption}预设`}>
     <div className="ms-plate-pick">
       <button type="button" className="ms-pick-step" aria-label="上一个风格" onClick={() => step(-1)}>‹</button>
-      <button type="button" className="ms-pick-name" onClick={browse} title="演奏风格：出厂与已保存的预设（只改演奏参数，不换乐器文件）">
+      <button type="button" className="ms-pick-name" onClick={browse} title={hint}>
         <strong>{current}</strong>
         <I.Chevron size={10} style={{ transform: "rotate(90deg)" }} />
       </button>
       <button type="button" className="ms-pick-step" aria-label="下一个风格" onClick={() => step(1)}>›</button>
     </div>
-    <div className="ms-plate-line"><span className="ms-plate-meta">演奏风格 · {index >= 0 ? styles[index].category : "未保存"}{index >= 0 ? ` · ${index + 1}/${styles.length}` : ""}</span></div>
+    <div className="ms-plate-line"><span className="ms-plate-meta">{caption} · {index >= 0 ? styles[index].category : "未保存"}{index >= 0 ? ` · ${index + 1}/${styles.length}` : ""}</span></div>
   </div>;
 }
 
