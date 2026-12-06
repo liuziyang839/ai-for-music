@@ -104,7 +104,7 @@ def main():
         check(abs(tone / 1000 - 1) < 3e-4, 'the imported 1 kHz file (44.1 kHz) plays 1 kHz on C4', measured_hz=tone)
         telemetry = mcp_server.get_builtin_plugin_telemetry(instance_id=device['id'])
         check(telemetry.get('loadedName') == 'tone1k' and len(telemetry.get('overview', [])) == 256 and abs(telemetry.get('sourceSeconds', 0) - 3) < .01
-              and 'grains' in telemetry, 'telemetry: the imported file, its overview and length, the grains', name=telemetry.get('loadedName'),
+              and 'grains' in telemetry, 'telemetry: the imported file, its overview and length, the grains', loaded=telemetry.get('loadedName'),
               seconds=telemetry.get('sourceSeconds'))
 
         path = host.call('project.save', {}, edit=True).get('project', {}).get('path') or host.call('session.get')['project']['path']
@@ -113,7 +113,7 @@ def main():
         device = next(p for p in track['plugins'] if p.get('builtinType') == 'afm_granular')
         telemetry = mcp_server.get_builtin_plugin_telemetry(instance_id=device['id'])
         check(telemetry.get('loadedName') == 'tone1k' and texts_of(device['id'])['source'] == '导入', 'the imported audio survives save and reopen',
-              name=telemetry.get('loadedName'))
+              loaded=telemetry.get('loadedName'))
         tool('load_granular_source', instance_id=device['id'])
         dropped = mcp_server.get_builtin_plugin_telemetry(instance_id=device['id']).get('loadedName')
         tool('edit_history', action='undo')

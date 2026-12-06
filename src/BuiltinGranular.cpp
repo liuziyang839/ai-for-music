@@ -27,6 +27,9 @@ public:
                     return String(value, spec.step >= 1 ? 0 : std::abs(value) >= 100 ? 0 : std::abs(value) >= 10 ? 1 : 2)
                         + (unit.isEmpty() ? "" : " " + unit);
                 });
+        // A project opened with an imported source: load it now (the edit's plugins are not always initialised before
+        // the first telemetry read, and an offline render starts right away); initialise() reloads it if the rate differs.
+        if (state[granularSourceProperty].toString().isNotEmpty()) loadSource();
     }
     ~GranularPlugin() override {
         cancelPendingUpdate();
@@ -143,6 +146,7 @@ public:
     }
     void restorePluginStateFromValueTree(const ValueTree& source) override {
         for (auto& p : parameters) p.setFromValueTree(source);
+        if (source.hasProperty(granularSourceProperty)) state.setProperty(granularSourceProperty, source[granularSourceProperty], nullptr);
     }
     var statistics(const var& request) {
         const bool light = (bool)request.getProperty("light", false);

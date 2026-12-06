@@ -1638,7 +1638,7 @@
   --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c; --panel-2: #ece5d3; --inset: #e2dac4; --hover: rgba(67,81,85,.06);
   --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3);
   --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
-  margin: 2px 6px 4px; border-radius: 10px; color: var(--text);
+  border-radius: 10px; color: var(--text);   /* no outer margin: the waveform's drag maps the dock's full width */
   background: var(--grain), linear-gradient(180deg, #f4eedf, #ebe4d0);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 -1px 0 rgba(0,0,0,.06), 0 0 0 1px #d8ceb6;
 }
