@@ -2642,7 +2642,11 @@ def add_plugin(track_id: MixTrackId | None = None,
     afm_physmod is the AI for Music physical-model instrument: model 0 plucked string (Karplus-Strong loop, exact tuning),
     1 struck (modal) with material 0 tuned bar 1:4:10, 1 free bar, 2 bell, 3 membrane; decay s (fundamental T60 at
     middle C), damping % (upper partials die faster), hardness % (pick / mallet), position % (pluck or strike point),
-    body %, release ms, velocity, tone dB, spread %, gain dB, tune cents; 10 factory sounds (list_sound_presets query="物理建模")."""
+    body %, release ms, velocity, tone dB, spread %, gain dB, tune cents; 10 factory sounds (list_sound_presets query="物理建模").
+    afm_granular is the AI for Music granular texture instrument: source 正弦/扫频/弦乐/人声/钟/风 (built in, root C4) or 导入
+    (an audio file: load_granular_source), position %, scan %/s, spray %, size ms, density grains/s, jitter %, shape %
+    (Tukey taper), pitch st, detune cents, spread %, attack ms, release ms, velocity, tone dB, gain dB; 10 factory sounds
+    (list_sound_presets query="颗粒纹理")."""
     if (plugin_id is None) == (builtin_type is None):
         raise ValueError("Supply exactly one of plugin_id or builtin_type")
     if sum(value is not None for value in (track_id, new_track_name, branch)) != 1:
@@ -3037,6 +3041,23 @@ def load_multisample_instrument(instance_id: Id,
     return _result(response, f"Loaded {instrument.get('name', path)}." if status == "ready" else "Still loading; poll get_multisample_instrument.",
                    status=status, instrument=instrument, problems=info.get("problems", [])[:10],
                    unsupported=info.get("unsupported", []), keyswitches=info.get("keyswitches", []))
+
+
+@_tool()
+def load_granular_source(instance_id: Id,
+                         path: Annotated[HostPath | None, Field(description="An audio file on the host (WAV, AIFF, FLAC, MP3, OGG; the first 30 s); omit to drop it.")] = None) -> dict[str, Any]:
+    """Import an audio file as the source of an afm_granular (the AI for Music granular texture instrument; add it with
+    add_plugin builtin_type='afm_granular') and select it (source = 导入). The file is mixed to mono, resampled to the
+    host rate and played with C4 as its root; the path is saved with the project and the change is one undo step.
+    Shape the cloud with set_plugin_parameters (position %, scan %/s, spray %, size ms, density /s, jitter %, shape %,
+    pitch st, detune cents, spread %, attack/release ms) or a factory sound (list_sound_presets query='颗粒纹理')."""
+    response = _mutate("granular.load", {"instanceId": instance_id, "path": path or ""})
+    if not path:
+        return _result(response, "Dropped the imported audio.")
+    if (response.get("result") or {}).get("loadError"):
+        raise RuntimeError(f"Could not load {path}: {response['result']['loadError']}")
+    seconds = (response.get("result") or {}).get("seconds")
+    return _result(response, f"Imported {path} ({seconds:.1f} s) as the granular source." if isinstance(seconds, (int, float)) else f"Imported {path}.")
 
 
 @_tool(annotations=READ_ONLY)

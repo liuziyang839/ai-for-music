@@ -14,6 +14,8 @@
 #include "OrganDSP.h"
 #include "BuiltinPhysMod.h"
 #include "PhysModDSP.h"
+#include "BuiltinGranular.h"
+#include "GranularDSP.h"
 #include "SynthDSP.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
@@ -205,6 +207,7 @@ var Session::executePlugins(const String& method, const var& p) {
             else if (isBuiltinEPianoType(type)) xmlType = epiano::typeName;
             else if (isBuiltinOrganType(type)) xmlType = organ::typeName;
             else if (isBuiltinPhysModType(type)) xmlType = physmod::typeName;
+            else if (isBuiltinGranularType(type)) xmlType = granular::typeName;
             else if (isBuiltinDynamicsType(type)) {
                 for (auto kind : builtin::allDynamicsKinds)
                     if (type == builtin::typeName(kind)) xmlType = builtin::typeName(kind);
@@ -493,6 +496,8 @@ var Session::executePlugins(const String& method, const var& p) {
         if (isBuiltinEPiano(*plug)) return builtinEPianoStatistics(*plug, p);
         if (isBuiltinOrgan(*plug)) return builtinOrganStatistics(*plug, p);
         if (isBuiltinPhysMod(*plug)) return builtinPhysModStatistics(*plug, p);
+        if (isBuiltinGranular(*plug)) return builtinGranularStatistics(*plug, p);
+        if (isModernSampler(*plug)) return samplerStatistics(*plug, p);
         return isBuiltinAnalysis(*plug) ? builtinAnalysisStatistics(*plug) : builtinDynamicsStatistics(*plug);
     }
     if (method == "plugin.pitch_tune_get" || method == "plugin.pitch_tune_set_midi_source")
@@ -515,6 +520,7 @@ var Session::executePlugins(const String& method, const var& p) {
             addBuiltinEPianoParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addBuiltinOrganParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             addBuiltinPhysModParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
+            addBuiltinGranularParameterMetadata(*plug, ap->paramID, *row.getDynamicObject());
             if (const auto macro = controllingMacro(*plug, ap->paramID); macro.isNotEmpty())
                 row.getDynamicObject()->setProperty("macroId", macro);
             row.getDynamicObject()->setProperty("modulatorIds",
@@ -619,6 +625,7 @@ var Session::executePlugins(const String& method, const var& p) {
         if (isBuiltinEPiano(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         if (isBuiltinOrgan(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         if (isBuiltinPhysMod(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
+        if (isBuiltinGranular(*plug)) return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         if (isBuiltinDynamics(*plug) || isBuiltinAnalysis(*plug) || isPitchTune(*plug) || isModernSampler(*plug) || isBuiltinSynth(*plug))
             return object({{"instanceId", plug->itemID.toString()}, {"editor", "embedded"}});
         require(!rack, "Open an individual plugin from the parallel rack's branch");

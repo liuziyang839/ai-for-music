@@ -48,6 +48,7 @@ export function openPluginEditor(p: Plugin) {
   if (p.builtinType === "afm_epiano") { floatBuiltinEditor(p.id); return; }
   if (p.builtinType === "afm_organ") { floatBuiltinEditor(p.id); return; }
   if (p.builtinType === "afm_physmod") { floatBuiltinEditor(p.id); return; }
+  if (p.builtinType === "afm_granular") { floatBuiltinEditor(p.id); return; }
   if (p.builtinType) {
     const state = useStore.getState();
     const owner = state.session?.tracks.find((t) => leafPlugins(t.plugins).some((d) => d.id === p.id));

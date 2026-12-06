@@ -23,6 +23,7 @@
 #include "BuiltinEPiano.h"
 #include "BuiltinOrgan.h"
 #include "BuiltinPhysMod.h"
+#include "BuiltinGranular.h"
 #include "BuiltinAnalysis.h"
 #include "PitchTune.h"
 #include "DrumPattern.h"
@@ -84,6 +85,10 @@ static var deviceSnapshot(te::Plugin& device, te::Plugin* slot) {
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
     }
     if (isBuiltinPhysMod(device)) {
+        result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
+        result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
+    }
+    if (isBuiltinGranular(device)) {
         result.getDynamicObject()->setProperty("builtinType", device.getPluginType());
         result.getDynamicObject()->setProperty("manufacturer", "AI for Music");
     }

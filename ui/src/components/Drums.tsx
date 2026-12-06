@@ -9,6 +9,7 @@ import { auditionDrum, DRUM_NAMES, drumName, laneColor, PatternEditor } from "./
 import "./drums.css";
 import { Select } from "./Select";
 import { KitFromLibrary, PadCandidates, stepPad, WheelButton } from "./DrumLibrary";
+import { drumMapKey, GM_KIT, useDrumMap } from "../lib/drumMap";
 
 const PAD_NAMES = DRUM_NAMES;
 const padName = drumName;
@@ -38,6 +39,8 @@ export function Drums() {
   const project = session?.projectPath ?? "";
   const locked = !!session?.recording || busy;
   const padLocked = locked || playing;
+  const drumMap = useDrumMap(track);
+  const mapKey = drumMapKey(track);
 
   useEffect(() => {
     if (!patternId) return;
@@ -57,8 +60,8 @@ export function Drums() {
   const ready = !!current && current.revision === revision && !locked;
   const choose = (id: string | null) => useStore.setState({ drumPatternId: id });
   const create = async () => {
-    const mapped = track?.drumRack?.pads.map((pad) => pad.note) ?? [];
-    const lanes = (mapped.length ? mapped : [36, 38, 42, 46]).map((note) => ({ note, steps: [] }));
+    // every drum the target instrument plays (its pads, the drum synth's drums, a drum kit's keys; else a GM kit)
+    const lanes = (drumMap?.entries.map((entry) => entry.note) ?? GM_KIT).slice(0, 32).map((note) => ({ note, steps: [] }));
     setBusy(true);
     const made = await cmd<DrumPattern>("drum.pattern_save", { name: `节奏 ${patterns.length + 1}`, lanes }, revision);
     setBusy(false);
@@ -111,7 +114,7 @@ export function Drums() {
     {tab === "pads" ? track?.drumRack ? <PadEditor key={track.id} track={track} session={session} locked={padLocked} />
       : <div className="drum-empty"><strong>这条轨道没有鼓组采样器</strong><span>点上方「从采样库组鼓」自动装一套鼓，或点「新建鼓轨」后在鼓垫上逐个加载采样。</span></div>
       : current ? <PatternEditor key={project + current.value.id} pattern={current.value} revision={current.revision}
-        track={track} reference={reference} session={session} locked={!ready} choose={choose} />
+        track={track} reference={reference} session={session} locked={!ready} choose={choose} drumMap={drumMap} drumMapKey={mapKey} />
         : <div className="drum-empty">{loadError ? <strong>{loadError}</strong> : patternId ? <span>正在读取节奏…</span> : <>
           <strong>还没有节奏</strong><span>点「新建节奏」，在格子上点亮鼓点。节奏可以摆到编曲或场景中，由鼓组采样器或任何 MIDI 鼓音源演奏。</span></>}</div>}
   </div>;

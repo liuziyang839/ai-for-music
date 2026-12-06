@@ -20,6 +20,7 @@
 #include "BuiltinEPiano.h"
 #include "BuiltinOrgan.h"
 #include "BuiltinPhysMod.h"
+#include "BuiltinGranular.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
 #include "BuiltinContinuity.h"
@@ -307,6 +308,7 @@ Session::Session(File folder, bool devices, bool initialiseProject, File setting
     registerBuiltinEPiano(engine);
     registerBuiltinOrgan(engine);
     registerBuiltinPhysMod(engine);
+    registerBuiltinGranular(engine);
     registerBuiltinAnalysis(engine);
     registerPitchTune(engine);
     registerCueMix(engine);
@@ -1156,6 +1158,7 @@ static bool editsMusicalState(const String& method) {
     if (method.startsWith("analysis.apply_") || method == "analysis.song_apply") return true;
     if (method.startsWith("sampler.") || method.startsWith("drum.")) return true;
     if (method == "multisample.load") return true;
+    if (method == "granular.load") return true;
     if (method == "project.key" || method.startsWith("arp.") || method == "chordpads.set") return true;
     return method.startsWith("track.") || method.startsWith("clip.") || (method.startsWith("midi.") && method != "midi.export")
         || method.startsWith("routing.") || method.startsWith("takes.")

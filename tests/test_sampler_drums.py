@@ -264,7 +264,7 @@ def host_assets(exe):
         track,instance = loaded['trackId'],loaded['instanceId']
         unity(h,track)
         parameters = h.read('plugin.parameters',dict(instanceId=instance))
-        assert len(parameters) == 867 and all('minimum' in p and 'defaultValue' in p for p in parameters)
+        assert len(parameters) == 931 and all('minimum' in p and 'defaultValue' in p for p in parameters)
         pad = loaded['sampler']['pads'][0]
         asset = Path(pad['file'])
         assert asset.read_bytes() == path.read_bytes() and 'Assets' in asset.parts and pad['detectedRoot']==69
@@ -535,7 +535,7 @@ def mcp(exe):
                     found=await call('get_sampler',dict(instance_id=loaded['instance_id']))
                     assert found['type']==TYPES[0] and found['pads'][0]['detected_root']==69
                     parameters=await call('get_plugin_parameters',dict(instance_id=found['instance_id']))
-                    assert len(parameters['parameters'])==867
+                    assert len(parameters['parameters'])==931
                     await call('set_plugin_parameters',dict(instance_id=found['instance_id'],values=[dict(parameter_id='p1.tune',normalized=.625)]))
                     drum=await call('add_plugin',dict(builtin_type=TYPES[1],new_track_name='MCP drum machine'))
                     kits=await call('list_builtin_drum_kits')
@@ -556,7 +556,7 @@ def drum_patterns_kits(exe):
     with native_host(exe) as h:
         added = h.edit('plugin.builtin',dict(type='afm_drum_machine',newTrack=True))
         track,instance = added['trackId'],added['instanceId']
-        assert len(h.read('plugin.parameters',dict(instanceId=instance)))==899
+        assert len(h.read('plugin.parameters',dict(instanceId=instance)))==963
         initial = h.read('drum.rack_get',dict(trackId=track))
         assert len(initial['pads']) == 16
         kit_results = []

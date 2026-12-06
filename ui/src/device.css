@@ -1616,6 +1616,76 @@
 .pm-out { width: 122px; }
 .synth-window .pm-window .ep-card .ms-card-head .dev-seg button { padding: 0 6px; }
 
+/* ---------- granular texture (afm_granular) ----------
+   Shares the electric piano's layout classes too; a source selector over the first screen, a full-width envelope row. */
+.gr-source { width: 260px; }
+.gr-grains { width: 220px; }
+.gr-out { width: 176px; }
+.ep-grid.three { grid-template-columns: repeat(3, 1fr); }
+.gr-source .ms-card-head .dev-seg button, .gr-sources .dev-seg button { padding: 0 5px; font-size: 10.5px; }
+.gr-sources { display: flex; }
+.gr-sources .dev-seg { flex: 1; display: grid; grid-template-columns: repeat(7, 1fr); }
+.ep-row.gr-row-one { grid-template-columns: minmax(0, 1fr); }
+.gr-import { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- sampler (afm_sampler) and drum machine: the instruments' design (2026-12-06) ----------
+   Docked and in the window: warm plastic page, the control groups as moulded cards, paper waveform, ivory knob caps,
+   ivory selected keys; pads are plastic keys, the chosen one latched down, loaded ones lighting a lamp (no side bars). */
+.device.builtin .sampler-panel {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --retro-font: "Bahnschrift", "DIN Alternate", "Eurostile", "Segoe UI", var(--font);
+  --accent: #cb4b16; --sol-ink: #435155; --engrave: #4a575b;
+  --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c; --panel-2: #ece5d3; --inset: #e2dac4; --hover: rgba(67,81,85,.06);
+  --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3);
+  --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
+  margin: 2px 6px 4px; border-radius: 10px; color: var(--text);
+  background: var(--grain), linear-gradient(180deg, #f4eedf, #ebe4d0);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 -1px 0 rgba(0,0,0,.06), 0 0 0 1px #d8ceb6;
+}
+.device.builtin .sampler-panel .dev-group { padding: 7px 9px 8px; border-radius: 8px; border: 0;
+  background: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px rgba(67,81,85,.16); }
+.device.builtin .sampler-panel .dev-group + .dev-group { border-left: 0; padding-left: 9px; }
+.device.builtin .sampler-panel .dev-group-title { font: 700 10px var(--retro-font); letter-spacing: .12em; color: var(--engrave); }
+.device.builtin .sampler-panel .dev-knob .label { font: 600 9.5px var(--retro-font); letter-spacing: .06em; color: var(--engrave); }
+.device.builtin .sampler-panel .knob::before { content: ""; position: absolute; inset: 6px; border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #fffdf7, #efe8d6 52%, #d6ccb4 90%);
+  box-shadow: 0 2px 3px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.38), inset 0 -2px 2px rgba(80,60,30,.1), inset 0 1px 0 #fff; }
+.device.builtin .sampler-panel .knob svg { position: relative; z-index: 1; }
+.device.builtin .sampler-panel .knob svg > circle { fill: transparent; }
+.device.builtin .sampler-panel .knob svg > line { stroke: var(--sol-ink); }
+.device.builtin .sampler-panel .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.device.builtin .sampler-panel .dev-seg button { color: #7d8682; }
+.device.builtin .sampler-panel .dev-seg button[aria-pressed="true"] { color: var(--text); font-weight: 700; background: var(--sel-bg); box-shadow: var(--sel-shadow); }
+.device.builtin .sampler-panel .dev-display { --dev-display: #fbf8ef; --dev-display-edge: #d6ccb5; --dev-grid: rgba(67,81,85,.16); --dev-grid-strong: rgba(67,81,85,.32);
+  --dev-axis: #6f7a78; --dev-curve: #435155; --dev-curve-fill: rgba(67,81,85,.08); --dev-signal: rgba(180,81,42,.28); --dev-signal-peak: #b4512a;
+  border-radius: 6px; background: #fbf8ef; box-shadow: inset 0 0 0 1px #d6ccb5, inset 0 1px 3px rgba(70,55,30,.1), 0 1px 0 rgba(255,255,255,.85); }
+.device.builtin .sampler-panel .dev-display::after { content: none; }
+.device.builtin .sampler-panel .sampler-namebar { background: var(--lcd-readout, #c8cdb1); box-shadow: inset 0 0 0 1px #8f937b, inset 0 1px 3px rgba(40,50,30,.3);
+  color: var(--lcd-readout-ink, #263022); }
+.device.builtin .sampler-panel .sampler-name { color: var(--lcd-readout-ink, #263022); text-shadow: 1px 1px 0 rgba(38,48,34,.16); }
+.device.builtin .sampler-panel .sampler-namebar small, .device.builtin .sampler-panel .sampler-step { color: #4c5745; }
+.device.builtin .sampler-panel .sampler-pad { background: linear-gradient(180deg, #fbfaf6, #ebe6dc); color: var(--text-3); position: relative;
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(70,55,30,.22), 0 0 0 1px rgba(67,81,85,.2); }
+.device.builtin .sampler-panel .sampler-pad.loaded { background: linear-gradient(180deg, #fbfaf6, #ebe6dc); color: var(--text);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(70,55,30,.22), 0 0 0 1px rgba(67,81,85,.2); }
+.device.builtin .sampler-panel .sampler-pad.loaded::after { content: ""; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--band); box-shadow: inset 0 -1px 1px rgba(0,0,0,.25), 0 0 4px color-mix(in srgb, var(--band) 60%, transparent); }
+.device.builtin .sampler-panel .sampler-pad.selected { transform: translateY(1px); background: linear-gradient(180deg, #ddd5c2, #ebe4d3); color: #1f2a2e; font-weight: 700;
+  box-shadow: inset 0 2px 4px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.5); }
+/* in the window: no second frame inside the plastic; a taller waveform */
+.synth-window .sp-window .sampler-panel { margin: 0; background: transparent; box-shadow: none; padding: 0; }
+.synth-window .sp-window .sampler-wave-col .sampler-wave { min-height: 190px; }
+.synth-window .sp-window .sampler-controls .dev-group { flex: 1 1 auto; }
+.sp-main { padding-top: 12px; }
+.synth-window .sp-window .ms-style { flex: 1; width: auto; min-width: 0; margin-left: 12px; }
+.device.builtin .sampler-panel .sampler-envelope { flex: none; width: 168px; height: 64px; min-height: 0; min-width: 0; }
+.synth-window .sp-window .sampler-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.synth-window .sp-window .sampler-controls .dev-group .dev-row { flex-wrap: wrap; justify-content: space-around; }
+.synth-window .sp-window .sampler-top { flex-direction: column; gap: 8px; }
+.synth-window .sp-window .sampler-source { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.synth-window .sp-window .sampler-source > *, .synth-window .sp-window .sampler-zones { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 /* ---------- built-in effects, docked and in their windows: Solarized plastic, paper figure displays, LCD readouts (2026-12-06) ----------
    Every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's final look, in the dock
    and in its window alike: warm off-white plastic with slate ink, the orange only where something is live; the big

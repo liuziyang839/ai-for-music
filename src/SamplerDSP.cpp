@@ -1,4 +1,5 @@
 #include "SamplerDSP.h"
+#include <algorithm>
 #include <numeric>
 
 namespace afm::builtin {
@@ -36,6 +37,8 @@ constexpr ParameterSpec parameters[]{
     {"pan", "声像", -1, 1, 0},
     {"choke", "静音组", 0, 16, 0, 1},
     {"muted", "静音", 0, 1, 0, 1, "", "关闭|开启"},
+    {"reverse", "反向", 0, 1, 0, 1, "", "关闭|开启"},
+    {"filterVelocity", "力度→截止", 0, 8, 0, 0, "oct"},
     {"output", "输出总线", 0, 31, 0, 1},
 };
 juce::ADSR::Parameters envelope(const SamplerValues& values, int first) noexcept {
@@ -191,8 +194,15 @@ void SamplerEngine::render(juce::AudioBuffer<float>& audio, int first, int count
         const int end = juce::jlimit(1, source.frames, (int)std::lround(values[sampleEnd] * source.rate));
         const int trimStart = juce::jlimit(0, end - 1, (int)std::lround(values[sampleStart] * source.rate));
         voice.frame = std::max(voice.frame, (double)trimStart);
-        const int start = juce::jlimit(trimStart, end - 1, (int)std::lround(values[sampleLoopStart] * source.rate));
-        const int stop = juce::jlimit(start + 1, end, (int)std::lround(values[sampleLoopEnd] * source.rate));
+        int start = juce::jlimit(trimStart, end - 1, (int)std::lround(values[sampleLoopStart] * source.rate));
+        int stop = juce::jlimit(start + 1, end, (int)std::lround(values[sampleLoopEnd] * source.rate));
+        // Reverse: play the start..end range backwards. Playback runs in a mirrored time line; every read is mirrored
+        // back (index M - frame), and the loop is mirrored too so it still loops the region the markers show.
+        const bool reversed = values[sampleReverse] >= .5f;
+        const double mirror = trimStart + end - 1;
+        if (reversed) { const int loopStart = start; start = juce::jlimit(trimStart, end - 1, (int)(mirror - stop)); stop = juce::jlimit(start + 1, end, (int)(mirror - loopStart)); }
+        const auto at = [&](double frame) { return reversed ? std::max(0.0, mirror - frame) : frame; };
+        const auto softer = std::exp2(-values[sampleFilterVelocity] * (1 - voice.velocity));   // velocity -> cutoff
         const bool looping = values[sampleLoop] >= .5f && values[sampleMode] < .5f;
         const auto crossfade = std::min((stop - start) / 2, (int)std::lround(values[sampleCrossfade] * source.rate * .001));
         const auto gain = juce::Decibels::decibelsToGain(values[sampleGain]) * (1 - values[sampleVelocity] * (1 - voice.velocity));
@@ -205,19 +215,19 @@ void SamplerEngine::render(juce::AudioBuffer<float>& audio, int first, int count
             if (looping && voice.frame >= stop)
                 voice.frame = start + crossfade + std::fmod(voice.frame - stop, (double)(stop - start - crossfade));
             if (voice.frame >= end) { voice.active = false; break; }
-            auto a = interpolate(source.left, end, voice.frame);
-            auto b = interpolate(source.right ? source.right : source.left, end, voice.frame);
+            auto a = interpolate(source.left, end, at(voice.frame));
+            auto b = interpolate(source.right ? source.right : source.left, end, at(voice.frame));
             if (looping && crossfade > 0 && voice.frame >= stop - crossfade) {
                 const auto distance = voice.frame - (stop - crossfade);
                 const auto weight = (float)(distance / crossfade);
-                a += weight * (interpolate(source.left, source.frames, start + distance) - a);
-                b += weight * (interpolate(source.right ? source.right : source.left, source.frames, start + distance) - b);
+                a += weight * (interpolate(source.left, source.frames, at(start + distance)) - a);
+                b += weight * (interpolate(source.right ? source.right : source.left, source.frames, at(start + distance)) - b);
             }
             const auto filterEnvelope = voice.filterEnvelope.getNextSample();
             voice.filterLevel = filterEnvelope;
             if (values[sampleFilter] >= .5f) {
                 if (voice.filterTick++ % 8 == 0) {
-                    const auto cutoff = values[sampleCutoff] * std::exp2(filterEnvelope * values[sampleFilterAmount]);
+                    const auto cutoff = values[sampleCutoff] * std::exp2(filterEnvelope * values[sampleFilterAmount]) * (float)softer;
                     voice.filter.setCutoffFrequency(juce::jlimit(10.0f, (float)(rate * .45), cutoff));
                 }
                 a = voice.filter.processSample(0, a); b = voice.filter.processSample(1, b);
@@ -231,6 +241,7 @@ void SamplerEngine::render(juce::AudioBuffer<float>& audio, int first, int count
             const auto semitones = values[sampleTune] + (values[sampleKeyTrack] >= .5f ? voice.pitch - values[sampleRoot] : 0);
             voice.frame += source.rate / rate * std::exp2(semitones / 12);
         }
+        voice.readFrame = at(voice.frame);
     }
 }
 std::array<float, 2> SamplerEngine::envelopeLevels(int slot) const noexcept {
@@ -238,5 +249,27 @@ std::array<float, 2> SamplerEngine::envelopeLevels(int slot) const noexcept {
     for (const auto& voice : voices)
         if (voice.active && voice.slot == slot && (!latest || voice.age > latest->age)) latest = &voice;
     return latest ? std::array<float, 2>{latest->amplitudeLevel, latest->filterLevel} : std::array<float, 2>{};
+}
+std::vector<std::pair<int, float>> SamplerEngine::playheads(int limit) const {
+    std::vector<const Voice*> sounding;
+    for (const auto& voice : voices) if (voice.active && voice.source.frames > 0) sounding.push_back(&voice);
+    std::sort(sounding.begin(), sounding.end(), [](const Voice* a, const Voice* b) { return a->age > b->age; });
+    std::vector<std::pair<int, float>> result;
+    for (const auto* voice : sounding) {
+        if ((int)result.size() >= limit) break;
+        result.emplace_back(voice->slot, (float)juce::jlimit(0.0, 1.0, voice->readFrame / voice->source.frames));
+    }
+    return result;
+}
+std::vector<std::pair<int, float>> SamplerEngine::sounding() const {
+    std::vector<std::pair<int, float>> result;
+    for (const auto& voice : voices) {
+        if (!voice.active) continue;
+        auto found = std::find_if(result.begin(), result.end(), [&](const auto& p) { return p.first == voice.note; });
+        if (found == result.end()) result.emplace_back(voice.note, voice.amplitudeLevel);
+        else found->second = std::max(found->second, voice.amplitudeLevel);
+    }
+    std::sort(result.begin(), result.end());
+    return result;
 }
 }

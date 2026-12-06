@@ -782,7 +782,7 @@ class ToolTests(unittest.TestCase):
 
     def test_catalog_has_206_typed_tools_and_no_old_catchall(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 287)
+        self.assertEqual(len(tools), 288)
         self.assertTrue({'players.list', 'players.create', 'players.set', 'players.regenerate',
                          'players.convert', 'players.generate',
                          'tempo.detect_curve', 'tempo.adapt_to_clip', 'tempo.conform_clip',
@@ -1100,7 +1100,7 @@ class ToolTests(unittest.TestCase):
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 1))
                 tools = await asyncio.wait_for(server.mcp.list_tools(), timeout=0.1)
-                self.assertEqual(len(tools), 287)
+                self.assertEqual(len(tools), 288)
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -2150,6 +2150,22 @@ class ToolTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.tool("load_multisample_instrument", instance_id="p1", path="E:/lib/GM.sf2", program=-1)
         self.assertEqual(len(self.mutations()), 3)
+
+    def test_granular_source_tool(self):
+        original = self.mock_host.request.side_effect
+        def reply(method, params, expected_revision=None, request_id=None):
+            if method == "granular.load":
+                self.state["revision"] += 1
+                return {"id": request_id, "ok": True, "revision": self.state["revision"],
+                        "result": {"instanceId": params["instanceId"], "path": params["path"], "loadError": "", "seconds": 2.5}}
+            return original(method, params, expected_revision=expected_revision, request_id=request_id)
+        self.mock_host.request.side_effect = reply
+        result = self.tool("load_granular_source", instance_id="g1", path="E:/audio/pad.wav")
+        self.assert_request("granular.load", {"instanceId": "g1", "path": "E:/audio/pad.wav"})
+        self.assertIn("2.5 s", result["summary"])
+        self.tool("load_granular_source", instance_id="g1")
+        self.assert_request("granular.load", {"instanceId": "g1", "path": ""})
+        self.assertEqual(len(self.mutations()), 2)
 
     def test_parameter_choice_labels_for_builtins(self):
         self.parameters = [{"id": "f1.type", "name": "滤波1 类型", "label": "", "text": "低通24", "normalized": 0.1,
@@ -3292,7 +3308,7 @@ class StdioDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await client.initialize()
                 tools = await client.list_tools()
                 names = [tool.name for tool in tools.tools]
-                self.assertEqual(len(tools.tools), 287)
+                self.assertEqual(len(tools.tools), 288)
                 for expected in ("players.list", "players.create", "players.set",
                                  "players.regenerate", "players.convert", "players.generate",
                                  "tempo.detect_curve", "tempo.adapt_to_clip", "tempo.conform_clip",

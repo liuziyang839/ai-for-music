@@ -1,5 +1,7 @@
 #pragma once
 #include "BuiltinDynamicsDSP.h"
+#include <utility>
+#include <vector>
 
 namespace afm::builtin {
 inline constexpr int samplerPads = 32, samplerVoices = 64;
@@ -10,7 +12,7 @@ enum SamplerParameter {
     sampleAttack, sampleDecay, sampleSustain, sampleRelease,
     sampleFilter, sampleCutoff, sampleResonance, sampleFilterAttack, sampleFilterDecay,
     sampleFilterSustain, sampleFilterRelease, sampleFilterAmount, sampleVelocity,
-    sampleGain, samplePan, sampleChoke, sampleMuted, sampleOutput, samplerParameterCount
+    sampleGain, samplePan, sampleChoke, sampleMuted, sampleReverse, sampleFilterVelocity, sampleOutput, samplerParameterCount
 };
 using SamplerValues = std::array<float, samplerParameterCount>;
 using SamplerControls = std::array<SamplerValues, samplerPads>;
@@ -43,13 +45,17 @@ public:
                 const SamplerControls&, const SamplerGlobals&) noexcept;
     int activeVoices() const noexcept;
     std::array<float, 2> envelopeLevels(int slot) const noexcept;
+    /** The sounding voices' read heads: (slot, position in the sample 0..1), at most `limit`, newest first. */
+    std::vector<std::pair<int, float>> playheads(int limit) const;
+    /** Sounding notes (the played key, its amplitude envelope level), loudest per key. */
+    std::vector<std::pair<int, float>> sounding() const;
 private:
     struct Voice {
         SampleView source;
         juce::ADSR amplitude, filterEnvelope;
         juce::dsp::StateVariableTPTFilter<float> filter;
         SamplerValues previous{};
-        double frame = 0, pitch = 0, glideStep = 0;
+        double frame = 0, readFrame = 0, pitch = 0, glideStep = 0;
         float velocity = 1;
         float amplitudeLevel = 0, filterLevel = 0;
         int slot = 0, note = 0, channel = 1, glideRemaining = 0, chokeRemaining = -1, filterTick = 0;

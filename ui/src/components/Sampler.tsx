@@ -32,10 +32,12 @@ function useWheel<T extends HTMLElement>(handler: (e: WheelEvent) => void) {
 export const isSamplerType = (type?: string) => type === "afm_sampler" || type === "afm_drum_machine";
 const reportError = (error: unknown) => useStore.getState().toast(error instanceof Error ? error.message : String(error), "error");
 
-export function SamplerPanel({ plugin, trackId, params, slot, select, reload, setParameter, menu }: {
+export function SamplerPanel({ plugin, trackId, params, slot, select, reload, setParameter, menu, playheads }: {
   plugin: Plugin; trackId: string; params: Param[]; slot: number; select: (slot: number) => void;
   reload: () => Promise<void>; setParameter: (parameter: Param, normalized: number) => Promise<unknown>;
   menu?: DeviceContext["menu"];
+  /** The sounding voices' read heads [slot, position 0..1] (the window passes its telemetry). */
+  playheads?: [number, number][];
 }) {
   const machine = plugin.builtinType === "afm_drum_machine";
   const [busy, setBusy] = useState(false);
@@ -134,7 +136,13 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
     for (const [value, flip] of [[start, 1], [end, -1]] as const) {
       ctx.beginPath(); ctx.moveTo(x(value), 0); ctx.lineTo(x(value) + 7 * flip, 0); ctx.lineTo(x(value), 7); ctx.closePath(); ctx.fill();
     }
-  }, { signature: () => [pad, params, slot, preview] });
+    ctx.strokeStyle = token("--accent"); ctx.lineWidth = 1.2;
+    for (const [headSlot, position] of playheads ?? []) {   // where each sounding voice is reading
+      if (headSlot !== slot) continue;
+      const px = Math.round(position * width) + .5;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, height); ctx.stroke();
+    }
+  }, { signature: () => [pad, params, slot, preview, (playheads ?? []).join(";")] });
   const trim = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || !pad) return;
     event.preventDefault(); cancel.current?.();
@@ -262,10 +270,24 @@ export function SamplerPanel({ plugin, trackId, params, slot, select, reload, se
         <DeviceKnob ctx={ctx} param={parameter("decay")} label="D" scale="log" size="s" />
         <DeviceKnob ctx={ctx} param={parameter("sustain")} label="S" size="s" />
         <DeviceKnob ctx={ctx} param={parameter("release")} label="R" scale="log" size="s" /></div></Group>
+      <Group title="采样区间"><div className="dev-row">
+        <DeviceKnob ctx={ctx} param={parameter("start")} label="起点" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("end")} label="终点" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("loopStart")} label="循环起" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("loopEnd")} label="循环止" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("crossfade")} label="淡化" scale="log" size="s" />
+        {parameter("reverse") && <Toggle ctx={ctx} param={parameter("reverse")} label="反向" />}</div></Group>
       <Group title="滤波"><Segmented ctx={ctx} param={parameter("filter")} labels={["关", "低通", "高通", "带通"]} ariaLabel="滤波器" />
         <div className="dev-row"><DeviceKnob ctx={ctx} param={parameter("cutoff")} label="截止" scale="log" size="s" />
           <DeviceKnob ctx={ctx} param={parameter("resonance")} label="谐振" scale="log" size="s" />
+          {parameter("filterVelocity") && <DeviceKnob ctx={ctx} param={parameter("filterVelocity")} label="力度→截止" size="s" />}
           <DeviceKnob ctx={ctx} param={parameter("filterAmount")} label="包络" bipolar size="s" /></div></Group>
+      <Group title="滤波包络"><div className="dev-row">
+        <Envelope params={{ attack: parameter("filterAttack"), decay: parameter("filterDecay"), sustain: parameter("filterSustain"), release: parameter("filterRelease") }} set={setParameter} />
+        <DeviceKnob ctx={ctx} param={parameter("filterAttack")} label="A" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("filterDecay")} label="D" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("filterSustain")} label="S" size="s" />
+        <DeviceKnob ctx={ctx} param={parameter("filterRelease")} label="R" scale="log" size="s" /></div></Group>
       <Group title="输出"><div className="dev-row"><DeviceKnob ctx={ctx} param={parameter("gain")} label="音量" bipolar size="s" />
         <DeviceKnob ctx={ctx} param={parameter("pan")} label="声像" bipolar size="s" />
         {machine && <DeviceKnob ctx={ctx} param={parameter("choke")} label="静音组" size="s" />}</div></Group>

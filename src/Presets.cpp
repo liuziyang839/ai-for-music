@@ -11,6 +11,8 @@
 #include "OrganDSP.h"
 #include "BuiltinPhysMod.h"
 #include "PhysModDSP.h"
+#include "BuiltinGranular.h"
+#include "GranularDSP.h"
 #include "SynthDSP.h"
 #include "PitchTune.h"
 #include "BuiltinAnalysis.h"
@@ -48,6 +50,7 @@ bool supportedBuiltin(const String& type) {
     if (isBuiltinEPianoType(type)) return true;
     if (isBuiltinOrganType(type)) return true;
     if (isBuiltinPhysModType(type)) return true;
+    if (isBuiltinGranularType(type)) return true;
     return isBuiltinDynamicsType(type) || isBuiltinAnalysisType(type) || type == pitchTuneType || isModernSamplerType(type) || isBuiltinSynthType(type) || type == te::FourOscPlugin::xmlTypeName || type == te::EqualiserPlugin::xmlTypeName
         || type == te::ReverbPlugin::xmlTypeName || type == te::DelayPlugin::xmlTypeName
         || type == te::CompressorPlugin::xmlTypeName || type == te::ChorusPlugin::xmlTypeName;
@@ -146,6 +149,7 @@ void ensureBuiltinFactoryPresets(const File& directory) {
         if (isBuiltinEPianoType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
         if (isBuiltinOrganType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
         if (isBuiltinPhysModType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
+        if (isBuiltinGranularType(type)) header["devices"][0].getDynamicObject()->setProperty("instrument", true);
         ValueTree payload("PRESET_SOUND"), sound("DEVICE_SOUND"), parameters("HOST_PARAMETERS");
         sound.setProperty(te::IDs::enabled, true, nullptr);
         sound.addChild(ValueTree("BUILTIN_PROPERTIES"), -1, nullptr);
@@ -227,6 +231,12 @@ void ensureBuiltinFactoryPresets(const File& directory) {
     for (const auto& sound : physmod::factorySounds()) {
         const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
         write(physmod::typeName, physmod::displayName, name.toRawUTF8(), physmod::parameterSpecs(), sound.values);
+    }
+    // Granular sounds: their own ID block.
+    index = 0x6000000;
+    for (const auto& sound : granular::factorySounds()) {
+        const auto name = String::fromUTF8(sound.category) + String::fromUTF8(" · ") + String::fromUTF8(sound.name);
+        write(granular::typeName, granular::displayName, name.toRawUTF8(), granular::parameterSpecs(), sound.values);
     }
 }
 

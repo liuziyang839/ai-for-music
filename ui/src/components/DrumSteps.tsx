@@ -11,6 +11,7 @@ import { arrangerApi, backend, cmd, openDrums, transportRef, useStore } from "..
 import { openMenu } from "./Menu";
 import { ValueKnob } from "./device/kit";
 import { Select } from "./Select";
+import { rowsFor, sameRows, type DrumMap } from "../lib/drumMap";
 
 export const DRUM_NAMES: Record<number, string> = { 35: "底鼓 2", 36: "底鼓", 37: "鼓边", 38: "军鼓", 39: "拍手", 40: "电子军鼓",
   41: "低通鼓", 42: "闭镲", 43: "落地通鼓", 44: "脚踏镲", 45: "中通鼓", 46: "开镲", 47: "中高通鼓", 48: "高通鼓",
@@ -44,8 +45,8 @@ function family(note: number, name: string): Family {
 }
 export const laneColor = (note: number, name: string) => FAMILY_COLOR[family(note, name)];
 
-export const drumName = (note: number, track?: Track) =>
-  track?.drumRack?.pads.find((pad) => pad.note === note)?.name ?? DRUM_NAMES[note] ?? noteName(note);
+export const drumName = (note: number, track?: Track, map?: DrumMap | null) =>
+  track?.drumRack?.pads.find((pad) => pad.note === note)?.name ?? map?.entries.find((entry) => entry.note === note)?.name ?? DRUM_NAMES[note] ?? noteName(note);
 /** Change a row's step rate, moving every hit to the nearest step of the new grid. */
 function retime(row: DrumLane, from: number, to: number, lengthBeats: number): DrumLane {
   const count = Math.max(1, Math.round(lengthBeats / to));
@@ -72,8 +73,10 @@ export function auditionDrum(track: Track | undefined, note: number, velocity = 
 const STEP_PX = 24;          // width of one 1/16 step at zoom 1
 const ZOOMS = [0.75, 1, 1.35];
 
-export function PatternEditor({ pattern, revision, track, reference, session, locked, choose }: {
+export function PatternEditor({ pattern, revision, track, reference, session, locked, choose, drumMap, drumMapKey }: {
   pattern: DrumPattern; revision: number; track?: Track; reference?: Clip; session: Session; locked: boolean; choose: (id: string) => void;
+  /** The target instrument's drums: the rows follow them once per pattern and instrument (a row deleted by hand stays deleted). */
+  drumMap?: DrumMap | null; drumMapKey?: string;
 }) {
   const [cursor, setCursor] = useState<{ note: number; index: number }>();
   const [busy, setBusy] = useState(false);
@@ -83,6 +86,16 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
   const [sceneId, setSceneId] = useState("");
   const [linked, setLinked] = useState(true);
   const disabled = locked || busy;
+  const synced = useRef(new Set<string>());
+  useEffect(() => {
+    if (!drumMap || !drumMapKey || disabled) return;
+    const key = `${pattern.id}|${drumMapKey}`;
+    if (synced.current.has(key)) return;
+    synced.current.add(key);
+    const rows = rowsFor(pattern.lanes, drumMap, (note) => ({ note, cycle: 0, steps: [] }));
+    if (!sameRows(rows, pattern.lanes)) void update({ lanes: rows });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drumMap, drumMapKey, pattern.id, disabled]);
   const latest = useRef(pattern);
   latest.current = pattern;
   const wheelTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -150,7 +163,7 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
   const rowMenu = (row: DrumLane, event: React.MouseEvent) => {
     const rate = row.stepBeats ?? pattern.stepBeats;
     openMenu(event, [
-      { header: `${drumName(row.note, track)} · MIDI ${row.note}` },
+      { header: `${drumName(row.note, track, drumMap)} · MIDI ${row.note}` },
       ...(perRowRates ? RATES.map(([value, label]) => ({ label: `这一行用 ${label}`, checked: Math.abs(value - rate) < 1e-6,
         action: () => void updateLane(retime(row, rate, value, beats), row.note) })) : []),
       ...(perRowRates ? [{ sep: true as const }] : []),
@@ -215,8 +228,8 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
       <span className="drum-chip" title="节奏长度">{Number(beats.toFixed(3))} 拍 · {pattern.references} 处引用</span>
       <span className="drum-bar-fill" />
       <button className="btn small" disabled={disabled || !lane?.steps.length}
-        title={lane ? `给「${drumName(lane.note, track)}」这一行套用力度型` : "先点一下要调整的鼓行"}
-        onClick={(event) => openMenu(event, [{ header: lane ? `${drumName(lane.note, track)} · 力度型` : "力度型" }, ...accentItems(lane)])}>力度型 ▾</button>
+        title={lane ? `给「${drumName(lane.note, track, drumMap)}」这一行套用力度型` : "先点一下要调整的鼓行"}
+        onClick={(event) => openMenu(event, [{ header: lane ? `${drumName(lane.note, track, drumMap)} · 力度型` : "力度型" }, ...accentItems(lane)])}>力度型 ▾</button>
       <div className="dev-seg" role="group" aria-label="格子大小">
         {ZOOMS.map((_, index) => <button key={index} aria-pressed={zoom === index} title="格子大小" onClick={() => setZoom(index)}>{["小", "中", "大"][index]}</button>)}
       </div>
@@ -234,7 +247,7 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
         </div>
         {pattern.lanes.map((saved) => {
           const row = stroke?.[saved.note] ?? saved;
-          const name = drumName(row.note, track);
+          const name = drumName(row.note, track, drumMap);
           const color = laneColor(row.note, name);
           const rate = row.stepBeats ?? pattern.stepBeats;
           const count = row.stepCount ?? Math.max(1, Math.round(beats / rate));
@@ -281,15 +294,21 @@ export function PatternEditor({ pattern, revision, track, reference, session, lo
           <Select className="input drum-add-lane" aria-label="添加鼓行" value="" disabled={disabled || pattern.lanes.length >= 32}
             onChange={(e) => { const note = Number(e.target.value); void update({ lanes: [...pattern.lanes, { note, cycle: 0, steps: [] }] }); setCursor({ note, index: 0 }); }}>
             <option value="" disabled>＋ 添加鼓行</option>
-            {Array.from({ length: 128 }, (_, note) => note).filter((note) => !pattern.lanes.some((row) => row.note === note))
-              .map((note) => <option key={note} value={note}>{drumName(note, track)} · {note}</option>)}
+            {drumMap && drumMap.entries.some((entry) => !pattern.lanes.some((row) => row.note === entry.note)) && <optgroup label={`${drumMap.label}`}>
+              {drumMap.entries.filter((entry) => !pattern.lanes.some((row) => row.note === entry.note))
+                .map((entry) => <option key={`m${entry.note}`} value={entry.note}>{entry.name} · {entry.note}</option>)}
+            </optgroup>}
+            <optgroup label="全部音符">
+              {Array.from({ length: 128 }, (_, note) => note).filter((note) => !pattern.lanes.some((row) => row.note === note))
+                .map((note) => <option key={note} value={note}>{drumName(note, track, drumMap)} · {note}</option>)}
+            </optgroup>
           </Select>
         </div>
       </div>
     </div>
     <div className="drum-inspector">
       {lane && cursor ? <StepFields key={`${cursor.note}:${cursor.index}:${revision}`} lane={lane} index={cursor.index} hit={hit}
-        name={drumName(lane.note, track)} color={laneColor(lane.note, drumName(lane.note, track))}
+        name={drumName(lane.note, track, drumMap)} color={laneColor(lane.note, drumName(lane.note, track, drumMap))}
         count={lane.stepCount ?? pattern.stepCount} locked={disabled}
         save={(cycle, step) => updateLane({ ...lane, cycle, steps: [...lane.steps.filter((item) => item.index !== cursor.index), ...(step ? [step] : [])] }, lane.note)}
         remove={() => { setCursor(undefined); void updateLane(null, lane.note); }} />

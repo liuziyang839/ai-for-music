@@ -8,6 +8,7 @@
 #include "SlicePads.h"
 #include "SyntheticDrums.h"
 #include "SampleLibrary.h"
+#include "InstrumentScope.h"
 #include "RecordingInput.h"
 #include <array>
 
@@ -274,7 +275,41 @@ private:
             else sampler.allNotesOff(message.getChannel());
         }
         sampler.render(*context.destBuffer, context.bufferStartSample + rendered, context.bufferNumSamples - rendered, controls, global);
+        // telemetry for the window: level, voices, the sounding keys, the read heads and the live scope (main bus)
+        auto& out = *context.destBuffer;
+        const int first = context.bufferStartSample, frames = context.bufferNumSamples;
+        float blockPeak = 0;
+        for (int c = 0; c < std::min(2, out.getNumChannels()); ++c) blockPeak = std::max(blockPeak, out.getMagnitude(c, first, frames));
+        meterPeak.store(blockPeak, std::memory_order_relaxed);
+        voiceCount.store(sampler.activeVoices(), std::memory_order_relaxed);
+        scope.push(out.getReadPointer(0, first), out.getNumChannels() > 1 ? out.getReadPointer(1, first) : nullptr, frames);
+        std::array<float, 128> levels{};
+        for (const auto& [note, level] : sampler.sounding()) if (note >= 0 && note < 128) levels[(size_t)note] = std::max(level, .0001f);
+        for (size_t n = 0; n < levels.size(); ++n) keyLevels[n].store(levels[n], std::memory_order_relaxed);
+        const auto heads = sampler.playheads(16);
+        headCount.store((int)heads.size(), std::memory_order_relaxed);
+        for (size_t h = 0; h < heads.size(); ++h) { headSlots[h].store(heads[h].first, std::memory_order_relaxed); headPositions[h].store(heads[h].second, std::memory_order_relaxed); }
     }
+public:
+    /** plugin.telemetry for the sampler and drum machine (see DrumRack.h). */
+    var statistics(const var& request) {
+        juce::Array<var> notes, heads;
+        for (int n = 0; n < 128; ++n) if (const auto level = keyLevels[(size_t)n].load(std::memory_order_relaxed); level > 0) notes.add(juce::Array<var>{n, level});
+        for (int h = 0, count = headCount.load(std::memory_order_relaxed); h < count; ++h)
+            heads.add(juce::Array<var>{headSlots[(size_t)h].load(std::memory_order_relaxed), std::round(headPositions[(size_t)h].load(std::memory_order_relaxed) * 10000.0f) / 10000.0f});
+        auto result = object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"sampleRate", sampleRate}, {"latencySamples", 0},
+            {"voices", voiceCount.load(std::memory_order_relaxed)}, {"peak", meterPeak.load(std::memory_order_relaxed)}, {"notes", notes}, {"playheads", heads}});
+        scope.addTo(*result.getDynamicObject(), sampleRate);
+        (void)request;
+        return result;
+    }
+private:
+    InstrumentScope scope;
+    std::atomic<float> meterPeak{0};
+    std::atomic<int> voiceCount{0}, headCount{0};
+    std::array<std::atomic<float>, 128> keyLevels{};
+    std::array<std::atomic<int>, 16> headSlots{};
+    std::array<std::atomic<float>, 16> headPositions{};
     void valueTreeChanged() override {
         triggerAsyncUpdate();
         Plugin::valueTreeChanged();
@@ -624,6 +659,11 @@ bool isDrumRack(const te::Plugin& plugin) { return dynamic_cast<const DrumRack*>
 bool isModernSampler(const te::Plugin& plugin) { const auto* rack = dynamic_cast<const DrumRack*>(&plugin); return rack && rack->modern(); }
 bool isDrumMachine(const te::Plugin& plugin) { const auto* rack = dynamic_cast<const DrumRack*>(&plugin); return rack && rack->drums(); }
 bool isModernSamplerType(const String& type) { return type == samplerType || type == drumMachineType; }
+var samplerStatistics(te::Plugin& plugin, const var& request) {
+    auto* rack = dynamic_cast<DrumRack*>(&plugin);
+    require(rack != nullptr && rack->modern(), "Choose an AI for Music sampler or drum machine");
+    return rack->statistics(request);
+}
 var samplerSnapshot(te::Plugin& plugin) {
     auto* rack = dynamic_cast<DrumRack*>(&plugin);
     require(rack && rack->modern(), "Choose a sampler or drum machine");

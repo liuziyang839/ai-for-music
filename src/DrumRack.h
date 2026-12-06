@@ -16,6 +16,9 @@ bool isModernSampler(const te::Plugin&);
 bool isModernSamplerType(const String&);
 bool isDrumMachine(const te::Plugin&);
 var samplerSnapshot(te::Plugin&);
+// plugin.telemetry for afm_sampler / afm_drum_machine: voices, peak, sounding keys [[note, level]], read heads
+// [[slot, position 0..1]] and the live scope (scope, scopeHz).
+var samplerStatistics(te::Plugin&, const var& request);
 void addSamplerParameterMetadata(te::Plugin&, const String&, juce::DynamicObject&);
 var benchmarkSamplerWrappers(Session&);
 juce::ValueTree captureSamplerAssets(te::Plugin&);
