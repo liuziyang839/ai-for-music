@@ -233,13 +233,30 @@ export function Arranger() {
     const resize = typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => { width = lanes.clientWidth; }) : null;
     resize?.observe(lanes);
+    // Auto-scroll steps aside while the user looks elsewhere during playback (Cubase/Logic): any scroll that is not
+    // ours suspends it, and it resumes once the playhead is back in view, on a locate jump, or when playback restarts.
+    let ownScroll: number | undefined;
+    let seenScroll = view.current.scrollX;
+    let suspended = false;
+    let wasPlaying = false;
+    let lastPosition = transportRef.current.positionBeats;
     const tick = () => {
       if (!resize) width = lanes.clientWidth;
       const t = transportRef.current;
       const { scrollX: sx, ppb: p } = view.current;
       const x = (t.positionBeats - sx) * p;
-      if (follow && t.playing && width > 0 && !drag.current && (x > width * 0.9 || x < 0)) {
-        setScrollX(Math.max(0, t.positionBeats - (width * 0.08) / p));
+      if (sx !== seenScroll) {
+        if (ownScroll === undefined || Math.abs(sx - ownScroll) > 1e-6) suspended = t.playing;
+        ownScroll = undefined;
+        seenScroll = sx;
+      }
+      const jumped = t.positionBeats < lastPosition - 1e-3 || t.positionBeats > lastPosition + 4;
+      if (!t.playing || !wasPlaying || jumped || (x >= 0 && x <= width * 0.9)) suspended = false;
+      wasPlaying = t.playing;
+      lastPosition = t.positionBeats;
+      if (follow && t.playing && !suspended && width > 0 && !drag.current && (x > width * 0.9 || x < 0)) {
+        ownScroll = Math.max(0, t.positionBeats - (width * 0.08) / p);
+        setScrollX(ownScroll);
       }
       const pixel = Math.round(x);
       const visible = pixel >= -6 && pixel <= width + 6;
