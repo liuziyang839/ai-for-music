@@ -1,5 +1,6 @@
 // Offline fixture for afm_synth: renders the exact SynthEngine the host runs.
-//   {"type": "afm_synth", "mode": "render" | "specs" | "presets" | "wavetable" | "curve" | "randomize" | "match" | "distance", ...}
+//   {"type": "afm_synth", "mode": "render" | "specs" | "presets" | "wavetable" | "curve" | "scope" | "randomize" | "match" | "distance", ...}
+// scope: shape (sine | saw | noise | silence), hz, sampleRate, count, offset (samples dropped from the front), points -> hz, values
 // randomize: preset/parameters, amount, style, groups, seed -> parameters, peak
 // match/distance: audioRaw (float32 stereo), audioRate, evaluations, note, seconds, threads, seed (+ preset/parameters for distance)
 // render: sampleRate, blockSize, frames, bpm, playing, preset (factory name),
@@ -150,6 +151,25 @@ juce::var runSynthFixture(const juce::var& request) {
         const int count = request.getProperty("samples", 101);
         for (int i = 0; i < count; ++i) values.add(curve->value((float)i / (float)(count - 1)));
         auto result = var(new DynamicObject());
+        result.getDynamicObject()->setProperty("values", values);
+        return result;
+    }
+    if (mode == "scope") {
+        const double rate = request.getProperty("sampleRate", 48000.0), hz = request.getProperty("hz", 220.0);
+        const auto shape = request.getProperty("shape", "sine").toString();
+        const int count = request.getProperty("count", 2048), offset = request.getProperty("offset", 0);
+        std::vector<float> signal((size_t)(count + offset));
+        Random random(3);
+        for (size_t i = 0; i < signal.size(); ++i) {
+            const auto phase = std::fmod((double)i * hz / rate, 1.0);
+            signal[i] = shape == "saw" ? (float)(phase - .5) : shape == "silence" ? 0.0f
+                : shape == "noise" ? random.nextFloat() - .5f : (float)(.5 * std::sin(MathConstants<double>::twoPi * phase));
+        }
+        const auto trace = scopeTrace(signal.data() + offset, count, rate, request.getProperty("points", 192));
+        Array<var> values;
+        for (const auto value : trace.values) values.add(value);
+        auto result = var(new DynamicObject());
+        result.getDynamicObject()->setProperty("hz", trace.hz);
         result.getDynamicObject()->setProperty("values", values);
         return result;
     }

@@ -188,6 +188,13 @@ private:
 // Display helper: one cycle of an oscillator at its current table/position/warp (no FM/RM source).
 std::vector<float> oscillatorShape(const Settings&, int oscillator, int points, const UserWavetable* user = nullptr);
 
+// Display helper: a steady oscilloscope view of the output. `recent` holds the newest `count` mono samples, oldest
+// first. The pitch comes from a normalised-difference autocorrelation (as in YIN); the view is about two cycles
+// starting at the steepest rising zero crossing of the latest period, so a held note stands still from one call to
+// the next. `values` is resampled to `points` (empty when silent); hz is 0 without a clear pitch (chords, noise).
+struct ScopeTrace { std::vector<float> values; float hz = 0; };
+ScopeTrace scopeTrace(const float* recent, int count, double sampleRate, int points);
+
 struct SynthContext { double bpm = 120, beat = 0; bool playing = false; };
 
 class SynthEngine {

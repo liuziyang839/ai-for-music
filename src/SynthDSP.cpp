@@ -747,6 +747,70 @@ std::vector<float> oscillatorShape(const Settings& s, int index, int points, con
     return result;
 }
 
+ScopeTrace scopeTrace(const float* recent, int count, double sampleRate, int points) {
+    ScopeTrace result;
+    if (!recent || count < 256 || points < 2 || !(sampleRate > 0)) return result;
+    float level = 0;
+    for (int i = 0; i < count; ++i) level = std::max(level, std::abs(recent[i]));
+    if (!std::isfinite(level) || level < 1.0e-4f) return result;
+    // Pitch: decimate to about 12 kHz (box average) and look for the first clear dip of the cumulative-mean-normalised
+    // difference function, refined with a parabola. Lags cover roughly 47 Hz to 3 kHz.
+    const int decimate = std::max(1, (int)std::lround(sampleRate / 12000.0));
+    // About 43 ms at any rate (2048 samples at 48 kHz): two periods down to ~47 Hz.
+    const int length = std::min(count, (int)std::lround(sampleRate * .0427)) / decimate;
+    const float* newest = recent + count - length * decimate;
+    std::vector<float> x((size_t)length);
+    for (int i = 0; i < length; ++i) {
+        float sum = 0;
+        for (int k = 0; k < decimate; ++k) sum += newest[i * decimate + k];
+        x[(size_t)i] = sum / (float)decimate;
+    }
+    const int maxLag = length / 2, window = length - maxLag;
+    std::vector<double> d((size_t)maxLag + 1, 0.0), normalised((size_t)maxLag + 1, 1.0);
+    double running = 0;
+    for (int lag = 1; lag <= maxLag; ++lag) {
+        double sum = 0;
+        for (int j = 0; j < window; ++j) { const double diff = x[(size_t)j] - x[(size_t)(j + lag)]; sum += diff * diff; }
+        d[(size_t)lag] = sum; running += sum;
+        normalised[(size_t)lag] = running > 0 ? sum * lag / running : 1.0;
+    }
+    int best = 0;
+    const int minLag = std::max(2, (int)(sampleRate / decimate / 3000.0));
+    for (int lag = minLag; lag < maxLag; ++lag)
+        if (normalised[(size_t)lag] < .15) {
+            while (lag + 1 < maxLag && normalised[(size_t)lag + 1] < normalised[(size_t)lag]) ++lag;
+            best = lag;
+            break;
+        }
+    double period = 0;
+    if (best > 0) {
+        const auto a = normalised[(size_t)best - 1], b = normalised[(size_t)best], c = normalised[(size_t)best + 1];
+        const auto curve = a - 2 * b + c;
+        const auto shift = curve > 1.0e-12 ? jlimit(-.5, .5, (a - c) / (2 * curve)) : 0.0;
+        period = (best + shift) * decimate;
+        result.hz = (float)(sampleRate / period);
+    }
+    // Two cycles (at least 2 ms so very high notes still read as a wave), or a fixed 20 ms view without a pitch.
+    const double span = jlimit(sampleRate * .002, count * .6, period > 0 ? period * 2 : sampleRate * .02);
+    const int latest = count - 2 - (int)std::ceil(span);
+    const int search = period > 0 ? (int)std::ceil(period) + 2 : (int)(sampleRate * .01);
+    double start = std::max(0, latest);
+    float steepest = 0;
+    for (int i = std::max(1, latest - search); i <= latest; ++i)
+        if (recent[i - 1] < 0 && recent[i] >= 0 && recent[i] - recent[i - 1] > steepest) {
+            steepest = recent[i] - recent[i - 1];
+            start = (i - 1) + (double)-recent[i - 1] / (double)(recent[i] - recent[i - 1]);
+        }
+    result.values.resize((size_t)points);
+    for (int k = 0; k < points; ++k) {
+        const auto position = start + span * k / (points - 1);
+        const auto index = std::min(count - 2, (int)position);
+        const auto fraction = (float)(position - index);
+        result.values[(size_t)k] = recent[index] + (recent[index + 1] - recent[index]) * fraction;
+    }
+    return result;
+}
+
 // ======================================================================
 //                               engine
 // ======================================================================

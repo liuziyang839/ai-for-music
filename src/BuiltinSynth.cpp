@@ -290,6 +290,11 @@ public:
         }
         renderTo(context.bufferNumSamples);
         if (!right) for (int i = 0; i < context.bufferNumSamples; ++i) left[i] = (left[i] + scratch[(size_t)i]) * .5f;
+        // The newest output, mono, for the window's oscilloscope (statistics -> synth::scopeTrace).
+        auto written = scopeWritten.load(std::memory_order_relaxed);
+        for (int i = 0; i < context.bufferNumSamples; ++i, ++written)
+            scopeRing[written & (scopeSize - 1)].store(right ? .5f * (left[i] + right[i]) : left[i], std::memory_order_relaxed);
+        scopeWritten.store(written, std::memory_order_release);
         for (int c = 2; c < buffer->getNumChannels(); ++c) buffer->clear(c, first, context.bufferNumSamples);
         voices.store(voiceEngine.activeVoices(), std::memory_order_relaxed);
         peak.store(voiceEngine.peak(), std::memory_order_relaxed);
@@ -349,6 +354,17 @@ public:
             shapes.add(shape);
         }
         for (const auto& value : envelopeLevels) envelopes.add(value.load(std::memory_order_relaxed));
+        juce::Array<var> scope;
+        double scopeHz = 0;
+        {
+            std::vector<float> recent(scopeSpan);
+            const auto end = scopeWritten.load(std::memory_order_acquire);
+            for (uint32_t i = 0; i < (uint32_t)scopeSpan; ++i)
+                recent[i] = scopeRing[(end - (uint32_t)scopeSpan + i) & (scopeSize - 1)].load(std::memory_order_relaxed);
+            const auto trace = synth::scopeTrace(recent.data(), scopeSpan, preparedRate.load(std::memory_order_relaxed), 192);
+            for (const auto value : trace.values) scope.add(std::round((double)value * 1000.0) / 1000.0);  // 3 decimals (in double, so JSON prints them short)
+            scopeHz = std::round((double)trace.hz * 10.0) / 10.0;
+        }
         for (size_t i = 0; i < lfoLevels.size(); ++i) {
             lfoValues.add(lfoLevels[i].load(std::memory_order_relaxed));
             lfoPhases.add(lfoPhase[i].load(std::memory_order_relaxed));
@@ -356,6 +372,7 @@ public:
         return object({{"instanceId", itemID.toString()}, {"type", getPluginType()}, {"sampleRate", preparedRate.load(std::memory_order_relaxed)},
             {"latencySamples", 0}, {"voices", voices.load(std::memory_order_relaxed)}, {"peak", peak.load(std::memory_order_relaxed)},
             {"envelopes", envelopes}, {"lfos", lfoValues}, {"lfoPhases", lfoPhases}, {"oscillatorShapes", shapes},
+            {"scope", scope}, {"scopeHz", scopeHz},
             {"userTables", userTables}, {"fxOrder", [this] {
                 juce::Array<var> ids;
                 for (const auto unit : fxOrder()) ids.add(String(synth::fxUnitId(unit)));
@@ -387,6 +404,10 @@ private:
     std::atomic<float> peak{0};
     std::array<std::atomic<float>, synth::envelopes> envelopeLevels{};
     std::array<std::atomic<float>, synth::lfos> lfoLevels{}, lfoPhase{};
+    static constexpr uint32_t scopeSize = 8192;  // power of two: the write index wraps with a mask
+    static constexpr int scopeSpan = 4096;       // newest samples handed to scopeTrace (it uses ~43 ms of them)
+    std::array<std::atomic<float>, scopeSize> scopeRing{};
+    std::atomic<uint32_t> scopeWritten{0};
     synth::UserTables current;
     std::vector<std::shared_ptr<const synth::UserWavetable>> retired;
     std::array<String, synth::oscillators> storedTables;

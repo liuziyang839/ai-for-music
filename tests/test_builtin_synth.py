@@ -489,6 +489,28 @@ def fx(synth, report):
     check(min(ratios) < -10, 'phaser cuts notches', report, deepest_db=float(min(ratios)))
 
 
+def scope(synth, report):
+    """The window's oscilloscope: pitch from the output, two cycles from a rising zero crossing, steady between calls."""
+    def trace(**request):
+        m, _ = synth.call(dict(type='afm_synth', mode='scope', **request))
+        return m['hz'], np.array(m['values'], dtype=float)
+    for shape, frequency, rate, tolerance in (('sine', 220.0, 48000, .01), ('saw', 110.0, 44100, .015), ('sine', 1000.0, 48000, .02),
+                                              ('saw', 55.0, 96000, .02)):
+        found, values = trace(shape=shape, hz=frequency, sampleRate=rate, count=4096)
+        check(abs(found / frequency - 1) < tolerance, f'scope finds the pitch of a {frequency:g} Hz {shape} at {rate} Hz', report, found=found)
+        rises = int(np.sum((values[:-1] < 0) & (values[1:] >= 0)))
+        check(len(values) == 192 and 1 <= rises <= 3, f'scope shows about two cycles ({shape} {frequency:g} Hz)', report, rises=rises)
+    _, first = trace(shape='sine', hz=220.0)
+    check(abs(first[0]) < .03 and first[3] > first[0], 'scope starts on a rising zero crossing', report, start=float(first[0]))
+    _, later = trace(shape='sine', hz=220.0, offset=37)
+    check(float(np.max(np.abs(first - later))) < .03, 'a held note stands still (same view 37 samples later)', report,
+          difference=float(np.max(np.abs(first - later))))
+    found, values = trace(shape='silence')
+    check(len(values) == 0 and found == 0, 'silence draws nothing', report, points=len(values))
+    found, values = trace(shape='noise')
+    check(len(values) == 192 and np.all(np.isfinite(values)), 'noise still draws a finite trace', report, hz=found)
+
+
 def stability(synth, report):
     for kind in range(11):
         y, meta = synth.render({'a.unison': 4, 'noise.on': 1, 'noise.level': 1, 'f1.type': kind, 'f1.cutoff': 20000 if kind % 2 else 20,
@@ -917,7 +939,7 @@ def design(synth, report):
 
 
 GROUPS = dict(specs=specs, presets=presets, oscillator=oscillator, wavetables=wavetables, lfoshapes=lfoshapes, audiorate=audiorate, tuning=tuning, mpe=mpe, filter=filter_, envelopes=envelopes, voices=voices, lfo=lfo,
-              fx=fx, quality=quality, fxchain=fxchain, design=design, stability=stability, cpu=cpu)
+              fx=fx, quality=quality, fxchain=fxchain, design=design, scope=scope, stability=stability, cpu=cpu)
 
 
 def main():

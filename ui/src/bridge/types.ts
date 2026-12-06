@@ -1599,6 +1599,9 @@ export interface BuiltinTelemetry {
   envelopes?: number[];
   lfos?: number[];
   lfoPhases?: number[];
+  /** afm_synth: the output, about two cycles from a rising zero crossing (empty when silent), and its detected pitch in Hz (0 = none). */
+  scope?: number[];
+  scopeHz?: number;
   /** afm_synth: one cycle per oscillator at its current table position and warp (absent from meter pushes). */
   oscillatorShapes?: number[][];
   /** afm_synth: name of each oscillator's custom wavetable, null when none is loaded. */

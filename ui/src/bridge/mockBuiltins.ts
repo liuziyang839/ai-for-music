@@ -256,7 +256,9 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
       value(`${k}.warpAmount`), 128));
     const phases = [0, 1, 2, 3].map((i) => (t * value(`lfo${i + 1}.rate`)) % 1);
     return { ...base, voices: 3, peak: .35 + .1 * Math.sin(t * 2), envelopes: [.8 + .1 * Math.sin(t), wobble(1), wobble(2)],
-      lfos: phases.map((phase) => Math.sin(phase * Math.PI * 2)), lfoPhases: phases, oscillatorShapes: shapes };
+      lfos: phases.map((phase) => Math.sin(phase * Math.PI * 2)), lfoPhases: phases, oscillatorShapes: shapes,
+      // Two cycles of oscillator A, breathing a little, stand in for the engine's live output.
+      scope: Array.from({ length: 192 }, (_, i) => (.45 + .12 * Math.sin(t * 1.3)) * shapes[0][Math.floor((i / 96) % 1 * 128)]), scopeHz: 220 };
   }
   const frequenciesHz = Array.from({ length: 256 }, (_, i) => 20 * Math.pow(1000, i / 255));
   const spectrum = {

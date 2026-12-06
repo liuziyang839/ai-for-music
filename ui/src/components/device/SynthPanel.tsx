@@ -178,17 +178,78 @@ function AmountSlider({ ctx, param }: { ctx: DeviceContext; param?: Param }) {
   </div>;
 }
 
-/** Curve stroke with a soft glow and a fill fading towards the baseline. */
+/** The synth's displays (window and dock alike) are printed like journal figures (Nature-style panels): paper
+ *  ground, thin ink strokes, a light flat fill, open markers, dotted grid, left/bottom axes, no glow. */
+function figure(g: CanvasRenderingContext2D) {
+  const element = (g as CanvasRenderingContext2D & { afmScope?: Element | null }).afmScope ?? g.canvas.parentElement;
+  return !!element?.closest(".synth-window-body, .synth-panel");
+}
+/** Is this canvas on a small reflective LCD (the preset screen's scope) rather than a paper figure panel? */
+function onLcd(g: CanvasRenderingContext2D) {
+  const element = (g as CanvasRenderingContext2D & { afmScope?: Element | null }).afmScope ?? g.canvas.parentElement;
+  return !!element?.closest(".synth-screen");
+}
+/** Reflective LCD: every dark segment casts a soft shadow onto the mirror backing behind the liquid crystal, down
+ *  and to the right. Canvas shadow offsets ignore the transform, so they are scaled by the device pixel ratio here. */
+function lcdShadow(g: CanvasRenderingContext2D, on = true) {
+  const k = g.getTransform().a || 1;
+  g.shadowColor = on ? paint(g, "--lcd-cast") : "transparent";
+  g.shadowOffsetX = k; g.shadowOffsetY = 1.2 * k; g.shadowBlur = .7 * k;
+}
+/** Every synth display draws through this: the CRT hook, and in the window a dotted grid by default (curves,
+ *  markers and axes switch back to solid lines themselves); on the preset LCD also the segment shadow. */
+function plot(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
+  return crt((g, w, h) => {
+    const printed = figure(g);
+    if (printed) { g.save(); g.setLineDash([1, 2.5]); g.lineWidth = 1; if (onLcd(g)) lcdShadow(g); }
+    draw(g, w, h);
+    if (printed) g.restore();
+    g.setLineDash([]);
+  });
+}
+/** Curve stroke: a soft glow in the docked panel, a crisp ink line in the window. */
 function glowStroke(g: CanvasRenderingContext2D, colour: string, width = 2) {
   g.save();
-  g.strokeStyle = colour; g.lineWidth = width; g.shadowColor = colour; g.shadowBlur = 6; g.lineJoin = "round";
+  g.setLineDash([]); g.strokeStyle = colour; g.lineJoin = "round"; g.lineCap = "round";
+  if (figure(g)) g.lineWidth = Math.max(1.2, width * .7);
+  else { g.lineWidth = width; g.shadowColor = colour; g.shadowBlur = 6; }
   g.stroke();
   g.restore();
 }
+/** Area under a curve: a fade towards the baseline in the docked panel, a flat 8-12 % tint in the window. */
 function fadeFill(g: CanvasRenderingContext2D, colour: string, top: number, bottom: number, alpha = .28) {
-  const gradient = g.createLinearGradient(0, top, 0, bottom);
-  gradient.addColorStop(0, colour); gradient.addColorStop(1, "transparent");
-  g.save(); g.globalAlpha = alpha; g.fillStyle = gradient; g.fill(); g.restore();
+  g.save();
+  if (figure(g)) { g.globalAlpha = alpha * .4; g.fillStyle = colour; }
+  else {
+    const gradient = g.createLinearGradient(0, top, 0, bottom);
+    gradient.addColorStop(0, colour); gradient.addColorStop(1, "transparent");
+    g.globalAlpha = alpha; g.fillStyle = gradient;
+  }
+  g.fill(); g.restore();
+}
+/** A point on a curve. Window: an open circle (solid = the value being edited or played, ringed in paper). */
+function marker(g: CanvasRenderingContext2D, x: number, y: number, colour: string, { r = 3.5, solid = false } = {}) {
+  g.save(); g.setLineDash([]);
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+  if (figure(g)) {
+    g.fillStyle = solid ? colour : paint(g, "--dev-display"); g.fill();
+    g.lineWidth = solid ? 1.5 : 1.2; g.strokeStyle = solid ? paint(g, "--dev-display") : colour; g.stroke();
+    if (solid) { g.beginPath(); g.arc(x, y, r + .9, 0, Math.PI * 2); g.lineWidth = .8; g.strokeStyle = colour; g.stroke(); }
+  } else { g.fillStyle = colour; g.shadowColor = colour; g.shadowBlur = 8; g.fill(); }
+  g.restore();
+}
+/** Left and bottom axes with ticks on the bottom one (window only). */
+function axes(g: CanvasRenderingContext2D, w: number, h: number, ticks: number[] = [], x0 = 0) {
+  if (!figure(g)) return;
+  g.save(); g.setLineDash([]); g.strokeStyle = paint(g, "--dev-ink"); g.globalAlpha = .6; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(Math.round(x0) + .5, 0); g.lineTo(Math.round(x0) + .5, h - .5); g.lineTo(w, h - .5); g.stroke();
+  for (const x of ticks) { g.beginPath(); g.moveTo(Math.round(x) + .5, h - .5); g.lineTo(Math.round(x) + .5, h - 4); g.stroke(); }
+  g.restore();
+}
+/** A thin dashed reference line (identity diagonal, cutoff, threshold). */
+function guide(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, colour: string, alpha = .5) {
+  g.save(); g.setLineDash([3, 3]); g.strokeStyle = colour; g.globalAlpha = alpha; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.restore();
 }
 
 // ---------------- oscillators ----------------
@@ -204,10 +265,36 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
   const hostShape = telemetry.oscillatorShapes?.[index];
   const shape = useMemo(() => drag.dragging || !hostShape?.length ? warpedShape(table, x, warp, amount, 128) : hostShape,
     [drag.dragging, hostShape, table, x, warp, amount]);
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, k);
     const rows = frames ?? [];
     const depth = Math.min(big ? 46 : 28, h * .36), skew = Math.min(big ? 70 : 40, w * .16);
+    if (figure(g)) {
+      // Ridgeline (joy plot) of the table: frames back to front, each hiding the ones behind it with paper, in thin
+      // ink; the sound being played (with warp) is drawn at the scan position in the oscillator's colour.
+      const paper = paint(g, "--dev-display"), ink = paint(g, "--dev-ink");
+      const row = (values: number[], t: number) => values.map((v, i): [number, number] =>
+        [t * skew + 4 + i / (values.length - 1) * (w - skew - 12), (1 - t) * depth + (h - depth) / 2 + 2 - v * (h - depth) * .3]);
+      const nearest = Math.round(x * Math.max(1, rows.length - 1));
+      g.setLineDash([]);
+      for (let f = rows.length - 1; f >= 0; f--) {
+        const t = f / Math.max(1, rows.length - 1), points = row(rows[f], t);
+        if (!tracePath(g, points)) continue;
+        g.lineTo(points[points.length - 1][0], h); g.lineTo(points[0][0], h); g.closePath(); g.fillStyle = paper; g.fill();
+        if (f === nearest || !tracePath(g, points)) continue;
+        g.strokeStyle = ink; g.globalAlpha = .28 + .32 * (1 - t); g.lineWidth = .8; g.stroke(); g.globalAlpha = 1;
+      }
+      const live = row(shape, x);
+      if (tracePath(g, live)) {
+        const base = (1 - x) * depth + (h - depth) / 2 + 2;
+        glowStroke(g, colour, 2.2);
+        g.lineTo(live[live.length - 1][0], base); g.lineTo(live[0][0], base); g.closePath(); fadeFill(g, colour, 0, h, .3);
+      }
+      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
+      g.fillText(`位置 ${Math.round(x * 100)}%`, w - 58, h - 5);
+      if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 18, 12);
+      return;
+    }
     // Stacked frames recede to the upper right; the ones near the scan position light up.
     rows.forEach((row, f) => {
       const t = f / Math.max(1, rows.length - 1), ox = t * skew, oy = (1 - t) * depth;
@@ -286,7 +373,7 @@ function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; ind
   const drag = useDisplayDrag(ctx);
   const cutoff = drag.view(p(`${k}.cutoff`)), resonance = drag.view(p(`${k}.resonance`));
   const type = choiceIndex(p(`${k}.type`)), fc = valueOf(cutoff, 1000), q = valueOf(resonance, .1);
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, "filter");
     const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - db / 30 * (h / 2 - 6);
     for (const f of [100, 1000, 10000]) {
@@ -296,9 +383,14 @@ function FilterCard({ ctx, p, index, big }: { ctx: DeviceContext; p: Lookup; ind
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(y(0)) + .5); g.lineTo(w, Math.round(y(0)) + .5); g.stroke();
     const points: [number, number][] = [];
     for (let i = 0; i <= 200; i++) { const f = logValue(i / 200, 20, 20000); points.push([x(f), Math.max(2, Math.min(h - 2, y(filterResponseDb(type, fc, q, f))))]); }
+    if (figure(g)) {
+      guide(g, x(fc), 0, x(fc), h, paint(g, "--dev-gr"), .7);
+      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
+      for (const db of [24, -24]) g.fillText(`${db > 0 ? "+" : ""}${db} dB`, 20, y(db) + 3);
+    }
     if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, h); g.lineTo(0, h); g.closePath(); fadeFill(g, colour, 0, h, .3); }
-    g.save(); g.fillStyle = colour; g.shadowColor = colour; g.shadowBlur = 8;
-    g.beginPath(); g.arc(x(fc), y(Math.min(24, filterResponseDb(type, fc, q, fc))), 4.5, 0, Math.PI * 2); g.fill(); g.restore();
+    axes(g, w, h, [100, 1000, 10000].map(x));
+    marker(g, x(fc), y(Math.min(24, filterResponseDb(type, fc, q, fc))), colour, { r: figure(g) ? 3.5 : 4.5, solid: true });
   }), { signature: () => [type, fc, q] });
   const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
     const cp = p(`${k}.cutoff`), rp = p(`${k}.resonance`); if (!cp || !rp) return;
@@ -336,15 +428,23 @@ function EnvelopeCard({ ctx, p, index, level, compact }: { ctx: DeviceContext; p
   const v = (id: string, fallback: number) => valueOf(p(`${k}.${id}`), fallback);
   const a = v("attack", 2), hd = v("hold", 0), d = v("decay", 300), s = v("sustain", 1), r = v("release", 150), c = v("curve", .5);
   const gate = Math.max(.25, (a + hd + d) / 1000 * 1.3);
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, "env");
     const points = envelopeCurve(a, hd, d, s, r, c, gate, 160), total = points[points.length - 1][0];
-    const X = (t: number) => t / total * (w - 8) + 4, Y = (l: number) => h - 6 - l * (h - 14);
+    // In the window the plot starts right of the panel letter.
+    const left = figure(g) ? 18 : 4;
+    const X = (t: number) => t / total * (w - left - 4) + left, Y = (l: number) => left > 4 ? h - 1.5 - l * (h - 10) : h - 6 - l * (h - 14);
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(gate), 0); g.lineTo(X(gate), h); g.stroke(); g.setLineDash([]);
     if (tracePath(g, points.map(([t, l]): [number, number] => [X(t), Y(l)]))) {
       glowStroke(g, colour); g.lineTo(X(total), Y(0)); g.lineTo(X(0), Y(0)); g.closePath(); fadeFill(g, colour, 0, h, .3);
     }
-    if (level > .001) { g.strokeStyle = paint(g, "--dev-gr"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, Y(level)); g.lineTo(w, Y(level)); g.stroke(); }
+    if (figure(g)) {
+      // Stage boundaries as open nodes: peak, end of hold, sustain, release.
+      axes(g, w, h, [], left);
+      const at = (seconds: number) => X(seconds);
+      for (const [t, l] of [[a / 1000, 1], [(a + hd) / 1000, 1], [(a + hd + d) / 1000, s], [gate, s]] as const) marker(g, at(t), Y(l), colour, { r: 2.6 });
+    }
+    if (level > .001) { g.save(); g.setLineDash([]); g.strokeStyle = paint(g, "--dev-gr"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, Y(level)); g.lineTo(w, Y(level)); g.stroke(); g.restore(); }
   }), { signature: () => [a, hd, d, s, r, c, level.toFixed(3)] });
   const colour = toneVar("env");
   return <Card title={index === 0 ? "包络 1 · 音量" : index === 1 ? "包络 2 · 滤波" : "包络 3"} ctx={ctx} tone="env" className={compact ? "env compact" : "env fixed"}>
@@ -374,19 +474,18 @@ function LfoCard({ ctx, p, index, value, phase, stored, tabs }: {
   const [draft, setDraft] = useState<CurvePoint[] | null>(null);
   const points = draft ?? (stored?.length ? stored : STARTER);
   const at = (x: number) => custom ? curveValue(points, x) : lfoValue(shape, Math.min(.9999, x));
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, "lfo");
     const Y = (v: number) => h / 2 - v * (h / 2 - 6);
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(h / 2) + .5); g.lineTo(w, Math.round(h / 2) + .5); g.stroke();
     if (tracePath(g, Array.from({ length: 241 }, (_, i): [number, number] => [i / 240 * w, Y(at(i / 240))]))) {
       glowStroke(g, colour); g.lineTo(w, h / 2); g.lineTo(0, h / 2); g.closePath(); fadeFill(g, colour, 0, h / 2, .2);
     }
-    if (custom) {
-      g.fillStyle = colour;
-      for (const [x, y] of points) { g.beginPath(); g.arc(x * w, Y(y), 3.5, 0, Math.PI * 2); g.fill(); }
+    if (custom) for (const [x, y] of points) {
+      if (figure(g)) marker(g, x * w, Y(y), colour, { r: 3 });
+      else { g.fillStyle = colour; g.beginPath(); g.arc(x * w, Y(y), 3.5, 0, Math.PI * 2); g.fill(); }
     }
-    g.save(); g.fillStyle = paint(g, "--dev-gr"); g.shadowColor = paint(g, "--dev-gr"); g.shadowBlur = 8;
-    g.beginPath(); g.arc(phase * w, Y(value), 4, 0, Math.PI * 2); g.fill(); g.restore();
+    marker(g, phase * w, Y(value), paint(g, "--dev-gr"), { r: figure(g) ? 3 : 4, solid: true });
   }), { signature: () => [shape, phase.toFixed(3), value.toFixed(3), JSON.stringify(points)] });
   const commit = (next: CurvePoint[]) => void cmd("plugin.synth_lfo_shape", { instanceId: ctx.plugin.id, lfo: index + 1,
     points: next.map(([x, y, bend = 0]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4, Math.round(bend * 1e4) / 1e4]) })
@@ -537,15 +636,17 @@ function EqCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: boolean 
   const v = (id: string, fallback: number) => valueOf(p(`eq.${id}`), fallback);
   const eq = { lowFreq: v("lowFreq", 120), lowGain: v("lowGain", 0), midFreq: v("midFreq", 1000), midGain: v("midGain", 0), midQ: v("midQ", .9),
     highFreq: v("highFreq", 6000), highGain: v("highGain", 0) };
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, "filter");
     const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - db / 20 * (h / 2 - 4);
     for (const f of [100, 1000, 10000]) { g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke(); }
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(y(0)) + .5); g.lineTo(w, Math.round(y(0)) + .5); g.stroke();
     const points = Array.from({ length: 161 }, (_, i): [number, number] => { const f = logValue(i / 160, 20, 20000); return [x(f), y(eqResponseDb(eq, f))]; });
     if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, y(0)); g.lineTo(0, y(0)); g.closePath(); fadeFill(g, colour, 0, h, .25); }
+    axes(g, w, h, [100, 1000, 10000].map(x));
     for (const [f, gain] of [[eq.lowFreq, eq.lowGain], [eq.midFreq, eq.midGain], [eq.highFreq, eq.highGain]] as const) {
-      g.fillStyle = colour; g.beginPath(); g.arc(x(f), y(gain / (f === eq.midFreq ? 1 : 2)), 3.5, 0, Math.PI * 2); g.fill();
+      if (figure(g)) marker(g, x(f), y(gain / (f === eq.midFreq ? 1 : 2)), colour);
+      else { g.fillStyle = colour; g.beginPath(); g.arc(x(f), y(gain / (f === eq.midFreq ? 1 : 2)), 3.5, 0, Math.PI * 2); g.fill(); }
     }
   }), { signature: () => Object.values(eq) });
   return <Card title="均衡" on={p("eq.on")} ctx={ctx} tone="filter" className={"fx-unit eq" + (big ? " big" : "")}>
@@ -564,16 +665,18 @@ function EqCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: boolean 
 
 function CompressorCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: boolean }) {
   const up = valueOf(p("comp.upward"), .7), down = valueOf(p("comp.downward"), 1), depth = valueOf(p("comp.depth"), .7);
-  const canvas = useCanvas(crt((g, w, h) => {
+  const canvas = useCanvas(plot((g, w, h) => {
     const colour = toneHex(g, "fx");
     const X = (db: number) => (db + 72) / 72 * w, Y = (db: number) => h - (db + 72) / 72 * h;
     for (const db of [-24, -36]) {
       g.strokeStyle = paint(g, "--dev-grid-strong"); g.setLineDash([2, 3]);
       g.beginPath(); g.moveTo(X(db), 0); g.lineTo(X(db), h); g.stroke(); g.setLineDash([]);
     }
-    g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.stroke();
+    if (figure(g)) guide(g, 0, h, w, 0, paint(g, "--dev-ink"), .35);  // identity: output = input
+    else { g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(0, h); g.lineTo(w, 0); g.stroke(); }
     const points = Array.from({ length: 145 }, (_, i): [number, number] => { const input = -72 + i * .5; return [X(input), Y(Math.max(-72, Math.min(0, ottCurveDb(input, up, down, depth))))]; });
     if (tracePath(g, points)) glowStroke(g, colour);
+    axes(g, w, h);
     g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText("输入 →", w - 40, h - 4); g.fillText("下压", X(-24) + 3, 10); g.fillText("上压", X(-36) - 26, 10);
   }), { signature: () => [up, down, depth] });
   return <Card title="多段压缩" on={p("comp.on")} ctx={ctx} tone="fx" className={"fx-unit comp" + (big ? " big" : "")}>
@@ -622,6 +725,14 @@ function FxPage({ ctx, p, telemetry, refresh, big }: { ctx: DeviceContext; p: Lo
 const softClip = (type: number, x: number) => type === 1 ? Math.max(-1, Math.min(1, x)) : type === 2 ? Math.sin(x * Math.PI / 2)
   : type === 3 ? Math.tanh(x + .2) - Math.tanh(.2) : Math.tanh(x);
 function fxDisplay(unit: FxUnit, v: (id: string, fallback: number) => number) {
+  const draw = fxPlot(unit, v);
+  // In the window the plot sits right of the panel letter, like a figure panel with its label outside the axes.
+  return (g: CanvasRenderingContext2D, w: number, h: number) => {
+    const inset = figure(g) ? 18 : 0;
+    g.save(); g.translate(inset, 0); draw(g, w - inset, h); g.restore();
+  };
+}
+function fxPlot(unit: FxUnit, v: (id: string, fallback: number) => number) {
   return (g: CanvasRenderingContext2D, w: number, h: number) => {
     const colour = paint(g, unit === "eq" ? "--synth-filter" : unit === "reverb" || unit === "delay" ? "--synth-b" : "--synth-fx");
     const grid = paint(g, "--dev-grid"), strong = paint(g, "--dev-grid-strong");
@@ -633,6 +744,22 @@ function fxDisplay(unit: FxUnit, v: (id: string, fallback: number) => number) {
     g.strokeStyle = grid; g.lineWidth = 1;
     for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(Math.round(w * i / 4) + .5, 0); g.lineTo(Math.round(w * i / 4) + .5, h); g.stroke(); }
     g.strokeStyle = strong; g.beginPath(); g.moveTo(0, Math.round(h / 2) + .5); g.lineTo(w, Math.round(h / 2) + .5); g.stroke();
+    const printed = figure(g);
+    // Transfer curves get the identity diagonal; time and frequency plots get axes.
+    if (printed && unit === "dist") guide(g, 0, h - 5, w, 5, paint(g, "--dev-ink"), .35);
+    else if (printed && unit === "comp") guide(g, 0, h, w, 0, paint(g, "--dev-ink"), .35);
+    if (printed && unit !== "dist" && unit !== "chorus") axes(g, w, h);
+    if (printed && unit === "delay") {
+      // Echo taps as stems (lollipops); ping-pong taps on the other side are open circles.
+      const feedback = v("delay.feedback", .35), pingPong = v("delay.pingPong", 1) >= .5;
+      for (let n = 0; n < 9; n++) {
+        const level = n === 0 ? 1 : feedback ** n, x = 8 + n * (w - 18) / 8, top = h - 2 - level * (h - 12);
+        g.save(); g.setLineDash([]); g.strokeStyle = colour; g.lineWidth = 1.2; g.globalAlpha = .4 + .6 * level;
+        g.beginPath(); g.moveTo(x, h - 1); g.lineTo(x, top); g.stroke(); g.restore();
+        marker(g, x, top, colour, { r: 2.6, solid: !(pingPong && n % 2) });
+      }
+      return;
+    }
     if (unit === "dist") {
       const type = Math.round(v("dist.type", 0)), gain = 10 ** (v("dist.drive", 12) / 20), mix = v("dist.mix", 1), comp = gain ** -.4;
       line(Array.from({ length: 121 }, (_, i): [number, number] => {
@@ -695,7 +822,7 @@ function FxDisplay({ unit, p }: { unit: FxUnit; p: Lookup }) {
     eq: ["eq.lowFreq", "eq.lowGain", "eq.midFreq", "eq.midGain", "eq.midQ", "eq.highFreq", "eq.highGain"],
     chorus: ["chorus.depth"], phaser: ["phaser.depth", "phaser.mix"], delay: ["delay.feedback", "delay.pingPong"],
     reverb: ["reverb.decay", "reverb.size"] }[unit];
-  const canvas = useCanvas(crt(fxDisplay(unit, v)), { signature: () => ids.map((id) => v(id, 0)) });
+  const canvas = useCanvas(plot(fxDisplay(unit, v)), { signature: () => ids.map((id) => v(id, 0)) });
   return <div className="dev-display synth-fx-row-display" aria-label={`${FX_UNITS[unit]} 显示`}><canvas ref={canvas} /></div>;
 }
 
@@ -902,6 +1029,36 @@ function MatchButton({ ctx, telemetry, refresh }: { ctx: DeviceContext; telemetr
   </button>;
 }
 
+const NOTE_LETTERS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+/** Live output on the preset LCD, like the oscilloscope on a hardware synth's screen. The engine sends about two
+ *  cycles of the output starting at the same rising zero crossing each time (BuiltinSynth.cpp scopeTrace), so a
+ *  held note stands still and a sweep or LFO visibly reshapes it; the detected pitch is printed in the corner. */
+function Scope({ trace, hz }: { trace?: number[]; hz?: number }) {
+  const canvas = useCanvas(plot((g, w, h) => {
+    // A printed strip on top for the pitch, the trace below it.
+    const ink = paint(g, "--dev-ink"), top = 13, half = (h - top - 2) / 2, centre = top + half, mid = Math.round(centre) + .5;
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+    g.strokeStyle = paint(g, "--dev-grid");
+    for (const f of [.25, .5, .75]) { g.beginPath(); g.moveTo(Math.round(f * w) + .5, top); g.lineTo(Math.round(f * w) + .5, h - 2); g.stroke(); }
+    const values = trace ?? [];
+    // Quiet signals are magnified up to 10 dB so a soft pad still shows its shape; louder ones are drawn true to level.
+    const peak = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0), gain = (half - 1) / Math.max(.3, peak);
+    const points: [number, number][] = values.length > 1
+      ? values.map((v, i) => [2 + i / (values.length - 1) * (w - 4), Math.max(top, Math.min(h - 1.5, centre - v * gain))])
+      : [[2, centre], [w - 2, centre]];
+    if (tracePath(g, points)) glowStroke(g, ink, 1.9);
+    g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
+    g.fillText("OUT", 2, 9);
+    if (hz && hz >= 20 && values.length > 1) {
+      const note = Math.round(69 + 12 * Math.log2(hz / 440));
+      g.textAlign = "right";
+      g.fillText(`${NOTE_LETTERS[(note % 12 + 12) % 12]}${Math.floor(note / 12) - 1} · ${hz < 1000 ? hz.toFixed(1) : (hz / 1000).toFixed(2) + "k"} Hz`, w - 3, 9);
+      g.textAlign = "left";
+    }
+  }), { signature: () => [trace, hz] });
+  return <div className="dev-display synth-scope" role="img" aria-label="输出波形（实时）"><canvas ref={canvas} /></div>;
+}
+
 /** Top bar of the synth window: brand plate, the amber preset screen (with voices and level), tools, macros, output. */
 function SynthHeader({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lookup; telemetry: BuiltinTelemetry; refresh: () => void }) {
   const voices = telemetry.voices ?? 0, peak = telemetry.peak ?? 0;
@@ -921,6 +1078,7 @@ function SynthHeader({ ctx, p, telemetry, refresh }: { ctx: DeviceContext; p: Lo
         </span>
         <span><b>{formatDb(peakDb)}</b> dB</span>
       </div>
+      <Scope trace={telemetry.scope} hz={telemetry.scopeHz} />
     </div>
     <div className="synth-tools">
       <button type="button" className="synth-tool" onClick={(event) => randomMenu(ctx, event)} title="受约束的随机音色：选择风格或只换一部分">
