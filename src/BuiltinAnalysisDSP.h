@@ -10,7 +10,7 @@ enum EqParameter { eqEnabled, eqType, eqFrequency, eqGain, eqQ, eqSlope, eqChann
 inline constexpr int eqBands = 8;
 inline constexpr int analysisFirst = eqBands * eqBandParameters;
 enum AnalysisParameter { fftSize = analysisFirst, averageMs, spectrumSlope, spectrumChannel, spectrumFreeze,
-                         spectrumSource, spectrumPeakHold, eqPhase, analysisParameterCount };
+                         spectrumSource, spectrumPeakHold, eqPhase, eqOutput, analysisParameterCount };
 using AnalysisValues = std::array<float, analysisParameterCount>;
 std::span<const ParameterSpec> analysisParameterSpecs(AnalysisKind);
 AnalysisValues analysisDefaultValues(AnalysisKind);

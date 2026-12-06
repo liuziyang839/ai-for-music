@@ -148,7 +148,7 @@ const spectralEq: Spec[] = [
     ];
   }),
   ...analysis(2),
-  ["phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"],
+  ["phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"], ["output", "输出增益", -24, 24, 0, 0, "dB"],
 ];
 const loudness: Spec[] = [["target", "目标响度", -30, 0, -14, 0, "LUFS"], ["running", "积分测量", 0, 1, 1, 1, "", "暂停|测量"]];
 const samplerSlot: Spec[] = [
@@ -289,7 +289,8 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
     const curve = responseHz.map(shape);
     const response = { frequenciesHz: responseHz, leftDb: curve, rightDb: curve, midDb: curve, sideDb: curve.map(() => 0),
       bands: bands as unknown as Record<string, number>[] };
-    return { ...base, fftFrames: Math.floor(t * 30), response, spectrum: { ...spectrum, channels: [
+    const outputDb = -24 + (values.output ?? .5) * 48;
+    return { ...base, fftFrames: Math.floor(t * 30), response, outputPeakDb: -9 + outputDb + 3 * Math.sin(t * 2.3), spectrum: { ...spectrum, channels: [
       { ...spectrum.channels[0], name: "输入前", averageDb: frequenciesHz.map((f) => pink(f, t, -2)) },
       { ...spectrum.channels[0], name: "输出后" }] } };
   }

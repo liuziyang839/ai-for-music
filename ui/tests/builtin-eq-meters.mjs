@@ -18,7 +18,8 @@ globalThis.requestAnimationFrame = (callback) => { globalThis.analysisFrames.set
 globalThis.cancelAnimationFrame = (id) => globalThis.analysisFrames.delete(id);
 const stubs = {
   react: `export const useState = (value) => [value, () => {}]; export const useRef = (value) => ({current:value});
-    export const useEffect = (effect) => globalThis.analysisEffects.push(effect);`,
+    export const useEffect = (effect) => globalThis.analysisEffects.push(effect); export const useLayoutEffect = () => {};`,
+  menu: `export const openMenu = (event, items) => { globalThis.analysisMenu = items; };`,
   jsx: `export const jsx = (type, props) => { if (props?.className?.startsWith("analysis-panel")) props.ref.current = globalThis.analysisElement;
     if (props?.className?.includes("eq-plot")) props.ref.current = {getBoundingClientRect:()=>({left:0,top:0,width:600,height:205})};
     return {type, props}; }; export const jsxs = jsx; export const Fragment = "fragment";`,
@@ -36,6 +37,7 @@ const result = await build({entryPoints:[fileURLToPath(new URL("../src/component
     builder.onResolve({filter:/^react\/jsx-runtime$/},()=>({path:"jsx",namespace:"analysis"}));
     builder.onResolve({filter:/\/store$/},()=>({path:"store",namespace:"analysis"}));
     builder.onResolve({filter:/\/lib\/canvas$/},()=>({path:"canvas",namespace:"analysis"}));
+    builder.onResolve({filter:/\/Menu$/},()=>({path:"menu",namespace:"analysis"}));
     builder.onLoad({filter:/.*/,namespace:"analysis"},(args)=>({contents:stubs[args.path]}));
   }}]});
 const module = {exports:{}};

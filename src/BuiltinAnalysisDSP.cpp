@@ -69,7 +69,8 @@ private:
     {"peakHold", "峰值保持", 0, 1, 1, 1, "", "关闭|保持"}
 const ParameterSpec eqSpecs[]{EQ_BAND(1, 60), EQ_BAND(2, 120), EQ_BAND(3, 250), EQ_BAND(4, 500),
     EQ_BAND(5, 1000), EQ_BAND(6, 2500), EQ_BAND(7, 6000), EQ_BAND(8, 12000), ANALYSIS_PARAMETERS(2),
-    {"phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"}};
+    {"phase", "相位模式", 0, 1, 0, 1, "", "最小相位|线性相位"},
+    {"output", "输出增益", -24, 24, 0, 0, "dB"}};
 const ParameterSpec spectrumSpecs[]{ANALYSIS_PARAMETERS(1)};
 const ParameterSpec loudnessSpecs[]{
     {"target", "目标响度", -30, 0, -14, 0, "LUFS"},

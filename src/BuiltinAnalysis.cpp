@@ -70,6 +70,15 @@ public:
                 for (int c = 0; c < 2; ++c) audio.copyFrom(c, 0, *buffer, std::min(c, buffer->getNumChannels()-1), first, frames);
                 if (linearPhase) linear->process(audio, frames);
                 else equaliser->process(audio, frames, settings);
+                // Output gain, ramped across the block so automation and knob moves never click.
+                const auto target = std::pow(10.0f, juce::jlimit(-24.0f, 24.0f, settings[(size_t)eqOutput]) / 20.0f);
+                if (outputGain < 0) outputGain = target;
+                if (outputGain != 1.0f || target != 1.0f)
+                    for (int c = 0; c < 2; ++c) audio.applyGainRamp(c, 0, frames, outputGain, target);
+                outputGain = target;
+                float peak = 0;
+                for (int c = 0; c < 2; ++c) peak = std::max(peak, audio.getMagnitude(c, 0, frames));
+                if (peak > outputPeak.load(std::memory_order_relaxed)) outputPeak.store(peak, std::memory_order_relaxed);
                 pipeline.process(buffer->getReadPointer(0, first), buffer->getReadPointer(std::min(1, buffer->getNumChannels()-1), first),
                     audio.getReadPointer(0), audio.getReadPointer(1), frames);
                 for (int c = 0; c < std::min(2, buffer->getNumChannels()); ++c) buffer->copyFrom(c, first, audio, c, 0, frames);
@@ -91,6 +100,9 @@ public:
         if (kind == AnalysisKind::equaliser) {
             result.getDynamicObject()->setProperty("response", response);
             result.getDynamicObject()->setProperty("phase", linearMode() ? "linear" : "minimum");
+            // Output peak since the last reading (after the output gain), for the level meter beside the figure.
+            const auto peak = outputPeak.exchange(0, std::memory_order_relaxed);
+            result.getDynamicObject()->setProperty("outputPeakDb", peak > 1.e-6f ? std::round(20 * std::log10(peak) * 10) / 10 : -120.0);
             result.getDynamicObject()->setProperty("latencySamples", roundToInt(getLatencySeconds() * (preparedRate > 0 ? preparedRate : 48000.0)));
             if (linearMode() && ignoredBands > 0) result.getDynamicObject()->setProperty("ignoredBands", ignoredBands);
             const auto learnt = pipeline.learned();
@@ -162,6 +174,8 @@ private:
     }
     std::unique_ptr<EqualiserDSP> equaliser;
     std::unique_ptr<LinearPhaseEQ> linear;
+    float outputGain = -1;                 // audio thread; -1 until the first block
+    std::atomic<float> outputPeak{0};      // written by the audio thread, read and cleared by statistics()
     std::optional<AnalysisValues> kernelValues;
     double lastLatency = 0;
     int ignoredBands = 0;

@@ -24,6 +24,7 @@ from pathlib import Path
 import shutil
 import struct
 import sys
+import time
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,6 +247,18 @@ def main():
         check(before > 1e-6 and float(np.sum(minimum[ONSET - 2000:ONSET - 2, 0] ** 2)) < 1e-9,
               'linear phase rings before the impulse, minimum phase does not', pre_energy=before)
         set_param('phase', 0)
+        # output gain (the window's right rail): +6 dB lifts the whole response, and the meter reads the output peak
+        set_param('output', 6)
+        louder = render(6)
+        lift = 20 * np.log10(np.max(np.abs(louder[:, 0])) / np.max(np.abs(minimum[:, 0])))
+        check(abs(lift - 6) < .1, 'the EQ output gain lifts the output by 6 dB', lift=lift)
+        edit('transport.seek', {'beat': 0})
+        edit('transport.play', {})
+        peak_db = wait_until(lambda: (t := read('plugin.telemetry', {'instanceId': eq}).get('outputPeakDb', -120)) > -30 and t or None,
+                             'The EQ output meter stayed silent')
+        edit('transport.stop', {})
+        check(-30 < peak_db <= 1, 'the EQ reports its output peak for the meter', peak_db=peak_db)
+        set_param('output', 0)
         edit('track.delete', {'trackId': click})
 
         # ---------------------------------------------------------------- match EQ
@@ -273,6 +286,9 @@ def main():
         # The 300 ms window has to fill with the tone (and only the tone) before the reading settles.
         meter = wait_until(lambda: (m := read('plugin.telemetry', {'instanceId': 'master'}).get('loudness')) and m.get('rmsDb', [-120])[0] > -14.6
                            and m.get('correlation', 0) < -.98 and m or None, 'Master loudness did not settle on the inverted tone', timeout=10)
+        # the first reading past the gate can still have a partly filled window: read again once it surely holds only the tone
+        time.sleep(.5)
+        meter = read('plugin.telemetry', {'instanceId': 'master'})['loudness']
         check(meter['correlation'] < -.98, 'inverted channels read -1 phase correlation', correlation=meter['correlation'])
         check(abs(meter['rmsDb'][0] - 20 * np.log10(.2)) < .3, 'a 0.2 sine reads -14 dB sine-calibrated RMS', rms=meter['rmsDb'])
         edit('transport.stop', {})

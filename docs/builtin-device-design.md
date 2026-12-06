@@ -78,7 +78,7 @@ groups, 16 panel padding when floating. Radius 4 px (host `--r`), displays 6 px.
 | Gate | level history with threshold + hysteresis band; drag threshold | 阈值 · 时间 · 侧链 |
 | Saturator | transfer curve with live dot; drag drive | 曲线 · 驱动 · 输出 |
 | Multiband | spectrum with draggable crossovers, per-band GR bars | per-band strip (下压/上压/增益/独奏/旁路) |
-| Spectral EQ | spectrum + EQ curve, band nodes | selected band strip + band list |
+| Spectral EQ | big figure (Pro-Q style workflow): spectrum, per-band contours, summed curve, numbered nodes, note keyboard strip; click empty space to add (ghost point shows where), drag, wheel Q, Alt audition, right-click menu | floating band panel (‹ › band, type, slope, channel, freq/gain/Q, solo, remove; a strip under the figure when docked) · output rail (meter, gain) · bottom bar (phase, analyser source, freeze, match EQ) |
 | Loudness | big M/S/I readouts, history graph, target | 目标 · 测量 |
 | Analyzer | spectrum with peak hold | 显示 |
 | Sampler | waveform with start/end/loop markers, ADSR graph | 播放 · 音量包络 · 滤波 · 力度 |

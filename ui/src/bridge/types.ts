@@ -1653,6 +1653,8 @@ export interface BuiltinTelemetry {
     correlation?: number; rmsDb?: [number, number] };
   /** Spectral equaliser: phase mode, its latency, and the match EQ learning state. */
   phase?: "minimum" | "linear"; ignoredBands?: number;
+  /** Spectral equaliser: output peak since the last reading (after the output gain), dBFS. */
+  outputPeakDb?: number;
   matchEq?: { learning: boolean; learnedSeconds: number };
   spectrum?: { fftSize: number; binWidthHz: number; frequenciesHz?: number[]; slopeDbPerOctave: number; channelMode: string;
     channels: { name: string; averageDb: number[]; peakHoldDb: number[]; peakFrequencyHz: number; peakLevelDbFS: number }[] };
