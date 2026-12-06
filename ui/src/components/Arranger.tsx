@@ -19,6 +19,7 @@ import { EditableText } from "./Controls";
 import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
 import * as batchEdit from "../lib/batchEdit";
+import { canPaste, clipboardKind, copySelectedClips, paste, pasteLabel } from "./EditClipboard";
 import { effectiveGrid, eventBeats, snapMove, snapPoint } from "../lib/snap";
 import { askText } from "./ProjectHub";
 import { expandGroups, onePerGroup, synthesizeBlocker } from "../lib/patterns";
@@ -1205,6 +1206,10 @@ export function Arranger() {
         { label: "智能速度…", icon: <I.Wave />, action: () => openSmartTempo(h.clip.id) },
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
+        { label: ids.length > 1 ? `复制 ${ids.length} 个片段` : "复制", kbd: "Ctrl+C", action: () => void copySelectedClips(false) },
+        { label: "剪切", kbd: "Ctrl+X", action: () => void copySelectedClips(true) },
+        { label: `${pasteLabel()}到这里`, disabled: !canPaste(), note: canPaste() ? undefined : "剪贴板是空的",
+          action: () => void paste({ trackId: h.track.id, beat: snapBeat(beat, snap, session) }) },
         ...(ids.length > 1 ? (() => {
           // Cross-track batch: every action is one host request and one undo step.
           const located = batchEdit.selectedClips(st.session, ids);
@@ -1243,6 +1248,8 @@ export function Arranger() {
     const t = tracks[rowIndexAt(y)];
     openMenu(e, [
       ...(t && !isMixTrack(t.kind) && !t.frozen ? [
+        ...(canPaste() && (clipboardKind() !== "notes" || t.kind === "instrument") ? [{ label: `${pasteLabel()}到这里`, kbd: "Ctrl+V", note: clipboardKind() === "notes" ? "会新建一个 MIDI 片段" : undefined,
+          action: () => void paste({ trackId: t.id, beat: snapBeat(beat, snap, session) }) }] : []),
         ...(t.kind === "instrument" ? [{ label: "新建 MIDI 片段", icon: <I.Midi />, action: () => createClipAt(t, barAt(beat, session).start) }] : []),
         { label: "导入音频到这里…", icon: <I.Wave />, action: () => importAudio(t.id, snapBeat(beat, snap || 1, session, true)) },
         { sep: true } as MenuItem,

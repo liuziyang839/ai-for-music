@@ -1703,3 +1703,44 @@
 /* a group's controls sit centred in the height left under its title, so tall plates have no empty band at the bottom */
 .device.builtin.fx-device .dev-controls > .dev-group > .dev-group-title { margin-bottom: auto; }
 .device.builtin.fx-device .dev-controls > .dev-group > :last-child:not(.dev-group-title) { margin-bottom: auto; }
+
+/* ---------- generic parameter panel (third-party plugins, the "参数" list of built-ins) ----------
+   The effects' plastic: a search well and raised group keys on top, one moulded card of ivory-cap knobs per page
+   (two rows), and a pager under it. The chosen key and page follow the shared --sel-* rule. */
+.device .gp { display: flex; flex-direction: column; gap: 5px; padding: 0 6px 6px; min-width: 0; flex: 1; min-height: 0; }
+.device .gp-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.device .gp-search { position: relative; display: flex; align-items: center; flex: none; width: 150px; height: 22px; color: var(--text-3); }
+.device .gp-search > svg { position: absolute; left: 7px; pointer-events: none; }
+.device .gp-search .input { width: 100%; height: 22px; padding: 0 20px 0 23px; font-size: 11px; border-radius: 11px; }
+.device .gp-clear { position: absolute; right: 4px; width: 16px; height: 16px; border: 0; border-radius: 50%; padding: 0; line-height: 14px;
+  background: transparent; color: var(--text-3); cursor: pointer; font-size: 13px; }
+.device .gp-clear:hover { background: var(--hover); color: var(--text); }
+.device .gp-keys { display: flex; gap: 2px; padding: 2px; min-width: 0; width: 0; flex: 1 1 0; overflow-x: auto; scrollbar-width: none; border-radius: 6px;
+  background: var(--inset); box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.device .gp-keys::-webkit-scrollbar { display: none; }
+.device .gp-keys button { flex: none; display: inline-flex; align-items: baseline; gap: 4px; height: 18px; padding: 0 7px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-3); font: 500 10.5px var(--font); cursor: pointer; white-space: nowrap; }
+.device .gp-keys button small { font: 9px var(--mono); color: var(--text-3); opacity: .8; }
+.device .gp-keys button:hover { color: var(--text); background: var(--hover); }
+.device .gp-keys button[aria-selected="true"] { background: var(--sel-bg); box-shadow: var(--sel-shadow); color: var(--text); font-weight: 700; }
+.device .gp-keys button[aria-selected="true"] small { color: var(--text-2); }
+.device .gp-card { gap: 2px; padding: 5px 6px 4px; border-radius: 8px; min-height: 0;
+  background: var(--grain, none), linear-gradient(180deg, #fcf8ee, #f2ecdc);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px color-mix(in srgb, var(--text) 15%, transparent); }
+.device .gp-card .dev-group-title { display: flex; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.device .gp-card .dev-group-title small { font: 9px var(--mono); color: var(--text-3); letter-spacing: 0; }
+.device .gp-grid { display: grid; grid-template-columns: repeat(var(--gp-cols, 8), 64px); grid-auto-rows: 64px; gap: 0 2px; justify-content: start; }
+.device .gp-tile { position: relative; width: 64px; height: 64px; justify-content: flex-start; gap: 2px; padding: 3px 1px 0; }
+.device .gp-tile .label, .device .gp-tile .value { max-width: 62px; }
+.device .gp-tile .value { font-size: 9.5px; color: var(--text-2); }
+.device .gp-tile .gp-choice { width: 60px; height: 32px; font-size: 10px; padding: 0 4px; }
+.device .gp-pin { position: absolute; top: 3px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.device .gp-empty { grid-column: 1 / -1; display: grid; place-items: center; height: 128px; color: var(--text-3); font-size: 11.5px; }
+.device .gp-pager { display: flex; align-items: center; gap: 4px; justify-content: center; height: 20px; color: var(--text-3); }
+.device .gp-dots { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--inset); box-shadow: inset 0 1px 2px rgba(70,55,30,.16); }
+.device .gp-dots button { min-width: 18px; height: 15px; padding: 0 4px; border: 0; border-radius: 3px; background: transparent; color: var(--text-3);
+  font: 9.5px var(--mono); cursor: pointer; }
+.device .gp-dots button:hover { color: var(--text); background: var(--hover); }
+.device .gp-dots button[aria-selected="true"] { background: var(--sel-bg); box-shadow: var(--sel-shadow); color: var(--text); font-weight: 700; }
+.device .gp-slider { flex: 1; max-width: 220px; height: 14px; accent-color: var(--sol-ink, var(--text-2)); }
+.device .gp-page { font: 10px var(--mono); min-width: 44px; text-align: center; }

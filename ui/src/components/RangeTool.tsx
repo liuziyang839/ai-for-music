@@ -4,6 +4,7 @@ import { snapBeat } from "../lib/music";
 import { cmd, transportRef, useStore } from "../store";
 import * as I from "./Icons";
 import type { MenuItem } from "./Menu";
+import { clipboardKind, setClipboard } from "./EditClipboard";
 
 export type TimeRange = { startBeat: number; endBeat: number; trackIds: string[] };
 
@@ -24,8 +25,8 @@ export async function rangeDelete(close = false) {
     if (close) useStore.getState().set({ timeRange: null });
   }
 }
-export async function rangeCut() { const r = range(); if (r && await cmd("range.cut", { range: payload(r) })) toast(`已剪切 ${bars(r)}`); }
-export async function rangeCopy() { const r = range(); if (r && await cmd("range.copy", { range: payload(r) })) toast(`已复制 ${bars(r)}，到目标位置按 Ctrl+V 粘贴`); }
+export async function rangeCut() { const r = range(); if (r && await cmd("range.cut", { range: payload(r) })) { setClipboard({ kind: "range" }); toast(`已剪切 ${bars(r)}`); } }
+export async function rangeCopy() { const r = range(); if (r && await cmd("range.copy", { range: payload(r) })) { setClipboard({ kind: "range" }); toast(`已复制 ${bars(r)}，到目标位置按 Ctrl+V 粘贴`); } }
 export async function rangeSplit() { const r = range(); if (r && await cmd("range.split", { range: payload(r) })) toast("已在范围两端拆分片段"); }
 export async function rangeInsertSilence() {
   const r = range(); if (!r) return;
@@ -78,7 +79,8 @@ export function rangeKey(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | 
   if ((k === "delete" || k === "backspace") && !ctrl) return () => void rangeDelete(e.shiftKey);
   if (ctrl && k === "x") return () => void rangeCut();
   if (ctrl && k === "c") return () => void rangeCopy();
-  if (ctrl && k === "v") return () => void rangePaste(e.shiftKey);
+  // Notes or clips copied after the range was copied paste as themselves (App handles them).
+  if (ctrl && k === "v" && (e.shiftKey || clipboardKind() === "range" || clipboardKind() === null)) return () => void rangePaste(e.shiftKey);
   if (ctrl && k === "d") return () => void rangeDuplicate();
   if (ctrl && e.shiftKey && (e.code === "Space" || k === " ")) return () => void rangeInsertSilence();
   if (!ctrl && !e.altKey && k === "s") return () => void rangeSplit();

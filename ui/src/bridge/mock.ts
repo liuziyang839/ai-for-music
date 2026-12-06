@@ -1228,6 +1228,34 @@ export function createMockBackend(): Backend {
     "drum.rack_get": (p: any) => s.tracks.find(t => t.id === p.trackId)?.drumRack,
   });
   Object.assign(write, library.write, song.write);
+  // batch.apply: ordered edit commands as one undo step, all-or-nothing, with "$ref:<step>.<path>" results (Batch.cpp).
+  write["batch.apply"] = (p) => {
+    const steps = p.steps as { method: string; params?: Record<string, unknown> }[];
+    if (!Array.isArray(steps) || !steps.length) throw new Error("steps must be an array of 1 to 20000 commands");
+    const results: unknown[] = [];
+    const resolve = (v: unknown): unknown => {
+      if (typeof v === "string" && v.startsWith("$$ref:")) return v.slice(1);
+      if (typeof v === "string" && v.startsWith("$ref:")) {
+        const [step, ...path] = v.slice(5).split(".");
+        return path.reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], results[Number(step)]);
+      }
+      if (Array.isArray(v)) return v.map(resolve);
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolve(x)]));
+      return v;
+    };
+    const backup = clone(s);
+    try {
+      steps.forEach((step, i) => {
+        const h = write[step.method];
+        if (!h || step.method === "batch.apply") throw new Error(`Batch step ${i}: ${step.method} is not allowed in batch.apply`);
+        results.push(h(resolve(step.params ?? {})) ?? true);
+      });
+    } catch (e) {
+      s = backup;
+      throw e;
+    }
+    return { count: steps.length, results };
+  };
   const noUndo = new Set(["logical.preset_save", "logical.preset_delete", "audio.set", "audio.test_tone", "project.new", "project.open", "project.save", "transport.play", "transport.stop", "transport.toggle", "transport.seek", "transport.record", "plugin.editor", "plugins.scan", "plugins.scan_folder", "render.start", "render.stems", "jobs.cancel", "cue.listen", "render.cue"]);
 
   function exec(method: string, params: any, expectedRevision?: number): Response {

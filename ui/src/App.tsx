@@ -12,6 +12,7 @@ import { ChordMidiDialog } from "./components/ChordMidi";
 import { ArrangeDialog } from "./components/ArrangeFromChords";
 import { openShortcuts, ShortcutsDialog } from "./components/Shortcuts";
 import { rangeKey } from "./components/RangeTool";
+import { copySelectedClips, paste } from "./components/EditClipboard";
 import { applyKeymap, COMMANDS, effectiveKey, loadBindings } from "./lib/keymap";
 import { openSampleLibrary, useBrowserPage } from "./components/SampleLibrary";
 import { PluginIsolationSuggestion, PluginProcesses } from "./components/PluginIsolation";
@@ -380,6 +381,9 @@ function useShortcuts() {
       if (ctrl && k === "s") return go(save);
       const onRange = rangeKey(e);
       if (onRange) return go(onRange);
+      // Clips in the arrangement (the piano roll takes these keys for notes after a click inside it).
+      if (ctrl && !e.altKey && !e.shiftKey && (k === "c" || k === "x") && st.selectedClipIds.length) return go(() => void copySelectedClips(k === "x"));
+      if (ctrl && !e.altKey && !e.shiftKey && k === "v") return go(() => void paste());
       if (ctrl && e.shiftKey && k === "o") return go(() => openHub());
       if (ctrl && k === "o") return go(openProject);
       if (ctrl && k === "n") return go(() => openNewProject());

@@ -32,7 +32,7 @@ import { EPianoPanel, EPianoWindow, EPIANO_WIDTH } from "./device/EPianoPanel";
 import { OrganPanel, OrganWindow, ORGAN_WIDTH } from "./device/OrganPanel";
 import { PhysModPanel, PhysModWindow, PHYSMOD_WIDTH } from "./device/PhysModPanel";
 import type { DeviceContext } from "./device/kit";
-import { Select } from "./Select";
+import { GenericParams, genericParamsWidth } from "./device/GenericParams";
 
 export interface Param { id: string; name: string; label?: string; normalized: number; text: string; macroId?: string; modulatorIds?: string[]; automated?: boolean;
   minimum?: number; maximum?: number; choices?: string[]; defaultValue?: number; step?: number; unit?: string }
@@ -119,20 +119,10 @@ function BuiltinMeter({ plugin, params }: { plugin: Plugin; params: Param[] }) {
   </div>;
 }
 
-/** Generic parameter knob for plugins without a custom panel; shows the live modulation ring. */
-function ParamKnob({ p, x, load, set }: { p: Plugin; x: Param; load: () => unknown; set: (x: Param, v: number) => Promise<void> }) {
-  const modulated = useStore((s) => s.modulation[`${p.id}:${x.id}`]);
-  return <Knob live={{ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id }, onSettled: async () => { await load(); } }}
-    automated={x.automated} value={x.normalized} min={0} max={1} size={34} disabled={!!x.macroId} modulated={modulated}
-    onCommit={(v) => set(x, v)} />;
-}
-
 /** Instrument windows have no separate title bar: the device header is the drag handle and carries the close button. */
 type WindowHead = { drag: (event: React.PointerEvent<HTMLDivElement>) => void; close: React.ReactNode };
 function Device({ p, trackId, context, detached = false, head }: { p: Plugin; trackId: string; context?: BranchContext; detached?: boolean; head?: WindowHead }) {
   const [params, setParams] = useState<Param[]>([]);
-  const [page, setPage] = useState(0);
-  const [q, setQ] = useState("");
   const [samplerSlot, selectSamplerSlot] = useState(0);
   const busy = useRef(false);
   const fault = pluginFaultLabel(p);
@@ -149,10 +139,7 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
   const sampler = isSamplerType(p.builtinType);
   const visible = sampler ? params.filter((entry) => !/^p\d+\./.test(entry.id)
     || entry.id.startsWith(`p${samplerSlot + 1}.`) && !entry.id.endsWith(".mode")) : params;
-  const filtered = q ? visible.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : visible;
   const perPage = sampler ? 32 : context ? 8 : PAGE;
-  const pages = Math.max(1, Math.ceil(filtered.length / perPage));
-  const shown = filtered.slice(page * perPage, page * perPage + perPage);
   const set = async (param: Param, normalized: number) => {
     busy.current = true;
     setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, normalized } : x)));
@@ -160,7 +147,6 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
     busy.current = false;
     if (r) setParams((ps) => ps.map((x) => (x.id === param.id ? { ...x, ...r } : x)));
   };
-  const cols = sampler ? 8 : Math.max(2, Math.min(perPage / 2, Math.ceil(shown.length / 2)));
   const canOpen = p.hasEditor && p.ready && !p.error && !fault;
   const pitchTune = p.builtinType === "afm_pitch_tune";
   const synthesizer = p.builtinType === "afm_synth";
@@ -175,7 +161,8 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
   const designed = dynamics && !allParams && p.ready && !p.error && !fault;
   /** Designed analysis panels carry their own controls; the raw list is one click away. */
   const hideGrid = designed || ((analysis || sampler) && !allParams && p.ready && !p.error && !fault);
-  const paramMenu = (e: React.MouseEvent, x: Param) => openMenu(e, [
+  const paramMenu = (e: React.MouseEvent, x: Param, extra: MenuItem[] = []) => openMenu(e, [
+    ...extra,
     x.macroId
       ? { label: "打开对应宏控", action: () => openTrackMacros(trackId, x.macroId) }
       : { label: "映射到新宏…", action: () => openTrackMacros(trackId, undefined,
@@ -194,13 +181,15 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
   const instrument = synthesizer || multisampler || drummer || pianist || organist || modeller;
   // Effect windows are drawn at the docked design width and zoomed as a whole (FloatingBuiltin), so both share one width.
   const dockedWidth = dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : drummer ? DRUMSYNTH_WIDTH : pianist ? EPIANO_WIDTH : organist ? ORGAN_WIDTH : modeller ? PHYSMOD_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
-    : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
+    : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : genericParamsWidth(perPage, visible.length);
   const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : drummer && !allParams ? DRUMSYNTH_WIDTH : pianist && !allParams ? EPIANO_WIDTH : organist && !allParams ? ORGAN_WIDTH : modeller && !allParams ? PHYSMOD_WIDTH : instrument || pitchTune ? "100%" : dockedWidth) : dockedWidth;
   // Effects never clip a control: the design width is a minimum, and the device grows if its controls need more.
   const effect = !!p.builtinType && (isDynamicsType(p.builtinType) || analysis) && !pitchTune;
+  // Third-party plugins wear the same plastic as the built-in effects (generic parameter panel).
+  const generic = !p.builtinType;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (effect ? " fx-device" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist || organist || modeller ? " analysis-device" : "") + (p.enabled ? "" : " off")}
-      style={effect && typeof width === "number" ? { width: "max-content", minWidth: width } : { width }}>
+    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (effect ? " fx-device" : "") + (generic ? " builtin fx-device generic-device" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist || organist || modeller ? " analysis-device" : "") + (p.enabled ? "" : " off")}
+      style={(effect || generic) && typeof width === "number" ? { width: "max-content", minWidth: width } : { width }}>
       <div className={"dhead" + (head ? " window-head" : "")}
         onPointerDown={head ? (event) => { if (!(event.target as HTMLElement).closest("button, select, input")) head.drag(event); } : undefined}>
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
@@ -232,43 +221,20 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
       </div>
       <PluginFault plugin={p} />
       {sampler && <SamplerPanel plugin={p} trackId={trackId} params={params} slot={samplerSlot} reload={load} setParameter={set} menu={paramMenu}
-        select={(slot) => { selectSamplerSlot(slot); setPage(0); }} />}
+        select={selectSamplerSlot} />}
       {designed && <BuiltinPanel ctx={ctx} params={params} detached={detached} />}
       {p.builtinType && !sampler && !synthesizer && !multisampler && !drummer && !pianist && !organist && !modeller && !designed && (isAnalysisType(p.builtinType)
-        ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} menu={paramMenu} selectBand={(band) => setPage(Math.floor(band * 8 / perPage))} />
+        ? <BuiltinAnalysis plugin={p} params={params} setParameter={set} reload={load} menu={paramMenu} selectBand={() => undefined} />
         : <BuiltinMeter plugin={p} params={params} />)}
       {!context && <SidechainPicker plugin={p} trackId={trackId} />}
       {(p.outputBuses?.length ?? 0) > 1 && <div className="device-sidechain">
         <button className="btn small" onClick={() => openInstrumentOutputs(p.id)}><I.Chain size={12} />多输出</button>
         <span>{p.outputBuses?.filter((bus) => bus.enabled).length} 个输出已启用</span>
       </div>}
-      {!hideGrid && <><div className="dbody" style={{ gridTemplateColumns: `repeat(${cols}, 64px)`, gridAutoFlow: "row", gridTemplateRows: "unset" }}>
-        {!p.ready && !p.error && !fault && <div className="empty">加载中…</div>}
-        {p.error && !fault && <div className="empty" style={{ color: "var(--rec)" }}>{p.error}</div>}
-        {!fault && shown.map((x) => (
-          <div key={x.id} className="param" title={`${x.name}：${x.text}（双击归零 · 右键自动化）`}
-            onContextMenu={(e) => paramMenu(e, x)}>
-            {x.choices?.length ? <Select className="input builtin-choice" aria-label={x.name} disabled={!!x.macroId}
-              data-midi-target={JSON.stringify({ method: "plugin.parameter_set", params: { instanceId: p.id, parameterId: x.id } })}
-              value={Math.round(x.normalized * (x.choices.length - 1))}
-              onChange={(e) => void set(x, Number(e.target.value) / Math.max(1, x.choices!.length - 1))}>
-              {x.choices.map((option, index) => <option value={index} key={option}>{option}</option>)}
-            </Select> : <ParamKnob p={p} x={x} load={load} set={set} />}
-            <span className="pn">{sampler ? x.name.replace(/^第 \d+ 垫 /, "") : x.name}</span>
-            <span className="pv">{x.macroId ? "宏控 · " : ""}{x.text}{x.label && !x.text.includes(x.label) ? " " + x.label : ""}</span>
-          </div>
-        ))}
-        {p.ready && !p.error && !params.length && <div className="empty">点击“打开界面”进入插件窗口</div>}
-      </div>
-      {visible.length > perPage || q ? (
-        <div className="dfoot">
-          <input className="input" style={{ height: 20, width: 110, fontSize: 11 }} placeholder="搜索参数" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} onKeyDown={(e) => e.stopPropagation()} />
-          <span className="label">{filtered.length} 个参数</span>
-          <button className="btn flat icon small" disabled={page === 0} onClick={() => setPage(page - 1)}>‹</button>
-          <span className="label">{page + 1}/{pages}</span>
-          <button className="btn flat icon small" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>›</button>
-        </div>
-      ) : null}</>}
+      {!hideGrid && !fault && <GenericParams key={sampler ? `slot${samplerSlot}` : "all"} plugin={p} params={visible} perPage={perPage} set={set} reload={load}
+        menu={paramMenu} rename={sampler ? (name) => name.replace(/^第 \d+ 垫 /, "") : undefined}
+        empty={!p.ready && !p.error ? "加载中…" : p.error ? <span style={{ color: "var(--rec)" }}>{p.error}</span>
+          : !params.length ? "点击“打开界面”进入插件窗口" : undefined} />}
     </div>
   );
 }

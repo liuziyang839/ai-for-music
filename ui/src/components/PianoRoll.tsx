@@ -19,6 +19,8 @@ import { ArticulationLane } from "./Articulations";
 import { applyMidiTool, MidiScaleControls, MidiToolsButton, midiToolItems, openMidiTools } from "./MidiTools";
 import { openLogicalEditor } from "./LogicalEditor";
 import { Select } from "./Select";
+import { copyNotes, noteClipboard, pasteNotes, pianoRollFocused, takePendingSelection } from "./EditClipboard";
+import { copyNotes as notesToClipboard, copyOrigin, placeNotes } from "../lib/clipboard";
 
 const key = (n: Note) => `${n.pitch}@${n.startBeat.toFixed(4)}`;
 
@@ -679,7 +681,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
           v.current.selected = new Set([key(h.n)]);
           setSelected(v.current.selected);
         }
-        openMenu(e, midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices()));
+        openMenu(e, [...clipboardItems(h ? undefined : Math.max(0, localSnap(x2b(x), grid, true))),
+          ...midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices())]);
         return;
       }
       // FL-style: right click deletes the note under the cursor.
@@ -687,7 +690,8 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
         const sel = v.current.selected.has(key(h.n)) ? v.current.selected : new Set([key(h.n)]);
         commit(notes.filter((n) => !sel.has(key(n))), []);
       }
-      if (!h) openMenu(e, midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices()));
+      if (!h) openMenu(e, [...clipboardItems(Math.max(0, localSnap(x2b(x), grid, true))),
+        ...midiToolItems(clip, openedClipIds.length ? openedClipIds : [clip.id], selectedIndices())]);
       return;
     }
     if (tool === "erase") {
@@ -908,6 +912,14 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
       const sel = v.current.selected;
       const ns = v.current.notes;
       const selNotes = ns.filter((n) => sel.has(key(n)));
+      // Ctrl+C / X / V act on notes once the last click was in the roll; otherwise the arrangement takes them.
+      const mod = e.ctrlKey || e.metaKey, ck = e.key.toLowerCase();
+      if (mod && !e.altKey && pianoRollFocused() && ((ck === "c" || ck === "x") && !e.shiftKey && selNotes.length || ck === "v" && noteClipboard())) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (ck === "v") pasteHere();
+        else copySelection(ck === "x");
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selNotes.length) {
         e.preventDefault(); e.stopImmediatePropagation();
         commit(ns.filter((n) => !sel.has(key(n))), []);
@@ -944,6 +956,43 @@ const Editor = memo(function Editor({ track, clip, toolbar, scene }: { track: Tr
     void applyMidiTool("midi.quantize", { clipId: clip.id, grid: v.current.grid, ...(v.current.grid === 4 ? { gridType: "bar" } : {}), ...(indices.length ? { noteIndices: indices } : {}) });
   };
   const selectedIndices = () => v.current.notes.flatMap((n, i) => v.current.selected.has(key(n)) ? [i] : []);
+
+  // clipboard: copies keep timing relative to the selection start floored to the grid; pastes go to the playhead
+  // inside this clip (or the clicked beat from the menu, or the clip start), growing the clip to a bar end if needed
+  const clipUnit = () => v.current.grid === 4 ? beatsPerBar(session, clip.startBeat) : v.current.grid;
+  const copySelection = (cut: boolean) => {
+    const chosen = v.current.notes.filter((n) => v.current.selected.has(key(n)));
+    if (!chosen.length) return;
+    copyNotes(notesToClipboard(chosen, copyOrigin(chosen, clipUnit()), clipUnit(), clip.id), cut);
+    if (cut) commit(v.current.notes.filter((n) => !v.current.selected.has(key(n))), []);
+  };
+  const pasteHere = (beat?: number) => {
+    const board = noteClipboard();
+    if (!board) return;
+    if (linked) return void commit(v.current.notes);
+    if (scene) {
+      const head = playhead();
+      const at = beat ?? (head >= 0 && head < clip.lengthBeats ? localSnap(head, grid) : 0);
+      const placed = placeNotes(v.current.notes, board, at);
+      return void commit(placed.notes, placed.pasted);
+    }
+    void pasteNotes({ into: clip, ...(beat !== undefined ? { trackId: track.id, beat: clip.startBeat + beat } : {}) });
+  };
+  const clipboardItems = (beat?: number): MenuItem[] => {
+    const board = noteClipboard();
+    const count = v.current.selected.size;
+    return [
+      { label: count ? `复制 ${count} 个音符` : "复制", kbd: "Ctrl+C", disabled: !count, action: () => copySelection(false) },
+      { label: count ? `剪切 ${count} 个音符` : "剪切", kbd: "Ctrl+X", disabled: !count || linked, action: () => copySelection(true) },
+      { label: board ? `粘贴 ${board.notes.length} 个音符${beat !== undefined ? "到这里" : ""}` : "粘贴", kbd: beat !== undefined ? undefined : "Ctrl+V",
+        disabled: !board || linked, note: board ? undefined : "先在任意 MIDI 片段里复制音符", action: () => pasteHere(beat) },
+      { sep: true },
+    ];
+  };
+  useEffect(() => {
+    const keys = takePendingSelection(clip.id, notes);
+    if (keys) setSelected(keys);
+  }, [clip.id, notes]);
 
   const grooveMenu = (e: React.MouseEvent) => {
     const indices = notes.flatMap((note, i) => selected.has(key(note)) ? [i] : []);

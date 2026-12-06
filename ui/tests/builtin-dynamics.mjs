@@ -56,7 +56,8 @@ assert.deepEqual(globalThis.builtinTestState.floatingBuiltinIds, [plugin.id]);
 const source = readFileSync(new URL("../src/components/Devices.tsx", import.meta.url), "utf8");
 assert.match(source, /backend\.on\("afm_meters"/);
 assert.match(source, /gainReductionDb\[band\]/);
-assert.match(source, /data-midi-target=/);
+// MIDI learn on generic choice parameters lives in the shared generic parameter panel.
+assert.match(readFileSync(new URL("../src/components/device/GenericParams.tsx", import.meta.url), "utf8"), /data-midi-target=/);
 assert.match(source, /plugin\.parameter_set/);
 assert.match(source, /dragPointer\(event/);
 assert.match(source, /floatingBuiltinIds\.filter/);
