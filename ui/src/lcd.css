@@ -8,6 +8,10 @@
 .topbar .lcd .cell { flex-shrink: 0; justify-content: center; padding: 4px 13px 2px; }
 .topbar .lcd .big, .topbar .lcd .small { white-space: nowrap; }
 .topbar .lcd .small { margin-top: 4px; }
+/* Equal margins at both ends: the position readout sizes to its digits (a fixed min-width centred "1. 1. 1"
+   and left a wide blank on the left); first and last cells get the same outer padding. */
+.topbar .lcd .position-cell.bars { min-width: 0; padding-left: 16px; }
+.topbar .lcd .cell:last-child { padding-right: 16px; }
 
 /* Width-aware collapsing, least important first. */
 .topbar.fit-1 .lcd .position-cell.time { display: none; }

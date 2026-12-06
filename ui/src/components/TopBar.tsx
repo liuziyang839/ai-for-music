@@ -59,7 +59,9 @@ function Position() {
         if (counting) bbt.current.textContent = `预备  ${t.countIn!.remainingBeats}`;
         else {
           const [bar, beat, six] = formatBBT(t.positionBeats, s).split(".");
-          bbt.current.textContent = `${bar.padStart(3, " ")}. ${beat}. ${six}`;
+          // No leading-space padding: it left a blank gap on the LCD's left edge. The cell's min-width keeps
+          // the readout steady for bars 1-99 (lcd.css); longer bar numbers widen it slightly.
+          bbt.current.textContent = `${bar}. ${beat}. ${six}`;
         }
       }
       if (time.current) time.current.textContent = formatTime(t.positionSeconds);
