@@ -22,16 +22,24 @@ var runDynamics(const var& request) {
     const auto kind = kindFor(request["type"].toString());
     auto values = defaultValues(kind);
     const auto specs = parameterSpecs(kind);
-    if (auto* parameters = request["parameters"].getDynamicObject())
-        for (const auto& item : parameters->getProperties()) {
-            bool found = false;
-            for (size_t i = 0; i < specs.size(); ++i) if (item.name.toString() == specs[i].id) {
-                const auto value = (float)item.value;
-                check(std::isfinite(value) && value >= specs[i].minimum && value <= specs[i].maximum, "Parameter out of range");
-                values[i] = value; found = true;
+    const auto apply = [&](const var& parameterSet) {
+        if (auto* parameters = parameterSet.getDynamicObject())
+            for (const auto& item : parameters->getProperties()) {
+                bool found = false;
+                for (size_t i = 0; i < specs.size(); ++i) if (item.name.toString() == specs[i].id) {
+                    const auto value = (float)item.value;
+                    check(std::isfinite(value) && value >= specs[i].minimum && value <= specs[i].maximum, "Parameter out of range");
+                    values[i] = value; found = true;
+                }
+                check(found, "Unknown parameter " + item.name.toString());
             }
-            check(found, "Unknown parameter " + item.name.toString());
-        }
+    };
+    apply(request["parameters"]);
+    // Optional "changes": [{"frame": n, "parameters": {...}}], applied at the first block that starts at or after n.
+    std::vector<std::pair<int, var>> changes;
+    if (const auto* list = request["changes"].getArray())
+        for (const auto& change : *list) changes.emplace_back((int)change["frame"], change["parameters"]);
+    size_t nextChange = 0;
     const double rate = request.getProperty("sampleRate", 48000.0);
     const int blockSize = request.getProperty("blockSize", 128);
     check(rate >= 8000 && rate <= 192000 && blockSize > 0 && blockSize <= 8192, "Invalid processing configuration");
@@ -63,6 +71,7 @@ var runDynamics(const var& request) {
     std::array<float, 4> reduction{}, upward{};
     for (int offset = 0; offset < frames; offset += blockSize) {
         const int count = std::min(blockSize, frames - offset);
+        while (nextChange < changes.size() && changes[nextChange].first <= offset) apply(changes[nextChange++].second);
         for (int i = 0; i < count; ++i) for (int c = 0; c < 2; ++c) {
             programme.setSample(c, i, input[(offset + i) * 4 + c]);
             key.setSample(c, i, input[(offset + i) * 4 + c + 2]);

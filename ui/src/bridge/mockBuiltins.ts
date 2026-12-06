@@ -48,6 +48,9 @@ const reverb: Spec[] = [
   ["predelay", "预延迟", 0, 250, 20, 0, "ms"], ["size", "空间大小", 0, 1, .5], ["decay", "衰减时间", .1, 20, 2, 0, "s"],
   ["damping", "高频衰减", 0, 1, .5], ["lowCut", "湿声低切", 20, 1000, 100, 0, "Hz"], ["highCut", "湿声高切", 1000, 20000, 12000, 0, "Hz"],
   ["modulation", "调制", 0, 1, .3], ["width", "宽度", 0, 1, 1], ["mix", "干湿比", 0, 1, .25],
+  ["type", "空间类型", 0, 3, 0, 1, "", "大厅|房间|混响室|板式"], ["early", "早期反射", 0, 1, 0], ["diffusion", "扩散", 0, 1, .8],
+  ["bassMultiplier", "低频倍率", .5, 2.5, 1, 0, "x"], ["crossover", "低频分频", 80, 1000, 300, 0, "Hz"],
+  ["freeze", "冻结", 0, 1, 0, 1, "", "关闭|开启"], ["duck", "闪避", 0, 24, 0, 0, "dB"],
 ];
 const delay: Spec[] = [
   ["time", "时间", 1, 2000, 375, 0, "ms"], ["sync", "同步速度", 0, 1, 1, 1, "", "关闭|开启"],
@@ -229,7 +232,12 @@ export function mockBuiltinTelemetry(type: string, instanceId: string, values: R
   if (type === "afm_limiter") return { ...base, gainReductionDb: [Math.max(0, 7 * wobble(0) ** 3 - .4 + .8 * Math.sin(t * 9) ** 8)] };
   if (type === "afm_gate") return { ...base, gainReductionDb: [Math.sin(t * 2.1) > .3 ? 0 : 80 * Math.min(1, (.3 - Math.sin(t * 2.1)) * 4)] };
   if (type === "afm_multiband") return { ...base, gainReductionDb: [0, 1, 2, 3].map((k) => 8 * wobble(k) ** 2), upwardGainDb: [0, 1, 2, 3].map((k) => 3 * wobble(k + 4)) };
-  if (type === "afm_saturator" || type === "afm_reverb" || type === "afm_modulation" || type === "afm_utility"
+  if (type === "afm_reverb") {
+    const spec = reverb.find((x) => x[0] === "duck")!;
+    const duck = (values.duck ?? 0) * spec[3];
+    return { ...base, gainReductionDb: [duck * Math.max(0, Math.sin(t * 1.1)) ** 2] };
+  }
+  if (type === "afm_saturator" || type === "afm_modulation" || type === "afm_utility"
     || type === "afm_amp" || type === "afm_tape" || type === "afm_lofi") return base;
   if (type === "afm_convolution") return { ...base, latencySamples: 256, impulseSeconds: 2.1,
     impulseEnvelopeDb: Array.from({ length: 200 }, (_, i) => Math.max(-90, -i * .42 - 2 * Math.abs(Math.sin(i * 1.7)))) } as BuiltinTelemetry;

@@ -84,3 +84,16 @@ groups, 16 panel padding when floating. Radius 4 px (host `--r`), displays 6 px.
 | Sampler | waveform with start/end/loop markers, ADSR graph | 播放 · 音量包络 · 滤波 · 力度 |
 | Drum machine | pad grid + step lane | selected pad strip |
 | Pitch editor | note blobs on piano grid (existing) | tool bar restyled with Segmented/DeviceKnob |
+| Reverb | energy-time figure (early-reflection stems on a broken time axis, mid / bass / treble decay); decay-vs-frequency figure (drag: crossover x, bass multiplier y) | 空间（类型 · 大小 · 预延迟 · 早期反射 · 扩散） · 衰减（时间 · 高频 · 低频倍率 · 分频） · 湿声 · 输出（干湿比 · 闪避表 · 冻结） |
+
+## Effect windows and the dock (2026-12-06)
+
+- Every built-in effect (`.fx-device`) wears the Solarized-plastic look in the dock and in its window alike: plastic
+  module, inset plate, paper figure displays, LCD readouts and meters (device.css, last block).
+- The window is the device itself at its docked design width, zoomed as a whole: the corner grip scales everything
+  (per-type scale in `afm.effectWindowScale.<type>`; double-click the grip to fit again), so a bigger window never
+  leaves empty space and a smaller one never pushes a knob off its card. The device header is the drag handle.
+- The design width is a minimum: an effect grows to `max-content` if its controls need more, so nothing clips.
+- Selected states follow the shared `--sel-*` rule: a raised light key with bold ink text. No underline, no side bar,
+  no coloured strip along the top of a card or display (a reduction edge is drawn only while reducing).
+- Group contents sit centred in the height under the group title, so tall plates have no empty band.

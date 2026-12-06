@@ -5,8 +5,8 @@ import { useCanvas } from "../../lib/canvas";
 import type { PanelProps } from "./DynamicsPanels";
 import { useDisplayDrag } from "./gesture";
 import { latencyText, useHistory } from "./history";
-import { DeviceKnob, Group, logPosition, logValue, normalize, paramMap, Readout, Segmented, Toggle, valueOf } from "./kit";
-import { FONT_AXIS, token, tracePath } from "./theme";
+import { DeviceKnob, Group, logPosition, logValue, MeterBar, normalize, paramMap, Readout, Segmented, Toggle, valueOf } from "./kit";
+import { drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 
 /** Mirrors CompressorDSP::staticGainDb in src/BuiltinMixingDSP.cpp. */
 export function compressorGainDb(level: number, threshold: number, ratio: number, knee: number) {
@@ -228,56 +228,157 @@ export function ImagerPanel({ ctx, params, telemetry }: PanelProps) {
 }
 
 // ---------------- reverb ----------------
-export function ReverbPanel({ ctx, params }: PanelProps) {
+/** Mirrors the early-reflection taps and room types in src/BuiltinMixingDSP.cpp (ReverbDSP). */
+const EARLY_TAPS: [number, number][][] = [
+  [[7.1, .84], [11.9, -.72], [17.3, .63], [23.8, -.55], [31.6, .47], [41.2, -.4], [52.9, .33], [67.4, -.27]],
+  [[8.3, -.8], [13.1, .7], [19.6, -.6], [26.2, .52], [35.0, -.45], [44.7, .38], [57.3, -.31], [71.9, .25]],
+];
+const EARLY_NORM = .63;
+const TYPE_LINE_SCALE = [1, .5, .72, .6], TYPE_EARLY_SCALE = [1, .35, .6, .16];
+const REVERB_TYPES = ["大厅", "房间", "混响室", "板式"];
+/** RT60 at `frequency` of a mean-length FDN line: low shelf (bass multiplier) x one-pole absorption, as the DSP sets them. */
+export function reverbRt60(frequency: number, decay: number, damping: number, bass: number, crossover: number, scale: number, rate = 48000) {
+  const length = 51 * scale * .001 * rate;  // mean of the eight line lengths, samples
+  const passGain = (rt: number) => 10 ** (-3 * length / (Math.max(.05, rt) * rate));
+  const low = passGain(decay), high = passGain(Math.max(.05, decay * (1 - .92 * damping)));
+  const shelf = passGain(decay * bass) / low;
+  const pole = (low - high) / (low + high), b = low * (1 - pole);
+  const w = 2 * Math.PI * frequency / rate;
+  const absorb = b / Math.hypot(1 - pole * Math.cos(w), pole * Math.sin(w));
+  const a = 1 - Math.exp(-2 * Math.PI * crossover / rate);  // one-pole low-pass of the shelf
+  const lpRe = a * (1 - (1 - a) * Math.cos(w)), lpIm = -a * (1 - a) * Math.sin(w), lpDen = (1 - (1 - a) * Math.cos(w)) ** 2 + ((1 - a) * Math.sin(w)) ** 2;
+  const gain = Math.hypot(1 + (shelf - 1) * lpRe / lpDen, (shelf - 1) * lpIm / lpDen) * absorb;
+  return -3 * length / (rate * Math.log10(Math.min(.999999, gain)));
+}
+
+export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
   const p = paramMap(params);
   const drag = useDisplayDrag(ctx);
-  const decay = drag.view(p("decay"));
+  const decay = drag.view(p("decay")), bassParam = drag.view(p("bassMultiplier")), crossoverParam = drag.view(p("crossover"));
   const rt = valueOf(decay, 2), predelay = valueOf(p("predelay"), 20) / 1000, damping = valueOf(p("damping"), .5);
-  const rtHigh = Math.max(.05, rt * (1 - .92 * damping));
-  const canvas = useCanvas((g, w, h) => {
-    // Energy decay in dB: -60 dB at the decay time (low end) and at the damped high-frequency time.
-    const span = Math.max(1, predelay + rt * 1.2), top = 12, plot = h - top - 16;
-    const x = (s: number) => s / span * w, y = (db: number) => top + Math.min(1, -db / 72) * plot;
+  const bass = valueOf(bassParam, 1), crossover = valueOf(crossoverParam, 300), size = valueOf(p("size"), .5);
+  const type = Math.max(0, Math.min(3, Math.round(valueOf(p("type"), 0)))), early = valueOf(p("early"), 0);
+  const frozen = valueOf(p("freeze"), 0) >= .5, lowCut = valueOf(p("lowCut"), 100), highCut = valueOf(p("highCut"), 12000);
+  const rtHigh = Math.max(.05, rt * (1 - .92 * damping)), rtBass = rt * bass;
+  const duckDb = Math.max(0, telemetry?.gainReductionDb?.[0] ?? 0);
+  const earlyScale = (.6 + .8 * size) * TYPE_EARLY_SCALE[type];
+  // a: energy-time figure. Early reflections as stems (dB of each tap), then the tail at the mid, bass and treble decay.
+  const timeCanvas = useCanvas((g, w, h) => {
+    const longest = frozen ? 3 : Math.max(rt, rtBass);
+    // Broken time axis: the first 120 ms after the pre-delay get a quarter of the width so the reflections read
+    // as separate stems; a dashed line marks the break.
+    const span = Math.max(.4, predelay + longest * 1.15), top = 14, plot = h - top - 16, left = 6;
+    const near = Math.min(span, predelay + .12), split = left + (w - left - 4) * (early > .001 ? .28 : near / span);
+    const x = (s: number) => s <= near ? left + s / near * (split - left) : split + (s - near) / Math.max(1e-6, span - near) * (w - 4 - split);
+    const y = (db: number) => top + Math.min(1, -db / 72) * plot;
     for (const db of [0, -20, -40, -60]) {
       g.strokeStyle = token(db === -60 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(`${db} dB`, 4, y(db) - 3);
+      g.beginPath(); g.moveTo(left, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
+      // dB labels on the right: the reflections stand at the left
+      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); if (db) g.fillText(`${db} dB`, w - g.measureText(`${db} dB`).width - 4, y(db) - 3);
     }
-    g.fillText(`${span.toFixed(1)} s`, w - 34, h - 4);
-    const curve = (time: number) => {
-      const points: [number, number][] = [[0, y(-72)], [x(predelay), y(-72)], [x(predelay), y(0)]];
-      for (let i = 1; i <= 120; i++) { const s = i / 120 * (span - predelay); points.push([x(predelay + s), y(-60 * s / time)]); }
+    g.fillText(`${span.toFixed(span < 2 ? 2 : 1)} s`, w - 38, h - 4);
+    if (early > .001) {
+      g.fillText(`${Math.round(near * 1000)} ms`, split + 3, h - 4);
+      g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([2, 3]);
+      g.beginPath(); g.moveTo(Math.round(split) + .5, top); g.lineTo(Math.round(split) + .5, h - 14); g.stroke(); g.setLineDash([]);
+    }
+    const tail = (time: number): [number, number][] => {
+      const points: [number, number][] = [[x(predelay), y(-72)], [x(predelay), y(0)]];
+      for (let i = 1; i <= 160; i++) { const s = (i / 160) ** 2 * (span - predelay); points.push([x(predelay + s), y(frozen ? -60 * s / 40 : -60 * s / time)]); }
       return points;
     };
-    const low = curve(rt);
+    const mid = tail(rt);
     g.fillStyle = token("--dev-curve-fill");
-    if (tracePath(g, [...low, [w, y(-72)]])) g.fill();
+    if (tracePath(g, [...mid, [w, y(-72)]])) g.fill();
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
-    if (tracePath(g, low)) g.stroke();
-    g.setLineDash([3, 3]); g.lineWidth = 1.5;
-    if (tracePath(g, curve(rtHigh))) g.stroke();
-    g.setLineDash([]);
-  }, { signature: () => [rt, predelay, rtHigh] });
+    if (tracePath(g, mid)) g.stroke();
+    if (!frozen) {
+      g.lineWidth = 1.4; g.setLineDash([3, 3]);
+      if (tracePath(g, tail(rtHigh))) g.stroke();
+      if (Math.abs(bass - 1) > .02) { g.setLineDash([1, 2.5]); if (tracePath(g, tail(rtBass))) g.stroke(); }
+      g.setLineDash([]);
+    }
+    if (early > .001) {
+      for (const side of [0, 1]) for (const [ms, gain] of EARLY_TAPS[side]) {
+        const at = x(predelay + ms * earlyScale / 1000), level = 20 * Math.log10(Math.abs(gain) * early * EARLY_NORM * 2.2);
+        // stems: left taps solid markers, right taps open markers (journal style, ink not colour)
+        g.strokeStyle = token("--dev-curve"); g.lineWidth = 1; g.globalAlpha = .75;
+        g.beginPath(); g.moveTo(Math.round(at) + .5, y(-72)); g.lineTo(Math.round(at) + .5, y(level)); g.stroke();
+        g.globalAlpha = 1; g.fillStyle = side ? token("--dev-display") : token("--dev-curve");
+        g.beginPath(); g.arc(at, y(level), 2.2, 0, Math.PI * 2); g.fill(); g.stroke();
+      }
+    }
+  }, { signature: () => [rt, rtHigh, rtBass, predelay, early, earlyScale, frozen] });
+  // b: decay against frequency. The shaded ends are cut by the wet filters.
+  const lineScale = (.35 + 1.3 * size) * TYPE_LINE_SCALE[type];
+  const fx = (f: number, w: number) => 4 + logPosition(f, 20, 20000) * (w - 8);
+  const frequencyCanvas = useCanvas((g, w, h) => {
+    const curve: [number, number][] = [];
+    let longest = .1;
+    for (let i = 0; i <= 160; i++) {
+      const f = 20 * 1000 ** (i / 160), value = frozen ? 40 : reverbRt60(f, rt, damping, bass, crossover, lineScale);
+      longest = Math.max(longest, value); curve.push([f, value]);
+    }
+    const top = frozen ? 50 : Math.max(1, Math.ceil(longest * 1.15 * 2) / 2), plotTop = 24, plot = h - plotTop - 16;
+    const y = (s: number) => plotTop + (1 - Math.min(1, s / top)) * plot;
+    const rows = [0, .25, .5, .75, 1].map((k) => ({ y: y(top * k), label: k ? `${(top * k).toFixed(top * k < 10 ? 1 : 0)} s` : undefined, strong: !k }));
+    drawFrequencyGrid(g, w, h, (f) => fx(f, w), 20000, rows);
+    g.fillStyle = token("--dev-grid"); g.globalAlpha = .9;
+    g.fillRect(0, 0, fx(lowCut, w), h - 14); g.fillRect(fx(highCut, w), 0, w - fx(highCut, w), h - 14); g.globalAlpha = 1;
+    const points = curve.map(([f, s]): [number, number] => [fx(f, w), y(Math.min(top, s))]);
+    g.fillStyle = token("--dev-curve-fill");
+    if (tracePath(g, [[fx(20, w), y(0)], ...points, [fx(20000, w), y(0)]])) g.fill();
+    g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
+    if (tracePath(g, points)) g.stroke();
+    const at = Math.round(fx(crossover, w)) + .5;
+    g.strokeStyle = token("--dev-axis"); g.lineWidth = 1; g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(at, plotTop); g.lineTo(at, h - 14); g.stroke(); g.setLineDash([]);
+  }, { signature: () => [rt, damping, bass, crossover, lineScale, lowCut, highCut, frozen] });
   const dragDecay = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("decay"); if (!param) return;
     const width = event.currentTarget.getBoundingClientRect().width, start = logPosition(valueOf(param), .1, 20);
     drag.begin(event, [param], (dx, _dy, fine) => [normalize(param, logValue(start + dx / width * (fine ? .2 : 1), .1, 20))]);
   };
-  return <div className="dev-body">
-    <div className="dev-display drag-x" onPointerDown={dragDecay} aria-label="混响衰减曲线，左右拖动调整衰减时间；虚线为高频衰减">
-      <canvas ref={canvas} />
-      <span className="dev-tag">RT60 {rt.toFixed(2)} s · 高频 {rtHigh.toFixed(2)} s</span>
+  const dragBass = (event: React.PointerEvent<HTMLDivElement>) => {
+    const cross = p("crossover"), multiplier = p("bassMultiplier"); if (!cross || !multiplier) return;
+    const rect = event.currentTarget.getBoundingClientRect(), from = logPosition(valueOf(cross), 80, 1000), level = valueOf(multiplier);
+    drag.begin(event, [cross, multiplier], (dx, dy, fine) => {
+      const k = fine ? .2 : 1;
+      return [normalize(cross, logValue(from + dx / rect.width * 3.4 * k, 80, 1000)), normalize(multiplier, level - dy / rect.height * 2 * k)];
+    });
+  };
+  const typeParam = p("type");
+  return <div className="dev-body reverb-body">
+    <div className="dev-display drag-x reverb-time" onPointerDown={dragDecay} aria-label="混响能量随时间的衰减：竖线为早期反射，实线为中频衰减，虚线为高频，点线为低频；左右拖动调整衰减时间">
+      <canvas ref={timeCanvas} />
+      <span className="dev-tag" style={{ left: "auto", right: 8 }}>{frozen ? "冻结 · 尾音保持" : `RT60 ${rt.toFixed(2)} s · 低频 ${rtBass.toFixed(2)} s · 高频 ${rtHigh.toFixed(2)} s`}</span>
     </div>
-    <div className="dev-controls">
-      <Group title="衰减"><div className="dev-row"><DeviceKnob ctx={ctx} param={decay} label="时间" scale="log" size="l" />
-        <DeviceKnob ctx={ctx} param={p("damping")} label="高频" size="s" /></div></Group>
-      <Group title="空间"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("size")} label="大小" size="s" />
-        <DeviceKnob ctx={ctx} param={p("predelay")} label="预延迟" size="s" />
-        <DeviceKnob ctx={ctx} param={p("modulation")} label="调制" size="s" /></div></Group>
-      <Group title="湿声"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("lowCut")} label="低切" scale="log" size="s" />
-        <DeviceKnob ctx={ctx} param={p("highCut")} label="高切" scale="log" size="s" />
-        <DeviceKnob ctx={ctx} param={p("width")} label="宽度" size="s" /></div></Group>
-      <Group title="输出"><DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="l" /></Group>
+    <div className="dev-display reverb-frequency" style={{ cursor: "move" }} onPointerDown={dragBass}
+      aria-label="各频率的衰减时间；左右拖动调整低频分频点，上下拖动调整低频倍率">
+      <canvas ref={frequencyCanvas} />
+      <span className="dev-tag">低频 ×{bass.toFixed(2)} · 分频 {Math.round(crossover)} Hz</span>
+    </div>
+    <div className="dev-controls reverb-controls">
+      <Group title="空间"><div className="reverb-stack">
+        <Segmented ctx={ctx} param={typeParam} labels={REVERB_TYPES} ariaLabel="空间类型" />
+        <div className="dev-row"><DeviceKnob ctx={ctx} param={p("size")} label="大小" size="s" />
+          <DeviceKnob ctx={ctx} param={p("predelay")} label="预延迟" size="s" /></div>
+        <div className="dev-row"><DeviceKnob ctx={ctx} param={p("early")} label="早期反射" size="s" />
+          <DeviceKnob ctx={ctx} param={p("diffusion")} label="扩散" size="s" /></div>
+      </div></Group>
+      <Group title="衰减"><div className="reverb-stack"><div className="dev-row"><DeviceKnob ctx={ctx} param={decay} label="时间" scale="log" size="l" />
+        <DeviceKnob ctx={ctx} param={p("damping")} label="高频衰减" size="s" /></div>
+        <div className="dev-row"><DeviceKnob ctx={ctx} param={bassParam} label="低频倍率" size="s" />
+          <DeviceKnob ctx={ctx} param={crossoverParam} label="低频分频" scale="log" size="s" /></div></div></Group>
+      <Group title="湿声"><div className="reverb-stack"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("lowCut")} label="低切" scale="log" size="s" />
+        <DeviceKnob ctx={ctx} param={p("highCut")} label="高切" scale="log" size="s" /></div>
+        <div className="dev-row"><DeviceKnob ctx={ctx} param={p("modulation")} label="调制" size="s" />
+          <DeviceKnob ctx={ctx} param={p("width")} label="宽度" size="s" /></div></div></Group>
+      <Group title="输出"><div className="reverb-stack"><div className="dev-row"><DeviceKnob ctx={ctx} param={p("mix")} label="干湿比" size="l" />
+        <MeterBar value={duckDb} range={24} gr label="闪避" ariaLabel="闪避衰减" height={74} /></div>
+        <div className="dev-row" style={{ alignItems: "center" }}><DeviceKnob ctx={ctx} param={p("duck")} label="闪避" size="s" />
+          <Toggle ctx={ctx} param={p("freeze")} label="冻结" /></div></div></Group>
     </div>
   </div>;
 }

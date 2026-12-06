@@ -35,7 +35,7 @@ class DSP:
         self.directory.mkdir(parents=True)
         self.index = 0
 
-    def run(self, kind, audio, parameters=None, sidechain=None, block=128):
+    def run(self, kind, audio, parameters=None, sidechain=None, block=128, changes=None):
         self.index += 1
         prefix = self.directory / str(self.index)
         audio = np.asarray(audio, dtype=np.float32)
@@ -47,6 +47,8 @@ class DSP:
         np.column_stack([audio, key]).astype('<f4').tofile(prefix.with_suffix('.input'))
         request = dict(type=kind, parameters=parameters or {}, sampleRate=RATE, blockSize=block,
                        input=str(prefix.with_suffix('.input')), output=str(prefix.with_suffix('.output')))
+        if changes:
+            request['changes'] = [dict(frame=int(frame), parameters=values) for frame, values in changes]
         prefix.with_suffix('.json').write_text(json.dumps(request), encoding='utf8')
         result = subprocess.run([str(FIXTURE), str(prefix.with_suffix('.json'))], cwd=ROOT, capture_output=True,
                                 text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -282,6 +284,80 @@ def reverb(dsp, report):
     a, _ = dsp.run('afm_reverb', music, dict(decay=3, modulation=.7), block=128)
     b, _ = dsp.run('afm_reverb', music, dict(decay=3, modulation=.7), block=37)
     check(np.max(np.abs(a - b)) < 1e-5, 'block-size independent', report, max_difference=float(np.max(np.abs(a - b))))
+    reverb_extended(dsp, report, flat)
+
+
+def reverb_extended(dsp, report, flat):
+    """Room types, early reflections, diffusion, bass decay, freeze and ducking (added 2026-12-06)."""
+    # Every type keeps the decay time (the absorption follows each line's length).
+    for kind, name in enumerate(['hall', 'room', 'chamber', 'plate']):
+        impulse = np.zeros(int(3.7 * RATE)); impulse[0] = 1
+        y, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=2, type=kind))
+        mid = band_rt60(y[:, 0] + y[:, 1], 100, 1000)
+        check(abs(mid / 2 - 1) < .08, f'{name}: decay is still the 100-1000 Hz RT60', report, measured_s=float(mid))
+    # Early reflections: discrete taps at the hall pattern (7.1 ms left, 8.3 ms right at size .5), ahead of the tail.
+    impulse = np.zeros(RATE // 2); impulse[0] = 1
+    plain, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=.3))
+    early, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=.3, early=1))
+    reflections = early - plain
+    first_left = int(np.argmax(np.abs(reflections[:, 0]) > 1e-3)); first_right = int(np.argmax(np.abs(reflections[:, 1]) > 1e-3))
+    check(abs(first_left - round(.0071 * RATE)) <= 1 and abs(first_right - round(.0083 * RATE)) <= 1,
+          'early reflections arrive at the tap times', report, left_ms=first_left / RATE * 1000, right_ms=first_right / RATE * 1000)
+    check(float(np.max(np.abs(reflections))) > .3 and rms(reflections[int(.12 * RATE):]) < 1e-6,
+          'early reflections are discrete and end after the pattern', report, peak=float(np.max(np.abs(reflections))))
+    room, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=.3, early=1, type=1))
+    first_room = int(np.argmax(np.abs((room - plain)[:, 0]) > 1e-3))
+    check(first_room < first_left, 'a room brings the reflections closer than a hall', report, room_ms=first_room / RATE * 1000)
+    # Diffusion: more allpass diffusion smears the onset (lower crest factor of the first 150 ms).
+    sparse, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=1, diffusion=0))
+    dense, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=1, diffusion=1))
+    crest = lambda x: float(np.max(np.abs(x)) / max(rms(x), 1e-12))
+    head = slice(0, int(.15 * RATE))
+    check(crest(dense[head, 0]) < crest(sparse[head, 0]) * .8, 'diffusion smears the onset', report,
+          sparse_crest=crest(sparse[head, 0]), dense_crest=crest(dense[head, 0]))
+    # Bass multiplier 2 with a 400 Hz crossover doubles the decay well below it and leaves the top alone
+    # (a first-order shelf: at 4-8 kHz it still adds under 1 % per pass).
+    impulse = np.zeros(int(5.5 * RATE)); impulse[0] = 1
+    base, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=1.5))
+    bassy, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=1.5, bassMultiplier=2, crossover=400))
+    low_base, low_bassy = band_rt60(base[:, 0] + base[:, 1], 40, 120), band_rt60(bassy[:, 0] + bassy[:, 1], 40, 120)
+    high_base, high_bassy = band_rt60(base[:, 0] + base[:, 1], 4000, 8000), band_rt60(bassy[:, 0] + bassy[:, 1], 4000, 8000)
+    check(1.6 < low_bassy / low_base < 2.2 and abs(high_bassy / high_base - 1) < .1, 'bass multiplier stretches the low decay only',
+          report, low_s=[float(low_base), float(low_bassy)], high_s=[float(high_base), float(high_bassy)])
+    short, _ = dsp.run('afm_reverb', impulse, dict(flat, decay=1.5, bassMultiplier=.5, crossover=400))
+    low_short = band_rt60(short[:, 0] + short[:, 1], 40, 120)
+    check(.4 < low_short / low_base < .65, 'a bass multiplier below 1 shortens the low decay', report, low_s=float(low_short))
+    # Freeze: the tail holds (lines at RT60 100 s, ~40 s with the modulated read) and new input does not enter;
+    # unfreezing lets it decay again. Unfrozen, a 0.8 s decay would fall ~190 dB over these 2.5 s.
+    rng = np.random.default_rng(4)
+    signal = np.zeros(4 * RATE); signal[:RATE // 4] = rng.normal(size=RATE // 4) * .3
+    signal[2 * RATE:2 * RATE + RATE // 4] = rng.normal(size=RATE // 4) * .9   # louder burst while frozen
+    y, _ = dsp.run('afm_reverb', signal, dict(flat, decay=.8), changes=[(RATE // 2, dict(freeze=1))])
+    held_a, held_b = rms(y[RATE:int(1.5 * RATE)]), rms(y[int(3.5 * RATE):])
+    check(held_b > held_a * .7 and held_b < held_a * 1.05, 'freeze holds the tail and ignores new input', report,
+          one_second=held_a, three_and_half_seconds=held_b)
+    single = signal[:2 * RATE].copy(); single[RATE:] = 0   # first burst only
+    y, _ = dsp.run('afm_reverb', single, dict(flat, decay=.8), changes=[(RATE // 2, dict(freeze=1)), (RATE, dict(freeze=0))])
+    frozen_level, released_level = rms(y[int(.7 * RATE):int(.9 * RATE)]), rms(y[int(1.8 * RATE):])
+    check(released_level < frozen_level * .01, 'unfreezing lets the tail decay', report, frozen=frozen_level, released=released_level)
+    frozen, _ = dsp.run('afm_reverb', signal[:RATE], dict(flat, freeze=1))
+    check(float(np.max(np.abs(frozen))) < 1e-6, 'a space frozen from the start stays silent', report)
+    # Ducking: the tail is held down while the dry signal plays and comes back in the gap.
+    music = np.zeros(3 * RATE); music[:RATE] = tone(440, 1, .5)
+    open_tail, _ = dsp.run('afm_reverb', music, dict(flat, decay=2, mix=.5))
+    ducked, meters = dsp.run('afm_reverb', music, dict(flat, decay=2, mix=.5, duck=12))
+    during = slice(int(.5 * RATE), RATE)
+    wet_open, wet_ducked = open_tail[during, 0] - .5 * music[during], ducked[during, 0] - .5 * music[during]
+    after = slice(int(2.2 * RATE), int(2.4 * RATE))
+    check(db(rms(wet_ducked) / rms(wet_open)) < -9 and abs(db(rms(ducked[after, 0]) / rms(open_tail[after, 0]))) < 1.5,
+          'ducking holds the tail down under the dry signal and releases it in the gap', report,
+          during_db=float(db(rms(wet_ducked) / rms(wet_open))), after_db=float(db(rms(ducked[after, 0]) / rms(open_tail[after, 0]))),
+          meter_db=meters['gainReductionDb'][0])
+    check(meters['gainReductionDb'][0] > 9, 'the ducking depth is reported for the meter', report)
+    # Callers that fill only the classic nine values (the synth's FX reverb) are unchanged: the defaults are neutral.
+    y_default, _ = dsp.run('afm_reverb', music, dict(decay=2.5))
+    y_neutral, _ = dsp.run('afm_reverb', music, dict(decay=2.5, type=0, early=0, diffusion=.8, bassMultiplier=1, freeze=0, duck=0))
+    check(np.array_equal(y_default, y_neutral), 'the new parameters are neutral at their defaults', report)
 
 
 def cpu(dsp, report):

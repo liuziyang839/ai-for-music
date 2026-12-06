@@ -33,7 +33,10 @@ enum CompressorParameter { compThreshold, compRatio, compKnee, compAttack, compR
 enum DeesserParameter { deFrequency, deThreshold, deRange, deRelease, deMode, deListen };
 enum TransientParameter { trAttack, trSustain, trOutput };
 enum ImagerParameter { imWidth, imMonoBelow, imOutput };
-enum ReverbParameter { rvPredelay, rvSize, rvDecay, rvDamping, rvLowCut, rvHighCut, rvModulation, rvWidth, rvMix };
+// The first nine are the classic set (other DSP, e.g. the synth's FX reverb, fills only those); the rest were added
+// 2026-12-06 and are neutral at their defaults: hall type, no early reflections, 1x bass decay, no freeze, no ducking.
+enum ReverbParameter { rvPredelay, rvSize, rvDecay, rvDamping, rvLowCut, rvHighCut, rvModulation, rvWidth, rvMix,
+    rvType, rvEarly, rvDiffusion, rvBass, rvCrossover, rvFreeze, rvDuck };
 enum DelayParameter { dlTime, dlSync, dlDivision, dlFeedback, dlPingPong, dlLowCut, dlHighCut, dlModDepth, dlModRate,
     dlDuck, dlWidth, dlMix };
 enum ModulationParameter { mdMode, mdRate, mdDepth, mdDelay, mdFeedback, mdStages, mdVoices, mdSpread, mdMix };
@@ -243,18 +246,27 @@ private:
 // feedback matrix, per-line one-pole absorption filters set from the low- and
 // high-frequency decay times, Catmull-Rom-interpolated slow delay modulation, input allpass diffusion
 // and pre-delay. Lossless matrix + |filter| < 1 keeps it stable at any setting.
+// Added 2026-12-06: room type (line scale, early-reflection pattern, input density), a tapped early-reflection
+// line, adjustable input diffusion, a first-order low shelf per line for a separate bass decay (|shelf x absorption|
+// stays below the bass gain, so still stable), freeze (lines go near-lossless at RT60 60 s, input muted) and
+// ducking of the wet signal by the dry level.
 class ReverbDSP {
 public:
     static constexpr int lines = 8;
     void prepare(double sampleRate, int blockSize);
     void reset() noexcept;
-    void process(juce::AudioBuffer<float>&, int frames, const Values&) noexcept;
+    /** `extended` reads the parameters after rvMix; without it they take their neutral defaults, so callers that
+     *  fill only the classic nine values (the synth's FX reverb) sound exactly as before. */
+    void process(juce::AudioBuffer<float>&, int frames, const Values&, bool extended = false) noexcept;
+    /** reduction[0]: deepest ducking in the last block, dB. */
     std::array<float, 4> reduction{};
+    /** Line-scale factor of each room type (hall, room, chamber, plate). */
+    static float typeScale(int type) noexcept;
 private:
     struct Line {
         std::vector<float> buffer;
         int write = 0;
-        float length = 0, filterState = 0;
+        float length = 0, filterState = 0, lowState = 0;
         double phase = 0;
     };
     struct Allpass {
@@ -265,9 +277,9 @@ private:
     double rate = 48000;
     std::array<Line, lines> network;
     std::array<std::array<Allpass, 4>, 2> diffusers;
-    StereoDelay predelay;
+    StereoDelay predelay, early;
     juce::dsp::StateVariableTPTFilter<float> lowCut, highCut;
-    float smoothedSize = -1;
+    float smoothedSize = -1, freezeAmount = -1, duckEnvelope = 0;
 };
 
 // Stereo or ping-pong delay with tempo sync, filtered feedback, Catmull-Rom

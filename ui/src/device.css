@@ -184,9 +184,8 @@
 .eq-band-tab.on { color: var(--text-2); }
 .eq-band-tab.on .n { color: var(--band); }
 .eq-band-tab.on svg { opacity: 1; color: var(--band); }
-.eq-band-tab.on::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 2px; border-radius: 1px; background: var(--band); }
-.eq-band-tab[aria-selected="true"] { background: color-mix(in srgb, var(--band) 16%, var(--raised)); color: var(--text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--band) 60%, transparent); }
+/* the selected band is a raised light key (shared --sel-* rule); an enabled band shows its colour in the number and icon */
+.eq-band-tab[aria-selected="true"] { background: var(--sel-bg); color: var(--text); font-weight: 600; box-shadow: var(--sel-shadow); }
 .eq-band-tab.solo .n::after { content: "S"; margin-left: 1px; font-size: 7px; color: var(--solo); vertical-align: super; }
 
 .eq-band-detail { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-left: 10px; border-left: 1px solid var(--seam); }
@@ -196,14 +195,14 @@
 .eq-types { display: inline-flex; gap: 2px; padding: 2px; border-radius: 5px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--dev-display-edge); width: max-content; }
 .eq-types button { width: 24px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); display: grid; place-items: center; cursor: pointer; }
 .eq-types button:hover { color: var(--text); background: var(--hover); }
-.eq-types button[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }
+.eq-types button[aria-pressed="true"] { color: var(--accent); background: var(--sel-bg); box-shadow: var(--sel-shadow); }
 .eq-types button:disabled { opacity: .5; cursor: default; }
 .eq-channel { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-3); }
 .eq-channel select { height: 20px; padding: 0 4px; border-radius: 4px; border: 0; background: var(--inset); color: var(--text-2); font-size: 10.5px;
   box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
 .eq-knobs { display: flex; align-items: flex-start; gap: 12px; padding-left: 10px; border-left: 1px solid var(--seam); }
 .eq-knobs .dev-knob { width: 64px; }
-.dev-chip.on { box-shadow: inset 0 -2px 0 var(--band, var(--accent)); color: var(--text-2); }
+.dev-chip.on { background: var(--sel-bg); box-shadow: var(--sel-shadow); color: var(--band, var(--accent)); }
 .dev-chip[aria-pressed="true"]:not(.solo):not(.bypass) { background: var(--band, var(--accent)); color: #111; }
 .device.builtin .loudness-panel { padding: 10px 12px; }
 .device.builtin .loudness-history { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; }
@@ -1140,20 +1139,25 @@
 .ep-rail .ep-range { margin-left: auto; }
 .synth-window .ep-keybed .ms-keys-row { min-height: 96px; }
 
-/* ---------- built-in effect windows: Solarized plastic, paper figure displays, reflective LCD readouts (2026-12-06) ----------
-   The floating window of every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's
-   final look: warm off-white plastic with slate ink, the orange only where something is live; the big displays are
-   paper panels drawn like journal figures; numeric readouts and level meters are grey-green reflective LCDs (the
-   shared :root --lcd-* tokens). Canvases read these tokens from their own scope (theme.ts token). No panel letters:
-   effect displays are interactive (EQ nodes, threshold lines) and draw from their left edge, so a letter would sit on
-   data. The docked devices keep the host theme, as the synth's docked panel does. */
-.builtin-floating:not(.synth-window) {
+/* ---------- built-in effects, docked and in their windows: Solarized plastic, paper figure displays, LCD readouts (2026-12-06) ----------
+   Every built-in effect (dynamics, EQ, space, modulation, character, analysis) in the synth's final look, in the dock
+   and in its window alike: warm off-white plastic with slate ink, the orange only where something is live; the big
+   displays are paper panels drawn like journal figures; numeric readouts and level meters are grey-green reflective
+   LCDs (the shared :root --lcd-* tokens). Canvases read these tokens from their own scope (theme.ts token). No panel
+   letters: effect displays are interactive (EQ nodes, threshold lines) and draw from their left edge.
+   The window is the device itself, drawn at its docked design width and zoomed as a whole (FloatingBuiltin), so
+   dragging its corner scales everything and never leaves empty space or pushes a knob off a card.
+   Selected states follow the shared rule (--sel-*): a raised light key with bold ink text, never an underline,
+   a side bar or a coloured strip along the top of a card or display. */
+.device.builtin.fx-device, .builtin-floating.effect-window {
   --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   --sol-ink: #435155; --sol-paper: #fbf8ef;
   --accent: #cb4b16; --accent-soft: rgba(203,75,22,.12); --accent-text: #fff8ee; --on-accent: #fff8ee;
   --text: #36424a; --text-2: #5e6a6c; --text-3: #8a918c;
   --panel: #f3ede0; --panel-2: #ece5d4; --panel-3: #e3dbc8; --raised: #fcf9f1; --inset: #e7e0ce; --hover: rgba(67,81,85,.07);
   --seam: rgba(67,81,85,.16); --border: #cdc2a6; --solo: #b58900; --mute: #268bd2;
+  --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3);
+  --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
   --dev-display: var(--sol-paper); --dev-display-edge: #d6ccb5;
   --dev-grid: rgba(67,81,85,.14); --dev-grid-strong: rgba(67,81,85,.3); --dev-axis: #6f7a78;
   --dev-curve: var(--sol-ink); --dev-curve-fill: rgba(67,81,85,.1);
@@ -1162,61 +1166,96 @@
   /* colour-blind-safe Solarized accents for bands and multi-curve plots (Bang Wong idea: hue + dash, never hue alone) */
   --band-1: #cb4b16; --band-2: #b58900; --band-3: #6b8a00; --band-4: #2aa198;
   --band-5: #268bd2; --band-6: #6c71c4; --band-7: #d33682; --band-8: #a0522d;
-  border: 1px solid #cdc2a6; border-radius: 14px; color: var(--text);
-  background: var(--grain), linear-gradient(180deg, #f6f0e1, #eee7d3 55%, #e6dec8);
-  box-shadow: 0 22px 60px rgba(0,0,0,.35), 0 3px 8px rgba(0,0,0,.2), inset 0 2px 0 rgba(255,255,255,.85), inset 0 -3px 0 rgba(0,0,0,.1);
+  color: var(--text);
 }
-.builtin-floating:not(.synth-window) .builtin-floating-title {
-  background: transparent; color: #4a575b; padding: 9px 14px 6px; border-bottom: 0;
-  box-shadow: inset 0 -2px 0 var(--accent), inset 0 -3px 0 var(--sol-ink); margin: 0 12px; }
-.builtin-floating:not(.synth-window) .builtin-floating-title strong {
-  font: 700 12px "Bahnschrift", "DIN Alternate", "Segoe UI", var(--font); letter-spacing: .2em; text-transform: uppercase; text-shadow: 0 1px 0 rgba(255,255,255,.8); }
-.builtin-floating:not(.synth-window) .builtin-floating-title .btn { color: #4a575b; }
-.builtin-floating:not(.synth-window) .device.builtin { background: transparent; box-shadow: none; }
-.builtin-floating:not(.synth-window) .device.builtin .dhead { background: transparent; border-bottom: 0; padding: 4px 14px 0; color: #4a575b; }
-.builtin-floating:not(.synth-window) .device.builtin .dhead .badge { background: var(--lcd-readout); color: var(--lcd-readout-ink); box-shadow: var(--lcd-bezel); }
+/* docked: a plastic module in the device row */
+.device.builtin.fx-device { border-radius: 10px;
+  background: var(--grain), linear-gradient(180deg, #f6f0e1, #eee7d3 55%, #e6dec8);
+  box-shadow: 0 0 0 1px #cdc2a6, inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.18); }
+/* window: one plastic shell around the device; only the corner grip resizes it (by zooming) */
+.builtin-floating.effect-window { width: max-content; max-width: none; min-width: 0; max-height: none; overflow: hidden; resize: none;
+  border: 1px solid #cdc2a6; border-radius: 14px;
+  background: var(--grain), linear-gradient(180deg, #f6f0e1, #eee7d3 55%, #e6dec8);
+  box-shadow: 0 22px 60px rgba(0,0,0,.35), 0 3px 8px rgba(0,0,0,.2), inset 0 2px 0 rgba(255,255,255,.85), inset 0 -3px 0 rgba(0,0,0,.1); }
+.builtin-floating.effect-window .device.builtin.fx-device { background: transparent; box-shadow: none; border-radius: 0; }
+.builtin-floating.effect-window .synth-window-grip {
+  background: linear-gradient(135deg, transparent 50%, rgba(67,81,85,.38) 50% 56%, transparent 56% 68%, rgba(67,81,85,.38) 68% 74%, transparent 74%); }
+/* header: the name in engraved caps; in a window it is also the drag handle and carries the close button */
+.device.builtin.fx-device .dhead { height: 30px; padding: 0 6px 0 8px; background: transparent; border-bottom: 0; color: #4a575b; }
+.device.builtin.fx-device .dhead .t { font: 700 11.5px "Bahnschrift", "DIN Alternate", "Segoe UI", var(--font); letter-spacing: .14em;
+  color: #4a575b; text-shadow: 0 1px 0 rgba(255,255,255,.8); }
+.device.builtin.fx-device .dhead .btn { color: #4a575b; }
+.device.builtin.fx-device .dhead .btn.on { background: var(--sel-bg); box-shadow: var(--sel-shadow); color: var(--text); font-weight: 600; }
+.device.builtin.fx-device .dhead .pw { background: #e7e0ce; color: #8a918c; box-shadow: inset 0 1px 2px rgba(70,55,30,.2); }
+.device.builtin.fx-device .dhead .pw.on { background: var(--accent); color: #fff8ee; box-shadow: 0 1px 2px rgba(70,55,30,.3), inset 0 1px 0 rgba(255,255,255,.3); }
+.device.builtin.fx-device .dhead .badge { background: var(--lcd-readout); color: var(--lcd-readout-ink); box-shadow: var(--lcd-bezel); }
+.builtin-floating.effect-window .device.builtin .dhead.window-head { height: 40px; padding: 8px 12px 2px 16px; gap: 6px; cursor: move; user-select: none; }
+.builtin-floating.effect-window .device.builtin .dhead.window-head .t { font-size: 12.5px; letter-spacing: .2em; }
 /* the controls sit on an inset plastic plate; displays are paper windows set into it */
-.builtin-floating:not(.synth-window) .dev-body, .builtin-floating:not(.synth-window) .analysis-panel {
-  margin: 8px 12px 12px; border-radius: 10px;
+.device.builtin.fx-device .dev-body, .device.builtin.fx-device .analysis-panel {
+  margin: 0 6px 6px; border-radius: 8px;
   background: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.07), 0 2px 3px rgba(0,0,0,.14), 0 0 0 1px color-mix(in srgb, var(--text) 15%, transparent); }
-.builtin-floating:not(.synth-window) .dev-display, .builtin-floating:not(.synth-window) .analysis-plot {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px color-mix(in srgb, var(--text) 15%, transparent); }
+.builtin-floating.effect-window .dev-body, .builtin-floating.effect-window .analysis-panel { margin: 4px 12px 12px; border-radius: 10px; }
+.device.builtin.fx-device .dev-display, .device.builtin.fx-device .analysis-plot {
   border-radius: 6px; background: var(--sol-paper);
   box-shadow: inset 0 0 0 1px #d6ccb5, inset 0 1px 3px rgba(70,55,30,.1), 0 1px 0 rgba(255,255,255,.85); }
-.builtin-floating:not(.synth-window) .dev-display .dev-tag { font: 500 10px var(--mono); color: #5e6a6c; }
-.builtin-floating:not(.synth-window) .dev-display .dev-hint { color: #6f7a78; }
-.builtin-floating:not(.synth-window) .dev-overlay .dev-readout .v { text-shadow: none; }
+.device.builtin.fx-device .dev-display .dev-tag { font: 500 10px var(--mono); color: #5e6a6c; }
+.device.builtin.fx-device .dev-display .dev-hint { color: #6f7a78; }
+.device.builtin.fx-device .dev-overlay .dev-readout .v { text-shadow: none; }
+.device.builtin.fx-device .dev-group-title { font: 600 9.5px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .1em; color: #6f7a78; }
 /* knobs: light moulded caps with a slate pointer (Braun) */
-.builtin-floating:not(.synth-window) .knob::before { content: ""; position: absolute; inset: 6px; border-radius: 50%;
+.device.builtin.fx-device .knob::before { content: ""; position: absolute; inset: 6px; border-radius: 50%;
   background: radial-gradient(circle at 38% 30%, #fffdf7, #efe8d6 52%, #d6ccb4 90%);
   box-shadow: 0 2px 3px rgba(70,55,30,.3), 0 0 0 1px rgba(67,81,85,.38), inset 0 -2px 2px rgba(80,60,30,.1), inset 0 1px 0 #fff; }
-.builtin-floating:not(.synth-window) .knob svg { position: relative; z-index: 1; }
-.builtin-floating:not(.synth-window) .knob svg > circle { fill: transparent; }
-.builtin-floating:not(.synth-window) .knob svg > line { stroke: var(--sol-ink); }
-.builtin-floating:not(.synth-window) .dev-knob:hover { background: rgba(67,81,85,.05); }
-.builtin-floating:not(.synth-window) .dev-knob .label { font: 600 9.5px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .06em; color: #4a575b; }
-/* switches: plastic keys; the chosen one is lifted with an orange underline */
-.builtin-floating:not(.synth-window) .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
-.builtin-floating:not(.synth-window) .dev-seg button[aria-pressed="true"] { background: #fcf9f1; color: var(--text);
-  box-shadow: 0 1px 2px rgba(70,55,30,.22), inset 0 -2px 0 var(--accent); }
-.builtin-floating:not(.synth-window) .dev-toggle { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.16), 0 1px 0 rgba(255,255,255,.8); }
-.builtin-floating:not(.synth-window) .dev-toggle[aria-pressed="true"] { background: #fcf9f1; color: var(--accent);
-  box-shadow: 0 1px 2px rgba(70,55,30,.22), inset 0 0 0 1px rgba(203,75,22,.4); }
+.device.builtin.fx-device .knob svg { position: relative; z-index: 1; }
+.device.builtin.fx-device .knob svg > circle { fill: transparent; }
+.device.builtin.fx-device .knob svg > line { stroke: var(--sol-ink); }
+.device.builtin.fx-device .dev-knob:hover { background: rgba(67,81,85,.05); }
+.device.builtin.fx-device .dev-knob .label { font: 600 9.5px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .06em; color: #4a575b; }
+/* switches: a moulded well; the chosen key is raised (shared --sel-* rule for .dev-seg), on/off keys light up the same way */
+.device.builtin.fx-device .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.device.builtin.fx-device .dev-seg button { color: #8a918c; }
+.device.builtin.fx-device .dev-toggle { background: #e7e0ce; color: #8a918c; box-shadow: inset 0 1px 2px rgba(70,55,30,.16), 0 1px 0 rgba(255,255,255,.8); }
+.device.builtin.fx-device .dev-toggle[aria-pressed="true"] { background: var(--sel-bg); color: var(--accent); font-weight: 600; box-shadow: var(--sel-shadow); }
+.device.builtin.fx-device .dev-toggle.warn[aria-pressed="true"] { color: #8a6300; }
+.device.builtin.fx-device .dev-chip { background: #e7e0ce; box-shadow: inset 0 1px 1px rgba(70,55,30,.16); }
+.device.builtin.fx-device .input, .device.builtin.fx-device select.input { background: #ebe4d2; color: var(--text); border-color: transparent;
+  box-shadow: inset 0 1px 2px rgba(70,55,30,.16), 0 1px 0 rgba(255,255,255,.8); }
 /* small readouts and meters: reflective LCD, dark segments with a faint cast shadow */
-.builtin-floating:not(.synth-window) .dev-controls .dev-readout .v, .builtin-floating:not(.synth-window) .dev-group > .dev-readout .v {
+.device.builtin.fx-device .dev-controls .dev-readout .v, .device.builtin.fx-device .dev-group > .dev-readout .v {
   display: inline-block; padding: 2px 7px 1px; border-radius: 3px; background: var(--lcd-readout); color: var(--lcd-readout-ink);
   box-shadow: var(--lcd-bezel); text-shadow: 1px 1px 0 rgba(38,48,34,.18); }
-.builtin-floating:not(.synth-window) .dev-readout.ok .v, .builtin-floating:not(.synth-window) .dev-readout.gr .v { color: var(--lcd-readout-ink); }
-.builtin-floating:not(.synth-window) .dev-readout.warn .v { color: #6b4f0c; }
-.builtin-floating:not(.synth-window) .dev-readout.over .v { color: #8a2e12; }
-.builtin-floating:not(.synth-window) .dev-readout .v small { color: rgba(38,48,34,.6); }
-.builtin-floating:not(.synth-window) .dev-meter { background: var(--lcd-bg); box-shadow: var(--lcd-bezel); }
-.builtin-floating:not(.synth-window) .dev-meter > i { background: repeating-linear-gradient(to top, var(--lcd-ink) 0 3px, transparent 3px 4px);
+.device.builtin.fx-device .dev-readout.ok .v, .device.builtin.fx-device .dev-readout.gr .v { color: var(--lcd-readout-ink); }
+.device.builtin.fx-device .dev-readout.warn .v { color: #6b4f0c; }
+.device.builtin.fx-device .dev-readout.over .v { color: #8a2e12; }
+.device.builtin.fx-device .dev-readout .v small { color: rgba(38,48,34,.6); }
+.device.builtin.fx-device .dev-meter { background: var(--lcd-bg); box-shadow: var(--lcd-bezel); }
+.device.builtin.fx-device .dev-meter > i { background: repeating-linear-gradient(to top, var(--lcd-ink) 0 3px, transparent 3px 4px);
   filter: drop-shadow(1px 1px 0 rgba(38,48,34,.18)); }
-.builtin-floating:not(.synth-window) .dev-meter.gr > i { background: repeating-linear-gradient(to bottom, var(--lcd-ink) 0 3px, transparent 3px 4px); }
-.builtin-floating:not(.synth-window) .dev-band { background: var(--grain), linear-gradient(180deg, #faf5ea, #efe8d7); border-top: 0;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px rgba(67,81,85,.14); }
-.builtin-floating:not(.synth-window) .dev-band.selected { box-shadow: inset 0 -2px 0 var(--band, var(--accent)), 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px rgba(67,81,85,.24); }
-.builtin-floating:not(.synth-window) .dev-handle { box-shadow: 0 1px 2px rgba(70,55,30,.35); color: var(--sol-ink);
+.device.builtin.fx-device .dev-meter.gr > i { background: repeating-linear-gradient(to bottom, var(--lcd-ink) 0 3px, transparent 3px 4px); }
+/* cards (multiband band, dynamic EQ band): plain raised plastic, no colour strip; the band colour stays in its knob arcs */
+.device.builtin.fx-device .dev-band, .device.builtin.fx-device .dev-band.selected { background: var(--grain), linear-gradient(180deg, #faf5ea, #efe8d7);
+  border-top: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px rgba(67,81,85,.16); }
+.device.builtin.fx-device .dev-band-head { color: var(--text); font-weight: 700; }
+.device.builtin.fx-device .dev-handle { box-shadow: 0 1px 2px rgba(70,55,30,.35); color: var(--sol-ink);
   background: color-mix(in srgb, var(--handle, var(--accent)) 18%, var(--sol-paper)); }
-.builtin-floating:not(.synth-window) .dev-handle.selected { color: #fff8ee; }
+.device.builtin.fx-device .dev-handle.selected { color: #fff8ee; }
+/* the EQ curve takes what the dock leaves after its mode row and band strip; the window gives it a real figure height */
+.device.builtin.fx-device .eq-plot, .device.builtin.fx-device .analysis-plot { min-height: 70px; }
+.builtin-floating.effect-window .device.builtin.fx-device .analysis-plot { min-height: 220px; }
+.builtin-floating.effect-window .device.builtin.fx-device .eq-plot { min-height: 260px; }
+/* reverb: the energy-time figure leads, the decay-frequency figure beside it, then four control groups */
+.device.builtin .reverb-body .reverb-time { flex: 1.35; min-width: 240px; }
+.device.builtin .reverb-body .reverb-frequency { flex: 1; min-width: 190px; }
+.device.builtin .reverb-controls .dev-seg button { padding: 0 7px; }
+.device.builtin .reverb-stack { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 6px; }
+/* multiband: the band card's groups sit centred in the card's height, with the band's live readouts beside them */
+.device.builtin.fx-device .dev-band > .dev-controls { flex: 1; align-items: center; }
+.device.builtin.fx-device .dev-band .dev-readout .v { font-size: 15px; }
+/* the sidechain row under the plate lines up with it */
+.device.builtin.fx-device > .device-sidechain { margin: -2px 6px 6px; padding: 0 2px; }
+.builtin-floating.effect-window .device.builtin.fx-device > .device-sidechain { margin: -4px 12px 12px; }
+/* a group's controls sit centred in the height left under its title, so tall plates have no empty band at the bottom */
+.device.builtin.fx-device .dev-controls > .dev-group > .dev-group-title { margin-bottom: auto; }
+.device.builtin.fx-device .dev-controls > .dev-group > :last-child:not(.dev-group-title) { margin-bottom: auto; }

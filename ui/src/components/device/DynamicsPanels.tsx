@@ -23,7 +23,7 @@ export const DYNAMICS_TYPES = ["afm_limiter", "afm_gate", "afm_saturator", "afm_
   "afm_convolution", "afm_amp", "afm_tape", "afm_auto_filter", "afm_tremolo", "afm_lofi"] as const;
 export const isDynamicsType = (type?: string) => (DYNAMICS_TYPES as readonly string[]).includes(type ?? "");
 export const DYNAMICS_WIDTH: Record<string, number> = { afm_limiter: 680, afm_gate: 820, afm_saturator: 640, afm_multiband: 900,
-  afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1000,
+  afm_compressor: 1020, afm_deesser: 740, afm_transient: 620, afm_imager: 640, afm_reverb: 1180,
   afm_delay: 1040, afm_modulation: 900, afm_utility: 720, afm_dynamic_eq: 980,
   afm_convolution: 1020, afm_amp: 1040, afm_tape: 1000, afm_auto_filter: 1080, afm_tremolo: 760, afm_lofi: 700 };
 
@@ -251,8 +251,11 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
       const down = reduction / 24 * plot * .5, rise = lift / 24 * plot * .5;
       g.fillStyle = token("--dev-gr"); g.globalAlpha = .5; g.fillRect(left + 1, 0, right - left - 2, down);
       g.fillStyle = color; g.globalAlpha = .45; g.fillRect(left + 1, plot - rise, right - left - 2, rise); g.globalAlpha = 1;
-      g.strokeStyle = token("--dev-gr"); g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(left + 1, down); g.lineTo(right - 1, down); g.stroke();
+      // the reduction edge only while the band is reducing: at rest it would be a coloured strip along the top
+      if (down > .75) {
+        g.strokeStyle = token("--dev-gr"); g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(left + 1, down); g.lineTo(right - 1, down); g.stroke();
+      }
       g.font = FONT_AXIS; g.fillStyle = token(i === band ? "--text" : "--text-2");
       const label = `${reduction ? "−" + reduction.toFixed(1) : "0.0"}${lift > .05 ? ` / +${lift.toFixed(1)}` : ""} dB`;
       g.fillText(label, Math.max(left + 4, (left + right) / 2 - g.measureText(label).width / 2), Math.max(12, down + 12));
@@ -310,6 +313,8 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
         <Group title="时间与增益"><div className="dev-row"><DeviceKnob ctx={ctx} param={bp(band, "attack")} label="启动" scale="log" size="s" color={bandVar(band)} />
           <DeviceKnob ctx={ctx} param={bp(band, "release")} label="释放" scale="log" size="s" color={bandVar(band)} />
           <DeviceKnob ctx={ctx} param={bp(band, "gain")} label="增益" bipolar size="s" color={bandVar(band)} /></div></Group>
+        <Group title="此频段"><Readout label="衰减" value={(gr[band] ?? 0) > .05 ? "−" + (gr[band] ?? 0).toFixed(1) : "0.0"} unit="dB" tone="gr" />
+          <Readout label="提升" value={(up[band] ?? 0) > .05 ? "+" + (up[band] ?? 0).toFixed(1) : "0.0"} unit="dB" /></Group>
       </div>
     </div>
   </div>;

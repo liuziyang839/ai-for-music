@@ -185,10 +185,16 @@ function Device({ p, trackId, context, detached = false, head }: { p: Plugin; tr
     } },
   ]);
   const ctx: DeviceContext = { plugin: p, set, reload: load, menu: paramMenu };
-  const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : drummer && !allParams ? DRUMSYNTH_WIDTH : pianist && !allParams ? EPIANO_WIDTH : "100%") : dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : drummer ? DRUMSYNTH_WIDTH : pianist ? EPIANO_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
+  const instrument = synthesizer || multisampler || drummer || pianist;
+  // Effect windows are drawn at the docked design width and zoomed as a whole (FloatingBuiltin), so both share one width.
+  const dockedWidth = dynamics && !allParams ? (pitchTune ? PITCH_TUNE_WIDTH : synthesizer ? SYNTH_WIDTH : multisampler ? MULTISAMPLE_WIDTH : drummer ? DRUMSYNTH_WIDTH : pianist ? EPIANO_WIDTH : DYNAMICS_WIDTH[p.builtinType!])
     : analysis ? ANALYSIS_WIDTH[p.builtinType!] ?? 760 : sampler ? 940 : 24 + cols * 66;
+  const width = detached ? (synthesizer && !allParams ? SYNTH_WIDTH : multisampler && !allParams ? MULTISAMPLE_WIDTH : drummer && !allParams ? DRUMSYNTH_WIDTH : pianist && !allParams ? EPIANO_WIDTH : instrument || pitchTune ? "100%" : dockedWidth) : dockedWidth;
+  // Effects never clip a control: the design width is a minimum, and the device grows if its controls need more.
+  const effect = !!p.builtinType && (isDynamicsType(p.builtinType) || analysis) && !pitchTune;
   return (
-    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist ? " analysis-device" : "") + (p.enabled ? "" : " off")} style={{ width }}>
+    <div data-midi-plugin={p.id} className={"device" + (p.builtinType ? " builtin" : "") + (effect ? " fx-device" : "") + (isAnalysisType(p.builtinType) || sampler || synthesizer || multisampler || drummer || pianist ? " analysis-device" : "") + (p.enabled ? "" : " off")}
+      style={effect && typeof width === "number" ? { width: "max-content", minWidth: width } : { width }}>
       <div className={"dhead" + (head ? " window-head" : "")}
         onPointerDown={head ? (event) => { if (!(event.target as HTMLElement).closest("button, select, input")) head.drag(event); } : undefined}>
         <button className={"pw" + (p.enabled ? " on" : "")} title={p.enabled ? "旁通" : "启用"} onClick={() => cmd("plugin.enable", { instanceId: p.id, enabled: !p.enabled })}><I.Power size={11} /></button>
@@ -268,9 +274,9 @@ export function DeviceForGallery({ plugin, trackId }: { plugin: Plugin; trackId:
  *  scales everything with the frame (aspect kept) instead of leaving empty space or clipping. The chosen scale is
  *  remembered; double-click the corner to fit the app window again. */
 const SYNTH_SCALE_KEY = "afm.synthWindowScale";
-function useSynthWindowScale(enabled: boolean) {
-  const natural = useRef({ width: 1326, height: 960 });
-  const [chosen, setChosen] = useState<number | null>(() => Number(localStorage.getItem(SYNTH_SCALE_KEY)) || null);
+function useSynthWindowScale(enabled: boolean, key = SYNTH_SCALE_KEY, initial = { width: 1326, height: 960 }) {
+  const natural = useRef(initial);
+  const [chosen, setChosen] = useState<number | null>(() => Number(localStorage.getItem(key)) || null);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
     if (!enabled) return;
@@ -282,23 +288,26 @@ function useSynthWindowScale(enabled: boolean) {
   const fit = Math.min(1, largest);
   const scale = Math.max(.45, Math.min(Math.max(.45, largest), chosen ?? fit));
   return { scale, natural, choose: (value: number | null) => {
-    if (value === null) localStorage.removeItem(SYNTH_SCALE_KEY); else localStorage.setItem(SYNTH_SCALE_KEY, value.toFixed(3));
+    if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value.toFixed(3));
     setChosen(value);
   }, setChosen };
 }
 
 function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: string; order: number }) {
   const synth = plugin.builtinType === "afm_synth" || plugin.builtinType === "afm_multisample" || plugin.builtinType === "afm_drumsynth" || plugin.builtinType === "afm_epiano";  // instrument windows scale as a whole
-  const { scale, natural, choose, setChosen } = useSynthWindowScale(synth);
+  // Effect windows scale as a whole too (each type remembers its own size); the vocal pitch editor keeps a free frame.
+  const scaled = synth || plugin.builtinType !== "afm_pitch_tune";
+  const { scale, natural, choose, setChosen } = useSynthWindowScale(scaled, synth ? SYNTH_SCALE_KEY : `afm.effectWindowScale.${plugin.builtinType}`,
+    synth ? { width: 1326, height: 960 } : { width: 900, height: 420 });
   const content = useRef<HTMLDivElement>(null);
   const [, remeasured] = useState(0);
-  const [position, setPosition] = useState(() => synth
+  const [position, setPosition] = useState(() => scaled
     ? { left: Math.max(4, Math.round((window.innerWidth - natural.current.width * scale) / 2) + order * 24),
         top: Math.max(4, Math.min(48, Math.round((window.innerHeight - natural.current.height * scale) / 2))) + order * 24 }
     : { left: 120 + order * 24, top: 90 + order * 24 });
   // Measure the real unscaled size once rendered (the zoomed box divided by the zoom).
   useEffect(() => {
-    if (!synth || !content.current) return;
+    if (!scaled || !content.current) return;
     const rect = content.current.getBoundingClientRect();
     const width = rect.width / scale, height = rect.height / scale + 30;
     if (Math.abs(width - natural.current.width) > 2 || Math.abs(height - natural.current.height) > 2) {
@@ -308,7 +317,7 @@ function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: 
   });
   // Keep the window on screen when it grows.
   useEffect(() => {
-    if (!synth) return;
+    if (!scaled) return;
     setPosition((at) => ({ left: Math.max(4, Math.min(at.left, window.innerWidth - natural.current.width * scale - 4)),
       top: Math.max(4, Math.min(at.top, window.innerHeight - natural.current.height * scale - 4)) }));
   }, [scale]);
@@ -330,9 +339,9 @@ function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: 
   };
   const close = <button className="btn flat icon small" aria-label={`收起 ${plugin.name} 浮动面板`} onPointerDown={(e) => e.stopPropagation()}
     onClick={() => { const state = useStore.getState(); state.set({ floatingBuiltinIds: state.floatingBuiltinIds.filter((id) => id !== plugin.id) }); }}><I.X size={13} /></button>;
-  return <section className={"builtin-floating" + (synth ? " synth-window" : "")} aria-label={`${plugin.name} 浮动面板`}
+  return <section className={"builtin-floating" + (synth ? " synth-window" : scaled ? " effect-window" : "")} aria-label={`${plugin.name} 浮动面板`}
     style={{ ...position, zIndex: 160 + order }}>
-    {!synth && <div className="builtin-floating-title" onPointerDown={(event) => {
+    {!scaled && <div className="builtin-floating-title" onPointerDown={(event) => {
       const start = position;
       dragPointer(event, (dx, dy) => setPosition({ left: Math.max(0, Math.min(window.innerWidth - 160, start.left + dx)),
         top: Math.max(0, Math.min(window.innerHeight - 60, start.top + dy)) }));
@@ -340,9 +349,9 @@ function FloatingBuiltin({ plugin, trackId, order }: { plugin: Plugin; trackId: 
       <strong>{plugin.name}</strong>
       {close}
     </div>}
-    {synth ? <>
+    {scaled ? <>
       <div ref={content} className="synth-window-scale" style={{ zoom: scale }}><Device p={plugin} trackId={trackId} detached head={{ drag, close }} /></div>
-      <div className="synth-window-grip" role="separator" aria-label="拖动缩放合成器窗口，双击恢复适应屏幕" title="拖动缩放 · 双击恢复适应屏幕"
+      <div className="synth-window-grip" role="separator" aria-label={`拖动缩放${synth ? "合成器" : plugin.name}窗口，双击恢复适应屏幕`} title="拖动缩放 · 双击恢复适应屏幕"
         onPointerDown={resize} onDoubleClick={() => choose(null)} />
       {resizing && <span className="synth-window-scale-tag">{Math.round(scale * 100)}%</span>}
     </> : <Device p={plugin} trackId={trackId} detached />}

@@ -36,7 +36,11 @@ public:
     }
     double getTailLength() const override {
         const auto settings = values();
-        if (kind == DynamicsKind::reverb) return settings[rvPredelay] * .001 + settings[rvDecay] * 1.25;
+        if (kind == DynamicsKind::reverb) {
+            // A frozen space rings on; renders keep a minute of it. Otherwise the longest band's decay.
+            if (settings[rvFreeze] >= .5f) return 60.0;
+            return settings[rvPredelay] * .001 + .1 + settings[rvDecay] * std::max(1.0f, settings[rvBass]) * 1.25;
+        }
         if (kind == DynamicsKind::delay) {
             // Repeats until the feedback has fallen 60 dB.
             const auto feedback = settings[dlFeedback] / 100.0;
@@ -347,9 +351,15 @@ const std::vector<BuiltinFactorySound>& builtinDynamicsFactorySounds() {
         add(DynamicsKind::imager, "低频单声道", {{imMonoBelow, 120}});
         add(DynamicsKind::imager, "加宽", {{imWidth, 140}, {imMonoBelow, 150}});
         add(DynamicsKind::imager, "单声道检查", {{imWidth, 0}});
-        add(DynamicsKind::reverb, "小房间", {{rvSize, .25f}, {rvDecay, .6f}, {rvPredelay, 5}, {rvDamping, .6f}});
-        add(DynamicsKind::reverb, "人声板", {{rvSize, .45f}, {rvDecay, 1.8f}, {rvPredelay, 30}, {rvDamping, .35f}, {rvLowCut, 200}});
-        add(DynamicsKind::reverb, "大厅", {{rvSize, .85f}, {rvDecay, 3.5f}, {rvPredelay, 25}, {rvDamping, .5f}});
+        add(DynamicsKind::reverb, "小房间", {{rvType, 1}, {rvSize, .4f}, {rvDecay, .6f}, {rvPredelay, 5}, {rvDamping, .6f}, {rvEarly, .45f}});
+        add(DynamicsKind::reverb, "鼓房", {{rvType, 1}, {rvSize, .55f}, {rvDecay, .9f}, {rvPredelay, 2}, {rvDamping, .45f}, {rvEarly, .6f},
+            {rvBass, .7f}, {rvCrossover, 250}, {rvLowCut, 150}});
+        add(DynamicsKind::reverb, "混响室", {{rvType, 2}, {rvSize, .6f}, {rvDecay, 1.4f}, {rvPredelay, 12}, {rvDamping, .4f}, {rvEarly, .3f}});
+        add(DynamicsKind::reverb, "人声板", {{rvType, 3}, {rvSize, .45f}, {rvDecay, 1.8f}, {rvPredelay, 30}, {rvDamping, .35f}, {rvLowCut, 200},
+            {rvDiffusion, .9f}});
+        add(DynamicsKind::reverb, "人声板（闪避）", {{rvType, 3}, {rvSize, .45f}, {rvDecay, 2.2f}, {rvPredelay, 40}, {rvDamping, .35f},
+            {rvLowCut, 250}, {rvDiffusion, .9f}, {rvDuck, 9}, {rvMix, .3f}});
+        add(DynamicsKind::reverb, "大厅", {{rvSize, .85f}, {rvDecay, 3.5f}, {rvPredelay, 25}, {rvDamping, .5f}, {rvEarly, .2f}, {rvBass, 1.3f}});
         add(DynamicsKind::reverb, "氛围长尾", {{rvSize, 1}, {rvDecay, 12}, {rvModulation, .6f}, {rvDamping, .4f}, {rvMix, .4f}});
         add(DynamicsKind::delay, "1/8 附点", {{dlDivision, 6}, {dlFeedback, 40}});
         add(DynamicsKind::delay, "乒乓 1/4", {{dlDivision, 8}, {dlFeedback, 45}, {dlPingPong, 1}});

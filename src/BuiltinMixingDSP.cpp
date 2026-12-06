@@ -198,9 +198,21 @@ namespace {
 // Mutually prime-ish line lengths (ms at size 0.5 scale 1.0) and input diffusers.
 constexpr float lineMs[ReverbDSP::lines]{29.7f, 37.1f, 41.1f, 43.7f, 53.1f, 59.9f, 67.3f, 73.1f};
 constexpr float diffuserMs[2][4]{{4.77f, 3.59f, 12.73f, 9.31f}, {4.91f, 3.73f, 12.29f, 9.67f}};
-constexpr float maximumScale = 1.65f, maximumModulationMs = .4f, diffusion = .6f;
+constexpr float maximumScale = 1.65f, maximumModulationMs = .4f;
 constexpr float leftTaps[ReverbDSP::lines]{1, -1, 1, -1, 1, -1, 1, -1};
 constexpr float rightTaps[ReverbDSP::lines]{1, 1, -1, -1, 1, 1, -1, -1};
+// Early reflections: eight taps per side of the pre-delayed input, the hall pattern in ms with alternating signs
+// (walls flip the phase), spread and decaying like a shoebox image-source series. Other types shrink the pattern.
+struct Tap { float ms, gain; };
+constexpr Tap earlyTaps[2][8]{
+    {{7.1f, .84f}, {11.9f, -.72f}, {17.3f, .63f}, {23.8f, -.55f}, {31.6f, .47f}, {41.2f, -.4f}, {52.9f, .33f}, {67.4f, -.27f}},
+    {{8.3f, -.8f}, {13.1f, .7f}, {19.6f, -.6f}, {26.2f, .52f}, {35.0f, -.45f}, {44.7f, .38f}, {57.3f, -.31f}, {71.9f, .25f}}};
+constexpr float earlyNorm = .63f;  // 1 / sqrt(sum of squared gains): unit energy at early = 1
+constexpr float earlyMaximumMs = 71.9f * 1.4f + 1;
+// Per type (hall, room, chamber, plate): line scale, early pattern scale, extra input diffusion.
+constexpr float typeLineScale[4]{1.0f, .5f, .72f, .6f};
+constexpr float typeEarlyScale[4]{1.0f, .35f, .6f, .16f};
+constexpr float typeDensity[4]{0, 0, .04f, .1f};
 float sizeScale(float size) noexcept { return .35f + 1.3f * size; }
 void hadamard(std::array<float, ReverbDSP::lines>& x) noexcept {
     for (int span = 1; span < ReverbDSP::lines; span *= 2)
@@ -212,6 +224,7 @@ void hadamard(std::array<float, ReverbDSP::lines>& x) noexcept {
     for (auto& v : x) v *= .35355339f;  // 1/sqrt(8): orthogonal, lossless
 }
 }
+float ReverbDSP::typeScale(int type) noexcept { return typeLineScale[juce::jlimit(0, 3, type)]; }
 float ReverbDSP::Allpass::process(float x, float g) noexcept {
     const auto delayed = buffer[(size_t)position];
     const auto w = x + g * delayed;
@@ -226,6 +239,7 @@ void ReverbDSP::prepare(double sampleRate, int blockSize) {
     for (int c = 0; c < 2; ++c)
         for (int k = 0; k < 4; ++k) diffusers[(size_t)c][(size_t)k].buffer.assign((size_t)std::max(1, samples(rate, diffuserMs[c][k])), 0.0f);
     predelay.prepare(samples(rate, 250));
+    early.prepare(samples(rate, earlyMaximumMs) + 2);
     const juce::dsp::ProcessSpec spec{rate, (juce::uint32)blockSize, 2};
     lowCut.prepare(spec); highCut.prepare(spec);
     lowCut.setType(juce::dsp::StateVariableTPTFilterType::highpass);
@@ -236,45 +250,90 @@ void ReverbDSP::reset() noexcept {
     for (size_t l = 0; l < network.size(); ++l) {
         auto& line = network[l];
         std::fill(line.buffer.begin(), line.buffer.end(), 0.0f);
-        line.write = 0; line.filterState = 0; line.phase = l * .7;
+        line.write = 0; line.filterState = 0; line.lowState = 0; line.phase = l * .7;
     }
     for (auto& channel : diffusers) for (auto& a : channel) { std::fill(a.buffer.begin(), a.buffer.end(), 0.0f); a.position = 0; }
-    predelay.reset(); lowCut.reset(); highCut.reset();
-    smoothedSize = -1; reduction = {};
+    predelay.reset(); early.reset(); lowCut.reset(); highCut.reset();
+    smoothedSize = -1; freezeAmount = -1; duckEnvelope = 0; reduction = {};  // -1: take the first block's setting at once
 }
-void ReverbDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& p) noexcept {
-    if (smoothedSize < 0) smoothedSize = p[rvSize];
+void ReverbDSP::process(juce::AudioBuffer<float>& audio, int frames, const Values& values, bool extended) noexcept {
+    // Callers that know only the classic nine values get the neutral defaults for the rest.
+    Values p = values;
+    if (!extended) {
+        p[rvType] = 0; p[rvEarly] = 0; p[rvDiffusion] = .8f; p[rvBass] = 1; p[rvCrossover] = 300; p[rvFreeze] = 0; p[rvDuck] = 0;
+    }
+    const auto type = juce::jlimit(0, 3, (int)std::lround(p[rvType]));
+    const auto targetScale = sizeScale(juce::jlimit(0.0f, 1.0f, p[rvSize])) * typeLineScale[type];
+    if (smoothedSize < 0) smoothedSize = targetScale;
     const auto sizeCoefficient = timeCoefficient(rate, 80);
     const auto decay = std::max(.05f, p[rvDecay]);
     const auto decayHigh = std::max(.05f, decay * (1 - .92f * p[rvDamping]));
+    const auto decayBass = std::max(.05f, decay * juce::jlimit(.5f, 2.5f, p[rvBass]));
+    const auto useShelf = std::abs(p[rvBass] - 1) > 1.e-4f;
+    const auto shelfCoefficient = 1 - std::exp(-juce::MathConstants<float>::twoPi * juce::jlimit(20.0f, (float)rate * .2f, p[rvCrossover]) / (float)rate);
     const auto depth = p[rvModulation] * maximumModulationMs * .001f * (float)rate;
     const auto delaySamples = samples(rate, p[rvPredelay]);
+    const auto diffusion = juce::jlimit(0.0f, .8f, .75f * juce::jlimit(0.0f, 1.0f, p[rvDiffusion]) + typeDensity[type]);
     lowCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[rvLowCut]));
     highCut.setCutoffFrequency(juce::jlimit(20.0f, (float)rate * .45f, p[rvHighCut]));
     const bool useLowCut = p[rvLowCut] > 20.5f, useHighCut = p[rvHighCut] < 19999.5f;
     const auto mix = p[rvMix], width = p[rvWidth];
-    std::array<float, lines> length{}, dcGain{}, pole{}, increment{};
+    const auto earlyLevel = juce::jlimit(0.0f, 1.0f, p[rvEarly]) * earlyNorm;
+    const auto freezeTarget = p[rvFreeze] >= .5f ? 1.0f : 0.0f, freezeCoefficient = timeCoefficient(rate, 30);
+    if (freezeAmount < 0) freezeAmount = freezeTarget;
+    const auto duckAttack = timeCoefficient(rate, 5), duckRelease = timeCoefficient(rate, 250);
+    const auto duckDepth = juce::jlimit(0.0f, 24.0f, p[rvDuck]);
+    std::array<std::array<int, 8>, 2> earlyDelay{};
+    if (earlyLevel > 0) {
+        const auto scale = (.6f + .8f * juce::jlimit(0.0f, 1.0f, p[rvSize])) * typeEarlyScale[type];
+        for (int c = 0; c < 2; ++c)
+            for (int k = 0; k < 8; ++k)
+                earlyDelay[(size_t)c][(size_t)k] = juce::jlimit(1, early.capacity() - 1, samples(rate, earlyTaps[c][k].ms * scale));
+    }
+    std::array<float, lines> length{}, dcGain{}, pole{}, increment{}, shelf{};
     for (size_t l = 0; l < (size_t)lines; ++l) increment[l] = (float)(juce::MathConstants<double>::twoPi * (.31 + .11 * l) / rate);
     auto configure = [&] {
-        const auto scale = sizeScale(smoothedSize);
         for (size_t l = 0; l < (size_t)lines; ++l) {
-            length[l] = lineMs[l] * scale * .001f * (float)rate;
+            length[l] = lineMs[l] * smoothedSize * .001f * (float)rate;
             // One-pole absorption H(z) = b / (1 - a z^-1) with |H(1)| and |H(-1)|
             // equal to the per-pass gains of the low and high decay times.
-            const auto low = std::pow(10.0f, -3 * length[l] / (decay * (float)rate));
-            const auto high = std::pow(10.0f, -3 * length[l] / (decayHigh * (float)rate));
+            auto low = std::pow(10.0f, -3 * length[l] / (decay * (float)rate));
+            auto high = std::pow(10.0f, -3 * length[l] / (decayHigh * (float)rate));
+            // Bass: a first-order low shelf with DC gain bass/low on top (1 when the multiplier is 1).
+            auto bass = useShelf ? std::pow(10.0f, -3 * length[l] / (decayBass * (float)rate)) / low : 1.0f;
+            if (freezeAmount > 0) {
+                // Frozen: every band at RT60 100 s (near-lossless, still strictly decaying, so always stable; the
+                // interpolation of the modulated read adds a little loss on top, so the tail holds for ~40 s).
+                const auto hold = std::pow(10.0f, -3 * length[l] / (100.0f * (float)rate));
+                low += freezeAmount * (hold - low); high += freezeAmount * (hold - high); bass += freezeAmount * (1 - bass);
+            }
             pole[l] = (low - high) / (low + high);
             dcGain[l] = low * (1 - pole[l]);
+            shelf[l] = bass - 1;
         }
     };
     configure();
+    float deepestDuck = 0;
     for (int i = 0; i < frames; ++i) {
-        smoothedSize = sizeCoefficient * smoothedSize + (1 - sizeCoefficient) * p[rvSize];
-        if ((i & 63) == 63) configure();
+        smoothedSize = sizeCoefficient * smoothedSize + (1 - sizeCoefficient) * targetScale;
+        const auto previousFreeze = freezeAmount;
+        freezeAmount = freezeCoefficient * freezeAmount + (1 - freezeCoefficient) * freezeTarget;
+        if (std::abs(freezeAmount - freezeTarget) < 1.e-4f) freezeAmount = freezeTarget;
+        if ((i & 63) == 63 || (freezeAmount != previousFreeze && (i & 7) == 7)) configure();
         const auto dryL = audio.getSample(0, i), dryR = audio.getSample(1, i);
+        const auto feed = 1 - freezeAmount;  // a frozen space takes no new sound
         predelay.push(dryL, dryR);
-        auto inL = predelay.read(0, delaySamples), inR = predelay.read(1, delaySamples);
+        auto inL = predelay.read(0, delaySamples) * feed, inR = predelay.read(1, delaySamples) * feed;
         predelay.advance();
+        float earlyL = 0, earlyR = 0;
+        if (earlyLevel > 0) {
+            early.push(inL, inR);
+            for (int k = 0; k < 8; ++k) {
+                earlyL += earlyTaps[0][k].gain * early.read(0, earlyDelay[0][(size_t)k]);
+                earlyR += earlyTaps[1][k].gain * early.read(1, earlyDelay[1][(size_t)k]);
+            }
+            early.advance();
+        }
         for (int k = 0; k < 4; ++k) {
             inL = diffusers[0][(size_t)k].process(inL, diffusion);
             inR = diffusers[1][(size_t)k].process(inR, diffusion);
@@ -296,7 +355,11 @@ void ReverbDSP::process(juce::AudioBuffer<float>& audio, int frames, const Value
             const auto at = [&](int k) { return line.buffer[(size_t)((index + k + size) % size)]; };
             const auto y0 = at(-1), y1 = at(0), y2 = at(1), y3 = at(2);
             const auto c1 = .5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2 * y2 - .5f * y3, c3 = .5f * (y3 - y0) + 1.5f * (y1 - y2);
-            const auto value = ((c3 * fraction + c2) * fraction + c1) * fraction + y1;
+            auto value = ((c3 * fraction + c2) * fraction + c1) * fraction + y1;
+            if (shelf[l] != 0) {
+                line.lowState += shelfCoefficient * (value - line.lowState);
+                value += shelf[l] * line.lowState;
+            }
             line.filterState = dcGain[l] * value + pole[l] * line.filterState;
             y[l] = line.filterState;
             wetL += leftTaps[l] * y[l]; wetR += rightTaps[l] * y[l];
@@ -308,16 +371,29 @@ void ReverbDSP::process(juce::AudioBuffer<float>& audio, int frames, const Value
             line.buffer[(size_t)line.write] = y[l] + input;
             if (++line.write == (int)line.buffer.size()) line.write = 0;
         }
-        wetL *= .35355339f; wetR *= .35355339f;
+        wetL = wetL * .35355339f + earlyLevel * earlyL;
+        wetR = wetR * .35355339f + earlyLevel * earlyR;
         const auto m = (wetL + wetR) * .5f, s = (wetL - wetR) * .5f * width;
         wetL = m + s; wetR = m - s;
         if (useLowCut) { wetL = lowCut.processSample(0, wetL); wetR = lowCut.processSample(1, wetR); }
         if (useHighCut) { wetL = highCut.processSample(0, wetL); wetR = highCut.processSample(1, wetR); }
+        if (duckDepth > 0) {
+            // The tail steps back while the dry signal plays and blooms in the gaps (as the delay's ducking).
+            duckEnvelope = follow(duckEnvelope, std::max(std::abs(dryL), std::abs(dryR)), duckAttack, duckRelease);
+            const auto duckDb = duckDepth * juce::jlimit(0.0f, 1.0f, (toDb(duckEnvelope) + 40) / 30);
+            const auto gain = dbGain(-duckDb);
+            wetL *= gain; wetR *= gain;
+            deepestDuck = std::max(deepestDuck, duckDb);
+        }
         audio.setSample(0, i, dryL + mix * (wetL - dryL));
         audio.setSample(1, i, dryR + mix * (wetR - dryR));
     }
+    reduction[0] = deepestDuck;
     lowCut.snapToZero(); highCut.snapToZero();
-    for (auto& line : network) if (std::abs(line.filterState) < 1.e-15f) line.filterState = 0;
+    for (auto& line : network) {
+        if (std::abs(line.filterState) < 1.e-15f) line.filterState = 0;
+        if (std::abs(line.lowState) < 1.e-15f) line.lowState = 0;
+    }
 }
 
 // ---------------- shared helpers for the effects below ----------------

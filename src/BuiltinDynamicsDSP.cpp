@@ -97,6 +97,13 @@ constexpr ParameterSpec reverbParameters[]{
     {"modulation", "调制", 0, 1, .3f},
     {"width", "宽度", 0, 1, 1},
     {"mix", "干湿比", 0, 1, .25f},
+    {"type", "空间类型", 0, 3, 0, 1, "", "大厅|房间|混响室|板式"},
+    {"early", "早期反射", 0, 1, 0},
+    {"diffusion", "扩散", 0, 1, .8f},  // input allpass gain = 0.75 x this (0.6 at the default, as before)
+    {"bassMultiplier", "低频倍率", .5f, 2.5f, 1, 0, "x"},  // bass RT60 = decay x this, below the crossover
+    {"crossover", "低频分频", 80, 1000, 300, 0, "Hz"},
+    {"freeze", "冻结", 0, 1, 0, 1, "", "关闭|开启"},
+    {"duck", "闪避", 0, 24, 0, 0, "dB"},
 };
 constexpr ParameterSpec delayParameters[]{
     {"time", "时间", 1, 2000, 375, 0, "ms"},
@@ -762,7 +769,7 @@ void DynamicsDSP::process(juce::AudioBuffer<float>& audio, const juce::AudioBuff
         case DynamicsKind::deesser: deesser.process(audio, sidechain, frames, p); break;
         case DynamicsKind::transient: transient.process(audio, frames, p); break;
         case DynamicsKind::imager: imager.process(audio, frames, p); break;
-        case DynamicsKind::reverb: reverb.process(audio, frames, p); break;
+        case DynamicsKind::reverb: reverb.process(audio, frames, p, true); break;
         case DynamicsKind::delay: delay.process(audio, frames, p, tempo); break;
         case DynamicsKind::modulation: modulation.process(audio, frames, p); break;
         case DynamicsKind::utility: utility.process(audio, frames, p); break;
