@@ -140,10 +140,11 @@ inline juce::Array<te::Plugin*> userPlugins(const te::PluginList& list) {
     for (auto* p : list) if (isUserPlugin(p)) result.add(p);
     return result;
 }
-// The return input precedes insert effects; sends and the fader follow them.
+// The return input and the input-monitor anchor precede insert effects; sends and the fader follow them.
 inline int pluginTailIndex(const te::PluginList& list) {
     for (auto* p : list)
         if (!isUserPlugin(p) && !dynamic_cast<te::AuxReturnPlugin*>(p) && !isInstrumentOutputSlot(*p)
+            && p->state[te::IDs::type].toString() != "afm_input_monitor"
             && p->state[te::IDs::type].toString() != "afm_arpeggiator"
             && p->state[te::IDs::type].toString() != "afm_chord_pads") return list.indexOf(p);
     return list.size();

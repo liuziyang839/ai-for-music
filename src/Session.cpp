@@ -478,6 +478,7 @@ void Session::openProject(File path, const var& p) {
     edit->playInStopEnabled = true;
     edit->initialiseAllPlugins();
     restoreNativeParameterState();
+    for (auto* track : te::getAudioTracks(*edit)) repairEffectsAheadOfMonitor(*track);
     projectFolder = manifest.getParentDirectory();
     projectId = data["id"].toString();
     for (auto* track : te::getAudioTracks(*edit)) for (auto* item : track->getClips()) {

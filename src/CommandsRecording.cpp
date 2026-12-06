@@ -289,6 +289,24 @@ void registerTrackMonitoring(te::Engine& engine) {
     engine.getPluginManager().createBuiltInType<MonitorAnchor>();
 }
 
+int repairEffectsAheadOfMonitor(te::AudioTrack& track) {
+    auto& list = track.pluginList;
+    auto* anchor = list.findFirstPluginOfType<MonitorAnchor>();
+    if (anchor == nullptr) return 0;
+    juce::Array<te::Plugin::Ptr> stray;
+    for (int i = 0, end = list.indexOf(anchor); i < end; ++i)
+        if (auto* p = list[i]; isUserPlugin(p) && !p->isSynth() && !isInstrumentSlot(*p)) stray.add(p);
+    for (auto& p : stray) {
+        auto parent = p->state.getParent();
+        const int tail = pluginTailIndex(list);
+        int target = tail < list.size() ? parent.indexOf(list[tail]->state) : parent.getNumChildren();
+        const int old = parent.indexOf(p->state);
+        if (target > old) --target;
+        parent.moveChild(old, target, nullptr);
+    }
+    return stray.size();
+}
+
 void ensureMonitorAnchor(te::AudioTrack& track, UndoManager* undo) {
     if (track.pluginList.findFirstPluginOfType<MonitorAnchor>()) return;
     auto plugin = track.edit.getPluginCache().createNewPlugin(MonitorAnchor::xmlTypeName, {});
