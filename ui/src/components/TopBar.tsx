@@ -59,8 +59,7 @@ function Position() {
         if (counting) bbt.current.textContent = `预备  ${t.countIn!.remainingBeats}`;
         else {
           const [bar, beat, six] = formatBBT(t.positionBeats, s).split(".");
-          // No leading-space padding: it left a blank gap on the LCD's left edge. The cell's min-width keeps
-          // the readout steady for bars 1-99 (lcd.css); longer bar numbers widen it slightly.
+          // Centred in a fixed-width field (lcd.css), so no space padding and the LCD never changes width.
           bbt.current.textContent = `${bar}. ${beat}. ${six}`;
         }
       }
@@ -127,12 +126,12 @@ function Tempo() {
       setLocal(last);
     }, () => { if (moved) cmd("tempo.set", { bpm: last }); setLocal(null); });
   };
-  if (variable) return <button type="button" className="cell map-sig-button" onContextMenu={menu}
+  if (variable) return <button type="button" className="cell map-sig-button tempo-cell" onContextMenu={menu}
     onClick={() => openSongMap({ page: "tempo" })} title="当前速度 · 打开速度图">
     <span className="big">{v.toFixed(v % 1 ? 1 : 0)}</span><span className="small">速度</span>
   </button>;
   return (
-    <div className="cell drag" onPointerDown={down} onContextMenu={menu}
+    <div className="cell drag tempo-cell" onPointerDown={down} onContextMenu={menu}
       onDoubleClick={() => { if (!locked) { cancelled.current = false; setEditing(true); } }}
       title="上下拖动调整速度（Shift 精细） · 双击输入 · 右键打开速度图">
       {editing ? (
@@ -147,7 +146,7 @@ function Tempo() {
             if (e.key === "Escape") cancelled.current = true;
             if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
           }} />
-      ) : <span className="big">{v.toFixed(v % 1 ? 1 : 0).padStart(3, " ")}</span>}
+      ) : <span className="big">{v.toFixed(v % 1 ? 1 : 0)}</span>}
       <span className="small">速度</span>
     </div>
   );
@@ -157,7 +156,7 @@ function Tempo() {
 function KeyCell() {
   const key = useStore((s) => s.session?.midiEditor);
   const label = key && key.mode !== "off" ? keyLabel(key) : "—";
-  return <button type="button" className="cell key-cell" title="工程调号 · 点击打开和弦轨与调号 (F11)" onClick={() => openHarmony()}>
+  return <button type="button" className="cell key-cell" title={`工程调号${label === "—" ? "" : "：" + label} · 点击打开和弦轨与调号 (F11)`} onClick={() => openHarmony()}>
     <span className="big">{label}</span><span className="small">调号</span>
   </button>;
 }
@@ -180,7 +179,7 @@ function TimeSig() {
       { sep: true }, { label: "查看拍号图…", action: () => openSongMap({ page: "meter" }) },
     ]);
   };
-  return <button type="button" className="cell map-sig-button" onClick={pick} title="从当前小节起更改拍号">
+  return <button type="button" className="cell map-sig-button meter-cell" onClick={pick} title="从当前小节起更改拍号">
     <span className="big">{label}</span><span className="small">拍号</span>
   </button>;
 }

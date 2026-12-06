@@ -8,10 +8,19 @@
 .topbar .lcd .cell { flex-shrink: 0; justify-content: center; padding: 4px 13px 2px; }
 .topbar .lcd .big, .topbar .lcd .small { white-space: nowrap; }
 .topbar .lcd .small { margin-top: 4px; }
-/* Equal margins at both ends: the position readout sizes to its digits (a fixed min-width centred "1. 1. 1"
-   and left a wide blank on the left); first and last cells get the same outer padding. */
-.topbar .lcd .position-cell.bars { min-width: 0; padding-left: 16px; }
-.topbar .lcd .cell:last-child { padding-right: 16px; }
+/* Constant width: every readout sits centred in a fixed field sized for its longest value, so the LCD never
+   resizes as the bar number, tempo, key or meter changes (and the top bar never re-fits during playback).
+   Fields are in ch of the readout's own monospace font (plus room for its letter-spacing): "999. 4. 4", "00:00.000", "999.9", "15/16".
+   The outer paddings balance the ends for the common case ("1. 1. 1" … "4/4"). */
+.topbar .lcd .position-cell.bars { min-width: 0; padding-left: 10px; }
+.topbar .lcd .cell:last-child { padding-right: 10px; }
+.topbar .lcd .big { text-align: center; }
+.topbar .lcd .bars .big { width: calc(9ch + .4em); }
+.topbar .lcd .time .big { width: calc(9ch + .4em); }
+.topbar .lcd .tempo-cell .big, .topbar .lcd .tempo-cell input.big { width: calc(5ch + .3em); }
+.topbar .lcd .meter-cell .big { width: calc(5ch + .3em); }
+/* Key names vary from "—" to "E♭ 混合利底亚": fixed for "C♯ 小调", longer modes end in "…" (full name in the tooltip). */
+.topbar .lcd .key-cell .big { width: 4.6em; overflow: hidden; text-overflow: ellipsis; }
 
 /* Width-aware collapsing, least important first. */
 .topbar.fit-1 .lcd .position-cell.time { display: none; }
