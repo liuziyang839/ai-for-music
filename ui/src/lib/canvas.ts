@@ -8,15 +8,18 @@ export const paintingCanvas = () => painting;
 type CanvasOptions = {
   signature?: () => readonly unknown[] | null;
   pauseOffscreen?: boolean;
+  /** Draw in the element's own (unzoomed) CSS pixels: under an ancestor's CSS zoom (a floating window's corner zoom)
+   *  the drawing, text included, then scales with the rest of the window instead of keeping its on-screen size. */
+  followZoom?: boolean;
 };
 
 /** DPR-aware canvas. A signature lets a painter skip frames with the same contents. */
 export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, {
-  signature, pauseOffscreen = false,
+  signature, pauseOffscreen = false, followZoom = false,
 }: CanvasOptions = {}) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const painter = useRef({ draw, signature });
-  painter.current = { draw, signature };
+  const painter = useRef({ draw, signature, followZoom });
+  painter.current = { draw, signature, followZoom };
   const observeSize = !!signature || pauseOffscreen;
   useEffect(() => {
     const canvas = ref.current!;
@@ -24,6 +27,9 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: nu
     let raf = 0;
     let w = 0, h = 0, dpr = 0;
     let needsMeasure = true;
+    // A CSS zoom on an ancestor (the floating windows' corner zoom) changes the drawn size without a ResizeObserver
+    // callback, so canvases that rely on the observer also re-measure every ~15 frames.
+    let framesSinceMeasure = 0;
     let lastSignature: readonly unknown[] | null | undefined;
     let lastDraw: typeof draw | undefined;
     const resize = observeSize && typeof ResizeObserver !== "undefined"
@@ -34,7 +40,8 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: nu
       raf = requestAnimationFrame(frame);
       const d = window.devicePixelRatio || 1;
       let resized = false;
-      if (!resize || needsMeasure || d !== dpr) {
+      if (!resize || needsMeasure || d !== dpr || ++framesSinceMeasure >= 15) {
+        framesSinceMeasure = 0;
         const rect = canvas.getBoundingClientRect();
         resized = rect.width !== w || rect.height !== h || d !== dpr;
         if (resized) {
@@ -53,8 +60,10 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: nu
       if (w <= 0 || h <= 0) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
+      const zoom = current.followZoom && canvas.offsetWidth > 0 ? w / canvas.offsetWidth : 1;
+      if (zoom !== 1) ctx.scale(zoom, zoom);
       painting = canvas;
-      try { current.draw(ctx, w, h); } finally { painting = null; }
+      try { current.draw(ctx, w / zoom, h / zoom); } finally { painting = null; }
     };
     const intersection = pauseOffscreen && typeof IntersectionObserver !== "undefined"
       ? new IntersectionObserver(([entry]) => {
