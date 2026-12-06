@@ -1,14 +1,16 @@
 // Auto-play: turns a chord progression into a performed MIDI part (block chords, pulses, arpeggios,
 // strums, comping…), with musical velocities. Used for looping audition, auto-play pads and "生成 MIDI".
 import type { Note } from "../bridge/types";
-import { voicePad } from "./chordPads";
+import { QUALITIES, voicePad } from "./chordPads";
 import { toPad } from "./chordSuggest";
 import type { Chord } from "./chordSuggest";
 import type { AccompPattern } from "./accompPatterns";
 
 export const loadAccompPatterns = () => import("./accompPatterns").then(module => module.ACCOMP_PATTERNS);
 
-export type Voiced = { bass: number | null; upper: number[]; chordTones?: number[] };
+/** `root` and `fifth` are pitch classes: the chord's own fifth (diminished, perfect or augmented), or null when the
+ *  chord has none, so a "fifth" hit in the bass never adds a note that is not in the chord. */
+export type Voiced = { bass: number | null; upper: number[]; chordTones?: number[]; root?: number; fifth?: number | null };
 export type PatternId = "block" | "pulse4" | "pulse8" | "ballad" | "arpUp" | "arpUpDown" | "alberti" | "oompah" | "strum" | "bossa" | "offbeat";
 type Part = "bass" | "chord" | "arp" | "fifth" | "octave" | "tone";
 /** One hit inside a bar cycle: position and length in beats, which part plays, and (for arps) which tone. */
@@ -80,9 +82,13 @@ export function voiceProgression(chords: Chord[], o: { octave?: number; spread?:
     const distance = (pitch: number) => ((pitch - c.root) % 12 + 12) % 12;
     const chordTones = [...new Map(upper.map(pitch => [distance(pitch), pitch])).values()]
       .sort((a, b) => distance(a) - distance(b));
-    if (o.bass === false) return { bass: null, upper, chordTones };
+    const root = (c.root % 12 + 12) % 12;
+    const steps = new Set((QUALITIES[c.quality]?.steps ?? [0, 4, 7]).map(i => ((i % 12) + 12) % 12));
+    const fifthStep = steps.has(7) ? 7 : steps.has(6) ? 6 : steps.has(8) ? 8 : null;
+    const fifth = fifthStep === null ? null : (root + fifthStep) % 12;
+    if (o.bass === false) return { bass: null, upper, chordTones, root, fifth };
     const pc = ((c.bass ?? c.root) % 12 + 12) % 12;
-    return { bass: 36 + pc, upper, chordTones };
+    return { bass: 36 + pc, upper, chordTones, root, fifth };
   });
 }
 
@@ -146,7 +152,11 @@ export function performChords(voiced: Voiced[], o: PerformOptions): Note[] {
         };
         if (h.part === "bass" || h.part === "fifth" || h.part === "octave") {
           if (v.bass === null) continue;
-          push(v.bass + (h.part === "fifth" ? 7 : h.part === "octave" ? 12 : 0), 6);
+          // The fifth is the chord's own fifth (above a slash bass too); a chord without one falls back to its root.
+          const above = (pc: number) => v.bass! + ((((pc - v.bass!) % 12) + 12) % 12 || 12);
+          const fifth = v.fifth ?? v.root ?? null;
+          const step = h.part === "octave" ? 12 : h.part === "fifth" ? (fifth === null ? 7 : above(fifth) - v.bass) : 0;
+          push(v.bass + step, 6);
         } else if (h.part === "chord") {
           const tones = h.strum === "up" ? [...v.upper].reverse() : v.upper;
           tones.forEach((n, i) => {

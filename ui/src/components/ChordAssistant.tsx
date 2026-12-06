@@ -61,32 +61,68 @@ export function useAssistPrefs() {
   return [prefs, update] as const;
 }
 
-/** The progression sketch for a track (kept per viewer, survives panel switches). */
+/** A saved earlier state of the sketch, for undo and "历史版本". */
+export type SketchVersion = { items: SketchItem[]; at: number; why: string };
+const MAX_VERSIONS = 30;
+type SketchState = { items: SketchItem[]; locked: boolean; versions: SketchVersion[] };
+
+/**
+ * The progression sketch for a track, kept per viewer and per project. An adopted progression is easy to lose
+ * (playing pads appends chords, the sketch holds 16), so: adopting, or sending the sketch anywhere, locks it
+ * against played chords; every change keeps the previous version for undo; and when full, played chords are
+ * refused instead of pushing the oldest chords out.
+ */
 export function useSketch(trackId: string | undefined) {
-  const k = "afm.chordassist.sketch." + (trackId ?? "");
-  const [items, setItems] = useState<SketchItem[]>(() => trackId ? store.get(k, []) : []);
+  const project = useStore((s) => s.session?.projectPath ?? "");
+  const legacy = "afm.chordassist.sketch." + (trackId ?? "");
+  const k = "afm.chordassist.sketch2." + project + "|" + (trackId ?? "");
+  const read = (): SketchState => {
+    if (!trackId) return { items: [], locked: false, versions: [] };
+    const saved = store.get<SketchState | null>(k, null);
+    return saved ?? { items: store.get<SketchItem[]>(legacy, []), locked: false, versions: [] };
+  };
+  const [state, setState] = useState<SketchState>(read);
   const [cursor, setCursor] = useState<number | null>(null);
-  useEffect(() => { setItems(trackId ? store.get(k, []) : []); setCursor(null); }, [k]);
-  const save = (next: SketchItem[]) => { const v = next.slice(-MAX_SKETCH); setItems(v); store.set(k, v); };
+  useEffect(() => { setState(read()); setCursor(null); }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
+  const write = (next: SketchState) => { setState(next); if (trackId) store.set(k, next); };
+  const { items, locked, versions } = state;
+  /** Replaces the chords, keeping the current ones as a version (unless nothing changes). */
+  const save = (next: SketchItem[], why: string, lock = locked) => {
+    const v = next.slice(0, MAX_SKETCH);
+    const same = JSON.stringify(v) === JSON.stringify(items);
+    write({ items: v, locked: lock, versions: same || !items.length ? versions
+      : [{ items, at: Date.now(), why }, ...versions].slice(0, MAX_VERSIONS) });
+  };
   /** Where new chords go: after the chosen chip, else at the end. */
   const at = cursor == null || cursor >= items.length - 1 ? items.length : cursor + 1;
   return {
-    items, cursor, setCursor,
+    items, cursor, setCursor, locked, versions,
     history: items.slice(0, at),
-    insert(chords: SketchItem[]) {
+    insert(chords: SketchItem[], why = "加入和弦", lock?: boolean) {
       const next = [...items.slice(0, at), ...chords, ...items.slice(at)];
-      save(next);
-      setCursor(cursor == null ? null : Math.min(next.length - 1, at + chords.length - 1));
+      if (next.length > MAX_SKETCH) useStore.getState().toast(`草稿最多 ${MAX_SKETCH} 个和弦，超出的部分没有加入`, "info");
+      save(next, why, lock);
+      setCursor(cursor == null ? null : Math.min(MAX_SKETCH - 1, at + chords.length - 1));
     },
-    /** Played chords: append unless it repeats the last one. */
+    /** Played chords: append unless it repeats the last one. Ignored while locked or full, so nothing is pushed out. */
     capture(item: SketchItem) {
+      if (locked || items.length >= MAX_SKETCH) return;
       const last = items[items.length - 1];
       if (last && last.chord.root === item.chord.root && last.chord.quality === item.chord.quality && (last.chord.bass ?? null) === (item.chord.bass ?? null)) return;
-      save([...items, item]);
+      save([...items, item], "弹奏记录");
       setCursor(null);
     },
-    remove(i: number) { save(items.filter((_, j) => j !== i)); setCursor(null); },
-    clear() { save([]); setCursor(null); },
+    remove(i: number) { save(items.filter((_, j) => j !== i), "删除和弦"); setCursor(null); },
+    clear() { save([], "清空草稿", false); setCursor(null); },
+    setLocked(on: boolean) { write({ ...state, locked: on }); },
+    /** Back to the previous version (the current one stays restorable as a version too). */
+    undo() {
+      const [prev, ...rest] = versions;
+      if (!prev) return;
+      write({ items: prev.items, locked, versions: rest });
+      setCursor(null);
+    },
+    restore(v: SketchVersion) { save(v.items, "恢复历史版本"); setCursor(null); },
   };
 }
 export type Sketch = ReturnType<typeof useSketch>;
@@ -270,7 +306,8 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
 
   const add = (s: { chord: Chord; key: Key }) => { sketch.insert([{ chord: s.chord, key: s.key }]); audition.play(s.chord); };
   const take = (c: Continuation) => {
-    sketch.insert(c.chords.map((x) => ({ chord: x.chord, key: x.key })));
+    // An adopted progression is locked, so chords played on the pads afterwards do not get appended to it.
+    sketch.insert(c.chords.map((x) => ({ chord: x.chord, key: x.key })), "采用续写", true);
     audition.playSequence("sketch", [...sketch.items.slice(0, history.length), ...c.chords].map((x) => x.chord));
   };
   const writeChordTrack = async () => {
@@ -292,15 +329,24 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
       return parts;
     });
     const all = [...kept, ...placed].sort((a, b) => a.startBeat - b.startBeat);
-    if (await cmd("harmony.replace", { chords: all }, session.revision)) useStore.getState().toast(`已写入和弦轨：${items.length} 个和弦，每小节一个`);
+    if (await cmd("harmony.replace", { chords: all }, session.revision)) {
+      sketch.setLocked(true);
+      useStore.getState().toast(`已写入和弦轨：${items.length} 个和弦，每小节一个`);
+    }
   };
+  const when = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const sketchMenu = (e: React.MouseEvent) => openMenu(e, [
-    { label: "放到和弦板", tip: "用草稿替换全部格子", disabled: !editable || !sketch.items.length, action: () => onUsePads(sketch.items.map((s) => s.chord)) },
+    { label: "放到和弦板", tip: "用草稿替换全部格子", disabled: !editable || !sketch.items.length,
+      action: () => { sketch.setLocked(true); onUsePads(sketch.items.map((s) => s.chord)); } },
     { label: "写入和弦轨", tip: "从播放头所在小节起，每小节一个", disabled: !sketch.items.length || !!session.recording, action: () => void writeChordTrack() },
     { label: "生成 MIDI 片段…", tip: "按伴奏型把草稿演奏成 MIDI，放进工程", disabled: !sketch.items.length || !!session.recording,
-      action: () => openChordMidi(sketch.items.map((s) => s.chord), prefs) },
+      action: () => { sketch.setLocked(true); openChordMidi(sketch.items.map((s) => s.chord), prefs); } },
     { sep: true },
-    { label: "清空草稿", disabled: !sketch.items.length, action: () => sketch.clear() },
+    { label: "撤销上一步", tip: "回到改动前的草稿", disabled: !sketch.versions.length, action: () => sketch.undo() },
+    ...sketch.versions.slice(0, 8).map((v) => ({ label: `恢复 ${when(v.at)} · ${v.why}前`, tip: v.items.map((x) => symbol(x.chord, x.key)).join("  "),
+      action: () => sketch.restore(v) })),
+    { sep: true },
+    { label: "清空草稿", tip: "清空后仍可从上面的历史版本恢复", disabled: !sketch.items.length, action: () => sketch.clear() },
   ]);
   const playingSketch = audition.playing?.id === "sketch" ? audition.playing.index : -1;
 
@@ -329,8 +375,15 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
         {audition.playing?.id === "sketch"
           ? <button type="button" className="btn small on" onClick={audition.stop}><I.Stop size={11} />停止</button>
           : <button type="button" className="btn small" disabled={!sketch.items.length} onClick={() => audition.playSequence("sketch", sketch.items.map((s) => s.chord))}><I.Play size={11} />试听整段</button>}
+        <PatternQuick value={prefs.pattern} disabled={!sketch.items.length}
+          onChange={(pattern) => { setPrefs({ pattern }); if (sketch.items.length) audition.playSequence("sketch", sketch.items.map((s) => s.chord), 0, pattern); }} />
         <button type="button" className="btn small" disabled={!sketch.items.length || !!session.recording} title="按伴奏型把草稿演奏成 MIDI 片段，放进工程"
-          onClick={() => openChordMidi(sketch.items.map((s) => s.chord), prefs)}><I.Midi size={11} />生成 MIDI</button>
+          onClick={() => { sketch.setLocked(true); openChordMidi(sketch.items.map((s) => s.chord), prefs); }}><I.Midi size={11} />生成 MIDI</button>
+        <button type="button" className={"btn small icon" + (sketch.locked ? " on" : "")} aria-pressed={sketch.locked}
+          title={sketch.locked ? "草稿已锁定：弹和弦板不会再往里加和弦（点击解锁）" : "锁定草稿：弹和弦板时不再往里记录和弦"}
+          onClick={() => sketch.setLocked(!sketch.locked)}>{sketch.locked ? <I.Lock size={11} /> : <I.Unlock size={11} />}</button>
+        <button type="button" className="btn small icon" disabled={!sketch.versions.length} aria-label="撤销草稿改动"
+          title={sketch.versions[0] ? `撤销：回到${sketch.versions[0].why}前` : "没有可撤销的改动"} onClick={() => sketch.undo()}><I.Undo size={11} /></button>
         <button type="button" className="btn small icon" aria-label="草稿操作" title="放到和弦板 / 写入和弦轨 / 清空" onClick={sketchMenu}>⋯</button>
       </div>
     </div>
@@ -408,6 +461,18 @@ export function AssistantView({ sketch, keyNow, prefs, setPrefs, audition, sessi
   </div>;
 }
 
+/** Next to "试听整段": pick how the sketch is performed and hear it at once, without opening "生成 MIDI". */
+function PatternQuick({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(id: string): void }) {
+  const catalog = usePatternCatalog();
+  const open = (e: React.MouseEvent) => openMenu(e, [
+    ...PATTERNS.map((x) => ({ label: x.label, tip: x.tip, checked: value === x.id, action: () => onChange(x.id) })),
+    ...catalog.families.flatMap((f) => [{ sep: true as const }, ...f.styles.flatMap((st) => st.patterns.map((x) => ({
+      label: `${st.label} · ${x.name}`, tip: x.tip, checked: value === x.id, action: () => onChange(x.id) })))]),
+  ]);
+  return <button type="button" className="btn small ca-pat-quick" disabled={disabled} title="换一种演奏方式并立即试听（不用打开生成 MIDI）"
+    onClick={open}>{patternInfo(value).label}<I.Chevron size={10} /></button>;
+}
+
 function IdeaCard({ s, contextKey, onPlay, onAdd }: { s: Suggestion; contextKey: Key; onPlay(): void; onAdd(): void }) {
   const turned = s.key.root !== contextKey.root || s.key.scale !== contextKey.scale;
   return <span className={"ca-card cat-" + s.category}>
@@ -444,6 +509,11 @@ function StylePicker({ value, onChange }: { value: Style; onChange(style: Style)
   const familyOf = (id: Style) => STYLE_FAMILIES.find((f) => f.styles.some((s) => s.id === id)) ?? STYLE_FAMILIES[0];
   const [family, setFamily] = useState(() => familyOf(value).id);
   const pop = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
+  // Hover switches family only after the pointer rests on a tab, so sweeping across the tabs does not flip the list.
+  const hover = useRef(0);
+  const hoverFamily = (id: typeof family) => { clearTimeout(hover.current); hover.current = window.setTimeout(() => setFamily(id), 140); };
+  useEffect(() => () => clearTimeout(hover.current), []);
+  const [frame] = useState(() => ({ style: {} as React.CSSProperties }));
   const current = STYLES.find((s) => s.id === value) ?? STYLES[0];
   useEffect(() => {
     if (!open) return;
@@ -462,7 +532,9 @@ function StylePicker({ value, onChange }: { value: Style; onChange(style: Style)
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left));
     const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
     const height = Math.min(440, Math.max(below, above));
-    return below >= Math.min(440, above) ? { left, top: r.bottom + 6, width, maxHeight: height } : { left, bottom: window.innerHeight - r.top + 6, width, maxHeight: height };
+    // A fixed height (not max-height): switching family must not resize the popover, or with the popover above its
+    // button the tabs would slide under a resting pointer, hover another family, resize again… and flicker.
+    return below >= Math.min(440, above) ? { left, top: r.bottom + 6, width, height } : { left, bottom: window.innerHeight - r.top + 6, width, height };
   };
   const q = query.trim().toLowerCase();
   const matches = (st: (typeof STYLES)[number]) => !q || [st.label, st.tip, st.id, ...st.examples].some((t) => t.toLowerCase().includes(q));
@@ -471,10 +543,10 @@ function StylePicker({ value, onChange }: { value: Style; onChange(style: Style)
   return <span className="ca-sty">
     <button type="button" ref={button} className={"btn small ca-sty-btn" + (open ? " on" : "")} aria-haspopup="dialog" aria-expanded={open}
       aria-label={`和声风格：${familyOf(value).label} · ${current.label}`} title={`${current.tip}${current.examples.length ? `\n像：${current.examples.join("、")}` : ""}`}
-      onClick={() => setOpen((v) => !v)}>
+      onClick={() => { if (!open) frame.style = place(); setOpen((v) => !v); }}>
       <span className="ca-sty-fam">{familyOf(value).label}</span><span className="ca-sty-name">{current.label}</span><I.Chevron size={10} />
     </button>
-    {open && <div className="ca-sty-pop" ref={pop} role="dialog" aria-label="选择和声风格" style={place()}>
+    {open && <div className="ca-sty-pop" ref={pop} role="dialog" aria-label="选择和声风格" style={frame.style}>
       <div className="ca-sty-search">
         <I.Search size={12} />
         <input ref={search} className="input" placeholder="搜索风格、艺人或特点，例如 Radiohead、City pop、减七" value={query}
@@ -485,7 +557,8 @@ function StylePicker({ value, onChange }: { value: Style; onChange(style: Style)
         {!q && <div className="ca-sty-fams" role="tablist" aria-label="风格大类">
           {STYLE_FAMILIES.map((f) => <button key={f.id} type="button" role="tab" aria-selected={f.id === family}
             className={"ca-sty-famtab" + (f.id === family ? " on" : "") + (f.id === familyOf(value).id ? " has" : "")}
-            onClick={() => setFamily(f.id)} onPointerEnter={() => setFamily(f.id)}>
+            onClick={() => { clearTimeout(hover.current); setFamily(f.id); }} onPointerEnter={() => hoverFamily(f.id)}
+            onPointerLeave={() => clearTimeout(hover.current)}>
             <span>{f.label}</span><em>{f.styles.length}</em></button>)}
         </div>}
         <div className="ca-sty-list" role="listbox" aria-label="子风格">

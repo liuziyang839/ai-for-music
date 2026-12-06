@@ -15,6 +15,8 @@ export const Loop = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="
 export const Metronome = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M6 2.5h4l2.5 11h-9z" /><path d="M8 10l4-6" /></svg>;
 export const Undo = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M5 6.5h5a3 3 0 0 1 0 6H7" /><path d="M7.5 4l-2.5 2.5L7.5 9" /></svg>;
 export const Redo = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M11 6.5H6a3 3 0 0 0 0 6h3" /><path d="M8.5 4l2.5 2.5L8.5 9" /></svg>;
+export const Lock = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="4" y="7.5" width="8" height="6" rx="1.2" /><path d="M5.8 7.5V5.6a2.2 2.2 0 0 1 4.4 0v1.9" /></svg>;
+export const Unlock = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="4" y="7.5" width="8" height="6" rx="1.2" /><path d="M5.8 7.5V5.6a2.2 2.2 0 0 1 4.3-.6" /></svg>;
 export const Plus = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M8 3.5v9M3.5 8h9" /></svg>;
 export const Search = ({ size, ...p }: P) => <svg {...base(size)} {...p}><circle cx="7" cy="7" r="4" /><path d="M10 10l3 3" /></svg>;
 export const Folder = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" /></svg>;

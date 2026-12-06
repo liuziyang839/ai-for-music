@@ -76,3 +76,19 @@ check('note events group simultaneous starts', () => {
   assert.equal(ev.length, 4);
   assert.ok(ev.every(e => e.notes.length >= 4));
 });
+
+check('bass "fifth" hits use the chord\'s own fifth, also over a slash bass', () => {
+  const chords = [{ root: 9, quality: 'diminished7' }, { root: 5, quality: 'half_diminished7' }, { root: 3, quality: 'major', bass: 7 }, { root: 0, quality: 'augmented' }];
+  const voiced = P.voiceProgression(chords, { octave: 4 });
+  for (const pattern of ['oompah', 'bossa']) {
+    const notes = P.performChords(voiced, { pattern, chordBeats: 4, barBeats: 4, seed: 3 });
+    chords.forEach((c, i) => {
+      const allowed = new Set([...voiced[i].upper, voiced[i].bass].map(n => n % 12));
+      for (const n of notes.filter(n => n.startBeat >= i * 4 && n.startBeat < i * 4 + 4))
+        assert.ok(allowed.has(n.pitch % 12), `${pattern}: ${n.pitch % 12} is not in chord ${i}`);
+    });
+  }
+  // E♭/G: the fifth over the G bass is B♭, not D.
+  const slash = P.performChords([voiced[2]], { pattern: 'oompah', chordBeats: 4, barBeats: 4, seed: 1 }).filter(n => n.pitch < 48);
+  assert.deepEqual([...new Set(slash.map(n => n.pitch % 12))].sort((a, b) => a - b), [7, 10]);
+});
