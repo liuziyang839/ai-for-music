@@ -31,7 +31,7 @@ function PickupScreen({ p, className }: { p: Lookup; className: string }) {
     const span = model === 1 ? [-1.2, 1] : [-2.4, 2.4];
     const x = (y: number) => (y - span[0]) / (span[1] - span[0]) * w;
     const top = model === 1 ? 6 : 1;   // field scale: the reed's 1/(1-y) climbs steeply near the plate
-    const yOf = (value: number) => plot - 3 - Math.min(1, value / top) * (plot - 8);
+    const yOf = (value: number) => plot - 3 - Math.min(1, value / top) * (plot - 17);   // the top 14 px are the label's
     const rest = restOf(model, voicing), swing = swingOf(model, bark);
     g.strokeStyle = paint(g, "--dev-grid"); g.lineWidth = 1;
     g.beginPath(); g.moveTo(Math.round(x(0)) + .5, 2); g.lineTo(Math.round(x(0)) + .5, plot); g.stroke();

@@ -136,7 +136,17 @@ export function paint(g: CanvasRenderingContext2D, name: string) {
 export function scaleText(g: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "center", strong = false) {
   g.font = `${strong ? 700 : 600} 8.5px "JetBrains Mono", Consolas, monospace`;
   (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = ".6px";
-  g.textAlign = align; g.fillStyle = paint(g, strong ? "--ms-env" : "--dev-axis");
+  g.textAlign = align;
+  // A backing in the screen's paper colour: where a label has to share room with a curve, grid line or marker, the
+  // label reads cleanly and the drawing stops at its edge (the header LCD keeps a strip of its own and skips it).
+  if (!g.canvas.closest(".ms-scope")) {
+    const width = g.measureText(text).width, left = align === "left" || align === "start" ? x : align === "right" || align === "end" ? x - width : x - width / 2;
+    g.save();
+    g.shadowColor = "transparent"; g.globalAlpha = .9; g.fillStyle = paint(g, "--dev-display");
+    g.fillRect(left - 2, y - 7.5, width + 4, 10);
+    g.restore();
+  }
+  g.fillStyle = paint(g, strong ? "--ms-env" : "--dev-axis");
   g.fillText(text, x, y);
   g.textAlign = "left"; (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = "0px";
 }

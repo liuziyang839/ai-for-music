@@ -45,7 +45,7 @@ function ExciteScreen({ p, className }: { p: Lookup; className: string }) {
     if (s.model < .5) {
       // the string between nut and bridge, displaced into the pluck shape
       const shape = pluckShape(where, effectiveHardness(s.hardness));
-      const y = (v: number) => rest - v * (plot - 22);
+      const y = (v: number) => rest - v * (plot - 26);   // the top 14 px are PICK's
       g.fillStyle = paint(g, "--ms-curve"); g.globalAlpha = .1;
       g.beginPath(); g.moveTo(x(0), rest); shape.forEach((v, i) => g.lineTo(x((i + .5) / shape.length), y(v))); g.lineTo(x(1), rest); g.closePath(); g.fill();
       g.globalAlpha = 1; g.strokeStyle = paint(g, "--ms-curve"); g.lineWidth = 1.8;
@@ -72,7 +72,9 @@ function ExciteScreen({ p, className }: { p: Lookup; className: string }) {
       g.strokeStyle = paint(g, "--ms-zone"); g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(x(where), 18); g.lineTo(x(where), rest - 2); g.stroke();
       const weights = modes.slice(0, 3).map((_, i) => modeWeight(i + 1, where));
-      scaleText(g, weights.map((v, i) => `M${i + 1} ${Math.round(v * 100)}`).join("  "), w - 4, 9, "right");
+      // the mode weights in the top corner away from the mallet
+      const right = x(where) < w / 2;
+      scaleText(g, weights.map((v, i) => `M${i + 1} ${Math.round(v * 100)}`).join("  "), right ? w - 4 : 4, 9, right ? "right" : "left");
     }
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, plot + .5); g.lineTo(w, plot + .5); g.stroke();
