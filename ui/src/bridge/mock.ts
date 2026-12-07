@@ -570,6 +570,40 @@ export function createMockBackend(): Backend {
       }
       return list;
     },
+    // Vocal pitch editing (preview only): a sung phrase of eight notes with drift and vibrato, edited in memory.
+    "pitch.get": (p) => {
+      const [, c] = findAudio(p.clipId, false);
+      if (c.type !== "audio") throw new Error("Audio clip required");
+      const model = mockPitchModel(p.clipId, (c.lengthSeconds ?? (c.lengthBeats * 60 / s.bpm)));
+      return { clipId: p.clipId, model, pending: false, ready: true, error: "", sourceFirstSeconds: 0, visibleSeconds: model.duration, warning: "" };
+    },
+    "pitch.edit": (p) => {
+      const model = mockPitchModels.get(p.clipId);
+      if (!model) throw new Error("Analyze pitch before editing note blobs");
+      const ids: string[] = p.blobIds ?? Object.keys(p.transposeCentsById ?? {});
+      for (const blob of model.blobs.filter((b: any) => ids.includes(b.id))) {
+        if (p.transposeCents !== undefined) blob.transpose = p.transposeCents / 100;
+        if (p.transposeCentsById?.[blob.id] !== undefined) blob.transpose = p.transposeCentsById[blob.id] / 100;
+        if (p.driftStrength !== undefined) blob.drift = p.driftStrength;
+        if (p.vibratoScale !== undefined) blob.vibrato = p.vibratoScale;
+        if (p.formantSemitones !== undefined) blob.formant = p.formantSemitones;
+        if (p.preserveFormants !== undefined) blob.preserveFormants = p.preserveFormants;
+        if (p.targetFirstSeconds !== undefined || p.targetEndSeconds !== undefined) {
+          const first = p.targetFirstSeconds ?? blob.time[0].target, end = p.targetEndSeconds ?? blob.time.at(-1).target;
+          blob.time = [{ source: blob.first, target: first }, { source: blob.end, target: end }];
+        }
+      }
+      model.version++; s.revision++;
+      return { ready: true };
+    },
+    "pitch.reset": (p) => {
+      const model = mockPitchModels.get(p.clipId);
+      for (const blob of model?.blobs ?? []) if (!p.blobIds || p.blobIds.includes(blob.id))
+        Object.assign(blob, { transpose: 0, quantize: 0, quantizeShift: 0, drift: 0, vibrato: 1, formant: 0, time: [{ source: blob.first, target: blob.first }, { source: blob.end, target: blob.end }] });
+      s.revision++;
+      return { ready: true };
+    },
+    "pitch.analyze": (p) => { mockPitchModels.delete(p.clipId); s.revision++; return { ready: true }; },
     "audio.peaks": (p) => {
       const [, c] = findAudio(p.clipId, false);
       if (c.type !== "audio") throw new Error("Audio clip required");
@@ -1486,4 +1520,29 @@ export function createMockBackend(): Backend {
       return () => listeners[event].delete(fn);
     },
   } as Backend;
+}
+
+
+// ---- vocal pitch editing mock (browser preview) ----
+const mockPitchModels = new Map<string, any>();
+function mockPitchModel(clipId: string, seconds: number) {
+  const cached = mockPitchModels.get(clipId);
+  if (cached) return cached;
+  const melody = [64, 67, 69, 67, 64, 62, 60, 62];
+  const length = Math.max(2, Math.min(seconds || 8, 16)), step = length / melody.length;
+  const blobs = melody.map((note, i) => {
+    const first = i * step + .04, end = (i + 1) * step - .06, curve = [];
+    for (let t = first; t <= end; t += .02) {
+      const x = (t - first) / (end - first);
+      const drift = (i % 2 ? .3 : -.25) * (1 - x) + .12 * Math.sin(x * 3);
+      const vibrato = x > .4 ? .35 * Math.sin(t * 2 * Math.PI * 5.5) * Math.min(1, (x - .4) * 4) : 0;
+      const midi = note + .15 * (i % 3 - 1) + drift + vibrato;
+      curve.push({ seconds: t, nativeMidi: midi, baseMidi: midi, baseFormant: 0 });
+    }
+    return { id: `blob-${i}`, first, end, centre: note + .15 * (i % 3 - 1), transpose: 0, quantize: 0, quantizeShift: 0, drift: 0, vibrato: 1,
+      formant: 0, preserveFormants: true, curve, time: [{ source: first, target: first }, { source: end, target: end }] };
+  });
+  const model = { version: 1, sampleRate: 48000, duration: length, monophonic: true, blobs };
+  mockPitchModels.set(clipId, model);
+  return model;
 }

@@ -207,6 +207,12 @@ var Session::executePitch(const String& method, const var& params) {
                     blob.quantizeShift = target - centre;
                 } else if (method == "pitch.edit") {
                     if (params.hasProperty("transposeCents")) blob.transpose = numberField(params, "transposeCents", -2400, 2400) / 100;
+                    // Per-note transposes in one step (a drag or a scale/chord snap moves each selected note its own way).
+                    if (const auto* byId = params["transposeCentsById"].getDynamicObject(); byId && byId->hasProperty(blob.id)) {
+                        const double cents = byId->getProperty(blob.id);
+                        require(std::isfinite(cents) && cents >= -2400 && cents <= 2400, "transposeCentsById values must be -2400..2400 cents");
+                        blob.transpose = cents / 100;
+                    }
                     if (params.hasProperty("driftStrength")) blob.drift = numberField(params, "driftStrength", 0, 1);
                     if (params.hasProperty("vibratoScale")) blob.vibrato = numberField(params, "vibratoScale", 0, 2);
                     if (params.hasProperty("formantSemitones")) blob.formant = numberField(params, "formantSemitones", -24, 24);

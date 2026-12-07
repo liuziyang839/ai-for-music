@@ -245,21 +245,79 @@
 .device.builtin .sampler-wave > span.dev-tag { top: 6px; left: 8px; }
 .device.builtin .sampler-wave > span.dev-hint { left: auto; right: 8px; bottom: 5px; }
 
-/* ---------- vocal pitch editor ---------- */
-.pitch-toolbar.dev-controls { padding: 8px 12px; flex-wrap: wrap; row-gap: 8px; align-items: flex-start; background: var(--panel-2); }
-.pitch-controls.dev-controls { padding: 6px 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
-.pitch-controls .pitch-hint { flex-basis: 100%; font-size: 10.5px; color: var(--text-3); }
-.dev-field { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-2); white-space: nowrap; }
-.dev-field input { width: 58px; height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--inset); color: var(--text);
-  font: 500 11px var(--mono); box-shadow: inset 0 0 0 1px var(--dev-display-edge); }
-.dev-field input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
-.dev-field small { color: var(--text-3); font: 10px var(--mono); }
-.pitch-progress { position: relative; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 4px; overflow: hidden;
-  background: var(--inset); font: 500 10px var(--mono); color: var(--text-2); }
-.pitch-progress i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-soft); z-index: 0; }
-.pitch-axis > div:nth-child(12n+1) { color: var(--text); }
-.pitch-blob { box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
-.pitch-blob.selected { outline-color: var(--accent); }
+/* ---------- vocal pitch editor (2026-12-07): Melodyne / VariAudio-style, in the synth's design ----------
+   Plastic toolbar with segmented tools and snap, a paper pitch grid (black-key rows tinted, scale rows lighter when
+   snapping to a scale), the clip's waveform along the bottom, note blobs in the track colour with their pitch curve
+   in ink, a key strip on the left and an inspector with an LCD on the right. */
+.pitch-editor { --pe-paper: #fbf8ef; --pe-ink: #435155; --pe-grid: rgba(67,81,85,.12); --pe-grid-strong: rgba(67,81,85,.32);
+  --pe-black-row: rgba(67,81,85,.065); --pe-out-row: rgba(67,81,85,.06); --pe-wave: rgba(67,81,85,.14); --pe-playhead: #cb4b16;
+  --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3); --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
+  display: flex; flex-direction: column; height: 100%; min-height: 0; color: #36424a;
+  background: linear-gradient(180deg, #f4eedf, #ebe4d0); }
+.pitch-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 12px; border-bottom: 1px solid rgba(67,81,85,.14);
+  background: linear-gradient(180deg, #f8f3e6, #eee7d4); box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
+.pitch-group { display: flex; align-items: center; gap: 5px; }
+.pitch-group.end { margin-left: auto; }
+.pitch-group-title { font: 700 9.5px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .1em; color: #4a575b; margin-right: 2px; }
+.pitch-editor .dev-seg { background: #e7e0ce; box-shadow: inset 0 1px 2px rgba(70,55,30,.18), 0 1px 0 rgba(255,255,255,.8); }
+.pitch-editor .dev-seg button { height: 22px; padding: 0 9px; color: #7d8682; font-size: 11px; }
+.pitch-editor .dev-seg button[aria-pressed="true"] { color: #36424a; }
+.pitch-button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; cursor: pointer; font-size: 11px; color: #36424a; white-space: nowrap;
+  background: linear-gradient(180deg, #fbf8f0, #e8e1cf); box-shadow: 0 1px 2px rgba(70,55,30,.2), 0 0 0 1px rgba(67,81,85,.2), inset 0 1px 0 #fff; }
+.pitch-button:hover:not(:disabled) { color: #10181b; background: linear-gradient(180deg, #fffdf7, #ece5d3); }
+.pitch-button:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 2px rgba(70,55,30,.25), 0 0 0 1px rgba(67,81,85,.2); }
+.pitch-button:disabled { opacity: .45; cursor: default; }
+.pitch-button.icon { width: 24px; padding: 0; font-size: 14px; line-height: 1; }
+.pitch-editor .pitch-select { width: 56px; }
+.pitch-editor .pitch-select.wide { width: 92px; }
+.pitch-strength { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: #5e6a6c; white-space: nowrap; }
+.pitch-strength input { width: 86px; accent-color: #435155; }
+.pitch-strength output { min-width: 34px; font: 600 10.5px var(--mono); color: #36424a; }
+.pitch-progress { position: relative; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px; overflow: hidden;
+  font: 600 10.5px var(--mono); color: var(--lcd-readout-ink, #263022); background: var(--lcd-readout, #c6cbae); box-shadow: inset 0 0 0 1px #8f937b; }
+.pitch-progress i { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(38,48,34,.18); z-index: 0; }
+.pitch-message { padding: 5px 12px; font-size: 11px; color: #93701a; background: rgba(147,112,26,.08); }
+.pitch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 46px minmax(0, 1fr) 214px; gap: 0; padding: 8px 10px 10px; }
+.pitch-keys { position: relative; overflow: hidden; border-radius: 6px 0 0 6px; background: #f6f1e4;
+  box-shadow: inset 0 0 0 1px rgba(67,81,85,.2), inset -1px 0 0 rgba(67,81,85,.25); }
+.pitch-key { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 5px; box-sizing: border-box;
+  font: 600 9px var(--mono); color: #8a918c; background: linear-gradient(90deg, #fffdf7, #f1ebdc); border-bottom: 1px solid rgba(67,81,85,.1); }
+.pitch-key.black { background: linear-gradient(90deg, #4a575b, #36424a 70%, #fbf8ef 70%); color: transparent; }
+.pitch-key.c { color: #36424a; border-bottom-color: rgba(67,81,85,.35); }
+.pitch-map { position: relative; overflow: hidden; min-width: 0; min-height: 80px; border-radius: 0 6px 6px 0; touch-action: none;
+  box-shadow: inset 0 0 0 1px rgba(67,81,85,.2), inset 0 1px 3px rgba(70,55,30,.1); }
+.pitch-canvas { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.pitch-blob { position: absolute; box-sizing: border-box; border-radius: 6px; cursor: ns-resize; touch-action: none; z-index: 1;
+  background: color-mix(in srgb, var(--blob, #b4512a) 30%, #fbf8ef); box-shadow: 0 0 0 1px color-mix(in srgb, var(--blob, #b4512a) 70%, #435155), 0 1px 2px rgba(70,55,30,.18); }
+.pitch-blob:hover { background: color-mix(in srgb, var(--blob, #b4512a) 42%, #fbf8ef); }
+.pitch-blob.selected { z-index: 2; background: color-mix(in srgb, var(--blob, #b4512a) 55%, #fbf8ef);
+  box-shadow: 0 0 0 1.5px #cb4b16, 0 0 0 3px rgba(203,75,22,.18), 0 2px 4px rgba(70,55,30,.25); }
+.pitch-blob:focus-visible { outline: none; box-shadow: 0 0 0 2px #435155; }
+.pitch-blob > svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.pitch-blob polyline { fill: none; stroke: #2c3639; stroke-width: 1.4px; stroke-linejoin: round; stroke-linecap: round; }
+.pitch-formant { position: absolute; left: 3px; right: 3px; height: 0; border-top: 1.5px dashed #1f7f78; pointer-events: none; }
+.pitch-edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 3; }
+.pitch-edge.first { left: -2px; border-left: 2px solid rgba(54,66,74,.55); border-radius: 6px 0 0 6px; }
+.pitch-edge.end { right: -2px; border-right: 2px solid rgba(54,66,74,.55); border-radius: 0 6px 6px 0; }
+.pitch-map.tool-time .pitch-blob { cursor: grab; }
+.pitch-map.tool-drift .pitch-blob, .pitch-map.tool-vibrato .pitch-blob, .pitch-map.tool-formant .pitch-blob { cursor: n-resize; }
+.pitch-hint { position: absolute; right: 8px; top: 6px; z-index: 4; padding: 1px 6px; border-radius: 3px; pointer-events: none;
+  font-size: 10px; color: #6f7a78; background: rgba(251,248,239,.9); }
+.pitch-inspector { display: flex; flex-direction: column; gap: 9px; margin-left: 10px; padding: 10px 11px; border-radius: 8px; min-height: 0; overflow-y: auto;
+  background: linear-gradient(180deg, #fcf8ee, #f2ecdc); box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px rgba(67,81,85,.16); }
+.pitch-lcd { display: grid; gap: 1px; padding: 7px 10px 8px; border-radius: 5px; color: var(--lcd-readout-ink, #263022);
+  background: var(--lcd-readout, linear-gradient(180deg, #cdd1b6, #bec3a6)); box-shadow: inset 0 0 0 1px #8f937b, inset 0 2px 5px rgba(40,50,30,.3), 0 1px 0 #fff; }
+.pitch-lcd small { font: 600 9px var(--mono); letter-spacing: .12em; color: #56604d; }
+.pitch-lcd strong { font: 700 22px/1.1 "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .04em; text-shadow: 1px 1px 0 rgba(38,48,34,.16); }
+.pitch-lcd span { font: 600 10.5px var(--mono); }
+.pitch-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 6px; font-size: 10.5px; color: #4a575b; }
+.pitch-slider > span { font: 600 10px "Bahnschrift", "Segoe UI", var(--font); letter-spacing: .06em; }
+.pitch-slider input { grid-column: 1 / -1; width: 100%; accent-color: #435155; }
+.pitch-slider output { grid-row: 1; grid-column: 2; font: 600 10.5px var(--mono); color: #36424a; }
+.pitch-slider output small { margin-left: 2px; font-weight: 500; color: #8a918c; }
+.pitch-times { display: flex; justify-content: space-between; font-size: 10px; color: #6f7a78; }
+.pitch-times b { font: 600 10.5px var(--mono); color: #36424a; }
+.pitch-note { margin: 0; font-size: 11px; line-height: 1.5; color: #6f7a78; }
 
 /* sampler: compact groups, name bar with wheel stepping, draggable envelope */
 .device.builtin .sampler-controls { gap: 10px 14px; align-items: flex-start; }

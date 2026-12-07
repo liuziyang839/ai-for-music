@@ -23,7 +23,16 @@ assert.equal(globalThis.pitchTestState.selectedTrackId, "track");
 assert.deepEqual(globalThis.pitchTestState.selectedClipIds, ["clip"]);
 const source = readFileSync(new URL("../src/components/PitchEditor.tsx", import.meta.url), "utf8");
 for (const text of ["setPointerCapture", "releasePointerCapture", '"pointercancel"', '"blur"', "cancelDrag.current?.()",
-  "pitch.quantize", "pitch.split", "pitch.merge", "pitch.reset", "pitch.bounce", "保持共振峰", "拉直漂移", "颤音缩放", "共振峰偏移"])
+  "pitch.split", "pitch.merge", "pitch.reset", "pitch.bounce", "transposeCentsById", "sample.audition", "audio.peaks",
+  "保持共振峰", "拉直漂移", "颤音缩放", "共振峰偏移", "量化音高", "吸附", "和弦", "试听", "适合"])
   assert.ok(source.includes(text), text);
-assert.match(source, /ev\.altKey \? cents : Math\.round/);
-console.log("Pitch editor entry, controls, pointer capture and cancellation wiring passed");
+// Pitch drags snap per note (semitone / scale / chord), Alt keeps the free pitch.
+assert.match(source, /snapped\(b, sounding\(b\) \+ interval, ev\.altKey\)/);
+assert.match(source, /free \|\| snap === "off" \? pitch/);
+// Smooth 2-D zoom around the pointer: Ctrl+wheel time, Alt+wheel pitch.
+assert.match(source, /event\.ctrlKey \|\| event\.metaKey/);
+assert.match(source, /else if \(event\.altKey\)/);
+const editor = module.exports;
+assert.equal(editor.noteName(69), "A4");
+assert.equal(editor.noteName(60.4), "C4");
+console.log("Pitch editor entry, tools, snapping, zoom, pointer capture and cancellation wiring passed");

@@ -286,6 +286,15 @@ def host_workflow():
         assert len(split['model']['blobs']) == 4
         finish(h, 'pitch.merge', {'clipId': clip, 'blobIds': [b['id'] for b in split['model']['blobs'][:2]]})
         assert len(h.read('pitch.get', {'clipId': clip})['model']['blobs']) == 3
+        # Several notes, each its own transpose, in one edit (a group drag or a scale/chord snap in the editor).
+        merged = h.read('pitch.get', {'clipId': clip})['model']['blobs']
+        wanted = {merged[0]['id']: 150, merged[1]['id']: -250}
+        finish(h, 'pitch.edit', {'clipId': clip, 'blobIds': list(wanted), 'transposeCentsById': wanted})
+        moved = {b['id']: b['transpose'] for b in h.read('pitch.get', {'clipId': clip})['model']['blobs']}
+        gate(all(abs(moved[i] - c / 100) < 1e-9 for i, c in wanted.items()), 'Per-note transposes land in one edit', moved)
+        h.edit('edit.undo')
+        back = {b['id']: b['transpose'] for b in h.read('pitch.get', {'clipId': clip})['model']['blobs']}
+        gate(all(abs(back[i]) < 1e-9 for i in wanted), 'One undo step takes back every per-note transpose', back)
         finish(h, 'pitch.edit', {'clipId': clip, 'blobIds': [blob['id']], 'transposeCents': 200})
         edited = h.read('pitch.get', {'clipId': clip})
         cache = read_audio(edited['playbackPath'])[1]
