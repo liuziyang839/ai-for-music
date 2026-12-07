@@ -123,6 +123,11 @@ export function Arranger() {
   const selClips = useStore((s) => s.selectedClipIds);
   const set = useStore((s) => s.set);
   const [scrollX, setScrollX] = useState(0);
+  // Track header column width: drag its right edge (Logic / Cubase), double-click for the default; kept per viewer.
+  const [headerWidth, setHeaderWidth] = useState(() => {
+    try { const v = Number(localStorage.getItem(HEADER_WIDTH_KEY)); return v >= HEADER_W_MIN && v <= HEADER_W_MAX ? v : HEADER_W_DEFAULT; } catch { return HEADER_W_DEFAULT; }
+  });
+  const saveHeaderWidth = (w: number) => { setHeaderWidth(w); try { localStorage.setItem(HEADER_WIDTH_KEY, String(w)); } catch { /* convenience only */ } };
   const [scrollY, setScrollY] = useState(0);
   const [cursor, setCursor] = useState("default");
   const [dropTrack, setDropTrack] = useState<string | null>(null);
@@ -1422,7 +1427,18 @@ export function Arranger() {
         <button className="btn small" title="缩放到所选片段，未选时显示全部 (Z)" onClick={zoomToFit}>适应</button>
       </div>
       <div className="arr-body">
-        <div className="headers">
+        <div className="headers" style={{ width: headerWidth }}>
+          <div className="headers-resize" title="拖动调整轨道名称栏宽度 · 双击恢复默认"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault(); e.stopPropagation();
+              const w0 = headerWidth;
+              let last = w0;
+              document.body.classList.add("resizing-cols");
+              dragPointer(e, (dx) => { last = Math.round(Math.max(HEADER_W_MIN, Math.min(HEADER_W_MAX, w0 + dx))); setHeaderWidth(last); },
+                () => { document.body.classList.remove("resizing-cols"); saveHeaderWidth(last); });
+            }}
+            onDoubleClick={() => saveHeaderWidth(HEADER_W_DEFAULT)} />
           <div className="ruler-pad" style={{ height: rulerHeight }}>
             <TrackListHeader session={session} height={rulerHeight} trackHeight={th} setTrackHeight={zoomV}
               reveal={(trackId) => { const row = rows.find((r) => r.t.id === trackId); if (row) setScrollY(clampScrollY(row.y - th)); }}
@@ -1534,6 +1550,9 @@ const LaneHeader = memo(function LaneHeader({ track }: { track: Track }) {
 });
 
 /** Lower-edge handle: drag to resize this track (and the other selected ones); Ctrl+drag resizes all tracks; double-click resets. */
+const HEADER_WIDTH_KEY = "afm.trackHeaderWidth";
+const HEADER_W_DEFAULT = 236, HEADER_W_MIN = 170, HEADER_W_MAX = 520;
+
 function TrackResizeHandle({ track, height }: { track: Track; height: number }) {
   const ids = (all: boolean) => all ? (useStore.getState().session?.tracks.map((x) => x.id) ?? []) : selectionFor(track.id);
   return <div className="track-resize" title="拖动调整轨道高度 · Ctrl+拖动调整全部轨道 · 双击恢复默认"
@@ -1632,25 +1651,33 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
         <div className="num">{index + 1}</div>
           <FolderToggle track={t} />
         <div className="color" style={{ background: t.color }} />
-        <div className="body">
-          <div className="row">
-            <span className="kind" title={`${trackKindNames[t.kind]}轨`}>{t.kind === "instrument" ? <I.Note size={13} />
-              : t.kind === "group" ? <I.Folder size={13} /> : t.kind === "return" ? <I.Chain size={13} /> : <I.Wave size={13} />}</span>
-            <div className="tname"><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
-            <AutomationMode track={t} />
-            {height < 48 && failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : height < 48 && instrument && <button className="toggle" title={editorLabel(instrument)}
-              disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
-              onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>}
+        {(() => {
+          // Logic / Cubase layout: the name owns the first row; the buttons get their own row once the track is tall
+          // enough, and the instrument (or device chain) a third. A short track keeps the name and M/S/R only.
+          const layout = height < 40 ? "compact" : height < 66 ? "two" : "three";
+          const toggles = <>
+            {layout !== "compact" && <AutomationMode track={t} />}
             <button className={"toggle m" + (t.muted ? " on" : "")} title="静音 (M)" onClick={(e) => { e.stopPropagation(); const enabled = !t.muted; for (const id of selectionFor(t.id)) void cmd("track.mute", { trackId: id, enabled }); }}>M</button>
             {t.kind !== "return" && <button className={"toggle s" + (t.solo ? " on" : "")} title="独奏" onClick={(e) => { e.stopPropagation(); const enabled = !t.solo; for (const id of selectionFor(t.id)) void cmd("track.solo", { trackId: id, enabled }); }}>S</button>}
             {(!isMixTrack(t.kind) || t.kind === "folder") && !t.frozen && <button className={"toggle r" + (t.armed ? " on" : "")} title="录音准备" onClick={(e) => { e.stopPropagation(); const enabled = !t.armed; for (const id of selectionFor(t.id)) void cmd("track.arm", { trackId: id, enabled }); }}>R</button>}
             {!isMixTrack(t.kind) && !t.frozen && (t.armed || (t.monitor ?? "auto") !== "auto") && <MonitorButton track={t} ids={() => selectionFor(t.id)} />}
-            {height < 48 && t.frozen && <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>}
-            <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
-              style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>
-          </div>
-          {height >= 48 && (
-            <div className="row">
+            {layout !== "compact" && <button className={"toggle a" + (lane ? " on" : "")} title={"自动化 (A)" + (hasAuto ? " · 这条轨道已有自动化" : "")} onClick={(e) => { e.stopPropagation(); toggleLane(t); }}
+              style={hasAuto && !lane ? { color: "var(--accent)" } : undefined}>A</button>}
+          </>;
+          const editorButton = failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : t.frozen
+            ? <button className="toggle frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}><I.Freeze size={12} /></button>
+            : instrument && <button className="toggle" title={editorLabel(instrument)} disabled={!instrument.hasEditor || !instrument.ready || !!instrument.error}
+              onClick={() => openPluginEditor(instrument)}><I.Window size={12} /></button>;
+          const gain = <span className="gain">{t.gainDb <= -99 ? "-∞" : t.gainDb.toFixed(1)} dB</span>;
+          return <div className={"body " + layout}>
+            <div className="row name-row">
+              <span className="kind" title={`${trackKindNames[t.kind]}轨`}>{t.kind === "instrument" ? <I.Note size={13} />
+                : t.kind === "group" ? <I.Folder size={13} /> : t.kind === "return" ? <I.Chain size={13} /> : <I.Wave size={13} />}</span>
+              <div className="tname" title={t.name}><EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} /></div>
+              {layout === "compact" ? toggles : layout === "two" && editorButton}
+            </div>
+            {layout !== "compact" && <div className="row controls-row">{toggles}<span className="grow" />{gain}</div>}
+            {layout === "three" && <div className="row">
               {t.frozen ? <button className="track-plugin frozen-indicator" title="已冻结 · 点击解冻" onClick={unfreeze}>
                 <I.Freeze size={12} /><span>已冻结</span>
               </button> : failedPlugin ? <PluginFault plugin={failedPlugin} compact /> : instrument ? <button className="track-plugin" title={editorLabel(instrument)} aria-label={editorLabel(instrument)}
@@ -1659,10 +1686,9 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
               </button> : t.plugins.length > 0
                 ? <button className="track-plugin" title="显示设备链" onClick={showDevices}><I.Chain size={12} /><span>设备</span></button>
                 : <span className="sub">{t.kind === "instrument" ? "无音源 · 从浏览器拖入" : trackKindNames[t.kind]}</span>}
-              <span className="gain">{t.gainDb <= -99 ? "-∞" : t.gainDb.toFixed(1)} dB</span>
-            </div>
-          )}
-        </div>
+            </div>}
+          </div>;
+        })()}
         <div className="vmeter"><canvas ref={meterRef} /></div>
       </div>
       {lane && <LaneHeader track={t} />}

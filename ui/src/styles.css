@@ -1494,3 +1494,18 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 .latency-bar .downstream, .latency-bar-head .downstream { background: color-mix(in srgb, var(--accent) 45%, var(--panel-3)); }
 .latency-bar .comp, .latency-bar-head .comp { background: repeating-linear-gradient(135deg, var(--text-3) 0 2px, transparent 2px 5px); }
 .latency-note { margin: 0; line-height: 1.5; font-size: 11px; color: var(--text-3); white-space: normal; }
+
+/* ---------- track headers: Logic / Cubase layout, resizable column (2026-12-06) ----------
+   The name owns the first row; the buttons move to a second row once the track is tall enough, the instrument to a
+   third. The column's right edge drags (170–520 px). */
+.headers { position: relative; }
+.headers-resize { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; z-index: 6; cursor: col-resize; touch-action: none; }
+.headers-resize:hover, .resizing-cols .headers-resize { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px 4px, transparent 4px); }
+.resizing-cols, .resizing-cols * { cursor: col-resize !important; user-select: none; }
+.track-head .body.compact { justify-content: center; padding-top: 0; padding-bottom: 0; }
+.track-head .body.two, .track-head .body.three { gap: 4px; }
+.track-head .name-row .tname { min-width: 48px; font-size: 12.5px; }
+.track-head .body.compact .name-row .tname { min-width: 40px; }
+.track-head .controls-row { gap: 3px; }
+.track-head .controls-row .grow { flex: 1; min-width: 0; }
+.track-head .controls-row .gain { flex: none; }

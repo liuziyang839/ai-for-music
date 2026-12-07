@@ -400,3 +400,9 @@
 .ca-sty-famtab.on { border-left-color: transparent; }
 .cpad .cpad-foot kbd.on { color: var(--text); background: var(--sel-bg); box-shadow: var(--sel-shadow); }
 .cpad .cpad-led.on { box-shadow: none; }
+/* "最推荐": a raised card like the others, no category gradient; the category colour stays in its small label. */
+.cpad .ca-hero { background: var(--card); border: 0;
+  box-shadow: 0 1px 3px rgba(70,55,30,.18), 0 0 0 1px rgba(67,81,85,.22), inset 0 1px 0 rgba(255,255,255,.8); }
+.cpad .ca-hero-label { font: 700 9.5px var(--retro-font); letter-spacing: .12em; }
+.cpad .ca-card { background: var(--card); box-shadow: 0 0 0 1px rgba(67,81,85,.16), 0 1px 1px rgba(70,55,30,.08); }
+.cpad .ca-card:hover { box-shadow: 0 0 0 1px rgba(67,81,85,.3), 0 1px 3px rgba(70,55,30,.16); }
