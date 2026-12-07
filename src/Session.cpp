@@ -775,7 +775,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "pattern.get") return true;
     if (method == "players.list") return true;
     if (method == "mix.analyze" || method == "mix.get_plan" || method == "mix.cancel") return true;
-    if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.settings") return true;
+    if (method == "tempo.detect_curve" || method == "tempo.get_curve" || method == "tempo.settings" || method == "recording.settings") return true;
     if (method == "test.realtime.get") return true;
     if (method == "ara.get" || method == "ara.plugins") return true;
     if (method == "pitch.get" || method == "pitch.cancel") return true;
@@ -1239,7 +1239,7 @@ var Session::request(const var& envelope, Source source) {
         const bool libraryOnly = method == "preset.save" || method == "preset.update";
         const bool engineOnly = projectHub::handles(method) || method.startsWith("template.")
             || method == "plugins.set_state" || method == "plugins.rescan"
-            || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set"
+            || method == "startup.set" || method == "logical.preset_save" || method == "logical.preset_delete" || method == "cue.listen" || method == "tempo.settings_set" || method == "recording.settings_set" || method == "midi_controller.configure" || method == "midi_controller.apply_template" || method == "midi_map.focus" || method == "midi_map.learn" || method.startsWith("test.midi.") || method.startsWith("test.realtime.") || method == "plugins.settings_set" || method == "audio.set" || method == "audio.test_tone" || method == "audio.control_panel" || method == "autosave.set"
             || method.startsWith("monitor.") || method == "eq.match_learn";
         if ((method == "cue.listen" || logicalRead) && envelope.hasProperty("expectedRevision") && !envelope["expectedRevision"].isVoid()) {
             require(envelope["expectedRevision"].isInt() || envelope["expectedRevision"].isInt64(), "expectedRevision is required");

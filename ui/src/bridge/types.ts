@@ -969,6 +969,8 @@ export interface SessionInput {
   name: string;
   type: "audio" | "midi";
   channels?: number[];
+  /** The driver's names for those channels (an interface's jack labels); empty strings when it gives none. */
+  channelNames?: string[];
 }
 
 export type TrackMonitorMode = "in" | "auto" | "off";

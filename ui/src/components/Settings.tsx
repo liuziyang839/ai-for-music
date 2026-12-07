@@ -9,6 +9,7 @@ import { backend, useStore } from "../store";
 import * as I from "./Icons";
 import { AnalysisNotices } from "./AudioAnalysis";
 import { SmartTempoSettings } from "./SmartTempo";
+import { RecordingSettings } from "./RecordingSettings";
 import { ScoreLookPicker } from "./ScoreLook";
 
 const EDITABLE: [keyof ThemeBase, string][] = [
@@ -56,6 +57,7 @@ export function Settings() {
             </label>
             <div className="settings-hint">关闭后，播放头停在按下暂停时的位置。</div>
           </div>
+          <RecordingSettings />
           <div>
             <div className="label" style={{ marginBottom: 8 }}>外观预设</div>
             <div className="presets">

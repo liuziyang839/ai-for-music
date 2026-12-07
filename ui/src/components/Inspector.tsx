@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Clip, EditHistory, EditHistoryEntry } from "../bridge/types";
 import { fadeNames } from "../lib/fades";
+import { inputLevel, peakDb, resetInputClip } from "../lib/liveTake";
 import { inputLabel, isMixTrack, trackColors, trackKindNames } from "../lib/music";
 import { pluginCatalog } from "../lib/pluginGroups";
 import { useTheme } from "../lib/theme";
@@ -214,6 +215,27 @@ function InputPicker({ trackId, kind, input }: { trackId: string; kind: string; 
   );
 }
 
+/** The armed track's input level (the level the take will have): bar, held peak, dBFS readout that turns red
+ *  after an over and stays red until clicked (Logic's peak display, an interface's clip LED). */
+function InputMeter({ trackId }: { trackId: string }) {
+  const [, redraw] = useState(0);
+  useEffect(() => { const timer = setInterval(() => redraw((n) => n + 1), 80); return () => clearInterval(timer); }, []);
+  const level = inputLevel(trackId);
+  const position = (gain: number) => Math.max(0, Math.min(1, ((gain > 0 ? 20 * Math.log10(gain) : -100) + 60) / 60)) * 100;
+  return (
+    <div className="kv input-meter-row" style={{ gridTemplateColumns: "34px 1fr auto" }}>
+      <span className="label">电平</span>
+      <div className="input-meter" role="meter" aria-label="输入电平" aria-valuemin={-60} aria-valuemax={0}
+        aria-valuenow={level?.peak ? Math.round(20 * Math.log10(level.peak)) : -60}>
+        <i style={{ width: `${position(level?.peak ?? 0)}%` }} />
+        {(level?.hold ?? 0) > 0 && <b style={{ left: `${position(level!.hold)}%` }} />}
+      </div>
+      <button type="button" className={"input-peak" + (level?.clip ? " clip" : "")}
+        title={level?.clip ? "录音输入削波过：调低声卡上的增益旋钮，然后点击清除" : "最近 1.5 秒的峰值（dBFS）；人声建议峰值在 −18 到 −6 之间"}
+        onClick={() => resetInputClip(trackId)}>{peakDb(level?.hold ?? 0)}</button>
+    </div>
+  );
+}
 function AudioClipSettings({ clip, scene = false }: { clip: Clip; scene?: boolean }) {
   const duration = (clip.lengthSeconds ?? 0) * 1000;
   const fields = [
@@ -373,6 +395,7 @@ export function Inspector() {
                 <EditableText value={t.name} onCommit={(name) => cmd("track.rename", { trackId: t.id, name })} />
               </div>
               {!isMixTrack(t.kind) && !t.frozen && <InputPicker trackId={t.id} kind={t.kind} input={t.input} />}
+              {t.armed && t.kind === "audio" && <InputMeter trackId={t.id} />}
               {!isMixTrack(t.kind) && <div className="kv route-pick">
                 <span className="label">版本</span>
                 <button className="btn small version-picker" title="保留和切换此轨的不同编配" onClick={() => openTrackVersions(t.id)}>

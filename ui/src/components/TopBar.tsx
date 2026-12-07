@@ -396,7 +396,7 @@ export function TopBar() {
       <div className="transport">
         <div className="tp">
           <button {...midiProps({ method: "transport.seek", params: { beat: 0 } })} title="回到开头 (Home)" onClick={() => cmd("transport.seek", { beat: s?.loop.enabled ? s.loop.startBeat : 0 })}><I.ToStart /></button>
-          <button {...midiProps({ method: "transport.stop", params: {} })} title="停止" onClick={() => playing ? cmd("transport.stop") : cmd("transport.seek", { beat: 0 })}><I.Stop /></button>
+          <button {...midiProps({ method: "transport.stop", params: {} })} title="停止" onClick={() => !playing ? cmd("transport.seek", { beat: 0 }) : s?.recording ? cmd("transport.stop") : togglePlayback()}><I.Stop /></button>
           <button {...midiProps({ method: "transport.toggle", params: {} })} className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={togglePlayback}><I.Play /></button>
           <button {...midiProps({ method: "transport.record", params: {} })} className={"rec" + (s?.recording ? " active" : "")}
             title={(s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled

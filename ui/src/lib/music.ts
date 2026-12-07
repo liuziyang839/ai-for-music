@@ -7,7 +7,9 @@ export function inputLabel(input: SessionInput) {
   const channels = input.channels;
   if (input.type !== "audio" || !channels?.length) return input.name;
   const format = channels.length === 1 ? "单声道" : channels.length === 2 ? "立体声" : "多声道";
-  return `输入 ${channels.join(" + ")}（${format}）`;
+  // The interface's own jack names when the driver gives them and they say more than the number ("IN 1 Hi-Z").
+  const names = (input.channelNames ?? []).map((name) => name.trim()).filter((name) => name && !/^(input|in|输入)\s*\d+$/i.test(name));
+  return `输入 ${channels.join(" + ")}${names.length ? " · " + names.join(" + ") : ""}（${format}）`;
 }
 
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];

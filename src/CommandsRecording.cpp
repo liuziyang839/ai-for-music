@@ -387,6 +387,42 @@ static te::InputDevice* recordingInput(const Array<te::InputDevice*>& inputs, co
     return nullptr;
 }
 
+/** Global (application) recording preferences, kept outside any project (recording.settings / _set).
+ *  - return to start: after a take the playhead goes back to where Record was pressed (default on);
+ *  - bit depth: 24-bit integer WAV by default, 32-bit float for headroom, or 16-bit;
+ *  - offset: manual record offset in ms on top of the driver's reported latency (a loopback-measured correction);
+ *  - audio folder: takes go to "<project>/Audio Files/" (Logic's name) instead of the project root (default on). */
+static constexpr auto returnAfterRecordingSetting = "AFM_RECORD_RETURN_TO_START";
+static constexpr auto recordBitDepthSetting = "AFM_RECORD_BIT_DEPTH";
+static constexpr auto recordOffsetSetting = "AFM_RECORD_OFFSET_MS";
+static constexpr auto recordFolderSetting = "AFM_RECORD_AUDIO_FOLDER";
+static constexpr auto recordFolderMask = "%projectdir%/Audio Files/%track%_Take_%take%";
+
+var Session::recordingSettingsSnapshot() const {
+    auto& properties = engine.getPropertyStorage().getPropertiesFile();
+    return object({{"returnToStart", properties.getBoolValue(returnAfterRecordingSetting, true)},
+        {"bitDepth", properties.getIntValue(recordBitDepthSetting, 24)},
+        {"offsetMs", properties.getDoubleValue(recordOffsetSetting, 0.0)},
+        {"audioFolder", properties.getBoolValue(recordFolderSetting, true)}});
+}
+
+/** Puts the global recording preferences on every audio input device (each device keeps its own copy in the engine
+ *  settings, so they are reapplied before each take: a new interface or a new mono input follows them too). */
+void Session::applyRecordingSettings() {
+    auto& properties = engine.getPropertyStorage().getPropertiesFile();
+    const int bits = properties.getIntValue(recordBitDepthSetting, 24);
+    const double offset = properties.getDoubleValue(recordOffsetSetting, 0.0);
+    const bool folder = properties.getBoolValue(recordFolderSetting, true);
+    auto& manager = engine.getDeviceManager();
+    for (int i = 0; i < manager.getNumInputDevices(); ++i)
+        if (auto* wave = dynamic_cast<te::WaveInputDevice*>(manager.getInputDevice(i)); wave && !wave->isTrackDevice()) {
+            if (wave->getAvailableBitDepths().contains(bits) && wave->getBitDepth() != bits) wave->setBitDepth(bits);
+            if (std::abs(wave->getRecordAdjustmentMs() - offset) > 1e-6) wave->setRecordAdjustmentMs(offset);
+            if (folder && wave->getFilenameMask() != recordFolderMask) wave->setFilenameMask(recordFolderMask);
+            else if (!folder && wave->getFilenameMask() == recordFolderMask) wave->setFilenameMaskToDefault();
+        }
+}
+
 // Default input when an audio track is armed or monitored without one: the first mono input. A microphone or a guitar
 // sits on one channel, so recording the stereo pair 1+2 gives a take with sound on the left only (and the other side
 // silent), which reads as an empty waveform; Logic and Cubase default a new audio track to input 1 mono too.
@@ -568,8 +604,28 @@ var Session::executeRecording(const String& method, const var& p) {
         edit->state.setProperty("AFM_MIDI_CYCLE", mode, &edit->getUndoManager());
         return object({{"mode", mode}});
     }
+    if (method == "recording.settings" || method == "recording.settings_set") {
+        auto& properties = engine.getPropertyStorage().getPropertiesFile();
+        if (method == "recording.settings_set") {
+            require(!transport.isRecording(), "Stop recording before changing the recording settings");
+            if (p.hasProperty("returnToStart")) properties.setValue(returnAfterRecordingSetting, boolField(p, "returnToStart"));
+            if (p.hasProperty("bitDepth")) {
+                const auto bits = integerField(p, "bitDepth", 16, 32);
+                require(bits == 16 || bits == 24 || bits == 32, "bitDepth must be 16, 24 or 32");
+                properties.setValue(recordBitDepthSetting, bits);
+            }
+            if (p.hasProperty("offsetMs")) properties.setValue(recordOffsetSetting, numberField(p, "offsetMs", -200, 200));
+            if (p.hasProperty("audioFolder")) properties.setValue(recordFolderSetting, boolField(p, "audioFolder"));
+            properties.saveIfNeeded();
+            applyRecordingSettings();
+        }
+        return recordingSettingsSnapshot();
+    }
     if (method == "transport.record") {
         if (transport.isRecording()) { stopRecordingPass(); return true; }
+        // Where Record was pressed: the playhead returns here after the take (set only once recording has started).
+        const auto pressedAt = timeBeat(*edit, transport.getPosition());
+        applyRecordingSettings();
         // Logic-style: with nothing armed, record on the selected track. It is armed for this pass only, with its
         // own input or the default one (first audio input, or all MIDI inputs), outside undo; the timer disarms it.
         bool anyArmed = false;
@@ -692,6 +748,7 @@ var Session::executeRecording(const String& method, const var& p) {
             clipsBeforeCycle.clear();
         }
         require(transport.isRecording(), "Could not start recording; check the assigned input devices and recording range");
+        recordReturnBeat = pressedAt;
         return true;
     }
     auto* t = track(stringField(p, "trackId"));
@@ -794,6 +851,17 @@ void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const 
     chordPadsRecordedClips.addArray(clips);
     if (engine.getPropertyStorage().getPropertiesFile().getBoolValue("AFM_SMART_TEMPO_AUTO", false))
         for (auto* clip : clips) pendingSmartTempo.emplace_back(edit->state, clip->itemID.toString());
+}
+
+void Session::returnAfterRecording() {
+    // Runs on the session timer: the take has ended and the transport has come to rest (punch post-roll and
+    // count-in included). A take stopped while playback continues returns when playback stops.
+    if (recordReturnBeat < 0 || !edit) return;
+    auto& transport = edit->getTransport();
+    if (transport.isRecording() || transport.isPlaying() || countInActive() || punchCapture) return;
+    const auto beat = std::exchange(recordReturnBeat, -1.0);
+    if (engine.getPropertyStorage().getPropertiesFile().getBoolValue(returnAfterRecordingSetting, true))
+        transport.setPosition(beatTime(*edit, beat));
 }
 
 void Session::releaseAutoArm() {

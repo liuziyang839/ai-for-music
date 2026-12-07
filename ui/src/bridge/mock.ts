@@ -485,7 +485,18 @@ export function createMockBackend(): Backend {
   const stateSnapshot = () => sampleEditor.snapshot(clone(s));
   const pitchTuneTelemetry = createPitchTuneMock();
   const monitorMock = mockMonitorHandlers(() => s);
+  // Global recording preferences (CommandsRecording.cpp recording.settings / _set): outside project history.
+  const recordingPrefs = { returnToStart: true, bitDepth: 24, offsetMs: 0, audioFolder: true };
   const read: Record<string, Handler> = {
+    "recording.settings": () => ({ ...recordingPrefs }),
+    "recording.settings_set": (p) => {
+      if (s.recording) throw new Error("Stop recording before changing the recording settings");
+      if (typeof p.returnToStart === "boolean") recordingPrefs.returnToStart = p.returnToStart;
+      if (p.bitDepth !== undefined) { if (![16, 24, 32].includes(p.bitDepth)) throw new Error("bitDepth must be 16, 24 or 32"); recordingPrefs.bitDepth = p.bitDepth; }
+      if (typeof p.offsetMs === "number") recordingPrefs.offsetMs = Math.max(-200, Math.min(200, p.offsetMs));
+      if (typeof p.audioFolder === "boolean") recordingPrefs.audioFolder = p.audioFolder;
+      return { ...recordingPrefs };
+    },
     "note.preview": () => ({ played: false }),
     "mix.get_plan": () => ({ available: false, audition: s.mixAudition ?? null }),
     "audio.devices": () => ({

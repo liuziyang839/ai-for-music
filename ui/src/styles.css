@@ -1514,3 +1514,48 @@ body.dragging-tracks, body.dragging-tracks * { cursor: grabbing !important; user
 
 /* mixer: the fader cap overhangs its travel by half its height; keep room under it so it never covers the name plate */
 .mixer-view .strip .faderzone { padding-bottom: 14px; }
+/* inspector: the armed track's input meter (Inspector InputMeter) */
+.input-meter-row { align-items: center; }
+.input-meter { position: relative; height: 8px; border-radius: 4px; overflow: hidden; background: var(--inset);
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.18); }
+.input-meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+  background: linear-gradient(90deg, #2fbf6a 0%, #9be15d 72%, #f2c94c 88%, #ff4d4f 97%); background-size: 100% 100%; }
+.input-meter b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-2); }
+.input-peak { min-width: 46px; height: 20px; padding: 0 6px; border: 0; border-radius: 4px; cursor: pointer;
+  font: 600 10.5px var(--mono); color: var(--text-2); background: var(--inset); text-align: right; }
+.input-peak.clip { color: #fff; background: var(--rec); }
+/* settings: recording preferences (RecordingSettings) */
+.recording-settings-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.recording-settings-grid { display: grid; grid-template-columns: 64px minmax(0, 280px); align-items: center; gap: 8px 10px; margin-bottom: 8px; color: var(--text-2); font-size: 12px; }
+.recording-offset { display: flex; align-items: center; gap: 6px; }
+.recording-offset .input { width: 90px; }
+
+/* ---------- takes (录次) dock in the instruments' design (2026-12-07) ----------
+   Like the chord pads dock: on the parchment preset a warm plastic page with moulded take cards and paper waveform
+   windows; in darker presets the theme's own surfaces with the same shapes. Selected / auditioning keys are the ivory
+   raised key (--sel-*); no rules between rows, no coloured edges. */
+.take-editor {
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --take-card: var(--panel-2); --take-paper: var(--inset);
+  --take-card-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 1px 2px rgba(0,0,0,.25), 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent);
+  --sel-bg: linear-gradient(180deg, color-mix(in srgb, var(--raised) 70%, #ffffff), var(--raised));
+  --sel-shadow: 0 1px 2px rgba(0,0,0,.22), 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent), inset 0 1px 0 rgba(255,255,255,.16);
+}
+:root[data-theme-preset="parchment"] .take-editor {
+  --take-card: var(--grain), linear-gradient(180deg, #fcf8ee, #f2ecdc); --take-paper: #fbf8ef;
+  --take-card-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 -2px 0 rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.14), 0 0 0 1px rgba(67,81,85,.16);
+  --sel-bg: linear-gradient(180deg, #fffdf7, #ece5d3);
+  --sel-shadow: 0 1px 2px rgba(70,55,30,.26), 0 0 0 1px rgba(67,81,85,.3), inset 0 1px 0 #ffffff;
+  background: var(--grain), linear-gradient(180deg, #f4eedf, #ebe4d0);
+}
+.take-editor .take-toolbar { background: transparent; border-bottom: 0; padding: 8px 10px 4px; }
+.take-editor .take-title { font: 700 11px "Bahnschrift", "DIN Alternate", "Segoe UI", var(--font); letter-spacing: .08em; }
+.take-editor .take-lanes { display: flex; flex-direction: column; gap: 5px; padding: 2px 8px 8px; }
+.take-editor .take-row { border-bottom: 0; border-radius: 8px; overflow: hidden; background: var(--take-card); box-shadow: var(--take-card-shadow); }
+.take-editor .take-row.take-time { background: transparent; box-shadow: none; }
+.take-editor .take-name { background: transparent; }
+.take-editor .take-wave { margin: 4px 4px 4px 0; border-left: 0; border-radius: 5px; background: var(--take-paper);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent), inset 0 1px 3px rgba(70,55,30,.1); }
+.take-editor .take-main { box-shadow: var(--take-card-shadow), 0 0 0 1.5px color-mix(in srgb, var(--text) 26%, transparent); }
+.take-editor .take-ruler { background: transparent; }
+.take-editor .btn.on { color: var(--text); background: var(--sel-bg); box-shadow: var(--sel-shadow); border-color: transparent; font-weight: 600; }

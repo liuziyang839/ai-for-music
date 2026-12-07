@@ -325,7 +325,7 @@ export async function togglePlayback() {
 }
 
 export function translateError(e: string): string {
-  if (e === "no_midi_input") return "???????????? MIDI ???????? MIDI ????????";
+  if (e === "no_midi_input") return "没有可用的 MIDI 输入：连接 MIDI 键盘后，在检查器里给这条乐器轨选择 MIDI 输入再录音";
   const map: [RegExp, string][] = [
     [/^Stop recording before range editing$/i, "请停止录音后再编辑范围"],
     [/^Range must have positive length$/i, "范围结束位置必须晚于开始位置"],
@@ -531,6 +531,18 @@ export function translateError(e: string): string {
     [/Punch recording uses audio inputs/i, "补录适用于音频轨。请先关闭乐器轨的录音准备 R。"],
     [/^No armed tracks/i, "没有轨道处于录音准备：选中一条音频轨或乐器轨再按录音，或点亮轨道上的 R"],
     [/has no available audio input device/i, "这条轨道没有可用的音频输入：在检查器里选择输入，或在音频设置里打开输入设备"],
+    [/^Could not start (recording|count-in recording|punch recording)/i, "无法开始录音：检查轨道的输入是否可用，以及音频设置里的输入设备"],
+    [/^Cannot change track inputs while recording/i, "录音中不能更换轨道输入，请先停止录音"],
+    [/^Input device not found or unavailable/i, "找不到这个输入设备：声卡可能已断开，请在音频设置里重新选择"],
+    [/^Audio tracks require an audio input/i, "音频轨需要选择音频输入（麦克风 / 声卡通道）"],
+    [/^Instrument tracks require a MIDI input/i, "乐器轨需要选择 MIDI 输入（键盘）"],
+    [/^Turn off looping to start punch recording/i, "区间补录和循环录音不能同时使用：请先关闭循环"],
+    [/^Punch recording requires the audio input's keep existing clips mode/i, "区间补录需要保留原有片段的录音方式，请在录音设置里检查"],
+    [/^Assign this track's input before arming it during recording/i, "录音中要加入新轨道，请先给它选择输入"],
+    [/^Cannot record: no audio device is available/i, "无法录音：没有可用的音频设备，请先在音频设置里选择声卡"],
+    [/^Audio cycle recording requires a loop of at least 2 seconds/i, "循环录音的循环区间至少要 2 秒"],
+    [/^The MIDI cycle is too short/i, "MIDI 循环区间太短，至少要比音频缓冲长"],
+    [/^Stop recording before changing the recording settings/i, "请先停止录音，再修改录音设置"],
     [/Stop recording before (changing the loop|changing the punch|changing armed tracks|changing the time signature|moving the playhead|editing takes|changing the tempo|deleting an armed track)/i, "请先停止录音"],
     [/Selection extends beyond this take/i, "这遍录音没有覆盖所选范围"],
     [/Choose a range inside the visible clip/i, "请选择片段内有录音的范围"],

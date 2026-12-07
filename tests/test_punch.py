@@ -67,6 +67,7 @@ def main():
         check(host.track(lead)["clips"][0]["id"] == clip_id and not host.track(room)["clips"]
               and not host.read()["recording"], "stopping before the first marker keeps the existing arrangement")
 
+        pressed_at = host.read()["positionBeats"]
         host.edit("transport.record")
         recording_revision = host.read()["revision"]
         reject(host, "transport.punch", {"endBeat": 5.5}, "Stop recording")
@@ -78,9 +79,13 @@ def main():
         check(after_out["playing"] and after_out["positionBeats"] < 9 and host.track(lead)["clips"][0].get("takeStack"),
               "the take commits at punch-out while the transport keeps playing through the post-roll")
         wait_until(lambda: not host.read()["playing"], "The transport did not stop automatically")
+        # The transport stops at the end of the post-roll; with "return after recording" on (the default) the
+        # playhead then goes back to where Record was pressed, before the pre-roll.
+        wait_until(lambda: abs(host.read()["positionBeats"] - pressed_at) <= 0.025, "The playhead did not return to where Record was pressed")
         finished = host.read()
-        check(abs(finished["positionBeats"] - 9) <= 0.025 and not finished["recording"] and finished["undo"] == "Record"
-              and finished["revision"] == recording_revision + 1, "automatic completion is one undoable edit at the chosen stopping point")
+        check(abs(finished["positionBeats"] - pressed_at) <= 0.025 and not finished["recording"] and finished["undo"] == "Record"
+              and finished["revision"] == recording_revision + 1,
+              "automatic completion is one undoable edit, then the playhead returns to where Record was pressed")
         stale = host.client.request("track.gain", {"trackId": lead, "db": -4}, expected_revision=recording_revision)
         check(not stale["ok"] and "Project changed" in stale["error"], "an AI write from before automatic completion conflicts")
 

@@ -20,7 +20,7 @@ import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
 import * as batchEdit from "../lib/batchEdit";
 import { canPaste, clipboardKind, copySelectedClips, paste, pasteLabel } from "./EditClipboard";
-import { inputLevel, liveTake, type LiveTake } from "../lib/liveTake";
+import { inputLevel, liveTake, peakDb, resetInputClip, type LiveTake } from "../lib/liveTake";
 import { effectiveGrid, eventBeats, snapMove, snapPoint } from "../lib/snap";
 import { askText } from "./ProjectHub";
 import { expandGroups, onePerGroup, synthesizeBlocker } from "../lib/patterns";
@@ -1648,26 +1648,33 @@ function TrackResizeHandle({ track, height }: { track: Track; height: number }) 
 }
 
 const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count, dropInto }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number; dropInto?: boolean }) {
-  // An armed track shows its input level (also while stopped), with the peak of the last 1.5 s held as a tick,
-  // so the level can be set before a take, as in Logic / Cubase.
+  // An armed track's meter shows its input alone (also while stopped), with the peak of the last 1.5 s held as a
+  // tick and a clip light at the top that stays lit after an over until clicked, as in Logic / Cubase.
   const level = () => {
-    const v = getMeters().tracks[t.id] ?? [0, 0];
     const input = t.armed ? inputLevel(t.id) : null;
-    return { g: Math.max(v[0], v[1], input?.peak ?? 0), hold: input?.hold ?? 0 };
+    if (input) return { g: input.peak, hold: input.hold, clip: input.clip };
+    const v = getMeters().tracks[t.id] ?? [0, 0];
+    return { g: Math.max(v[0], v[1]), hold: 0, clip: false };
   };
   const meterRef = useCanvas((ctx, w, h) => {
-    const { g, hold } = level();
-    const toY = (gain: number) => Math.max(0, Math.min(1, ((gain > 0 ? 20 * Math.log10(gain) : -100) + 60) / 66)) * h;
+    const { g, hold, clip } = level();
+    const led = t.armed ? 4 : 0, body = h - led;
+    const toY = (gain: number) => Math.max(0, Math.min(1, ((gain > 0 ? 20 * Math.log10(gain) : -100) + 60) / 66)) * body;
     const lit = toY(g);
-    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    const grad = ctx.createLinearGradient(0, h, 0, led);
     grad.addColorStop(0, "#2fbf6a"); grad.addColorStop(0.75, "#9be15d"); grad.addColorStop(0.88, "#f2c94c"); grad.addColorStop(0.95, "#ff4d4f");
     ctx.fillStyle = grad;
     ctx.fillRect(0, h - lit, w, lit);
-    if (hold > 0) { ctx.fillStyle = hold >= .99 ? "#ff4d4f" : "#2f3a3f"; ctx.fillRect(0, Math.round(h - toY(hold)), w, 1.5); }
+    if (hold > 0) { ctx.fillStyle = "#2f3a3f"; ctx.fillRect(0, Math.round(h - toY(hold)), w, 1.5); }
+    if (led) { ctx.fillStyle = clip ? "#ff4d4f" : "rgba(127,127,127,.25)"; ctx.fillRect(0, 0, w, led - 1); }
   }, {
     pauseOffscreen: true,
-    signature: () => { const { g, hold } = level(); return [g, hold]; },
+    signature: () => { const { g, hold, clip } = level(); return [g, hold, clip ? 1 : 0, t.armed ? 1 : 0]; },
   });
+  const inputTitle = () => {
+    const input = t.armed ? inputLevel(t.id) : null;
+    return input ? `输入电平 峰值 ${peakDb(input.hold)} dBFS${input.clip ? " · 削波过（点击清除红灯）" : ""}` : undefined;
+  };
   const instruments = leafPlugins(t.plugins).filter((p) => p.type === "instrument");
   const instrument = instruments[0];
   const failedPlugin = leafPlugins(t.plugins).find((p) => pluginFaultLabel(p));
@@ -1763,7 +1770,7 @@ const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, la
             </div>}
           </div>;
         })()}
-        <div className="vmeter"><canvas ref={meterRef} /></div>
+        <div className="vmeter" onPointerEnter={(e) => { e.currentTarget.title = inputTitle() ?? ""; }} onClick={t.armed ? (e) => { e.stopPropagation(); resetInputClip(t.id); } : undefined}><canvas ref={meterRef} /></div>
       </div>
       {lane && <LaneHeader track={t} />}
     </div>

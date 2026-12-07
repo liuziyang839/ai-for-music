@@ -293,9 +293,16 @@ var Session::snapshotHeader(double length, bool incremental) {
         auto description = object({{"id", input->getDeviceID()}, {"name", input->getName()},
             {"type", input->isMidi() ? "midi" : "audio"}});
         if (auto* wave = dynamic_cast<te::WaveInputDevice*>(input)) {
-            Array<var> channels;
-            for (const auto& channel : wave->getChannels()) channels.add(channel.indexInDevice + 1);
+            // The driver's own names for the jacks (an interface's "IN 1", "IN 2 Hi-Z"...), so the picker can say
+            // which socket a choice records from, not only its channel number.
+            const auto hardwareNames = audioDevice ? audioDevice->getInputChannelNames() : StringArray();
+            Array<var> channels, channelNames;
+            for (const auto& channel : wave->getChannels()) {
+                channels.add(channel.indexInDevice + 1);
+                channelNames.add(hardwareNames[channel.indexInDevice].trim());
+            }
             description.getDynamicObject()->setProperty("channels", channels);
+            description.getDynamicObject()->setProperty("channelNames", channelNames);
         }
         inputs.add(description);
     }

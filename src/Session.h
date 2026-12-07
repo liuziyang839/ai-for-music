@@ -201,6 +201,12 @@ private:
     void releaseAutoArm();
     double recordStartBeat = -1;
     double recordStartWall = 0;
+    /** Where the transport was when Record was pressed; once the take has stopped (and the transport with it) the
+     *  playhead goes back there, like Logic/Cubase, unless the global "return after recording" setting is off. */
+    double recordReturnBeat = -1;
+    void returnAfterRecording();
+    var recordingSettingsSnapshot() const;
+    void applyRecordingSettings();
     var liveRecordedNotes(const juce::Array<te::AudioTrack*>&, double startBeat, double startWall);
     /** Input-device level taps for recordingMeters (one client per measurer, removed with the session). */
     struct InputLevelTap {
