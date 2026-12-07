@@ -979,6 +979,17 @@
   font: 700 10px/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--sol-ink); pointer-events: none; }
 .synth-panel .dev-display .dev-tag { left: auto; right: 7px; top: 4px; font: 500 9.5px var(--mono); color: #5e6a6c; }
 .synth-panel .synth-import { color: #5e6a6c; background: rgba(251,248,239,.92); box-shadow: 0 0 0 1px #d6ccb5; }
+/* Dock fit (2026-12-07): each page is one rectangle as tall as the dock. Cards stretch to its height and the displays
+   take the slack (growing when the dock is pulled up, shrinking first when it is pulled down); the sub oscillator and
+   noise sit side by side with one knob row each, as tall as the oscillators. Below the smallest height the page
+   scrolls rather than clipping a card. */
+.synth-panel .synth-page { align-items: stretch; overflow-y: auto; }
+.synth-panel .synth-page > .synth-card, .synth-panel .synth-stack > .synth-card { min-height: 0; }
+.synth-panel .synth-wave, .synth-panel .synth-curve, .synth-panel .synth-env, .synth-panel .synth-lfo,
+.synth-panel .synth-noise-display, .synth-panel .synth-sub-display, .synth-panel .synth-curves { flex: 1 1 0; height: auto; min-height: 22px; }
+.synth-panel .synth-page > .synth-stack { flex-direction: row; gap: 8px; align-items: stretch; }
+.synth-panel .synth-stack > .synth-card.sub { width: 196px; }
+.synth-panel .synth-card.sub .synth-knobs { flex-wrap: nowrap; justify-content: space-around; }
 
 /* ---------- multisample player (afm_multisample) ----------
    Docked: vertical page tabs so the content fits the 300 px dock (~225 px) at any width. Window (.ms-window): nameplate
