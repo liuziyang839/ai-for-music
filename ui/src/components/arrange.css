@@ -48,3 +48,4 @@
 .arrange-part label { width: 64px; flex: none; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text); }
 .arrange-part .input, .arrange-part [role="combobox"] { flex: 1; min-width: 0; }
 .cm-foot .grow { flex: 1; }
+.arrange-row input[type="range"] { accent-color: var(--accent); }
