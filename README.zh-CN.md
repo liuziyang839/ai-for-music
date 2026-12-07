@@ -1,208 +1,257 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.svg" alt="AI for Music — 支持人机协同编曲与混音的 Windows 数字音频工作站" width="100%" />
+  <img src="docs/assets/hero-banner.svg" alt="AI for Music — 可控的人机协作音乐制作宿主" width="100%" />
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-4f8fb8?style=flat-square&labelColor=2d2822" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Engine-C%2B%2B20%20%C2%B7%20JUCE%20%C2%B7%20Tracktion-4f9c86?style=flat-square&labelColor=2d2822" alt="C++20 JUCE Tracktion" />
+  <img src="https://img.shields.io/badge/UI-React%20%C2%B7%20WebView2-6a8fc4?style=flat-square&labelColor=2d2822" alt="React WebView2" />
   <img src="https://img.shields.io/badge/MCP-Structure--Aware%20%26%20Undoable-bf5f3a?style=flat-square&labelColor=2d2822" alt="MCP Structure-Aware & Undoable" />
   <img src="https://img.shields.io/badge/Status-Early%20Prototype-c97b4f?style=flat-square&labelColor=2d2822" alt="Early Prototype" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20Research%20Notice-7fa35a?style=flat-square&labelColor=2d2822" alt="License" /></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="#局部编曲演示只改指定段落一步撤销">实机演示</a> · <a href="#系统结构">系统结构</a> · <a href="ai/README.md">MCP 接口说明</a> · <a href="docs/README.md">文档目录</a>
+  <a href="README.md">English</a> · <strong>简体中文</strong> ·
+  <a href="#-功能一览">功能一览</a> · <a href="#-功能详表">功能详表</a> · <a href="#-快速开始">快速开始</a> ·
+  <a href="#-接入-ai-助手mcp">接入 AI</a> · <a href="ai/README.md">MCP 参考</a> · <a href="docs/README.md">文档</a>
 </p>
 
 ---
 
-**AI for Music** 是一个运行在 Windows 上的数字音频工作站（DAW），核心想做一件事：**让 AI 真正参与到多轨编曲和混音的过程里，而不是输入一句话、直接生成一段没法拆开改的成品音频。**
+**AI for Music** 是一个 Windows 数字音频工作站（DAW），核心想法只有一个：**AI 应该在你看得见、改得动的多轨工程里干活，而不是直接扔给你一段改不了的成品音频。**
 
-宿主底层用 C++20、JUCE 和 Tracktion Engine 搭建实时音频与插件引擎，桌面界面基于 React + TypeScript（WebView2），并通过本地 MCP（Model Context Protocol）服务与外部 AI 助手连接。它不内置特定大模型，也不绑订阅服务——你可以接入自己常用的 AI 客户端，直接读取当前工程里的段落标记、和声、轨道和 MIDI 音符，只对指定位置做修改；改完马上在时间线上试听，觉得不合适按一次撤销就能回到原样。
-
-> [!NOTE]
-> **当前状态（早期原型）** — 这个项目从 2026 年 11 月开始搭建，目前还在持续迭代中（现阶段主要用于个人编曲制作与音乐 AI 研究实验）。底层的音频与 MIDI 链路、插件进程隔离、延迟补偿和 MCP 编辑流程已经有自动化回归测试覆盖，但不少界面细节、真实人声录音场景的打磨以及后续构想的作曲辅助功能还在继续完善（见 [研究问题与后续计划](#研究问题与后续计划)）。
-
----
-
-## 局部编曲演示：只改指定段落，一步撤销
+底层是 C++20 + JUCE + Tracktion Engine，界面是 React + TypeScript（WebView2）。外部 AI 助手通过 **MCP（Model Context Protocol）** 接入，走的是和鼠标操作**同一套**命令层：AI 能读到你的段落、和弦、轨道和 MIDI，只改指定的那一段，马上在上下文里放给你听；不满意，一次撤销就回到原样。
 
 <p align="center">
-  <img src="docs/screenshots/mcp-section-edit-demo.gif" alt="通过 MCP 只修改第二遍副歌的贝斯节奏，保留其余轨道并支持一步撤销" width="100%" />
+  <a href="docs/screenshots/overview.webp"><img src="docs/screenshots/overview.webp" alt="编排区、轨道头、检查器与和弦助手" width="100%" /></a>
+  <br /><sub>编排区：Logic 式轨道头、片段、带通道条的检查器，下方是和弦助手。</sub>
 </p>
 
-上图是在本机 Release 版本上实测的一段典型流程：工程里包含 `Chorus 1` 和 `Chorus 2` 两个段落，AI 助手先读取段落位置与轨道结构，接着只把 `Chorus 2` 贝斯片段里的四个反拍音符改成切分节奏（`[0, 1, 2, 3, 4, 5, 6, 7]` → `[0, 1.5, 2, 3.5, 4, 5.5, 6, 7.5]`），`Chorus 1` 和所有和声轨完全不受影响；在时间线上试听后，按一次撤销即可恢复原来的全部音符。
+<table>
+  <tr>
+    <td width="33%" valign="top"><strong>🎛️ 完整的工作室</strong><br /><sub>编排、录音、MIDI 与音频编辑，20 多种内置效果器混音，7 种内置乐器，乐谱排版。</sub></td>
+    <td width="33%" valign="top"><strong>🤖 AI 参与，但你说了算</strong><br /><sub>每次 AI 修改都指明轨道和片段、核对工程版本，并进入正常的撤销历史。</sub></td>
+    <td width="33%" valign="top"><strong>🎼 从和弦到一首歌</strong><br /><sub>和弦灵感、声部连接试听，然后一键写出跟着和弦走的贝斯、键盘、鼓、Pad 和主旋律。</sub></td>
+  </tr>
+</table>
+
+> [!NOTE]
+> **早期原型** —— 2026 年 11 月开始，用于个人音乐制作与音乐 AI 研究。音频/MIDI 路由、插件沙箱、延迟补偿、内置 DSP 与 MCP 编辑流程都有自动化回归测试覆盖；部分编辑器和生成功能仍在快速迭代。
 
 ---
 
-## 工作台界面预览
+## 🧭 功能一览
+
+### AI 就地修改
+
+<p align="center">
+  <img src="docs/screenshots/mcp-section-edit-demo.gif" alt="只改副歌 2 的贝斯，其他轨道不动，一步撤销" width="100%" />
+</p>
+
+在 Release 版本上实测：工程里有 `Chorus 1` 和 `Chorus 2` 两段，助手先读取段落标记和轨道（`get_project`、`get_clip_notes`），**只把** `Chorus 2` 的贝斯改成切分节奏，`Chorus 1` 和所有和声片段保持不变，接着回放这一段；原来的音符**一步撤销**就能恢复。
+
+### 从和弦到编曲
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/workspace-overview.png"><img src="docs/screenshots/workspace-overview.png" alt="多轨编排时间线与钢琴卷帘" width="100%" /></a>
-      <p align="center"><sub><strong>多轨时间线与钢琴卷帘</strong> — 段落标记、多轨编排、MIDI 力度/几率/控制器车道与右侧双通道检查器。</sub></p>
+      <a href="docs/screenshots/arrange-song.webp"><img src="docs/screenshots/arrange-song.webp" alt="按和弦整首编曲" width="100%" /></a>
+      <p align="center"><sub><strong>整首编曲</strong> —— 选曲风、勾声部，宿主自动新建轨道、配好合适的内置音色，再按和弦把每个声部写好。</sub></p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/mixer-overview.png"><img src="docs/screenshots/mixer-overview.png" alt="多轨混音台、VCA 与白盒混音入口" width="100%" /></a>
-      <p align="center"><sub><strong>混音台与路由</strong> — 插件插入链、侧链路由、VCA 编组、LUFS 响度表与白盒混音助手入口。</sub></p>
+      <a href="docs/screenshots/arrange-part.webp"><img src="docs/screenshots/arrange-part.webp" alt="给一条轨配 MIDI" width="100%" /></a>
+      <p align="center"><sub><strong>或者只给一条轨配</strong> —— 9 个声部 × 几十种风格，57 种伴奏型库（POP909 提取 + 乐理编写），贝斯、键盘、鼓还能交给 AI 演奏员。</sub></p>
     </td>
   </tr>
+</table>
+
+和弦可以来自和弦轨，**也可以从你导入的和弦 MIDI 里自动识别**。12 种曲风（流行、抒情、摇滚、R&B、Lo-fi、House、Trap、Funk、爵士、波萨诺瓦、雷鬼、影视）会给每个声部设好风格和摇摆；主旋律在强拍落和弦音、弱拍走音阶，两小节动机按 A A′ B A 重复变化。上方的**和弦助手**会推荐下一个和弦、按多种思路续写进行，用轨道自己的音色按声部连接试听，草稿可撤销、有历史版本。
+
+### 七种内置乐器
+
+<p align="center">
+  <a href="docs/screenshots/synth-window.webp"><img src="docs/screenshots/synth-window.webp" alt="内置波表合成器窗口" width="100%" /></a>
+  <br /><sub><strong>AFM 合成器</strong> —— 三个波表振荡器（每个两级扭曲）、次振荡器和噪声（带实时频谱）、两个滤波器、四个包络、六个 LFO、八个宏、调制矩阵、琶音器和效果链。不放走带、直接弹琴时显示也会跟着动。</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/epiano.webp" alt="电钢琴" width="100%" /><p align="center"><sub><strong>电钢琴</strong> —— 音叉（类 Rhodes）与簧片（类 Wurlitzer）电钢琴的物理建模。</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/organ.webp" alt="音轮风琴" width="100%" /><p align="center"><sub><strong>音轮风琴</strong> —— 91 个音轮、九根拉杆、打击音、扫描颤音和 Leslie 122 旋转音箱。</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/physmod.webp" alt="物理建模" width="100%" /><p align="center"><sub><strong>物理建模</strong> —— 拨弦（Karplus-Strong）与敲击的木条、钟和鼓膜。</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/granular.webp" alt="颗粒纹理" width="100%" /><p align="center"><sub><strong>颗粒纹理</strong> —— 用内置素材或你自己的音频生成颗粒云。</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/drumsynth.webp" alt="鼓合成器" width="100%" /><p align="center"><sub><strong>鼓合成器</strong> —— 八种实时合成的鼓，放在 GM 鼓位上，11 套鼓组。</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/synth-dock.webp" alt="设备栏里的合成器" width="100%" /><p align="center"><sub><strong>停靠栏与窗口同一套设计</strong> —— 每个乐器在下方设备栏和独立窗口里外观一致。另有 SFZ/SF2 多采样器和采样器。</sub></p></td>
+  </tr>
+</table>
+
+### 用物理单位调的混音套件
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/eq.webp" alt="均衡器" width="100%" /><p align="center"><sub><strong>均衡器</strong> —— 大显示屏工作流、M/S 频段、输出增益与电平表；另有线性相位与匹配 EQ。</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/multiband.webp" alt="多段压缩" width="100%" /><p align="center"><sub><strong>多段压缩</strong> —— 每段向上、向下压缩，零延迟分频。</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/reverb.webp" alt="混响" width="100%" /><p align="center"><sub><strong>混响</strong> —— 大厅、房间、混响室、板式；早期反射、扩散、冻结、闪避。</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/convolution.webp" alt="卷积混响" width="100%" /><p align="center"><sub><strong>卷积混响</strong> —— 内置空间，或载入你自己的脉冲响应。</sub></p></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="45%" valign="top">
+      <a href="docs/screenshots/mixer.webp"><img src="docs/screenshots/mixer.webp" alt="混音台" width="100%" /></a>
+      <p align="center"><sub><strong>混音台</strong> —— 插件槽、发送、VCA、轨道延迟、独奏保护、快照、监听区与 LUFS 表。</sub></p>
+    </td>
+    <td width="55%" valign="top">
+      <a href="docs/screenshots/drum-sequencer.webp"><img src="docs/screenshots/drum-sequencer.webp" alt="鼓组音序器" width="100%" /></a>
+      <p align="center"><sub><strong>鼓组音序器</strong> —— 自动列出音源里配置了鼓声的所有音；力度、每行速率、共享节奏。</sub></p>
+    </td>
+  </tr>
+</table>
+
+### 分析与乐谱
+
+<table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/song-analysis.png"><img src="docs/screenshots/song-analysis.png" alt="Beat This! 与 Chordino 整曲拍点和弦分析" width="100%" /></a>
-      <p align="center"><sub><strong>整曲拍点与和弦识别</strong> — <code>Beat This!</code> 变速拍点跟踪与原生 <code>Chordino</code> 和弦识别，支持点选替换候选和弦。</sub></p>
+      <a href="docs/screenshots/song-analysis.png"><img src="docs/screenshots/song-analysis.png" alt="Beat This! 与 Chordino 歌曲分析" width="100%" /></a>
+      <p align="center"><sub><strong>节拍与和弦分析</strong> —— <code>Beat This!</code> 节拍跟踪，原生 <code>Chordino</code> 和弦候选与级数。</sub></p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/score-engraving.png"><img src="docs/screenshots/score-engraving.png" alt="整工程总谱双页排版" width="100%" /></a>
-      <p align="center"><sub><strong>整工程总谱与分谱</strong> — 多轨谱表实时排版、移调乐器转换、中文字体显示及矢量 PDF / MusicXML 4.0 导出。</sub></p>
+      <a href="docs/screenshots/score-engraving.png"><img src="docs/screenshots/score-engraving.png" alt="整工程乐谱排版" width="100%" /></a>
+      <p align="center"><sub><strong>总谱与分谱</strong> —— 多声部排版、移调乐器，矢量 PDF / MusicXML 4.0 导出。</sub></p>
     </td>
   </tr>
 </table>
 
 ---
 
-## 系统结构
+## 🧩 功能详表
+
+### 编排、录音、编辑
+- **工程与时间线** —— 工程中心（模板、版本、`.zip` 归档）；音频、乐器、鼓、文件夹与汇总轨；段落标记、速度曲线、拍号变化；Logic/Cubase 式轨道头，轨道名一栏可拖宽。
+- **录音** —— 直接录到选中的轨道（像 Logic 一样临时进入录音准备并选好默认输入），实时输入电平，边录边画波形和 MIDI 音符；预备拍、循环/补录分轨、MIDI 回溯录音、ASIO（自动回退 WASAPI）、MIDI Learn（`CC` / `CC14` / `NRPN`）与 MCU 控制器。
+- **MIDI 编辑** —— 音阶折叠、CC 与 MPE 通道、可回溯的律动量化、人性化、连奏、扫弦、琶音器、步进输入、Pattern 与规则化逻辑编辑器；音符和片段可跨轨**复制粘贴**（粘贴到空轨道会自动新建对应长度的 MIDI 块）。
+- **批量编辑与吸附** —— 多选后一次完成切割、静音、移调、增益、淡入淡出、标准化、重命名、复制，一步撤销；随缩放变化的网格、三连音网格，吸附到片段边缘、标记、循环区与播放头。
+- **音频** —— 非破坏采样编辑器、Smart Tempo（自由速度节拍曲线）、分轨分离（`SCNet`、`SCNet-large`、`Kim Mel-Band RoFormer`）、实时 **Pitch Tune** 与离线人声音高编辑、Celemony ARA 2.3。
+
+### 用和弦写歌
+- **和弦助手** —— 按功能分组的下一和弦推荐（顺阶、借用、副属、转调），多种思路的续写，10 大类风格，用轨道音色按声部连接试听，任意伴奏型，可锁定的草稿（可撤销、有历史版本），可用电脑键盘演奏的和弦板。
+- **按和弦编曲** —— 12 种曲风 × 9 个声部（贝斯、键盘、吉他、弦乐、Pad、Pluck、琶音、主旋律、鼓），几十种风格，57 种伴奏型库，AI 演奏员；和弦来自和弦轨或从 MIDI 片段识别；支持整首编曲。
+- **AI 演奏员** —— 跟着和弦和段落演奏的鼓手、贝斯手和键盘手，可调复杂度和能量。
+
+### 乐器与效果器
+所有内置设备都用物理单位（dB、ms、Hz、%、s），AI 可以直接按数值设置；每个设备都附带离线 DSP 验收测试，对照其公式逐项检查。
+
+<details>
+<summary><strong>内置乐器（7 种）</strong></summary>
+
+- **合成器** —— 三个波表振荡器（可连续变形的限带波表，每个两级扭曲：同步、弯折、FM、环调…），最多 16 个齐奏声部，次振荡器与噪声（实时频谱），两个滤波器（SVF、梯形、梳状、共振峰）串联或并联，四个包络，六个可同步、带延迟和平滑的 LFO，八个宏，调制矩阵，力度/音符曲线，带曲线和仅连奏模式的滑音，7 种模式的琶音器和可排序效果链；高品质模式以两倍采样率运行声部。64+ 个出厂音色，200+ 项离线测试。
+- **电钢琴** —— 电磁拾音的音叉或静电拾音的簧片；拾音偏移与驱动、钟声泛音、随音高变化的衰减、制音器与延音踏板、功放与颤音。10 个音色。
+- **音轮风琴** —— 按 B-3 齿轮比的 91 个音轮，61 键折返，九根拉杆，打击音，按键咔嗒声，V1–C3 扫描颤音/合唱，串音，驱动，以及带实测加减速和多普勒的 Leslie 122。10 套音栓。
+- **物理建模** —— 全通调音的扩展 Karplus-Strong 弦，可调拨弦位置和拨片形状；被半正弦槌敲击的模态木条、钟和鼓膜；琴体共鸣。10 个音色。
+- **颗粒纹理** —— Tukey 窗颗粒，可调密度、抖动、位置扫描、散布、失谐和声像，重叠响度归一；6 种内置素材或你自己的音频。10 个音色。
+- **鼓合成器** —— 底鼓、军鼓、拍手、踩镲和通鼓，带音高扫频、衰减、音色、噪声和驱动；11 套鼓组。
+- **多采样器与采样器** —— SFZ（力度分层、轮换、释放触发、循环、LFO、键位切换、闷音组、CC 条件…）与 SoundFont 2，从磁盘流式读取；另有支持反向播放和力度控制截止频率的鼓垫采样器。
+</details>
+
+<details>
+<summary><strong>内置效果器（20 多种）</strong></summary>
+
+频谱均衡（M/S、线性相位、匹配 EQ、输出电平表）、动态均衡、压缩、多段压缩、限制器（真峰值）、门限、齿音消除、瞬态处理、饱和、立体声宽度、节拍同步延迟、合唱/镶边/移相、自动滤波、颤音/自动声像、Lo-fi、吉他箱头、磁带/黑胶、工具、FDN 混响（大厅/房间/混响室/板式，早期反射、扩散、冻结、闪避）与卷积混响，EBU R128 / LUFS 与 FFT 表。[`ai/afm_fx.py`](ai/afm_fx.py) 可以不启动宿主、直接在 Python 里用同一套 DSP 渲染音频。
+</details>
+
+- **第三方插件** —— VST3 与 64 位 VST2，五种进程隔离模式，崩溃自动恢复；全路径插件延迟补偿；通用参数面板与内置插件同一套设计，支持搜索、自动分组和钉选常用参数。
+- **混音** —— 最多 8 路来源的侧链（每路增益、推子前/后），整条信号链延迟视图，混音快照，带响度匹配参考曲的监听区，以及可 A/B 与盲听 X/Y 的白盒混音助手。
+
+### 研究模型
+- **TOMI 编曲计划**（[文档](docs/tomi.md)）—— TOMI（He, Xia & Wang, ISMIR 2025）的独立实现：AI 写出 段落 × 轨道 × 片段 × 变换，宿主一步（可撤销）建成整首歌，也能把现有工程读回 TOMI。
+- **旋律骨架**（汪子俞，ICLR 2024）、**Poly-Dis 织体改写**（ISMIR 2020）与 **Music-JEPA 钢琴扒谱**（[文档](docs/music-jepa.md)，含力度和踏板）。
+
+---
+
+## 🏗️ 系统架构
 
 <p align="center">
-  <img src="docs/assets/architecture.zh-CN.svg" alt="AI for Music 系统结构图" width="100%" />
+  <img src="docs/assets/architecture.svg" alt="AI for Music 系统架构" width="100%" />
 </p>
 
-- **界面与 AI 共用同一套编辑命令（`Session::request`）**：你在界面上用鼠标做的操作，和外部 AI 通过 MCP 发来的编辑请求，走的是同一层 C++ 命令实现和同一份工程状态，不会出现两边行为不一致的情况。
-- **工程版本核对与一步撤销**：AI 每次修改都会带上明确的轨道/片段 ID 并核对当前工程版本号（`revision`），避免上下文滞后改错小节或轨道；所有常规编曲与混音改动都直接进入宿主自带的撤销/重做历史。
-- **实时音频与重负载任务分离**：音频回调线程不做文件读写、网络通信或模型推理；插件扫描、拍点与和弦识别、音轨分离、混音分析和分轨导出都在独立的后台子进程里运行，避免卡顿或爆音。
+- **同一套命令层（`Session::request`）** —— 鼠标操作和 MCP 工具调用走同样的 C++ 处理函数，手动和 AI 的修改永远一致。
+- **带版本校验、可撤销的修改** —— AI 修改指明稳定的轨道/片段 ID 和工程 `revision`，过期的上下文改不到错误的小节。
+- **实时线程从不等待** —— 音频线程不碰磁盘、网络和模型推理；扫描、分析、分离和渲染都在工作进程里跑。
 
 ---
 
-## 目前已有的功能
+## 🔬 研究问题与路线图
 
-### 编排、录音与 MIDI 编辑
-- **工程管理与多轨时间线**：带模板、历史版本与归档打包（`.zip`）的工程中心；支持音频轨、乐器轨、鼓组轨、嵌套文件夹轨（纯分组或汇总总线）、范围框选编辑、段落标记与变速/变拍曲线。
-- **钢琴卷帘与 MIDI 工具**：音阶折叠与吸附、CC 控制器车道与 MPE 逐音表情、可随时恢复原始时值的律动（Groove）/摇摆量化、人性化、连奏、扫弦、前置琶音器、多通道 Pattern 与跨片段 MIDI 逻辑编辑器。
-- **跨轨批量编辑与吸附**：在任意轨道上多选片段或轨道，一次请求、一步撤销完成批量操作：统一切割、静音、移调（音频音高和 MIDI 一起移）、增益、淡入淡出、标准化、按序列重命名、复制或删除。吸附支持随缩放自动变化的网格、三连音网格，以及吸附到片段边缘、标记、循环区间和播放头。
-- **低延迟录音与硬件控制**：支持 WASAPI 与 ASIO 驱动（打开前先用子进程预检 ASIO，异常自动退回 WASAPI）、三态输入监听、录音预备拍、循环多遍录次选段合成（Comping）、MIDI Learn 与 MCU 控台。
-
-### 音频编辑、人声与乐谱
-- **非破坏性采样编辑器**：样本级缩放与过零点吸附、选区裁剪、淡入淡出、片段多点增益线、LUFS 响度标准化、变调变速，以及把轨道上的效果器离线渲染到选区（不改动原音频文件）。
-- **智能速度与整曲分析**：支持自由演奏音频/MIDI 的逐拍速度曲线检测与速度对齐（Smart Tempo）；集成 `Beat This!` 拍点检测与原生 `Chordino` 和弦/调性识别，识别结果可核对候选后一键写入和弦轨与速度图。
-- **人声修音与总谱排版**：内置低延迟实时人声音高校正器 **Pitch Tune**，支持基础离线人声音高编辑与 Celemony ARA 2.3.0 插件扩展；支持整工程总谱与分谱双页排版，可导出矢量 **PDF** 与 **MusicXML 4.0**。
-
-### 插件托管、内置效果器与 AI 辅助
-- **插件进程隔离与延迟补偿**：支持 64 位 VST3 与原生 VST2 插件，提供五种进程隔离方式（插件崩溃不连累宿主，可保留参数状态一键重载），以及覆盖发送、总线、外部侧链与多输出音源的全路径动态延迟补偿（PDC）。
-- **混音台、监听与路由**：主输出上的监听区（单声道、侧声道、左/右、左右互换、衰减、切断，以及一首与走带同步、按混音响度自动匹配的参考歌曲，不会进入导出）；混音快照，可保存、对比整套混音，并按一步撤销全部或部分召回；多源侧链（最多 8 条轨道作为触发源，每路单独增益，可选推子前/后取信号）；以及整条信号链的延迟视图，显示每个插件的延迟、每条轨道得到的补偿和实时往返延迟。
-- **内置音源、效果与仪表**：64 复音采样器、合成 808/909 鼓机、8 段 M/S 频谱均衡器、多段动态、真峰值限制器、侧链噪声门、过采样饱和器，以及符合 EBU Tech 3341 标准的 LUFS 响度表与实时频谱仪。
-- **AI 辅助工具**：覆盖段落、和声、MIDI、插件参数、混音路由与渲染分析的本地 MCP 接口（详见 [MCP 接口说明](ai/README.md)）；8 种曲风的规则 **AI 演奏员**（鼓、贝斯、键盘，可一键转成 MIDI 接着改）；三档后台 **音轨分离**（`SCNet`、`SCNet-large` 与按需下载的 `Kim Mel-Band RoFormer` 人声档）；**和弦助手**；以及支持等响度无缝 A/B 与盲听对比的 **白盒混音助手**。
-- **自带合成器**：波表 + 虚拟模拟合成器。三个振荡器（10 张可平滑变形的抗混叠波表，同步、弯曲、调频、环形调制等 9 种扭曲方式，最多 16 声部齐奏），外加次振荡器和噪声；两个滤波器（12/24 dB 状态变量、梯形、梳状、元音），可串联或并联；3 个包络、4 个可节拍同步的 LFO、16 槽调制矩阵（带辅助来源）、4 个宏；自带失真、OTT 风格三段压缩、三段均衡、合唱、移相、延迟、混响，效果顺序可拖动调整；高品质模式让声部以两倍采样率运行。约 250 个参数全部用物理单位，AI 可以直接编程音色，还能按风格随机生成、或根据一段录音自动匹配音色。点“打开界面”在可拖动的独立窗口中编辑；附 64 个出厂音色和 200 多项离线 DSP 检查（音准、混叠、滤波斜率、包络、发声管理、效果、随机与匹配、稳定性、CPU）。
-- **自带多采样乐器（SFZ / SF2）**：播放 SFZ 乐器（力度分层、键位范围、轮换采样、带 `rt_decay` 的释放采样、来自文件或 WAV `smpl` 块的循环、每个区域独立的包络和滤波、LFO（`amplfo`/`pitchlfo`/`fillfo`）和音高包络、键位切换、互斥组、同音复音限制、延音踏板、按 CC 条件/触发/调制，支持 `#define`/`#include`）和 SoundFont 2 音色（生成器叠加、循环、包络、滤波、调制/颤音 LFO、调制包络控制音高、互斥类）。大型 WAV/FLAC/OGG 音色库从硬盘流式读取，多个实例打开同一文件时共享采样内存。演奏风格（包络覆盖或缩放、滤波、亮度、力度响应、踏板、释放采样、轮换方式）都是物理单位的参数；不支持的 opcode 只报告、不报错。把免费音色库（如 Salamander 钢琴、VSCO 2 CE 管弦乐、FluidR3 GM）放到 `.runtime/instruments` 下，`list_multisample_library` 就能找到。附 100 多项离线检查（音准、力度曲线、包络、循环、滤波、硬盘流、SF2 单位换算、LFO）。
-- **自带鼓合成器**：实时合成八种鼓——底鼓、军鼓、拍手、闭镲、开镲、低中高三个嗵鼓，按通用 MIDI 鼓音符演奏。每种鼓都有音高、音高扫频（深度和时间）、衰减、音色、噪声、推动、音量和声像，全部是物理单位；闭镲会切断开镲；同样的演奏每次渲染逐样本一致。窗口是鼓机面板式布局，每种鼓一列：显示屏、旋钮和打击垫；附 11 套出厂鼓组（808、909、Trap、Boom Bap、Techno 等）。离线检查按理论逐项验证每个模型（音高扫频、T60 衰减、滤波、推动、808 镲片频率比、拍手时序）。
-- **自带电钢琴**：两种经典电机械钢琴的物理建模——锤子敲击音叉、电磁拾音（类似 Rhodes Mark I），或敲击钢簧片、静电拾音（类似 Wurlitzer 200A）。拾音偏移和拾音驱动决定音色从清亮到“咆哮”，钟声泛音（音叉第二振动模态，6.267 倍基频）有独立的音量和衰减，延音随音高变化，制音器和延音踏板与真琴一致；之后是低音/高音、功放推动和声像或音量颤音。10 个出厂音色（舞台、Suitcase、放克、钟声、簧片等）。离线测试用独立计算逐条验证（拾音谐波、钟声电平与 T60、衰减随音高、均衡、推动、颤音逐样本、混叠）。
-- **自带音轮风琴**：Hammond B-3 的建模——91 个正弦音轮，频率按原琴的齿轮比计算（A = 440 Hz，其余音与十二平均律相差不到 1 音分），61 键带 B-3 的折返规则，九根拉杆每格 3 dB，单次触发的二次/三次打击泛音，触点不同步产生的键击声，7 Hz 扫描颤音/合唱（V1–C3），音轮串音，箱体前级推动，以及 Leslie 122 旋转音箱（号角和低音转筒按慢/快转速、实测加速时间旋转，含多普勒、指向性和两支话筒；调制轮切换快速）。窗口有真实的拉杆、打击开关和半月形开关；10 个出厂音栓组合（爵士 888、灵魂乐、福音、摇滚等）。离线测试用独立计算逐条验证（音轮频率、折返、拉杆电平、打击泛音、键击声、扫描颤音、转速、多普勒、加速、推动、串音）。
-- **自带物理建模乐器**：按物理规律合成拨弦和敲击的声音。拨弦是扩展的 Karplus-Strong 弦（Jaffe & Smith），用全通滤波器精确调音，从拨弦位置的理想三角形开始振动（在那里有节点的谐波会消失），再由拨片硬度磨圆；基音按设定的 T60 衰减，高频阻尼让高次谐波衰减得更快。敲击用模态合成：材质可选按 1:4:10 调音的音条（类似马林巴）、自由金属条、Hemony 调音的钟或圆形鼓膜，由半正弦槌敲击（接触时间决定明亮度），并按敲击位置给每个模态加权。之后是三个共鸣峰的共鸣体、高音搁架和按音高展开的声像。10 个出厂音色（尼龙和钢弦吉他、竖琴、大键琴、拨弦贝斯、马林巴、颤音琴、钢片琴、教堂钟、手鼓）。离线测试用独立计算逐条验证（音准误差小于半音分、每个谐波的 T60、拨弦频谱、模态频率比和电平、槌的频谱、模态 T60、共鸣体、搁架、声像）。
-- **自带颗粒纹理乐器**：从音源里读出大量加窗的短颗粒，组成声音云。音源有六种内置（正弦、C3→C6 扫频、失谐弦乐、在元音间变化的人声、钟、风），也可以导入自己的音频（混成单声道、重采样，最长 30 秒）。颗粒按设定的密度产生，可加时间抖动；用 Tukey 窗（长度和渐变可调）；围绕一个可随时间扫描的位置读取，并加随机偏移；按所弹的音高播放，加随机失谐，并在展开范围内随机定位声像；重叠时按 1/sqrt(密度×长度) 保持响度。窗口显示音源和读取范围、正在发声的颗粒、颗粒时间轴和音高/声像分布。10 个出厂音色（弦乐云、冻结人声、元音漂移、钟声尘埃、玻璃颗粒、风声、扫频上升、低频冥想、卡顿、稀疏点描）。离线测试逐条验证（时间、窗形、读取位置和扫描、音高、失谐范围、恒功率声像、响度归一、导入音频的重采样、包络、搁架、复音、颗粒上限）。
-- **自带混音插件**：频谱均衡、动态均衡、压缩器、多段压缩、限幅器、门限、齿音消除、瞬态处理、饱和、立体声宽度、跟随速度的延迟、合唱/镶边/移相、自动滤波、颤音/自动声像、Lo-Fi、吉他箱头、磁带/黑胶、工具插件、FDN 混响和卷积混响（内置空间或载入自己的脉冲响应），参数全部用物理单位（dB、ms、Hz、%、秒）。AI 可以直接按数值调参（如 `阈值 = -18`），并读取增益衰减、相关度、响度等内部状态；每个插件都有离线 DSP 验收测试，按公式核对行为。做实验时可以用 [`ai/afm_fx.py`](ai/afm_fx.py) 在 Python 里直接调用同一套 DSP 渲染音频、批量扫参数，不用开宿主。
-
-### 歌曲结构与研究模型
-- **TOMI 整曲编排**（[说明](docs/tomi.md)）：按 TOMI（He、Xia、Wang，ISMIR 2025）公开的格式独立实现，用段落 × 轨道 × 素材 × 变换描述整首歌。AI 客户端通过 MCP 写出结构，宿主负责检查、生成（整首歌**一步撤销**，任何一步出错整体回滚）和把现有工程读回 TOMI。音频素材按采样库检索打分选择，不随机抽；停靠面板里有 TOMI 结构视图。结构一致性指标（ILS）按小节计算，数值不能和论文直接比较。
-- **旋律骨干提取**：汪子俞老师的旋律缩减算法（出自整曲生成工作，ICLR 2024；MIT），把选中的旋律缩成骨干；在官方 5 首 POP909 示例上和官方结果逐音一致。
-- **Poly-Dis 换织体**：保留和弦、重写伴奏织体（Wang 等，ISMIR 2020，MIT），可按和弦轨使用，也能在 TOMI 生成时使用。
-- **Music-JEPA 钢琴扒谱**（[说明](docs/music-jepa.md)）：把钢琴独奏录音扒成带力度和延音踏板的 MIDI（Music-JEPA，Wang、Fang、LeCun 2026，代码 MIT）；再用智能速度让小节线跟着录音走，扒出来的谱可以直接读。
-- 以上都是初步接入：流程有自动化测试，但 TOMI 生成歌曲的音乐性还比较粗糙。
+1. **显式编辑计划能否减少越界修改？** 对“只改副歌 2 的贝斯节奏、保留原和声”这类指令，先让模型写出明确计划（目标段落、目标轨道、允许的修改、需保留的片段）再调用 MCP 工具，与直接调用工具相比，是否更少误改其他轨道或小节？TOMI 计划已在宿主内运行，用于验证这个问题。
+2. **人声音高编辑器** 向 Melodyne / VariAudio 的易用性看齐，并在真实人声上评估。
+3. **为旋律配和声**：在和弦助手里锁定小节、独立控制紧张度与意外度。
+4. **目标乐器分离与语义采样检索**（`FasTUSS`、`Apollo`、`SongFormer` / `MuQ`、`CLAP`）。完整内容见 [路线图](docs/roadmap-2026-11-personal.md)。
 
 ---
 
-## 研究问题与后续计划
+## 🚀 快速开始
 
-1. **先做结构化编曲规划，能不能减少 AI 改错位置？**
-   [TOMI（ISMIR 2025）](https://tomi-2025.github.io/) 用片段、变换、段落和轨道来组织多轨作品，它的结构格式已经在宿主里实现（见上文）。我想用它在真实多轨工程里做一组对照实验：*面对「只改第二遍副歌的贝斯节奏，保留原有和声」这类局部编曲要求，如果让模型先明确写出目标段落、目标轨道、允许的改动和需要保留的片段，再调用 MCP 执行，相比直接调工具能不能显著减少改错轨道或小节的情况？*
-2. **重做离线人声音高编辑器（下一批排期）**
-   参考 Melodyne / Cubase VariAudio 的操作方式，补齐自由缩放、音名与调内音标尺、点音试听、直接在音符块上拖拽的分工具（音高、颤音与漂移、共振峰、单音音量与齿音、时间对齐）、手画音高曲线与跟随和弦轨，并用真实人声录音做验收。
-3. **给旋律配和弦与伴奏展开**
-   继续完善 [和弦助手](docs/chord-assistant-roadmap.md)：支持在钢琴卷帘选中一段旋律后自动生成多套可对比的和弦方案（结合强拍、长音与经过音判断），支持跟着工程速度原位循环试听、锁住满意的小节只重配局部，以及把张力与意外感分开调节。
-4. **指定乐器分离、音频修复与按声音找采样**
-   评估接入按目标乐器分离（`FasTUSS`，比如单独分出吉他）、低码率音频修复（`Apollo`）、自动段落划分（`SongFormer` / `MuQ`）以及采样库的语义/相似音色检索（`CLAP` / `MuQ`）。完整计划见 [开发路线图](docs/roadmap-2026-11-personal.md)。
-
----
-
-## 从源码运行
-
-### 环境准备
-- **系统**：Windows 10 / 11 x64
-- **基础工具**：Git、Python 3.12+、Node.js（含 `npm`）、Microsoft Edge WebView2 Runtime
-
-### 1. 拉取依赖与编译工具
-克隆仓库后运行初始化脚本，自动准备锁定版本的 Tracktion Engine / JUCE、WebView2 SDK 以及本地 CMake / Ninja 与 Python 依赖。如果本机没有配置 MSVC 编译环境，审阅微软编译器许可条款后加上 `-AcceptCompilerLicense` 即可在 `.tools/msvc` 部署便携编译工具链：
+**环境：** Windows 10/11 x64、Git、Python 3.12+、Node.js（含 `npm`）、Microsoft Edge WebView2 Runtime。
 
 ```powershell
+# 1. 拉取固定版本的 Tracktion Engine / JUCE、WebView2 SDK 和本地工具
+#    （阅读条款后加 -AcceptCompilerLicense，会把便携版 MSVC 下载到 .tools/msvc）
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1 -AcceptCompilerLicense
-```
 
-### 2. 编译构建
-编译 C++20 宿主、准备推理运行库并打包前端界面（生成到 `app/AIForMusic.exe` 与 `app/ui/`）：
-
-```powershell
+# 2. 编译宿主并把界面构建到 app/
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
-```
 
-### 3. 启动宿主
-双击根目录的 `Start Music.vbs`，或在命令行指定工作区目录启动：
-
-```powershell
+# 3. 运行（或双击 "Start Music.vbs"）
 .\app\AIForMusic.exe --workspace "E:\Workplace\AI for music"
 ```
 
----
+## 🔌 接入 AI 助手（MCP）
 
-## 连接 AI 助手（MCP）
+运行时，宿主会写出 `.runtime/session.json`，里面是 `127.0.0.1` 端口和一次性令牌。
 
-宿主运行时会在工作区的 `.runtime/session.json` 写入仅限本机（`127.0.0.1`）访问的随机端口与临时令牌。
-
-1. 先启动 **AI for Music**，打开或新建一个工程。
-2. 在仓库根目录运行脚本生成本机 MCP 配置：
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\mcp-config.ps1
-   ```
-3. 把生成的 `ai/mcp-config.local.json` 里的 `ai-for-music` 配置加到 Claude Code、Codex、Cursor 等支持 MCP 的客户端：
+1. 启动 **AI for Music** 并打开一个工程。
+2. 生成本地 MCP 配置：`powershell -ExecutionPolicy Bypass -File .\scripts\mcp-config.ps1`
+3. 把 `ai/mcp-config.local.json` 里的 `ai-for-music` 条目加到 Claude Code、Codex、Cursor 或其他 MCP 客户端：
    ```json
    {
      "mcpServers": {
        "ai-for-music": {
          "command": "python",
-         "args": ["<仓库路径>\\ai\\mcp_server.py"],
-         "env": {
-           "AI_FOR_MUSIC_ENDPOINT": "<工作区路径>\\.runtime\\session.json"
-         }
+         "args": ["<repo-root>\\ai\\mcp_server.py"],
+         "env": { "AI_FOR_MUSIC_ENDPOINT": "<workspace-path>\\.runtime\\session.json" }
        }
      }
    }
    ```
-4. 连上之后，可以先让助手调用 `get_project` 查看当前工程有哪些段落和轨道，再针对具体片段提修改要求。详细用法见 [ai/README.md](ai/README.md)。
+4. 让助手先查看工程（`get_project`），再修改指定的段落或轨道。约定与示例见 [ai/README.md](ai/README.md)。
 
----
-
-## 目录结构与测试
+## 📁 目录结构与测试
 
 ```text
 AIForMusic-Dev/
-├── src/            # C++20 宿主、实时音频引擎、内置效果器、编辑命令层与本地通信服务
-├── ui/             # React 18 + TypeScript 桌面界面源码（WebView2）
-├── ai/             # Python MCP 服务端与工程工具定义
-├── scripts/        # 依赖准备、增量构建、模型校验与 MCP 配置脚本
-├── tests/          # 隔离沙盒回归测试与实时音频延迟测试套件
-├── docs/           # 通信协议、各模块设计说明、评测记录与路线图
-├── DEVELOPMENT.md  # 编译选项、工程文件结构与测试约定
-└── LICENSE         # GNU General Public License v3.0
+├── src/            # C++20 宿主：音频图、内置 DSP、命令层、本地 RPC
+├── ui/             # React 18 + TypeScript 界面（WebView2）
+├── ai/             # Python MCP 服务与工具定义
+├── scripts/        # 环境准备、增量构建、MCP 配置
+├── tests/          # 沙箱回归与实时音频测试
+└── docs/           # 协议、子系统说明、评测与路线图
 ```
-
-运行快速回归测试与 MCP 接口测试：
 
 ```powershell
 python tests/run_regressions.py --tier quick
 python -m unittest ai.test_mcp_tools -v
 ```
 
----
+## 📜 许可与研究数据说明
 
-## 开源协议与数据说明
-
-- **代码协议**：项目源码采用 **[GNU General Public License v3.0](LICENSE)** 协议，与上游使用的 Tracktion Engine、Chordino、Rubber Band 及 FST 兼容头文件等 GPL 组件保持一致。
-- **第三方组件与研究数据说明**：完整的上游组件归属、模型权重授权、乐谱字体许可（SIL OFL 1.1）及数据集条款见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**。其中和弦助手使用的离线级数转移统计表（`ui/src/lib/chordStats.*.ts`）包含来自非商用学术语料（`CC BY-NC 4.0` / `CC BY-NC-SA 4.0`）的统计结果，仅用于个人与学术非商业研究。
+- **源代码** —— [GNU GPL v3.0](LICENSE)，与 GPLv3 依赖（Tracktion Engine、Chordino、Rubber Band、FST 头文件）保持一致。
+- **第三方声明与仅限研究的数据** —— 上游署名、模型许可、乐谱字体（SIL OFL 1.1）与数据集条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。和弦转移统计表（`ui/src/lib/chordStats.*.ts`）包含来自非商业许可语料（`CC BY-NC 4.0` / `CC BY-NC-SA 4.0`）的统计，仅用于个人与非商业研究。
