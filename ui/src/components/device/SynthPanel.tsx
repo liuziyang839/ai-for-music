@@ -248,6 +248,18 @@ function axes(g: CanvasRenderingContext2D, w: number, h: number, ticks: number[]
   for (const x of ticks) { g.beginPath(); g.moveTo(Math.round(x) + .5, h - .5); g.lineTo(Math.round(x) + .5, h - 4); g.stroke(); }
   g.restore();
 }
+/** Text on a display never sits on a curve or on other text: it is drawn on a small plate of the display's own
+ *  ground (axis ticks along the bottom edge, titles and readouts in a corner of their own). */
+function label(g: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "left") {
+  g.save();
+  g.setLineDash([]); g.shadowColor = "transparent";
+  g.font = FONT_AXIS; g.textAlign = align;
+  const width = g.measureText(text).width, left = align === "right" ? x - width : align === "center" ? x - width / 2 : x;
+  g.globalAlpha = .9; g.fillStyle = paint(g, "--dev-display");
+  g.beginPath(); g.roundRect(left - 2.5, y - 9, width + 5, 12, 2); g.fill();
+  g.globalAlpha = 1; g.fillStyle = paint(g, "--dev-axis"); g.fillText(text, x, y);
+  g.restore();
+}
 /** A thin dashed reference line (identity diagonal, cutoff, threshold). */
 function guide(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, colour: string, alpha = .5) {
   g.save(); g.setLineDash([3, 3]); g.strokeStyle = colour; g.globalAlpha = alpha; g.lineWidth = 1;
@@ -303,10 +315,9 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
         const end = moved[moved.length - 1];
         marker(g, end[0], end[1], paint(g, "--dev-gr"), { r: 2.6, solid: true });
       }
-      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
-      g.fillText(livePosition >= 0 && Math.abs(livePosition - x) > .004 ? `位置 ${Math.round(x * 100)}% → ${Math.round(livePosition * 100)}%`
-        : `位置 ${Math.round(x * 100)}%`, livePosition >= 0 && Math.abs(livePosition - x) > .004 ? w - 96 : w - 58, h - 5);
-      if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 18, 12);
+      label(g, livePosition >= 0 && Math.abs(livePosition - x) > .004 ? `位置 ${Math.round(x * 100)}% → ${Math.round(livePosition * 100)}%`
+        : `位置 ${Math.round(x * 100)}%`, w - 4, h - 4, "right");
+      if (table === CUSTOM_TABLE) label(g, customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 20, 13);
       return;
     }
     // Stacked frames recede to the upper right; the ones near the scan position light up.
@@ -326,8 +337,8 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
       g.lineTo(w, mid); g.lineTo(0, mid); g.closePath(); fadeFill(g, colour, top, mid, .22);
     }
     g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
-    g.fillText(`${Math.round(x * 100)}%`, w - 30, h - 4);
-    if (table === CUSTOM_TABLE) g.fillText(customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 4, 10);
+    label(g, `${Math.round(x * 100)}%`, w - 4, h - 4, "right");
+    if (table === CUSTOM_TABLE) label(g, customName ? `自定义：${customName}` : "自定义：未载入，拖入音频", 4, 11);
   }), { signature: () => [shape, frames, x, table, customName, big, livePosition.toFixed(3)] });
   const dragPosition = (event: React.PointerEvent) => {
     const param = p(`${k}.position`); if (!param) return;
@@ -364,10 +375,54 @@ function OscillatorCard({ ctx, p, index, telemetry, big }: { ctx: DeviceContext;
   </Card>;
 }
 
+/** Noise spectrum, from the engine's own recipe: white is flat, pink falls 3 dB per octave, crackle is sparse
+ *  impulses (flat but 25 dB down), and 音色 tilts it with a one-pole low-pass (left) or high-pass (right). */
+function noiseSpectrumDb(type: number, colour: number, f: number) {
+  const base = type === 1 ? -10 * Math.log10(f / 1000) : type === 2 ? -25 : 0;
+  if (colour === 0) return base;
+  const corner = colour < 0 ? 20000 * Math.pow(.01, -colour) : 20 * Math.pow(250, colour);
+  const r = (f / corner) ** 2;
+  return base + 10 * Math.log10(colour < 0 ? 1 / (1 + r) : r / (1 + r));
+}
+function NoiseDisplay({ p }: { p: Lookup }) {
+  const type = choiceIndex(p("noise.type")), colour = valueOf(p("noise.color"));
+  const canvas = useCanvas(plot((g, w, h) => {
+    const colourHex = toneHex(g, "noise"), left = figure(g) ? 18 : 2;
+    const x = (f: number) => left + logPosition(f, 20, 20000) * (w - left - 3), y = (db: number) => 4 + (14 - db) / 62 * (h - 8);  // +14 .. -48 dB: flat white noise sits below the label
+    for (const f of [100, 1000, 10000]) { g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke(); }
+    const points = Array.from({ length: 97 }, (_, i): [number, number] => {
+      const f = logValue(i / 96, 20, 20000);
+      return [x(f), Math.min(h - 1, y(Math.max(-48, noiseSpectrumDb(type, colour, f))))];
+    });
+    if (tracePath(g, points)) {
+      if (type === 2) { g.save(); g.setLineDash([2, 2]); glowStroke(g, colourHex, 1.6); g.restore(); } else glowStroke(g, colourHex, 1.8);
+      g.lineTo(x(20000), h); g.lineTo(x(20), h); g.closePath(); fadeFill(g, colourHex, 0, h, .3);
+    }
+    axes(g, w, h, [100, 1000, 10000].map(x), left);
+    label(g, ["白", "粉", "噼啪"][type] ?? "", w - 4, 12, "right");
+  }), { signature: () => [type, colour] });
+  return <div className="dev-display synth-noise-display" aria-label="噪声频谱"><canvas ref={canvas} /></div>;
+}
+function SubDisplay({ p }: { p: Lookup }) {
+  const shape = choiceIndex(p("sub.shape")), octave = valueOf(p("sub.octave"), -1);
+  const canvas = useCanvas(plot((g, w, h) => {
+    const colour = toneHex(g, "sub"), left = figure(g) ? 18 : 2, mid = h / 2;
+    g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(left, Math.round(mid) + .5); g.lineTo(w, Math.round(mid) + .5); g.stroke();
+    const wave = (t: number) => shape === 0 ? Math.sin(2 * Math.PI * t) : shape === 1 ? (t < .25 ? 4 * t : t < .75 ? 2 - 4 * t : 4 * t - 4)
+      : shape === 2 ? (t < .5 ? 2 * t : 2 * t - 2) : (t < .5 ? 1 : -1);
+    const cycles = 2;
+    const points = Array.from({ length: 121 }, (_, i): [number, number] => [left + i / 120 * (w - left - 3), mid - wave((i / 120 * cycles) % 1) * (h / 2 - 4)]);
+    if (tracePath(g, points)) { glowStroke(g, colour, 1.8); g.lineTo(w - 3, mid); g.lineTo(left, mid); g.closePath(); fadeFill(g, colour, 0, h, .25); }
+    label(g, `${octave} oct`, w - 4, 12, "right");
+  }), { signature: () => [shape, octave] });
+  return <div className="dev-display synth-sub-display" aria-label="次振荡器波形"><canvas ref={canvas} /></div>;
+}
+
 function SubNoiseCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
   return <div className="synth-stack">
     <Card title="次振荡器" on={p("sub.on")} ctx={ctx} tone="sub" className="sub"
       extra={<><Choice ctx={ctx} param={p("sub.shape")} title="波形" narrow /><Choice ctx={ctx} param={p("sub.route")} title="输出到" narrow /></>}>
+      <SubDisplay p={p} />
       <Knobs>
         <DeviceKnob ctx={ctx} param={p("sub.octave")} label="八度" size="s" color={toneVar("sub")} />
         <DeviceKnob ctx={ctx} param={p("sub.level")} label="音量" size="s" color={toneVar("sub")} />
@@ -376,6 +431,7 @@ function SubNoiseCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
     </Card>
     <Card title="噪声" on={p("noise.on")} ctx={ctx} tone="noise" className="sub"
       extra={<><Choice ctx={ctx} param={p("noise.type")} title="噪声类型" narrow /><Choice ctx={ctx} param={p("noise.route")} title="输出到" narrow /></>}>
+      <NoiseDisplay p={p} />
       <Knobs>
         <DeviceKnob ctx={ctx} param={p("noise.color")} label="音色" size="s" bipolar color={toneVar("noise")} />
         <DeviceKnob ctx={ctx} param={p("noise.level")} label="音量" size="s" color={toneVar("noise")} />
@@ -397,15 +453,13 @@ function FilterCard({ ctx, p, index, big, live = 0 }: { ctx: DeviceContext; p: L
     const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - db / 30 * (h / 2 - 6);
     for (const f of [100, 1000, 10000]) {
       g.strokeStyle = paint(g, "--dev-grid"); g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x(f) + 3, h - 4);
     }
     g.strokeStyle = paint(g, "--dev-grid-strong"); g.beginPath(); g.moveTo(0, Math.round(y(0)) + .5); g.lineTo(w, Math.round(y(0)) + .5); g.stroke();
     const points: [number, number][] = [];
     for (let i = 0; i <= 200; i++) { const f = logValue(i / 200, 20, 20000); points.push([x(f), Math.max(2, Math.min(h - 2, y(filterResponseDb(type, fc, q, f))))]); }
     if (figure(g)) {
       guide(g, x(fc), 0, x(fc), h, paint(g, "--dev-gr"), .7);
-      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis");
-      for (const db of [24, -24]) g.fillText(`${db > 0 ? "+" : ""}${db} dB`, 20, y(db) + 3);
+
     }
     if (tracePath(g, points)) { glowStroke(g, colour); g.lineTo(w, h); g.lineTo(0, h); g.closePath(); fadeFill(g, colour, 0, h, .3); }
     axes(g, w, h, [100, 1000, 10000].map(x));
@@ -420,6 +474,9 @@ function FilterCard({ ctx, p, index, big, live = 0 }: { ctx: DeviceContext; p: L
       g.restore();
       marker(g, x(live), y(Math.min(24, filterResponseDb(type, live, q, live))), accent, { r: 2.6, solid: true });
     }
+    // Labels last, on plates: frequencies along the bottom edge, the dB scale at the left.
+    for (const f of [100, 1000, 10000]) label(g, f >= 1000 ? `${f / 1000}k` : String(f), x(f) + 3, h - 3);
+    if (figure(g)) for (const db of [24, -24]) label(g, `${db > 0 ? "+" : ""}${db} dB`, 20, y(db) + 3);
   }), { signature: () => [type, fc, q, Math.round(live)] });
   const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
     const cp = p(`${k}.cutoff`), rp = p(`${k}.resonance`); if (!cp || !rp) return;
@@ -731,7 +788,7 @@ function CompressorCard({ ctx, p, big }: { ctx: DeviceContext; p: Lookup; big?: 
     const points = Array.from({ length: 145 }, (_, i): [number, number] => { const input = -72 + i * .5; return [X(input), Y(Math.max(-72, Math.min(0, ottCurveDb(input, up, down, depth))))]; });
     if (tracePath(g, points)) glowStroke(g, colour);
     axes(g, w, h);
-    g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText("输入 →", w - 40, h - 4); g.fillText("下压", X(-24) + 3, 10); g.fillText("上压", X(-36) - 26, 10);
+    label(g, "输入 →", w - 4, h - 4, "right"); label(g, "下压", X(-24) + 4, 11); label(g, "上压", X(-36) - 4, 11, "right");
   }), { signature: () => [up, down, depth] });
   return <Card title="多段压缩" on={p("comp.on")} ctx={ctx} tone="fx" className={"fx-unit comp" + (big ? " big" : "")}>
     <div className="dev-display synth-fx-display" aria-label="三段压缩的静态曲线（单段）"><canvas ref={canvas} /></div>
@@ -946,7 +1003,7 @@ function VelocityCard({ ctx, p }: { ctx: DeviceContext; p: Lookup }) {
       const points = Array.from({ length: 49 }, (_, i): [number, number] => { const t = i / 48; return [X(t), Y(curve(bipolar ? t * 2 - 1 : t, c))]; });
       if (tracePath(g, points)) glowStroke(g, toneHex(g, bipolar ? "lfo" : "env"), 2);
       axes(g, half - 4, h, [], 18);
-      g.font = FONT_AXIS; g.fillStyle = paint(g, "--dev-axis"); g.fillText(bipolar ? "音符" : "力度", half - 30, 11);
+      label(g, bipolar ? "音符" : "力度", 22, 12);  // top-left of each half: the curves rise to the right
       g.restore();
     }
   }), { signature: () => [velocityBend, noteBend, sensitivity] });

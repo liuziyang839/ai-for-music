@@ -917,6 +917,11 @@
 .synth-panel .synth-curves { width: 220px; height: 64px; flex: none; }
 .synth-card.macros .synth-knobs { display: grid; grid-template-columns: repeat(4, auto); }
 .synth-window .synth-lfo-grid .synth-lfo { min-height: 44px; }
+/* sub waveform and noise spectrum: small figures above the knobs */
+.synth-noise-display, .synth-sub-display { flex: 1 1 auto; width: 100%; min-width: 0; height: 40px; min-height: 34px; }
+.synth-panel .synth-noise-display, .synth-panel .synth-sub-display { flex: none; height: 38px; }
+/* readouts over a display sit on a plate of the paper so they never print on a curve */
+.synth-window-body .dev-display .dev-tag, .synth-panel .dev-display .dev-tag { padding: 1px 4px; border-radius: 3px; background: rgba(251,248,239,.9); }
 /* room for the warp row: the window's wavetable and filter displays give up a little height */
 .synth-window .synth-card.osc.big .synth-wave { height: 84px; min-height: 84px; }
 .synth-window .synth-window-body .synth-window-page { height: 652px; }
