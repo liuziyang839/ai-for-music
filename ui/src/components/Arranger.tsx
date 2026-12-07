@@ -1405,6 +1405,7 @@ export function Arranger() {
         <button className="btn small" onClick={() => openAddTrack("instrument")} title="添加乐器轨：选择音源和设置 (Ctrl+T)"><I.Plus size={13} />乐器轨</button>
         <button className="btn small" onClick={() => openAddTrack("audio")} title="添加音频轨：选择输入和设置 (Ctrl+Shift+T)"><I.Plus size={13} />音频轨</button>
         <button className="btn small" onClick={() => openPlayer()} title="创建跟随和弦与段落的鼓手、贝斯或键盘"><I.Note size={13} />AI 演奏员</button>
+        <button className="btn small" onClick={() => openArrange()} title="按工程里的和弦一键编曲：新建贝斯、键盘、鼓、Pad、主旋律等轨道并写好 MIDI"><I.Midi size={13} />按和弦编曲</button>
         <button className="btn small" onClick={createFolder} title="将所选轨道放入新文件夹，可拖入或移出">文件夹</button>
         <button className="btn small" onClick={() => openSongMap()} title="管理段落标记和拍号"><I.Flag size={13} />歌曲结构</button>
         <button className="btn small" onClick={autoColorTracks}
