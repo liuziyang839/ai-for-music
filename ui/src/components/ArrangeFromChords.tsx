@@ -130,38 +130,38 @@ function Dialog({ session, trackId, trackName, instrument }: { session: Session;
         <span style={{ flex: 1 }} />
         <button type="button" className="btn flat icon" title="关闭 (Esc)" onClick={close}><I.X /></button>
       </header>
-      <div className="arr-body">
-      {!sources.length ? <p className="arr-empty">工程里还没有和弦：先在和弦轨写和弦，或导入一段和弦 MIDI，再来这里一键配器。</p> : <>
-        <div className="arr-row">
-          <span className="arr-label">和弦来源</span>
+      <div className="arrange-body">
+      {!sources.length ? <p className="arrange-empty">工程里还没有和弦：先在和弦轨写和弦，或导入一段和弦 MIDI，再来这里一键配器。</p> : <>
+        <div className="arrange-row">
+          <span className="arrange-label">和弦来源</span>
           <Select className="input" aria-label="和弦来源" value={source?.id ?? ""} onChange={(e) => setSourceId(e.target.value)}>
             {sources.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </Select>
         </div>
-        <div className="arr-chords" aria-label="和弦">
-          {chords.slice(0, 24).map((c, i) => <span key={i} className="arr-chord" title={`${((c.endBeat - c.startBeat) / 4).toFixed(2).replace(/\.?0+$/, "")} 小节`}>
+        <div className="arrange-chords" aria-label="和弦">
+          {chords.slice(0, 24).map((c, i) => <span key={i} className="arrange-chord" title={`${((c.endBeat - c.startBeat) / 4).toFixed(2).replace(/\.?0+$/, "")} 小节`}>
             {chordSymbol({ root: c.root, quality: c.quality, inversion: 0, bass: c.bass ?? null })}</span>)}
-          {chords.length > 24 && <span className="arr-more">… 共 {chords.length} 个</span>}
+          {chords.length > 24 && <span className="arrange-more">… 共 {chords.length} 个</span>}
         </div>
-        <div className="arr-row">
-          <span className="arr-label">声部</span>
-          <div className="dev-seg arr-roles" role="radiogroup" aria-label="声部">
+        <div className="arrange-row">
+          <span className="arrange-label">声部</span>
+          <div className="dev-seg arrange-roles" role="radiogroup" aria-label="声部">
             {ARRANGE_ROLES.map((r) => <button key={r.id} type="button" role="radio" aria-checked={role === r.id} aria-pressed={role === r.id} title={r.tip}
               onClick={() => setRole(r.id)}>{r.label}</button>)}
           </div>
         </div>
-        <div className="arr-row top">
-          <span className="arr-label">风格</span>
-          <div className="arr-styles" role="radiogroup" aria-label="风格">
+        <div className="arrange-row top">
+          <span className="arrange-label">风格</span>
+          <div className="arrange-styles" role="radiogroup" aria-label="风格">
             {roleInfo.styles.map((s) => <button key={s.id} type="button" role="radio" aria-checked={style === s.id}
-              className={"arr-style" + (style === s.id ? " on" : "")} onClick={() => setStyles({ ...styles, [role]: s.id })}>
+              className={"arrange-style" + (style === s.id ? " on" : "")} onClick={() => setStyles({ ...styles, [role]: s.id })}>
               <strong>{s.label}</strong><span>{s.tip}</span></button>)}
           </div>
         </div>
-        <div className="arr-row">
-          <span className="arr-label">力度</span>
+        <div className="arrange-row">
+          <span className="arrange-label">力度</span>
           <input type="range" min={0} max={100} value={Math.round(energy * 100)} aria-label="力度" onChange={(e) => setEnergy(Number(e.target.value) / 100)} />
-          <span className="arr-note">{notes.length} 个音符 · 第 {Math.floor(start / 4) + 1}–{Math.ceil(end / 4)} 小节</span>
+          <span className="arrange-note">{notes.length} 个音符 · 第 {Math.floor(start / 4) + 1}–{Math.ceil(end / 4)} 小节</span>
         </div>
       </>}
       </div>
