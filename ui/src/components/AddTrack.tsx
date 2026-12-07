@@ -75,7 +75,9 @@ function Dialog({ initial }: { initial: DialogKind }) {
   const tracks = session?.tracks ?? [];
   const groups = tracks.filter((t) => t.kind === "group");
   const inputs = (session?.inputs ?? []).filter((i) => (kind === "instrument" ? i.type === "midi" : i.type === "audio"));
-  const defaultInput = inputs[0]?.id ?? "";
+  // Audio tracks start on the first mono input (a mic or guitar sits on one channel; the stereo pair would record
+  // it on the left only), as the host does when it arms a track without an input.
+  const defaultInput = (kind === "audio" ? inputs.find((device) => device.channels?.length === 1) : undefined)?.id ?? inputs[0]?.id ?? "";
   const selectedInput = inputs.some((device) => device.id === input) ? input : "";
   const selectedIndex = tracks.findIndex((t) => t.id === selectedTrackId);
   const defaultName = `${DEFAULT_NAMES[kind]} ${tracks.filter((t) => t.kind === kind).length + 1}`;

@@ -387,6 +387,19 @@ static te::InputDevice* recordingInput(const Array<te::InputDevice*>& inputs, co
     return nullptr;
 }
 
+// Default input when an audio track is armed or monitored without one: the first mono input. A microphone or a guitar
+// sits on one channel, so recording the stereo pair 1+2 gives a take with sound on the left only (and the other side
+// silent), which reads as an empty waveform; Logic and Cubase default a new audio track to input 1 mono too.
+// A stereo pair is used only when the device offers no mono inputs.
+static String defaultAudioInput(const Array<te::InputDevice*>& inputs) {
+    String stereo;
+    for (auto* device : inputs) {
+        if (device->isMidi()) continue;
+        if (auto* wave = dynamic_cast<te::WaveInputDevice*>(device); wave && wave->getChannels().size() == 1) return device->getDeviceID();
+        if (stereo.isEmpty()) stereo = device->getDeviceID();
+    }
+    return stereo;
+}
 void Session::enableMidiInputs() {
     auto& manager = engine.getDeviceManager();
     if (!manager.deviceManager.getCurrentAudioDevice()) return;
@@ -568,7 +581,7 @@ var Session::executeRecording(const String& method, const var& p) {
                 auto inputId = chosen->state["AFM_INPUT"].toString();
                 if (inputId.isEmpty() && !chosen->state.hasProperty("AFM_INPUT")) {
                     if (isInstrumentTrack(*chosen)) inputId = allMidiInputId;
-                    else for (auto* device : availableInputs()) if (!device->isMidi()) { inputId = device->getDeviceID(); break; }
+                    else inputId = defaultAudioInput(availableInputs());
                 }
                 if (recordingInput(availableInputs(), inputId)) assignInput(*chosen, inputId, false);
                 chosen->state.setProperty("AFM_ARMED", true, nullptr);
@@ -698,7 +711,7 @@ var Session::executeRecording(const String& method, const var& p) {
             const auto inputs = availableInputs();
             if (id.isEmpty() && !t->state.hasProperty("AFM_INPUT")) {
                 if (isInstrumentTrack(*t)) id = allMidiInputId;
-                else for (auto* device : inputs) if (!device->isMidi()) { id = device->getDeviceID(); break; }
+                else id = defaultAudioInput(inputs);
             }
             if (recordingInput(inputs, id)) assignInput(*t, id);
         }
@@ -713,7 +726,7 @@ var Session::executeRecording(const String& method, const var& p) {
     auto inputId = t->state["AFM_INPUT"].toString();
     if (enabled && inputId.isEmpty() && !t->state.hasProperty("AFM_INPUT")) {
         if (isInstrumentTrack(*t)) inputId = allMidiInputId;
-        else for (auto* device : availableInputs()) if (!device->isMidi()) { inputId = device->getDeviceID(); break; }
+        else inputId = defaultAudioInput(availableInputs());
     }
     const auto inputs = availableInputs();
     auto* selected = recordingInput(inputs, inputId);

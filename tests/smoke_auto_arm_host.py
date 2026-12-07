@@ -48,7 +48,11 @@ def main():
         state = host.read()
         check(state["recording"] and host.track(audio)["armed"], "nothing armed: the chosen audio track is armed for the take",
               recording=state["recording"])
-        check(bool(host.track(audio).get("input")), "it took the first audio input", input=host.track(audio).get("input"))
+        inputs = host.read()["inputs"]
+        mono = {i["id"] for i in inputs if i["type"] == "audio" and len(i.get("channels") or []) == 1}
+        chosen = host.track(audio).get("input")
+        check(chosen in mono if mono else bool(chosen), "it took the first mono input (a mic on one channel, not the stereo pair)",
+              input=chosen, mono=sorted(mono), audio=[(i["id"], i.get("channels")) for i in inputs if i["type"] == "audio"])
         wait_until(lambda: host.read()["positionBeats"] > 2, "Recording clock stalled")
         host.edit("transport.record")
         wait_until(lambda: not host.track(audio)["armed"], "The auto-armed track stayed armed after the take", timeout=5)
@@ -68,6 +72,13 @@ def main():
         host.edit("transport.record")
         wait_until(lambda: not host.track(keys)["armed"], "The auto-armed instrument track stayed armed", timeout=5)
         check(True, "the instrument track's auto arm is released too (notes need a MIDI-injection build)")
+
+        # arming by hand (R) on a new audio track picks the same default: a mono input
+        manual = host.edit("track.add", {"kind": "audio", "name": "Guitar"})["trackId"]
+        host.edit("track.arm", {"trackId": manual, "enabled": True})
+        picked = host.track(manual).get("input")
+        check(picked in mono if mono else bool(picked), "R on a new audio track also picks a mono input", input=picked)
+        host.edit("track.arm", {"trackId": manual, "enabled": False})
 
         # a hand-armed track wins over the chosen one, and keeps its arm
         host.edit("track.arm", {"trackId": audio, "enabled": True})
