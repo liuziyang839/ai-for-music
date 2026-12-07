@@ -20,6 +20,7 @@ import * as I from "./Icons";
 import { openAddTrack } from "./AddTrack";
 import * as batchEdit from "../lib/batchEdit";
 import { canPaste, clipboardKind, copySelectedClips, paste, pasteLabel } from "./EditClipboard";
+import { inputLevel, liveTake, type LiveTake } from "../lib/liveTake";
 import { effectiveGrid, eventBeats, snapMove, snapPoint } from "../lib/snap";
 import { askText } from "./ProjectHub";
 import { expandGroups, onePerGroup, synthesizeBlocker } from "../lib/patterns";
@@ -136,6 +137,7 @@ export function Arranger() {
   const drag = useRef<Drag>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
+  const liveRef = useRef<HTMLCanvasElement>(null);
   const tracks = useMemo(() => visibleFolderTracks(session?.tracks ?? []).filter((t) => t.kind !== "vca"), [session?.tracks]);
   const liveHeights = useTrackResize();
   const rows = useMemo(() => layout(tracks, th, lanes, liveHeights), [tracks, th, lanes, liveHeights]);
@@ -148,6 +150,8 @@ export function Arranger() {
   const tempoHeight = (session?.tempoMap?.length ?? 0) > 1 ? TEMPO_BAND : 0;
   const mapHeight = markerHeight + signatureHeight + tempoHeight + harmonyBandHeight(session);
   const rulerHeight = BASE_RULER + mapHeight;
+  const rulerRef = useRef(rulerHeight);
+  rulerRef.current = rulerHeight;
   const barTop = LOOP_BAND + mapHeight;
   const endBeat = Math.max(session?.lengthBeats ?? 0, ...(session?.markers ?? []).map((m) => m.endBeat ?? m.startBeat),
     session?.timeSignatureMap?.at(-1)?.beat ?? 0, session?.tempoMap?.at(-1)?.beat ?? 0,
@@ -247,6 +251,68 @@ export function Arranger() {
     let suspended = false;
     let wasPlaying = false;
     let lastPosition = transportRef.current.positionBeats;
+    // The take being recorded, drawn as it grows (Logic / Cubase): a red region from the capture start to the
+    // playhead on each recording track, the input peaks as a waveform, notes as they are played.
+    let liveShown = false;
+    const drawLiveTake = (take: LiveTake | null): boolean => {
+      const canvas = liveRef.current;
+      if (!canvas) return false;
+      const dpr = window.devicePixelRatio || 1;
+      const cw = lanes.clientWidth, ch = lanes.clientHeight;
+      if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+        canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+        canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return false;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+      if (!take) return false;
+      const { scrollX: sx, scrollY: sy, ppb: p, rows: R } = view.current;
+      const top0 = rulerRef.current;
+      const end = Math.max(take.endBeat, transportRef.current.positionBeats);
+      const x0 = (take.startBeat - sx) * p, x1 = (end - sx) * p;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, top0, cw, ch - top0); ctx.clip();
+      for (const r of R) {
+        const peaks = take.peaks.get(r.t.id), notes = take.notes[r.t.id];
+        if (!peaks && !notes) continue;
+        const y = top0 + r.y - sy + 1.5, rh = r.th - 3;
+        if (y > ch || y + rh < top0 || x1 < 0 || x0 > cw) continue;
+        ctx.fillStyle = rgba(T.record, .14);
+        ctx.fillRect(x0, y, x1 - x0, rh);
+        ctx.strokeStyle = rgba(T.record, .8); ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(x0) + .5, y + .5, Math.max(1, x1 - x0 - 1), rh - 1);
+        ctx.fillStyle = rgba(T.record, .85);
+        ctx.fillRect(x0, y, Math.max(0, Math.min(x1 - x0, 64)), 14);
+        ctx.fillStyle = "#fff8ee"; ctx.font = "600 10px var(--font), 'Segoe UI', sans-serif"; ctx.textBaseline = "middle";
+        if (x1 - x0 > 40) ctx.fillText("● 录音中", x0 + 5, y + 7.5);
+        const body = y + 16, bh = Math.max(4, rh - 18), mid = body + bh / 2;
+        if (peaks && peaks.length >= 2) {
+          ctx.fillStyle = rgba(T.record, .7);
+          for (let i = 0; i < peaks.length; i += 2) {
+            const bx = (peaks[i] - sx) * p, nx = i + 2 < peaks.length ? (peaks[i + 2] - sx) * p : (end - sx) * p;
+            if (nx < 0 || bx > cw) continue;
+            const amp = Math.max(.5, Math.min(1, peaks[i + 1]) * bh / 2);
+            ctx.fillRect(bx, mid - amp, Math.max(1, nx - bx), amp * 2);
+          }
+        }
+        if (notes?.length) {
+          let low = 127, high = 0;
+          for (const n of notes) { low = Math.min(low, n[0]); high = Math.max(high, n[0]); }
+          low -= 2; high += 2;
+          const step = bh / Math.max(1, high - low + 1);
+          ctx.fillStyle = rgba(T.record, .85);
+          for (const [pitch, start, stop] of notes) {
+            const nx = (start - sx) * p, ex = ((stop ?? end) - sx) * p;
+            if (ex < 0 || nx > cw) continue;
+            ctx.fillRect(nx, body + (high - pitch) * step, Math.max(2, ex - nx), Math.max(1.5, Math.min(4, step)));
+          }
+        }
+      }
+      ctx.restore();
+      return true;
+    };
     const tick = () => {
       if (!resize) width = lanes.clientWidth;
       const t = transportRef.current;
@@ -275,6 +341,8 @@ export function Arranger() {
         playhead.style.transform = "translate3d(" + pixel + "px, 0, 0)";
         lastPixel = pixel;
       }
+      const take = liveTake();
+      if (take || liveShown) liveShown = drawLiveTake(take);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -1475,6 +1543,7 @@ export function Arranger() {
           <canvas ref={canvas} />
           {session && rows.flatMap((row) => row.t.clips.filter((clip) => selClips.includes(clip.id)).map((clip) =>
             <SmartTempoClipBeats key={clip.id} clip={clip} session={session} top={row.y + rulerHeight - scrollY + row.th - 18} ppb={ppb} scroll={scrollX} />))}
+          <canvas ref={liveRef} className="arr-live-take" aria-hidden="true" />
           <div ref={playheadRef} className="arr-playhead" style={{ top: barTop }} aria-hidden="true" />
           {session && <SongMapBands session={session} scroll={scrollX} ppb={ppb} top={LOOP_BAND} />}
           {tracks.length === 0 && (
@@ -1579,21 +1648,25 @@ function TrackResizeHandle({ track, height }: { track: Track; height: number }) 
 }
 
 const TrackHeader = memo(function TrackHeader({ track: t, index, top, height, lane, selected, count, dropInto }: { track: Track; index: number; top: number; height: number; lane: string | null; selected: boolean; count: number; dropInto?: boolean }) {
-  const meterRef = useCanvas((ctx, w, h) => {
+  // An armed track shows its input level (also while stopped), with the peak of the last 1.5 s held as a tick,
+  // so the level can be set before a take, as in Logic / Cubase.
+  const level = () => {
     const v = getMeters().tracks[t.id] ?? [0, 0];
-    const g = Math.max(v[0], v[1]);
-    const db = g > 0 ? 20 * Math.log10(g) : -100;
-    const lit = Math.max(0, Math.min(1, (db + 60) / 66)) * h;
+    const input = t.armed ? inputLevel(t.id) : null;
+    return { g: Math.max(v[0], v[1], input?.peak ?? 0), hold: input?.hold ?? 0 };
+  };
+  const meterRef = useCanvas((ctx, w, h) => {
+    const { g, hold } = level();
+    const toY = (gain: number) => Math.max(0, Math.min(1, ((gain > 0 ? 20 * Math.log10(gain) : -100) + 60) / 66)) * h;
+    const lit = toY(g);
     const grad = ctx.createLinearGradient(0, h, 0, 0);
     grad.addColorStop(0, "#2fbf6a"); grad.addColorStop(0.75, "#9be15d"); grad.addColorStop(0.88, "#f2c94c"); grad.addColorStop(0.95, "#ff4d4f");
     ctx.fillStyle = grad;
     ctx.fillRect(0, h - lit, w, lit);
+    if (hold > 0) { ctx.fillStyle = hold >= .99 ? "#ff4d4f" : "#2f3a3f"; ctx.fillRect(0, Math.round(h - toY(hold)), w, 1.5); }
   }, {
     pauseOffscreen: true,
-    signature: () => {
-      const v = getMeters().tracks[t.id] ?? [0, 0];
-      return [Math.max(v[0], v[1])];
-    },
+    signature: () => { const { g, hold } = level(); return [g, hold]; },
   });
   const instruments = leafPlugins(t.plugins).filter((p) => p.type === "instrument");
   const instrument = instruments[0];

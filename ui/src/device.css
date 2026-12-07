@@ -1858,3 +1858,20 @@
 .device .gp-dots button[aria-selected="true"] { background: var(--sel-bg); box-shadow: var(--sel-shadow); color: var(--text); font-weight: 700; }
 .device .gp-slider { flex: 1; max-width: 220px; height: 14px; accent-color: var(--sol-ink, var(--text-2)); }
 .device .gp-page { font: 10px var(--mono); min-width: 44px; text-align: center; }
+/* figure text never sits on the data: a caption band above the plot carries the display's tag (left; secondary facts
+   in a lighter tone) and its live readouts or legend (right, on one line); the canvas starts below it and keeps its
+   own tick labels in left / bottom gutters (theme.ts AXIS_LEFT / AXIS_BOTTOM) */
+.device.builtin.fx-device :is(.dev-display, .analysis-plot):has(> .dev-tag, > .dev-overlay) { --caption: 20px; }
+.device.builtin.fx-device :is(.dev-display, .analysis-plot):has(> .dev-tag, > .dev-overlay) > canvas {
+  top: var(--caption); height: calc(100% - var(--caption)); }
+.device.builtin.fx-device :is(.dev-display, .analysis-plot):has(> .dev-tag, > .dev-overlay)::before { content: ""; position: absolute; left: 0; right: 0;
+  top: calc(var(--caption) - 1px); height: 1px; background: rgba(67,81,85,.12); pointer-events: none; }
+.device.builtin.fx-device .dev-display > .dev-tag { top: 4px; left: 8px; right: auto; max-width: calc(100% - 16px); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; line-height: 12px; color: #5e6a6c; }
+.device.builtin.fx-device .dev-display > .dev-tag small { font: inherit; font-weight: 500; color: #8a918c; }
+.device.builtin.fx-device :is(.dev-display, .analysis-plot) > .dev-overlay { top: 2px; right: 8px; gap: 12px; align-items: baseline;
+  background: linear-gradient(90deg, transparent, var(--dev-display) 14px); padding-left: 16px; }
+.device.builtin.fx-device :is(.dev-display, .analysis-plot) > .dev-overlay .dev-readout { flex-direction: row; align-items: baseline; gap: 5px; }
+.device.builtin.fx-device :is(.dev-display, .analysis-plot) > .dev-overlay .dev-readout .v { font-size: 12.5px; line-height: 16px; }
+.device.builtin.fx-device .dev-legend { display: inline-flex; align-items: center; gap: 4px; font: 600 10px var(--mono); color: #5e6a6c; line-height: 16px; }
+.device.builtin.fx-device .dev-legend i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; margin-left: 4px; }

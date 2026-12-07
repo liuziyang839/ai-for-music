@@ -320,7 +320,9 @@ void WebHost::timerCallback() {
     // flow while any of them sounds and for half a second after, so envelopes and scopes settle back to rest.
     if (instrumentsSounding(levels)) liveTail = 15;
     else if (liveTail > 0) --liveTail;
-    const bool emitMeters = loaded && (playing || wasPlaying || liveTail > 0) && browser->isVisible();
+    // An armed track keeps the stream going while stopped too: its header shows the input level before a take.
+    const bool armedInputs = levels["recording"].isObject();
+    const bool emitMeters = loaded && (playing || wasPlaying || liveTail > 0 || armedInputs) && browser->isVisible();
     if (loaded) {
         browser->emitEventIfBrowserIsVisible("afm_transport", transport);
         if (emitMeters) {

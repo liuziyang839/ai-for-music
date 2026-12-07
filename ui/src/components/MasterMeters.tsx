@@ -10,6 +10,7 @@ import { K_SCALES, correlationText, historyWindow, kPosition, kReading, kZone, l
 import { backend, cmd, useStore } from "../store";
 import { token } from "./device/theme";
 import * as I from "./Icons";
+import { Select } from "./Select";
 
 const panelStore = create<{ open: boolean }>(() => ({ open: false }));
 const PREFS_KEY = "afm.masterMeters";
@@ -147,9 +148,9 @@ function MasterMetersPanel({ close }: { close: () => void }) {
               <div className="mm-head"><span className="label">响度历史（橙：短期，浅色：瞬时，绿虚线：积分）</span>
                 <span className="mixer-fill" />
                 {[60, 300].map((s) => <button key={s} type="button" className="dev-toggle" aria-pressed={prefs.seconds === s} onClick={() => setPrefs({ seconds: s })}>{s >= 60 ? `${s / 60} 分钟` : `${s} 秒`}</button>)}
-                <select aria-label="目标响度" value={prefs.target} onChange={(e) => setPrefs({ target: Number(e.target.value) })}>
+                <Select className="input" aria-label="目标响度" value={prefs.target} onChange={(e) => setPrefs({ target: Number(e.target.value) })}>
                   {[-9, -11, -14, -16, -23].map((t) => <option key={t} value={t}>目标 {t} LUFS</option>)}
-                </select>
+                </Select>
               </div>
               <canvas ref={history} className="dev-display mm-history-canvas" />
             </div>

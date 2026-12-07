@@ -47,6 +47,8 @@ public:
     var syncState(juce::int64 baseRevision = -1);
     var transportSnapshot() const;
     te::Edit& monitoredEdit() const;
+    /** Live recording view for the meters stream: armed tracks' input peaks, the capture start, notes played so far. */
+    var recordingMeters();
     juce::Array<te::InputDevice*> availableInputs() const;
     std::function<void(const var&)> onActivity, onQuitRequested, onStemModelProgress;
     std::function<void()> onQuitConfirmed;
@@ -193,6 +195,21 @@ private:
     void recordingStopped(te::SyncPoint, bool discard) override;
     void recordingFinished(te::InputDeviceInstance&, te::EditItemID, const te::Clip::Array&) override;
     void stopRecordingPass();
+    // Logic-style: with no armed track, transport.record {trackId} arms the selected track for this pass only
+    // (default input, outside undo) and the timer disarms it once recording ends.
+    String autoArmedTrackId;
+    void releaseAutoArm();
+    double recordStartBeat = -1;
+    double recordStartWall = 0;
+    var liveRecordedNotes(const juce::Array<te::AudioTrack*>&, double startBeat, double startWall);
+    /** Input-device level taps for recordingMeters (one client per measurer, removed with the session). */
+    struct InputLevelTap {
+        explicit InputLevelTap(te::LevelMeasurer& m) : measurer(&m) { m.addClient(client); }
+        ~InputLevelTap() { if (measurer) measurer->removeClient(client); }
+        juce::WeakReference<te::LevelMeasurer> measurer;
+        te::LevelMeasurer::Client client;
+    };
+    std::map<te::LevelMeasurer*, std::unique_ptr<InputLevelTap>> recordingInputClients;
     int countInBars() const;
     var countInSnapshot() const;
     bool countInActive() const;

@@ -61,10 +61,10 @@ import { addMarkerAtPlayhead, jumpMarker, SongMapDialog } from "./components/Son
 import { useTheme } from "./lib/theme";
 import { exportMix, openProject, save, TOOLS, TopBar } from "./components/TopBar";
 import { dragPointer } from "./lib/canvas";
-import { DOCK_DEFAULT, DOCK_MIN, dockMax, saveSizes } from "./lib/layout";
+import { DOCK_DEFAULT, dockMax, dockMin, saveSizes } from "./lib/layout";
 import { snapTo } from "./lib/music";
 import { leafPlugins, openPluginEditor } from "./plugins";
-import { arrangerApi, backend, cmd, openDrums, togglePlayback, translateError, transportRef, useStore } from "./store";
+import { arrangerApi, backend, cmd, openDrums, togglePlayback, toggleRecording, translateError, transportRef, useStore } from "./store";
 import { toggleLane } from "./components/Arranger";
 
 function useViewportHeight() {
@@ -110,7 +110,9 @@ function Dock() {
   // Each panel remembers its own height (the mixer wants more room than the piano
   // roll), and the dock never takes more than the window can give.
   const wanted = sizes.dock[dock] ?? DOCK_DEFAULT;
-  const h = Math.round(Math.min(wanted, dockMax(viewport)));
+  // Each panel's own floor (the mixer needs its faders); a height saved below it comes back up to it.
+  const floor = dockMin(dock);
+  const h = Math.round(Math.min(Math.max(wanted, floor), dockMax(viewport, dock)));
   const resize = (height: number) => {
     const current = useStore.getState().panelSizes;
     const next = { ...current, dock: { ...current.dock, [dock]: Math.round(height) } };
@@ -124,7 +126,7 @@ function Dock() {
         e.preventDefault();
         const h0 = h;
         document.body.classList.add("resizing-rows");
-        dragPointer(e, (_dx, dy) => resize(Math.max(DOCK_MIN, Math.min(dockMax(window.innerHeight), h0 - dy))),
+        dragPointer(e, (_dx, dy) => resize(Math.max(floor, Math.min(dockMax(window.innerHeight, dock), h0 - dy))),
           () => document.body.classList.remove("resizing-rows"), () => document.body.classList.remove("resizing-rows"));
       }} onDoubleClick={() => resize(dock === "mixer" ? 480 : DOCK_DEFAULT)} />}
       <div className="dock-head" onDoubleClick={(e) => {
@@ -400,7 +402,7 @@ function useShortcuts() {
       if (k === "h") return go(() => (e.shiftKey ? arrangerApi.zoomV?.(1.25) : arrangerApi.zoomH?.(1.3)));
       if (k === "z") return go(() => arrangerApi.zoomToFit?.());
       if (k === "x" && st.selectedClipIds.length === 2) return go(() => openCrossfade());
-      if (k === "r") return go(e.shiftKey ? () => openMidiRecall() : () => cmd("transport.record"));
+      if (k === "r") return go(e.shiftKey ? () => openMidiRecall() : toggleRecording);
       if (k === "a" && s && st.selectedTrackId) {
         const t = s.tracks.find((x) => x.id === st.selectedTrackId);
         if (t) return go(() => toggleLane(t));

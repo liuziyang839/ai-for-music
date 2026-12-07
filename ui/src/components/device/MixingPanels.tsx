@@ -6,7 +6,7 @@ import type { PanelProps } from "./DynamicsPanels";
 import { useDisplayDrag } from "./gesture";
 import { latencyText, useHistory } from "./history";
 import { DeviceKnob, Group, logPosition, logValue, MeterBar, normalize, paramMap, Readout, Segmented, Toggle, valueOf } from "./kit";
-import { drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
+import { AXIS_BOTTOM, AXIS_LEFT, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 
 /** Mirrors CompressorDSP::staticGainDb in src/BuiltinMixingDSP.cpp. */
 export function compressorGainDb(level: number, threshold: number, ratio: number, knee: number) {
@@ -16,12 +16,14 @@ export function compressorGainDb(level: number, threshold: number, ratio: number
   return slope * over;
 }
 
-function grid(g: CanvasRenderingContext2D, w: number, h: number, x: (db: number) => number, y: (db: number) => number, min: number) {
+/** Level grid of a transfer figure: the input dB labels sit in the bottom gutter under `plot`, off the curve. */
+function grid(g: CanvasRenderingContext2D, w: number, h: number, plot: number, x: (db: number) => number, y: (db: number) => number, min: number) {
   for (let db = min; db <= 0; db += 12) {
     g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
-    g.beginPath(); g.moveTo(Math.round(x(db)) + .5, 0); g.lineTo(Math.round(x(db)) + .5, h); g.stroke();
+    g.beginPath(); g.moveTo(Math.round(x(db)) + .5, 0); g.lineTo(Math.round(x(db)) + .5, plot); g.stroke();
     g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-    g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(String(db), x(db) + 3, h - 4);
+    g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
+    const label = String(db); g.fillText(label, Math.min(w - g.measureText(label).width - 2, x(db) + 3), h - 3);
   }
 }
 
@@ -46,23 +48,23 @@ export function CompressorPanel({ ctx, params, telemetry }: PanelProps) {
   const history = useHistory(reduction);
   const makeup = valueOf(p("makeup")) + ((p("autoMakeup")?.normalized ?? 0) >= .5 ? telemetry?.autoMakeupDb ?? -.5 * compressorGainDb(0, t, r, knee) : 0);
   const canvas = useCanvas((g, w, h) => {
-    const min = -60, side = Math.min(w * .5, h);
-    const x = (db: number) => (db - min) / -min * side, y = (db: number) => (1 - (db - min) / -min) * h;
-    grid(g, side, h, x, y, min);
+    const min = -60, plot = h - AXIS_BOTTOM, side = Math.min(w * .5, plot);
+    const x = (db: number) => (db - min) / -min * side, y = (db: number) => (1 - (db - min) / -min) * plot;
+    grid(g, side, h, plot, x, y, min);
     g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([2, 3]);
     g.beginPath(); g.moveTo(x(min), y(min)); g.lineTo(x(0), y(0)); g.stroke(); g.setLineDash([]);
-    if (knee > 0) { g.fillStyle = token("--dev-curve-fill"); g.fillRect(x(t - knee / 2), 0, x(t + knee / 2) - x(t - knee / 2), h); }
+    if (knee > 0) { g.fillStyle = token("--dev-curve-fill"); g.fillRect(x(t - knee / 2), 0, x(t + knee / 2) - x(t - knee / 2), plot); }
     const points: [number, number][] = [];
     for (let i = 0; i <= 180; i++) { const db = min + i / 180 * -min; points.push([x(db), y(Math.max(min, db + compressorGainDb(db, t, r, knee)))]); }
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
     if (tracePath(g, points)) g.stroke();
-    g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(x(t)) + .5, 0); g.lineTo(Math.round(x(t)) + .5, h); g.stroke();
-    // reduction history to the right of the transfer curve
+    g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(x(t)) + .5, 0); g.lineTo(Math.round(x(t)) + .5, plot); g.stroke();
+    // reduction history to the right of the transfer curve; its caption sits in the bottom gutter under it
     const left = side + 10;
     g.save(); g.translate(left, 0);
-    drawHistory(g, w - left, 14, h - 28, history, 24);
+    drawHistory(g, w - left, 6, plot - 10, history, 24);
     g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
-    const label = "衰减历史 0–24 dB"; g.fillText(label, w - left - g.measureText(label).width - 4, h - 4);
+    const label = "衰减历史 0–24 dB"; g.fillText(label, w - left - g.measureText(label).width - 4, h - 3);
     g.restore();
   }, { followZoom: true, signature: () => [t, r, knee, history.length, history[history.length - 1]] });
   const dragCurve = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -76,9 +78,8 @@ export function CompressorPanel({ ctx, params, telemetry }: PanelProps) {
   return <div className="dev-body">
     <div className="dev-display drag-x" onPointerDown={dragCurve} aria-label="压缩传输曲线：左右拖动调整阈值，上下拖动调整比率" style={{ minWidth: 300 }}>
       <canvas ref={canvas} />
-      <span className="dev-tag">阈值 {t.toFixed(1)} dB · {r.toFixed(1)}:1</span>
+      <span className="dev-tag">阈值 {t.toFixed(1)} dB · {r.toFixed(1)}:1<small> · 补偿 {makeup >= 0 ? "+" : ""}{makeup.toFixed(1)} dB · {latencyText(telemetry)}</small></span>
       <div className="dev-overlay"><Readout label="衰减" value={reduction.toFixed(1)} unit="dB" tone="gr" /></div>
-      <span className="dev-hint">补偿 {makeup >= 0 ? "+" : ""}{makeup.toFixed(1)} dB · {latencyText(telemetry)}</span>
     </div>
     <div className="dev-controls">
       <Group title="压缩"><div className="dev-row"><DeviceKnob ctx={ctx} param={threshold} label="阈值" size="l" />
@@ -109,18 +110,19 @@ export function DeesserPanel({ ctx, params, telemetry }: PanelProps) {
   const reduction = Math.max(0, telemetry?.gainReductionDb?.[0] ?? 0);
   const history = useHistory(reduction);
   const canvas = useCanvas((g, w, h) => {
-    const x = (hz: number) => logPosition(hz, DE_MIN, DE_MAX) * w;
+    const x = (hz: number) => logPosition(hz, DE_MIN, DE_MAX) * w, plot = h - AXIS_BOTTOM;
     for (const hz of [1000, 2000, 5000, 10000, 20000]) {
       g.strokeStyle = token("--dev-grid"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(Math.round(x(hz)) + .5, 0); g.lineTo(Math.round(x(hz)) + .5, h); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(hz >= 1000 ? `${hz / 1000}k` : String(hz), x(hz) + 3, h - 4);
+      g.beginPath(); g.moveTo(Math.round(x(hz)) + .5, 0); g.lineTo(Math.round(x(hz)) + .5, plot); g.stroke();
+      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
+      const label = hz >= 1000 ? `${hz / 1000}k` : String(hz); g.fillText(label, Math.min(w - g.measureText(label).width - 2, x(hz) + 3), h - 3);
     }
     // the processed region: everything above the crossover (split) or the whole spectrum (wideband)
     const from = split ? x(f) : 0;
-    g.fillStyle = token("--dev-curve-fill"); g.fillRect(from, 0, w - from, h);
-    drawHistory(g, w, 14, h - 30, history, Math.max(6, range));
+    g.fillStyle = token("--dev-curve-fill"); g.fillRect(from, 0, w - from, plot);
+    drawHistory(g, w, 6, plot - 10, history, Math.max(6, range));
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
-    g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, h); g.stroke();
+    g.beginPath(); g.moveTo(Math.round(x(f)) + .5, 0); g.lineTo(Math.round(x(f)) + .5, plot); g.stroke();
   }, { followZoom: true, signature: () => [f, split, range, history.length, history[history.length - 1]] });
   const dragFrequency = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("frequency"); if (!param) return;
@@ -150,18 +152,22 @@ export function TransientPanel({ ctx, params, telemetry }: PanelProps) {
   const boost = Math.max(0, telemetry?.upwardGainDb?.[0] ?? 0), cut = Math.max(0, telemetry?.gainReductionDb?.[0] ?? 0);
   const ups = useHistory(boost), downs = useHistory(cut);
   const canvas = useCanvas((g, w, h) => {
-    const span = 12, mid = h / 2, scale = (h / 2 - 10) / span;
+    // gain (dB) in the left gutter, the history to its right
+    const span = 12, mid = h / 2, scale = (h / 2 - 8) / span, left = AXIS_LEFT;
+    g.font = FONT_AXIS;
     for (const db of [-12, -6, 0, 6, 12]) {
       g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
       const y = Math.round(mid - db * scale) + .5;
-      g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(db > 0 ? `+${db}` : String(db), 4, y - 3);
+      g.beginPath(); g.moveTo(left, y); g.lineTo(w, y); g.stroke();
+      g.fillStyle = token("--dev-axis"); g.textBaseline = "middle";
+      const label = db > 0 ? `+${db}` : String(db); g.fillText(label, left - 4 - g.measureText(label).width, y);
     }
-    const step = w / Math.max(1, ups.length - 1);
+    g.textBaseline = "alphabetic";
+    const step = (w - left) / Math.max(1, ups.length - 1);
     g.fillStyle = token("--dev-curve"); g.globalAlpha = .5;
-    ups.forEach((value, i) => { const v = Math.min(span, value) * scale; g.fillRect(i * step, mid - v, Math.max(1, step - .5), v); });
+    ups.forEach((value, i) => { const v = Math.min(span, value) * scale; g.fillRect(left + i * step, mid - v, Math.max(1, step - .5), v); });
     g.fillStyle = token("--dev-gr");
-    downs.forEach((value, i) => { const v = Math.min(span, value) * scale; g.fillRect(i * step, mid, Math.max(1, step - .5), v); });
+    downs.forEach((value, i) => { const v = Math.min(span, value) * scale; g.fillRect(left + i * step, mid, Math.max(1, step - .5), v); });
     g.globalAlpha = 1;
   }, { followZoom: true, signature: () => [ups.length, ups[ups.length - 1], downs[downs.length - 1]] });
   return <div className="dev-body">
@@ -267,21 +273,25 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
     const longest = frozen ? 3 : Math.max(rt, rtBass);
     // Broken time axis: the first 120 ms after the pre-delay get a quarter of the width so the reflections read
     // as separate stems; a dashed line marks the break.
-    const span = Math.max(.4, predelay + longest * 1.15), top = 14, plot = h - top - 16, left = 6;
+    // level (dB) in the left gutter, time along the bottom one; the figure keeps to the plot between them
+    const span = Math.max(.4, predelay + longest * 1.15), top = 6, plot = h - top - AXIS_BOTTOM - 2, left = AXIS_LEFT + 6;
     const near = Math.min(span, predelay + .12), split = left + (w - left - 4) * (early > .001 ? .28 : near / span);
     const x = (s: number) => s <= near ? left + s / near * (split - left) : split + (s - near) / Math.max(1e-6, span - near) * (w - 4 - split);
     const y = (db: number) => top + Math.min(1, -db / 72) * plot;
+    g.font = FONT_AXIS;
     for (const db of [0, -20, -40, -60]) {
       g.strokeStyle = token(db === -60 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
       g.beginPath(); g.moveTo(left, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-      // dB labels on the right: the reflections stand at the left
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); if (db) g.fillText(`${db} dB`, w - g.measureText(`${db} dB`).width - 4, y(db) - 3);
+      g.fillStyle = token("--dev-axis"); g.textBaseline = "middle";
+      const label = db ? `${db} dB` : "0 dB"; g.fillText(label, left - 4 - g.measureText(label).width, y(db));
     }
-    g.fillText(`${span.toFixed(span < 2 ? 2 : 1)} s`, w - 38, h - 4);
+    g.textBaseline = "alphabetic";
+    const end = `${span.toFixed(span < 2 ? 2 : 1)} s`;
+    g.fillText("0", left, h - 3); g.fillText(end, w - g.measureText(end).width - 3, h - 3);
     if (early > .001) {
-      g.fillText(`${Math.round(near * 1000)} ms`, split + 3, h - 4);
+      g.fillText(`${Math.round(near * 1000)} ms`, split + 3, h - 3);
       g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([2, 3]);
-      g.beginPath(); g.moveTo(Math.round(split) + .5, top); g.lineTo(Math.round(split) + .5, h - 14); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.moveTo(Math.round(split) + .5, top); g.lineTo(Math.round(split) + .5, top + plot); g.stroke(); g.setLineDash([]);
     }
     const tail = (time: number): [number, number][] => {
       const points: [number, number][] = [[x(predelay), y(-72)], [x(predelay), y(0)]];
@@ -320,12 +330,12 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
       const f = 20 * 1000 ** (i / 160), value = frozen ? 40 : reverbRt60(f, rt, damping, bass, crossover, lineScale);
       longest = Math.max(longest, value); curve.push([f, value]);
     }
-    const top = frozen ? 50 : Math.max(1, Math.ceil(longest * 1.15 * 2) / 2), plotTop = 24, plot = h - plotTop - 16;
+    const top = frozen ? 50 : Math.max(1, Math.ceil(longest * 1.15 * 2) / 2), plotTop = 8, plot = h - plotTop - AXIS_BOTTOM - 2;
     const y = (s: number) => plotTop + (1 - Math.min(1, s / top)) * plot;
     const rows = [0, .25, .5, .75, 1].map((k) => ({ y: y(top * k), label: k ? `${(top * k).toFixed(top * k < 10 ? 1 : 0)} s` : undefined, strong: !k }));
-    drawFrequencyGrid(g, w, h, (f) => fx(f, w), 20000, rows);
+    const labels = drawFrequencyGrid(g, w, h, (f) => fx(f, w), 20000, rows);
     g.fillStyle = token("--dev-grid"); g.globalAlpha = .9;
-    g.fillRect(0, 0, fx(lowCut, w), h - 14); g.fillRect(fx(highCut, w), 0, w - fx(highCut, w), h - 14); g.globalAlpha = 1;
+    g.fillRect(0, 0, fx(lowCut, w), h - AXIS_BOTTOM); g.fillRect(fx(highCut, w), 0, w - fx(highCut, w), h - AXIS_BOTTOM); g.globalAlpha = 1;
     const points = curve.map(([f, s]): [number, number] => [fx(f, w), y(Math.min(top, s))]);
     g.fillStyle = token("--dev-curve-fill");
     if (tracePath(g, [[fx(20, w), y(0)], ...points, [fx(20000, w), y(0)]])) g.fill();
@@ -333,7 +343,8 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
     if (tracePath(g, points)) g.stroke();
     const at = Math.round(fx(crossover, w)) + .5;
     g.strokeStyle = token("--dev-axis"); g.lineWidth = 1; g.setLineDash([3, 3]);
-    g.beginPath(); g.moveTo(at, plotTop); g.lineTo(at, h - 14); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.moveTo(at, plotTop); g.lineTo(at, h - AXIS_BOTTOM); g.stroke(); g.setLineDash([]);
+    labels();
   }, { followZoom: true, signature: () => [rt, damping, bass, crossover, lineScale, lowCut, highCut, frozen] });
   const dragDecay = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("decay"); if (!param) return;
@@ -352,7 +363,7 @@ export function ReverbPanel({ ctx, params, telemetry }: PanelProps) {
   return <div className="dev-body reverb-body">
     <div className="dev-display drag-x reverb-time" onPointerDown={dragDecay} aria-label="混响能量随时间的衰减：竖线为早期反射，实线为中频衰减，虚线为高频，点线为低频；左右拖动调整衰减时间">
       <canvas ref={timeCanvas} />
-      <span className="dev-tag" style={{ left: "auto", right: 8 }}>{frozen ? "冻结 · 尾音保持" : `RT60 ${rt.toFixed(2)} s · 低频 ${rtBass.toFixed(2)} s · 高频 ${rtHigh.toFixed(2)} s`}</span>
+      <span className="dev-tag">{frozen ? "冻结 · 尾音保持" : `RT60 ${rt.toFixed(2)} s · 低频 ${rtBass.toFixed(2)} s · 高频 ${rtHigh.toFixed(2)} s`}</span>
     </div>
     <div className="dev-display reverb-frequency" style={{ cursor: "move" }} onPointerDown={dragBass}
       aria-label="各频率的衰减时间；左右拖动调整低频分频点，上下拖动调整低频倍率">

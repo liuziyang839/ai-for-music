@@ -246,11 +246,16 @@ export function createMockBackend(): Backend {
     return { bars, active: true, remainingBeats: countIn.clicks.length - elapsed,
       currentBeat: elapsed % countIn.beatsPerBar + 1 };
   };
+  // Logic-style recording on the selected track when nothing is armed (CommandsRecording.cpp): armed for one pass.
+  let autoArmed: string | null = null;
+  let recordStart = -1;
   const stopTransport = () => {
     if (countIn) position = countIn.start;
     countIn = undefined;
     s.countIn = currentCountIn();
     s.playing = s.recording = false;
+    recordStart = -1;
+    if (autoArmed) { const t = s.tracks.find((x) => x.id === autoArmed); if (t) t.armed = false; autoArmed = null; emit("afm_state", stateSnapshot()); }
   };
   const crossfade = (p: Record<string, any>, apply: boolean) => {
     const [trackA, a] = findClip(p.leftClipId), [trackB, b] = findClip(p.rightClipId);
@@ -1026,9 +1031,14 @@ export function createMockBackend(): Backend {
       return { trackId: copy.id };
     },
     "track.input": (p) => { findTrack(p.trackId).input = p.inputId; return true; },
-    "transport.record": () => {
+    "transport.record": (p) => {
       if (s.recording) { stopTransport(); return true; }
-      if (!s.tracks.some((t) => t.armed)) throw new Error("没有处于录音准备状态的轨道：先按下轨道上的 R");
+      if (!s.tracks.some((t) => t.armed)) {
+        const chosen = s.tracks.find((t) => t.id === p?.trackId && (t.kind === "audio" || t.kind === "instrument") && !t.frozen);
+        if (!chosen) throw new Error("No armed tracks. Arm a track with an input device before recording.");
+        chosen.armed = true;
+        autoArmed = chosen.id;
+      }
       s.playing = s.recording = true;
       lastTick = performance.now();
       if (s.punch.enabled) position = rollBeat(s.punch.startBeat, -s.punch.preRollBars);
@@ -1377,6 +1387,26 @@ export function createMockBackend(): Backend {
     }
     m.master = [ml * 1.1, ml * 1.05];
     m.cues = mockCueMeters(s, m.tracks);
+    // Armed tracks: a synthetic input (a phrase that breathes); recording adds the capture start and played notes.
+    const armed = s.tracks.filter((tr) => tr.armed);
+    if (armed.length) {
+      const phrase = (Math.sin(now / 900) * .5 + .5) * (.35 + .65 * Math.abs(Math.sin(now / 130))) * (.8 + Math.random() * .2);
+      m.recording = { inputs: Object.fromEntries(armed.map((tr) => [tr.id, Math.round((tr.kind === "audio" ? phrase * .8 : 0) * 1000) / 1000])) };
+      if (s.recording && !s.countIn?.active) {
+        if (recordStart < 0) recordStart = position;
+        m.recording.startBeat = recordStart;
+        const notes: Record<string, [number, number, number | null, number][]> = {};
+        for (const tr of armed) if (tr.kind === "instrument") {
+          const list: [number, number, number | null, number][] = [];
+          for (let b = Math.ceil(recordStart * 2) / 2; b < position; b += .5) {
+            const pitch = 48 + [0, 4, 7, 12, 7, 4][Math.round(b * 2) % 6];
+            list.push([pitch, b, b + .4 <= position ? b + .4 : null, 96]);
+          }
+          notes[tr.id] = list;
+        }
+        m.recording.notes = notes;
+      }
+    }
     emit("afm_meters", m);
   }, 33);
 

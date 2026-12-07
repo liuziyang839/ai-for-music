@@ -152,6 +152,7 @@ void Session::timerCallback() {
     }
     collectMidiRecall();
     updatePunch();
+    releaseAutoArm();
     if (sceneCapture && sceneCapture->active) collectSceneCapture(!edit->getTransport().isPlaying());
     if (chainPlayback && !chainPlayback->edit->getTransport().isPlaying()) stopChainPlayback();
     if (takePreviewSource && !takePreview.isPlaying()) stopTakePreview();

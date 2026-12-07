@@ -13,6 +13,7 @@ import { LiveParameterGesture } from "../../lib/liveParameter";
 import { backend, cmd, refreshSession, useStore } from "../../store";
 import type { Param } from "../Devices";
 import { openMenu, type MenuItem } from "../Menu";
+import { Select } from "../Select";
 import { DeviceKnob, MeterBar, type DeviceContext } from "./kit";
 import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 
@@ -231,7 +232,7 @@ export function EqualiserPanel({ plugin, params, setParameter, reload, selectBan
     const step = range / 4, rows = [];
     for (let db = range; db >= -range - 1e-9; db -= step)
       rows.push({ y: y(db), label: Math.abs(db % (range / 2)) < 1e-9 ? `${db > 0 ? "+" : ""}${db}` : undefined, strong: Math.abs(db) < 1e-9 });
-    drawFrequencyGrid(ctx, width, height, x, maximum, rows);
+    const labels = drawFrequencyGrid(ctx, width, height, x, maximum, rows);
 
     // Analyser underneath: post-EQ as a soft fill, pre-EQ as a thin line.
     const spectra = data?.spectrum?.channels ?? [];
@@ -291,6 +292,8 @@ export function EqualiserPanel({ plugin, params, setParameter, reload, selectBan
       ctx.fillStyle = token("--dev-display");
       ctx.beginPath(); ctx.arc(x(ghostFrequency), y(at), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
     }
+
+    labels();
 
     // Keyboard strip: one cell per semitone on the same log axis; C keys carry the octave number, and the keys under
     // the selected band and the pointer light up.
@@ -518,11 +521,11 @@ export function EqualiserPanel({ plugin, params, setParameter, reload, selectBan
             onContextMenu={(event) => { if (typeParam) menu?.(event, typeParam); }}><Glyph path={t.path} /></button>)}
         </div>
         <div className="eq-band-selects">
-          {isCut(b.type) && <select className="input" aria-label="斜率" value={SLOPES.includes(Math.round(b.slope)) ? Math.round(b.slope) : 12}
+          {isCut(b.type) && <Select className="input" aria-label="斜率" value={SLOPES.includes(Math.round(b.slope)) ? Math.round(b.slope) : 12}
             onChange={(event) => write(selected, "slope", Number(event.target.value))}>
-            {SLOPES.map((s) => <option key={s} value={s}>{s} dB/oct</option>)}</select>}
-          <select className="input" aria-label="声道" value={b.channel} onChange={(event) => write(selected, "channel", Number(event.target.value))}>
-            {CHANNELS.map((label, index) => <option key={label} value={index}>{label}</option>)}</select>
+            {SLOPES.map((s) => <option key={s} value={s}>{s} dB/oct</option>)}</Select>}
+          <Select className="input" aria-label="声道" value={b.channel} onChange={(event) => write(selected, "channel", Number(event.target.value))}>
+            {CHANNELS.map((label, index) => <option key={label} value={index}>{label}</option>)}</Select>
         </div>
       </div>
       <div className="eq-band-knobs">

@@ -7,7 +7,7 @@ import { backend, cmd } from "../../store";
 import type { PanelProps } from "./DynamicsPanels";
 import { useDisplayDrag } from "./gesture";
 import { DeviceKnob, Group, logPosition, logValue, normalize, paramMap, Readout, Segmented, Toggle, valueOf } from "./kit";
-import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
+import { AXIS_BOTTOM, AXIS_LEFT, bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 
 // ---------------- delay ----------------
 /** Quarter notes per "division" choice; mirrors delayDivisions in src/BuiltinDynamicsDSP.h. */
@@ -32,13 +32,16 @@ export function DelayPanel({ ctx, params, telemetry }: PanelProps) {
     // Echo train: repeat k arrives at k x time with amplitude feedback^(k-1) (before the loop filters),
     // drawn relative to the first echo and shown until it has fallen 40 dB (at least four repeats).
     const audible = feedback > .01 ? Math.ceil(Math.log(.01) / Math.log(feedback)) + 1 : 1;
-    const repeats = Math.max(4, Math.min(24, audible)), span = ms * (repeats + .6), top = 14, plot = h - top - 16;
+    const repeats = Math.max(4, Math.min(24, audible)), span = ms * (repeats + .6), top = 6, plot = h - top - AXIS_BOTTOM;
     const x = (t: number) => t / span * w, y = (amplitude: number) => top + (1 - amplitude) * plot;
     g.strokeStyle = token("--dev-grid-strong"); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
     g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
     const step = Math.max(1, Math.ceil(repeats / 6));
-    for (let k = 0; k <= repeats; k += step) g.fillText(k * ms >= 1000 ? `${(k * ms / 1000).toFixed(2)} s` : `${Math.round(k * ms)} ms`, x(k * ms) + 2, h - 4);
+    for (let k = 0; k <= repeats; k += step) {
+      const label = k * ms >= 1000 ? `${(k * ms / 1000).toFixed(2)} s` : `${Math.round(k * ms)} ms`;
+      g.fillText(label, Math.min(w - g.measureText(label).width - 2, x(k * ms) + 2), h - 3);
+    }
     g.fillStyle = token("--dev-grid-strong"); g.fillRect(x(0), y(1), 3, y(0) - y(1));
     for (let k = 1; k <= repeats; k++) {
       const amplitude = feedback ** (k - 1);
@@ -46,10 +49,6 @@ export function DelayPanel({ ctx, params, telemetry }: PanelProps) {
       const right = pingPong && k % 2 === 0;
       g.fillStyle = right ? bandColor(1) : token("--dev-curve");
       g.fillRect(x(k * ms) - 2, y(amplitude), 4, y(0) - y(amplitude));
-    }
-    if (pingPong) {
-      g.fillStyle = token("--dev-curve"); g.fillText("L", w - 34, top + 8);
-      g.fillStyle = bandColor(1); g.fillText("R", w - 20, top + 8);
     }
   }, { followZoom: true, signature: () => [ms, feedback, mix, pingPong] });
   const dragFeedback = (event: React.PointerEvent) => {
@@ -62,7 +61,9 @@ export function DelayPanel({ ctx, params, telemetry }: PanelProps) {
     <div className="dev-display drag-y" onPointerDown={dragFeedback} aria-label="回声序列，上下拖动调整反馈">
       <canvas ref={canvas} />
       <span className="dev-tag">{sync ? `${division?.text ?? ""} · ` : ""}{ms.toFixed(ms < 100 ? 1 : 0)} ms{sync ? ` @ ${bpm.toFixed(0)} BPM` : ""} · 反馈 {Math.round(feedback * 100)}%</span>
-      {duck > .05 && <div className="dev-overlay"><Readout label="闪避" value={duck.toFixed(1)} unit="dB" tone="gr" /></div>}
+      {(pingPong || duck > .05) && <div className="dev-overlay">
+        {pingPong && <span className="dev-legend"><i style={{ background: "var(--dev-curve)" }} />L<i style={{ background: bandVar(1) }} />R</span>}
+        {duck > .05 && <Readout label="闪避" value={duck.toFixed(1)} unit="dB" tone="gr" />}</div>}
     </div>
     <div className="dev-controls">
       <Group title="时间"><div className="dev-row">
@@ -90,7 +91,7 @@ export function ModulationPanel({ ctx, params }: PanelProps) {
   const spread = valueOf(p("spread"), 90) * Math.PI / 180, voices = mode === 0 ? Math.round(valueOf(p("voices"), 2)) : 1;
   const canvas = useCanvas((g, w, h) => {
     // Two seconds of what the LFO sweeps: delay time (chorus/flanger) or allpass frequency (phaser), L and R.
-    const top = 14, plot = h - top - 16, seconds = 2;
+    const top = 6, plot = h - top - AXIS_BOTTOM - 2, seconds = 2;
     const value = (t: number, offset: number) => {
       const sweep = .5 + .5 * Math.sin(2 * Math.PI * rate * t + offset);
       if (mode === 2) return Math.log2(Math.min(100 * 2 ** (1 + 6 * depth * sweep), 21600) / 100) / 7.8;   // log frequency, 0..1
@@ -100,7 +101,7 @@ export function ModulationPanel({ ctx, params }: PanelProps) {
     g.strokeStyle = token("--dev-grid"); g.lineWidth = 1;
     for (const f of [0, .5, 1]) { const yy = top + (1 - f) * plot; g.beginPath(); g.moveTo(0, yy + .5); g.lineTo(w, yy + .5); g.stroke(); }
     g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
-    g.fillText(mode === 2 ? "移相频率" : "延迟时间", 4, h - 4); g.fillText(`${seconds} s`, w - 22, h - 4);
+    g.fillText(mode === 2 ? "移相频率" : "延迟时间", 4, h - 3); g.fillText(`${seconds} s`, w - g.measureText(`${seconds} s`).width - 3, h - 3);
     for (let channel = 0; channel < 2; channel++) for (let v = 0; v < voices; v++) {
       const points: [number, number][] = [];
       for (let i = 0; i <= 200; i++) {
@@ -174,7 +175,7 @@ export function dynamicEqBandDb(band: EqBand, f: number, rate = 48000) {
   return 20 * Math.log10(numerator / denominator);
 }
 
-const DEQ_MIN = 20, DEQ_MAX = 20000;
+const DEQ_MIN = 20, DEQ_MAX = 20000, DEQ_PAD = 8;
 export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
   const p = paramMap(params);
   const drag = useDisplayDrag(ctx);
@@ -188,8 +189,8 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
   const dynamic = [0, 1, 2, 3].map((n) => (telemetry?.upwardGainDb?.[n] ?? 0) - (telemetry?.gainReductionDb?.[n] ?? 0));
   const canvas = useCanvas((g, w, h) => {
     const x = (f: number) => logPosition(f, DEQ_MIN, DEQ_MAX) * w;
-    const span = 24, y = (db: number) => h / 2 - db / span * (h / 2 - 12);
-    drawFrequencyGrid(g, w, h, x, DEQ_MAX);
+    const plot = h - AXIS_BOTTOM, span = 24, y = (db: number) => plot / 2 - db / span * (plot / 2 - DEQ_PAD);
+    const labels = drawFrequencyGrid(g, w, h, x, DEQ_MAX);
     g.strokeStyle = token("--dev-grid-strong"); g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
     const curve = (withDynamic: boolean) => Array.from({ length: 241 }, (_, i): [number, number] => {
       const f = logValue(i / 240, DEQ_MIN, DEQ_MAX);
@@ -208,13 +209,15 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
       g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy + reach); g.stroke(); g.globalAlpha = 1;
       g.fillStyle = bandColor(n); g.beginPath(); g.arc(cx, cy, n === selected ? 6 : 4.5, 0, Math.PI * 2); g.fill();
     });
+    labels();
   }, { followZoom: true, signature: () => [selected, ...bands.flatMap((b) => [b.enabled, b.type, b.frequency, b.q, b.gain, b.range]), ...dynamic] });
   const dragNode = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
-    // the plot keeps a 12 px margin in its own pixels; a window's corner zoom scales it on screen
-    const pad = 12 * rect.width / (event.currentTarget.offsetWidth || rect.width);
-    const yOf = (db: number) => rect.height / 2 - db / 24 * (rect.height / 2 - pad);
+    // the plot keeps a margin and the axis gutter in its own pixels; a window's corner zoom scales them on screen
+    const scale = rect.width / (event.currentTarget.offsetWidth || rect.width);
+    const pad = DEQ_PAD * scale, plot = rect.height - AXIS_BOTTOM * scale;
+    const yOf = (db: number) => plot / 2 - db / 24 * (plot / 2 - pad);
     let nearest = selected, best = Infinity;
     bands.forEach((band, n) => {
       if (!band.enabled) return;
@@ -227,7 +230,7 @@ export function DynamicEqPanel({ ctx, params, telemetry }: PanelProps) {
     const startF = logPosition(valueOf(fp), DEQ_MIN, DEQ_MAX), startG = valueOf(gp);
     drag.begin(event, [fp, gp], (dx, dy, fine) => [
       normalize(fp, logValue(startF + dx / rect.width * (fine ? .2 : 1), DEQ_MIN, DEQ_MAX)),
-      normalize(gp, startG - dy / (rect.height / 2 - pad) * 24 * (fine ? .2 : 1)),
+      normalize(gp, startG - dy / (plot / 2 - pad) * 24 * (fine ? .2 : 1)),
     ]);
   };
   const b = (id: string) => bandParam(selected, id);
@@ -304,14 +307,16 @@ export function lfoValue(shape: number, phase: number, seed = 0) {
   return Math.sin(2 * Math.PI * t);
 }
 function frequencyCurve(g: CanvasRenderingContext2D, w: number, h: number, response: (f: number) => number, span = 24, dashed?: (f: number) => number) {
-  const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => h / 2 - Math.max(-span, Math.min(span, db)) / span * (h / 2 - 12);
-  drawFrequencyGrid(g, w, h, x, 20000);
+  const plot = h - AXIS_BOTTOM;
+  const x = (f: number) => logPosition(f, 20, 20000) * w, y = (db: number) => plot / 2 - Math.max(-span, Math.min(span, db)) / span * (plot / 2 - 8);
+  const labels = drawFrequencyGrid(g, w, h, x, 20000);
   g.strokeStyle = token("--dev-grid-strong"); g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
   const trace = (fn: (f: number) => number) => Array.from({ length: 241 }, (_, i): [number, number] => { const f = logValue(i / 240, 20, 20000); return [x(f), y(fn(f))]; });
   if (dashed) { g.setLineDash([3, 3]); g.strokeStyle = token("--dev-grid-strong"); g.lineWidth = 1.5; if (tracePath(g, trace(dashed))) g.stroke(); g.setLineDash([]); }
   g.strokeStyle = token("--dev-curve"); g.lineWidth = 2;
   const points = trace(response);
   if (tracePath(g, points)) g.stroke();
+  labels();
 }
 
 // ---------------- convolution reverb ----------------
@@ -322,19 +327,25 @@ export function ConvolutionPanel({ ctx, params, telemetry }: PanelProps) {
   const seconds = field<number>(telemetry, "impulseSeconds") ?? 0, file = field<string>(telemetry, "impulseFile") ?? "";
   const [error, setError] = useState("");
   const canvas = useCanvas((g, w, h) => {
-    const top = 12, plot = h - top - 16, y = (db: number) => top + Math.min(1, -db / 72) * plot;
+    // level (dB) in the left gutter, time along the bottom one; the envelope keeps to the plot between them
+    const top = 6, left = AXIS_LEFT + 6, plot = h - top - AXIS_BOTTOM - 2, y = (db: number) => top + Math.min(1, -db / 72) * plot;
+    g.font = FONT_AXIS;
     for (const db of [0, -24, -48, -72]) {
       g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(`${db} dB`, 4, y(db) - 2);
+      g.beginPath(); g.moveTo(left, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
+      g.fillStyle = token("--dev-axis"); g.textBaseline = "middle";
+      const label = `${db} dB`; g.fillText(label, left - 4 - g.measureText(label).width, y(db));
     }
-    if (!envelope.length) { g.fillStyle = token("--dev-axis"); g.fillText("没有脉冲响应：选择内置空间或载入文件", 8, h / 2); return; }
-    const points = envelope.map((db, i): [number, number] => [i / (envelope.length - 1) * w, y(db)]);
+    g.textBaseline = "alphabetic";
+    if (!envelope.length) { g.fillStyle = token("--dev-axis"); g.fillText("没有脉冲响应：选择内置空间或载入文件", left + 8, top + plot / 2); return; }
+    const points = envelope.map((db, i): [number, number] => [left + i / (envelope.length - 1) * (w - left), y(db)]);
     g.fillStyle = token("--dev-curve-fill");
-    if (tracePath(g, [[0, y(-72)], ...points, [w, y(-72)]])) g.fill();
+    if (tracePath(g, [[left, y(-72)], ...points, [w, y(-72)]])) g.fill();
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 1.5;
     if (tracePath(g, points)) g.stroke();
-    g.fillStyle = token("--dev-axis"); g.fillText(`${seconds.toFixed(2)} s`, w - 44, h - 4);
+    g.fillStyle = token("--dev-axis");
+    g.fillText("0", left, h - 3);
+    const end = `${seconds.toFixed(2)} s`; g.fillText(end, w - g.measureText(end).width - 3, h - 3);
   }, { followZoom: true, signature: () => [envelope.length, envelope[0], envelope[envelope.length >> 1], seconds] });
   const load = async () => {
     const path = await backend.dialog("import_audio", "选择脉冲响应文件（WAV / AIFF / FLAC）");
@@ -499,7 +510,7 @@ export function TremoloPanel({ ctx, params, telemetry }: PanelProps) {
   const bpm = field<number>(telemetry, "tempoBpm") ?? 120;
   const rate = sync ? bpm / 60 / DELAY_DIVISIONS[Math.round(valueOf(p("division"), 5))] : valueOf(p("rate"), 4);
   const canvas = useCanvas((g, w, h) => {
-    const top = 12, plot = h - top - 16, y = (v: number) => top + (1 - v) * plot;   // v: gain 0..1
+    const top = 6, plot = h - top - AXIS_BOTTOM - 2, y = (v: number) => top + (1 - v) * plot;   // v: gain 0..1
     g.strokeStyle = token("--dev-grid"); for (const v of [0, .5, 1]) { g.beginPath(); g.moveTo(0, y(v) + .5); g.lineTo(w, y(v) + .5); g.stroke(); }
     for (let channel = 0; channel < 2; channel++) {
       const points: [number, number][] = [];
@@ -511,7 +522,7 @@ export function TremoloPanel({ ctx, params, telemetry }: PanelProps) {
       }
       g.strokeStyle = channel ? bandColor(1) : token("--dev-curve"); g.lineWidth = 2; if (tracePath(g, points)) g.stroke();
     }
-    g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText("1 s", w - 18, h - 4);
+    g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText("0", 3, h - 3); g.fillText("1 s", w - g.measureText("1 s").width - 3, h - 3);
   }, { followZoom: true, signature: () => [pan, shape, depth, spread, rate] });
   return <div className="dev-body">
     <div className="dev-display" aria-label="左右声道增益，1 秒">

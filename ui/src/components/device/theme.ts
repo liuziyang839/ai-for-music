@@ -56,34 +56,52 @@ export const bandVar = (index: number) => `var(--band-${(index % 8) + 1})`;
 
 export const FONT_AXIS = '9px "JetBrains Mono", Consolas, monospace';
 
-/** Shared grid for frequency displays: decades and octave hairlines, dB rows. */
+/** Figure text never sits on the data: value ticks live in a left gutter, the x axis in a bottom gutter, and the
+ *  display's caption band (CSS) holds its tag and readouts above the plot. */
+export const AXIS_LEFT = 30, AXIS_BOTTOM = 14;
+
+/** Axis text on a small plate of the display colour: for the few labels that must sit at a plot edge (dB rows of
+ *  frequency figures whose x axis spans the whole width), so a curve passing behind never runs through the text. */
+export function axisText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: "left" | "right" = "left") {
+  ctx.font = FONT_AXIS; ctx.textBaseline = "alphabetic";
+  const width = ctx.measureText(text).width, left = align === "right" ? x - width : x;
+  ctx.fillStyle = token("--dev-display"); ctx.globalAlpha = .9;
+  ctx.fillRect(left - 2, y - 8, width + 4, 11);
+  ctx.globalAlpha = 1; ctx.fillStyle = token("--dev-axis");
+  ctx.fillText(text, left, y);
+}
+
+/** Shared grid for frequency displays: decades and octave hairlines, dB rows. The frequency labels sit in the bottom
+ *  AXIS_BOTTOM gutter (the hairlines stop above it), so callers keep their curves above `height - AXIS_BOTTOM`. */
 export function drawFrequencyGrid(ctx: CanvasRenderingContext2D, width: number, height: number,
   x: (frequency: number) => number, maximum: number, rows: { y: number; label?: string; strong?: boolean }[] = []) {
   ctx.lineWidth = 1;
+  const plot = height - AXIS_BOTTOM;
   for (const frequency of [30, 40, 50, 60, 70, 80, 90, 200, 300, 400, 500, 600, 700, 800, 900, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 20000]) {
     if (frequency > maximum) continue;
     ctx.strokeStyle = token("--dev-grid");
     const at = Math.round(x(frequency)) + .5;
-    ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, plot); ctx.stroke();
   }
-  ctx.font = FONT_AXIS; ctx.textBaseline = "alphabetic";
   for (const frequency of [100, 1000, 10000]) {
     if (frequency > maximum) continue;
     const at = Math.round(x(frequency)) + .5;
     ctx.strokeStyle = token("--dev-grid-strong");
-    ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, height); ctx.stroke();
-  }
-  for (const [frequency, label] of [[50, "50"], [100, "100"], [200, "200"], [500, "500"], [1000, "1k"], [2000, "2k"], [5000, "5k"], [10000, "10k"]] as const) {
-    if (frequency > maximum) continue;
-    ctx.fillStyle = token("--dev-axis");
-    ctx.fillText(label, Math.round(x(frequency)) + 3, height - 4);
+    ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, plot); ctx.stroke();
   }
   for (const row of rows) {
     const y = Math.round(row.y) + .5;
     ctx.strokeStyle = token(row.strong ? "--dev-grid-strong" : "--dev-grid");
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
-    if (row.label) { ctx.fillStyle = token("--dev-axis"); ctx.fillText(row.label, width - ctx.measureText(row.label).width - 4, y - 3); }
   }
+  // Labels go on top of everything: the caller draws its curves, then calls the returned function.
+  return () => {
+    for (const [frequency, label] of [[50, "50"], [100, "100"], [200, "200"], [500, "500"], [1000, "1k"], [2000, "2k"], [5000, "5k"], [10000, "10k"]] as const) {
+      if (frequency > maximum) continue;
+      axisText(ctx, label, Math.round(x(frequency)) + 3, height - 3);
+    }
+    for (const row of rows) if (row.label) axisText(ctx, row.label, width - 4, Math.round(row.y) - 2, "right");
+  };
 }
 
 /** Polyline helper that skips non-finite points. */

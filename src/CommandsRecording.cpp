@@ -557,6 +557,27 @@ var Session::executeRecording(const String& method, const var& p) {
     }
     if (method == "transport.record") {
         if (transport.isRecording()) { stopRecordingPass(); return true; }
+        // Logic-style: with nothing armed, record on the selected track. It is armed for this pass only, with its
+        // own input or the default one (first audio input, or all MIDI inputs), outside undo; the timer disarms it.
+        bool anyArmed = false;
+        for (auto* t : te::getAudioTracks(*edit)) anyArmed |= (bool)t->state["AFM_ARMED"];
+        if (!anyArmed && p.hasProperty("trackId") && p["trackId"].isString()) {
+            te::AudioTrack* chosen = nullptr;
+            for (auto* t : te::getAudioTracks(*edit)) if (t->itemID.toString() == p["trackId"].toString()) chosen = t;
+            if (chosen && !isMixerTrack(*chosen) && !isFrozenTrack(*chosen)) {
+                auto inputId = chosen->state["AFM_INPUT"].toString();
+                if (inputId.isEmpty() && !chosen->state.hasProperty("AFM_INPUT")) {
+                    if (isInstrumentTrack(*chosen)) inputId = allMidiInputId;
+                    else for (auto* device : availableInputs()) if (!device->isMidi()) { inputId = device->getDeviceID(); break; }
+                }
+                if (recordingInput(availableInputs(), inputId)) assignInput(*chosen, inputId, false);
+                chosen->state.setProperty("AFM_ARMED", true, nullptr);
+                for (auto* instance : edit->getAllInputDevices())
+                    if (auto* destination = te::getDestination(*instance, *chosen, 0)) destination->recordEnabled.setValue(true, nullptr);
+                autoArmedTrackId = chosen->itemID.toString();
+                edit->restartPlayback();
+            }
+        }
         const auto punch = punchSettings();
         bool armed = false, audioArmed = false, midiArmed = false;
         const auto inputs = availableInputs();
@@ -762,7 +783,56 @@ void Session::recordingFinished(te::InputDeviceInstance&, te::EditItemID, const 
         for (auto* clip : clips) pendingSmartTempo.emplace_back(edit->state, clip->itemID.toString());
 }
 
+void Session::releaseAutoArm() {
+    if (autoArmedTrackId.isEmpty() || !edit) return;
+    auto& transport = edit->getTransport();
+    if (transport.isRecording() || countInActive() || punchCapture) return;
+    for (auto* t : te::getAudioTracks(*edit)) if (t->itemID.toString() == autoArmedTrackId) {
+        t->state.setProperty("AFM_ARMED", false, nullptr);
+        for (auto* instance : edit->getAllInputDevices())
+            if (auto* destination = te::getDestination(*instance, *t, 0)) destination->recordEnabled.setValue(false, nullptr);
+        edit->restartPlayback();
+        ++revision;
+        syncHeaderDirty = true;
+    }
+    autoArmedTrackId.clear();
+}
+
+var Session::recordingMeters() {
+    // Input peaks of every armed track (the level a take will have), whether or not it is monitored, so the
+    // track header can show an input meter; while recording, also where the capture started and the notes
+    // played into armed instrument tracks so far, so the arrangement draws the take as it grows.
+    auto& edit = monitoredEdit();
+    auto inputs = object({});
+    juce::Array<te::AudioTrack*> armed;
+    for (auto* t : te::getAudioTracks(edit)) if ((bool)t->state["AFM_ARMED"]) armed.add(t);
+    if (armed.isEmpty()) return var();
+    for (auto* t : armed) {
+        float peak = 0;
+        for (auto* instance : edit.getAllInputDevices())
+            if (te::getDestination(*instance, *t, 0)) {
+                auto& measurer = instance->getInputDevice().levelMeasurer;
+                auto& tap = recordingInputClients[&measurer];
+                if (!tap || tap->measurer.get() != &measurer) tap = std::make_unique<InputLevelTap>(measurer);
+                for (int channel = 0; channel < std::max(1, tap->client.getNumChannelsUsed()); ++channel) {
+                    const auto db = tap->client.getAndClearAudioLevel(channel).dB;
+                    if (std::isfinite(db) && db > -100.0f) peak = std::max(peak, juce::Decibels::decibelsToGain(db));
+                }
+            }
+        inputs.getDynamicObject()->setProperty(t->itemID.toString(), std::round(peak * 1000) / 1000.0);
+    }
+    auto result = object({{"inputs", inputs}});
+    if (!edit.getTransport().isRecording() || recordStartBeat < 0) return result;
+    result.getDynamicObject()->setProperty("startBeat", recordStartBeat);
+    result.getDynamicObject()->setProperty("notes", liveRecordedNotes(armed, recordStartBeat, recordStartWall));
+    return result;
+}
+
 void Session::recordingStarted(te::SyncPoint start, std::optional<te::TimeRange>) {
+    recordStartBeat = timeBeat(*edit, start.time);
+    if (auto countIn = edit->getTransport().getRecordingCountIn()) recordStartBeat = timeBeat(*edit, countIn->captureStart);
+    if (punchCapture) recordStartBeat = timeBeat(*edit, punchCapture->range.getStart());
+    recordStartWall = juce::Time::getMillisecondCounterHiRes() * 0.001;
     remotePlugin::setRecording(true);
     updateSeparationPolicy();
     chordPadsRecordStart = start.time;
@@ -770,6 +840,7 @@ void Session::recordingStarted(te::SyncPoint start, std::optional<te::TimeRange>
     beginChordPadsRecording(*edit, start.time);
 }
 void Session::recordingStopped(te::SyncPoint stop, bool discard) {
+    recordStartBeat = -1;
     remotePlugin::setRecording(false);
     updateSeparationPolicy();
     const auto recordedForChordPads = std::exchange(chordPadsRecordedClips, {});

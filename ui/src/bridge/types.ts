@@ -1559,6 +1559,9 @@ export interface Meters {
   cues?: Record<string, [number, number]>;
   plugins?: Record<string, BuiltinTelemetry>;
   masterLoudness?: BuiltinTelemetry;
+  /** Present while any track is armed: input peaks (0..1) per armed track; while recording also the capture
+   *  start and the notes played into armed instrument tracks so far ([pitch, startBeat, endBeat|null, velocity]). */
+  recording?: { inputs?: Record<string, number>; startBeat?: number; notes?: Record<string, [number, number, number | null, number][]> } | null;
 }
 
 export interface SynthMatchStatus {

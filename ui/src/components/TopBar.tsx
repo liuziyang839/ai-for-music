@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "../lcd.css";
 import { dragPointer, useCanvas } from "../lib/canvas";
 import { barAt, formatBBT, formatTime } from "../lib/music";
-import { backend, cmd, getMeters, togglePlayback, transportRef, useStore, type Tool } from "../store";
+import { backend, cmd, getMeters, togglePlayback, toggleRecording, transportRef, useStore, type Tool } from "../store";
 import { duplicateClips, importAudio, trackCreationItems } from "./Arranger";
 import * as I from "./Icons";
 import { openAudioSettings } from "./AudioSettings";
@@ -400,12 +400,12 @@ export function TopBar() {
           <button {...midiProps({ method: "transport.toggle", params: {} })} className={"play" + (playing ? " active" : "")} title="播放 / 暂停 (空格)" onClick={togglePlayback}><I.Play /></button>
           <button {...midiProps({ method: "transport.record", params: {} })} className={"rec" + (s?.recording ? " active" : "")}
             title={(s?.punch?.enabled ? "开始 / 停止区间补录 (R)" : s?.loop.enabled
-              ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道")
+              ? `循环录音 (R) · 音频分圈 · MIDI ${s.midiCycleMode === "takes" ? "分圈" : "叠录"}` : "录音 (R) · 录到已按下录音准备的轨道；都没按时录到所选轨道")
               + " · 右键回溯演奏"}
             onContextMenu={(e) => openMenu(e, [
               { label: "MIDI 回溯录音…", icon: <I.Note />, kbd: "Shift+R", action: () => openMidiRecall() },
             ])}
-            onClick={() => cmd("transport.record")}><I.Record /></button>
+            onClick={toggleRecording}><I.Record /></button>
         </div>
         <div className="tp">
           <button {...midiProps({ method: "transport.loop", params: {} })} className={s?.loop.enabled ? "on" : ""} title="循环 (L)：在标尺顶部拖动设置循环区间" onClick={() => cmd("transport.loop", { enabled: !s?.loop.enabled })}><I.Loop /></button>

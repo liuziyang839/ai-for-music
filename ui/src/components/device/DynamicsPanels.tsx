@@ -10,7 +10,7 @@ import {
   DeviceKnob, formatDb, Group, logPosition, logValue, normalize, paramMap, range, Readout, Segmented, Toggle,
   valueOf, type DeviceContext,
 } from "./kit";
-import { bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
+import { AXIS_BOTTOM, AXIS_LEFT, bandColor, bandVar, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./theme";
 import { latencyText, useHistory } from "./history";
 import { CompressorPanel, DeesserPanel, ImagerPanel, ReverbPanel, TransientPanel } from "./MixingPanels";
 import { AmpPanel, AutoFilterPanel, ConvolutionPanel, DelayPanel, DynamicEqPanel, LofiPanel, ModulationPanel, TapePanel,
@@ -62,20 +62,23 @@ function LimiterPanel({ ctx, params, telemetry }: PanelProps) {
   const ceiling = drag.view(p("ceiling"));
   const span = 12;
   const canvas = useCanvas((g, w, h) => {
-    const top = 14, plot = h - top - 14;
+    // reduction (dB) down the left gutter, the history to its right
+    const top = 6, plot = h - top - 8, left = AXIS_LEFT;
     const y = (db: number) => top + Math.min(1, db / span) * plot;
     for (const db of [0, 3, 6, 9, 12]) {
       g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); if (db < span) g.fillText(db ? `−${db}` : "0 dB", 4, y(db) - 3);
+      g.beginPath(); g.moveTo(left, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
+      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.textBaseline = "middle";
+      const label = db ? `−${db}` : "0 dB"; g.fillText(label, left - 4 - g.measureText(label).width, y(db));
     }
-    const step = w / Math.max(1, history.length - 1);
+    g.textBaseline = "alphabetic";
+    const step = (w - left) / Math.max(1, history.length - 1);
     g.fillStyle = token("--dev-gr"); g.globalAlpha = .22;
-    g.beginPath(); g.moveTo(0, top);
-    history.forEach((value, i) => g.lineTo(i * step, y(value)));
-    g.lineTo((history.length - 1) * step, top); g.closePath(); g.fill(); g.globalAlpha = 1;
+    g.beginPath(); g.moveTo(left, top);
+    history.forEach((value, i) => g.lineTo(left + i * step, y(value)));
+    g.lineTo(left + (history.length - 1) * step, top); g.closePath(); g.fill(); g.globalAlpha = 1;
     g.strokeStyle = token("--dev-gr"); g.lineWidth = 1.5;
-    if (tracePath(g, history.map((value, i): [number, number] => [i * step, y(value)]))) g.stroke();
+    if (tracePath(g, history.map((value, i): [number, number] => [left + i * step, y(value)]))) g.stroke();
   }, { followZoom: true, signature: () => [history.length, history[history.length - 1]] });
   const dragCeiling = (event: React.PointerEvent) => {
     const param = p("ceiling"); if (!param) return;
@@ -87,7 +90,7 @@ function LimiterPanel({ ctx, params, telemetry }: PanelProps) {
       onDoubleClick={() => { const param = p("ceiling"); if (param?.defaultValue !== undefined) void ctx.set(param, normalize(param, param.defaultValue)); }}>
       <canvas ref={canvas} />
       <div className="dev-overlay"><Readout label="衰减" value={reduction.toFixed(1)} unit="dB" tone="gr" /></div>
-      <span className="dev-hint">天花板 {formatDb(valueOf(ceiling, -1))} dB · {latencyText(telemetry)}</span>
+      <span className="dev-tag">天花板 {formatDb(valueOf(ceiling, -1))} dB<small> · {latencyText(telemetry)}</small></span>
     </div>
     <div className="dev-controls">
       <Group title="输入"><DeviceKnob ctx={ctx} param={p("gain")} label="增益" size="l" bipolar /></Group>
@@ -111,18 +114,20 @@ function GatePanel({ ctx, params, telemetry }: PanelProps) {
   const open = reduction < 1;
   const thresholdDb = valueOf(threshold, -36), closeDb = thresholdDb - valueOf(hysteresis, 6), rangeDb = valueOf(depth, 80);
   const canvas = useCanvas((g, w, h) => {
-    const min = -90, pad = 14;
+    // input level (dB) along the bottom gutter; the transfer curve stays above it
+    const min = -90, pad = 6, plot = h - AXIS_BOTTOM;
     const x = (db: number) => (db - min) / -min * w;
-    const y = (db: number) => pad + (1 - (db - min) / -min) * (h - pad * 2);
+    const y = (db: number) => pad + (1 - (db - min) / -min) * (plot - pad * 2);
     for (const db of [-80, -60, -40, -20, 0]) {
       g.strokeStyle = token(db === 0 ? "--dev-grid-strong" : "--dev-grid"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(Math.round(x(db)) + .5, 0); g.lineTo(Math.round(x(db)) + .5, h); g.stroke();
+      g.beginPath(); g.moveTo(Math.round(x(db)) + .5, 0); g.lineTo(Math.round(x(db)) + .5, plot); g.stroke();
       g.beginPath(); g.moveTo(0, Math.round(y(db)) + .5); g.lineTo(w, Math.round(y(db)) + .5); g.stroke();
-      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis"); g.fillText(String(db), x(db) + 3, h - 4);
+      g.font = FONT_AXIS; g.fillStyle = token("--dev-axis");
+      const label = String(db); g.fillText(label, Math.min(w - g.measureText(label).width - 2, x(db) + 3), h - 3);
     }
     // hysteresis band
     g.fillStyle = token("--dev-curve-fill");
-    g.fillRect(x(closeDb), 0, x(thresholdDb) - x(closeDb), h);
+    g.fillRect(x(closeDb), 0, x(thresholdDb) - x(closeDb), plot);
     // identity
     g.strokeStyle = token("--dev-grid-strong"); g.setLineDash([2, 3]);
     g.beginPath(); g.moveTo(x(min), y(min)); g.lineTo(x(0), y(0)); g.stroke(); g.setLineDash([]);
@@ -133,7 +138,7 @@ function GatePanel({ ctx, params, telemetry }: PanelProps) {
     for (let i = 0; i <= 180; i++) { const db = min + i / 180 * -min; points.push([x(db), y(Math.max(min, out(db)))]); }
     if (tracePath(g, points)) g.stroke();
     g.strokeStyle = token("--dev-curve"); g.lineWidth = 1;
-    g.beginPath(); g.moveTo(Math.round(x(thresholdDb)) + .5, 0); g.lineTo(Math.round(x(thresholdDb)) + .5, h); g.stroke();
+    g.beginPath(); g.moveTo(Math.round(x(thresholdDb)) + .5, 0); g.lineTo(Math.round(x(thresholdDb)) + .5, plot); g.stroke();
   }, { followZoom: true, signature: () => [thresholdDb, closeDb, rangeDb, duck] });
   const dragThreshold = (event: React.PointerEvent<HTMLDivElement>) => {
     const param = p("threshold"); if (!param) return;
@@ -143,9 +148,8 @@ function GatePanel({ ctx, params, telemetry }: PanelProps) {
   return <div className="dev-body">
     <div className="dev-display drag-x" onPointerDown={dragThreshold} aria-label="门限传输曲线，左右拖动调整阈值">
       <canvas ref={canvas} />
-      <span className="dev-tag">{duck ? "闪避" : "门限"} · 阈值 {thresholdDb.toFixed(1)} dB</span>
+      <span className="dev-tag">{duck ? "闪避" : "门限"} · 阈值 {thresholdDb.toFixed(1)} dB<small> · {latencyText(telemetry)}</small></span>
       <div className="dev-overlay"><Readout label={open ? "打开" : "衰减"} value={open ? "0.0" : reduction.toFixed(1)} unit="dB" tone={open ? "ok" : "gr"} /></div>
-      <span className="dev-hint" style={{ left: "auto", right: 8, bottom: 16 }}>{latencyText(telemetry)}</span>
     </div>
     <div className="dev-controls">
       <Group title="阈值"><div className="dev-row"><DeviceKnob ctx={ctx} param={threshold} label="阈值" size="l" />
@@ -210,7 +214,7 @@ function SaturatorPanel({ ctx, params, telemetry }: PanelProps) {
     <div className="dev-display drag-y" style={{ maxWidth: 220, aspectRatio: "1 / 1", flex: "none", height: "100%" }}
       onPointerDown={dragDrive} aria-label="饱和传输曲线，上下拖动调整驱动">
       <canvas ref={canvas} />
-      <span className="dev-hint">驱动 {valueOf(drive, 6).toFixed(1)} dB</span>
+      <span className="dev-tag">驱动 {valueOf(drive, 6).toFixed(1)} dB</span>
     </div>
     <div className="dev-controls" style={{ flexDirection: "column", gap: 8, flex: 1 }}>
       <Segmented ctx={ctx} param={p("curve")} />
@@ -242,8 +246,8 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
   const bp = (n: number, name: string) => p(`b${n + 1}.${name}`);
   const x = (f: number, w: number) => logPosition(f, MB_MIN, MB_MAX) * w;
   const canvas = useCanvas((g, w, h) => {
-    drawFrequencyGrid(g, w, h, (f) => x(f, w), MB_MAX);
-    const plot = h - 16;
+    const labels = drawFrequencyGrid(g, w, h, (f) => x(f, w), MB_MAX);
+    const plot = h - AXIS_BOTTOM;
     for (let i = 0; i < count; i++) {
       const left = x(edges[i], w), right = x(edges[i + 1], w), color = bandColor(i);
       g.fillStyle = color; g.globalAlpha = i === band ? .10 : .04; g.fillRect(left, 0, right - left, plot); g.globalAlpha = 1;
@@ -256,10 +260,8 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
         g.strokeStyle = token("--dev-gr"); g.lineWidth = 1.5;
         g.beginPath(); g.moveTo(left + 1, down); g.lineTo(right - 1, down); g.stroke();
       }
-      g.font = FONT_AXIS; g.fillStyle = token(i === band ? "--text" : "--text-2");
-      const label = `${reduction ? "−" + reduction.toFixed(1) : "0.0"}${lift > .05 ? ` / +${lift.toFixed(1)}` : ""} dB`;
-      g.fillText(label, Math.max(left + 4, (left + right) / 2 - g.measureText(label).width / 2), Math.max(12, down + 12));
     }
+    labels();
   }, { followZoom: true, signature: () => [count, band, ...edges, ...gr.slice(0, count), ...up.slice(0, count)] });
   const dragCrossover = (event: React.PointerEvent<HTMLDivElement>, index: number) => {
     const param = p(`crossover${index + 1}`); if (!param) return;
@@ -294,7 +296,9 @@ function MultibandPanel({ ctx, params, telemetry }: PanelProps) {
           style={{ left: `${logPosition(valueOf(c, 1000), MB_MIN, MB_MAX) * 100}%` }}
           title={`${c?.name ?? "分频"}：${valueOf(c, 1000).toFixed(0)} Hz · 左右拖动`}
           onPointerDown={(event) => dragCrossover(event, i)} onClick={(event) => event.stopPropagation()} />)}
-        <span className="dev-hint" style={{ left: "auto", right: 8, bottom: 16 }}>{latencyText(telemetry)}</span>
+        <div className="dev-overlay"><Readout label="衰减" value={Math.max(0, gr[band] ?? 0).toFixed(1)} unit="dB" tone="gr" />
+          {(up[band] ?? 0) > .05 && <Readout label="提升" value={(up[band] ?? 0).toFixed(1)} unit="dB" tone="ok" />}</div>
+        <span className="dev-tag">{bandName(band, count)} · {Math.round(edges[band])}–{edges[band + 1] >= 1000 ? `${(edges[band + 1] / 1000).toFixed(1)}k` : Math.round(edges[band + 1])} Hz<small> · {latencyText(telemetry)}</small></span>
       </div>
     </div>
     <div className="dev-band" style={{ ["--band" as string]: bandVar(band), flex: "none" }}>

@@ -268,6 +268,7 @@ public:
 
     std::deque<RecallPlan> plans;
     bool hasDropped(double now) const { return lastDrop >= now - retentionSeconds; }
+    const std::deque<Event>& events() const { return history; }
 
 private:
     juce::SpinLock inboxLock;
@@ -287,6 +288,35 @@ void Session::prepareMidiRecall() {
 
 void Session::collectMidiRecall() {
     if (midiRecall) midiRecall->collect(wallSeconds());
+}
+
+var Session::liveRecordedNotes(const juce::Array<te::AudioTrack*>& armed, double startBeat, double startWall) {
+    // Notes played into armed instrument tracks since the take started, as [pitch, startBeat, endBeat|null, velocity];
+    // a held note has no end yet. The recall history keeps 180 s, plenty for the live view of a take.
+    auto result = object({});
+    if (!midiRecall) return result;
+    midiRecall->collect(wallSeconds());
+    constexpr int maxNotes = 4000;
+    for (auto* track : armed) {
+        if (!isInstrumentTrack(*track)) continue;
+        juce::Array<var> notes;
+        std::map<int, std::pair<double, int>> held;
+        for (const auto& event : midiRecall->events()) {
+            if (event.track != track->itemID || !event.position.playing || event.position.wallSeconds < startWall) continue;
+            const auto message = event.message();
+            if (!message.isNoteOnOrOff() || event.position.beat < startBeat - beatEpsilon) continue;
+            const int key = message.getChannel() * 128 + message.getNoteNumber();
+            if (message.isNoteOn()) held[key] = {event.position.beat, (int)message.getVelocity()};
+            else if (auto found = held.find(key); found != held.end()) {
+                notes.add(juce::Array<var>{message.getNoteNumber(), found->second.first, event.position.beat, found->second.second});
+                held.erase(found);
+            }
+        }
+        for (const auto& [key, start] : held) notes.add(juce::Array<var>{key % 128, start.first, var(), start.second});
+        if (notes.size() > maxNotes) notes.removeRange(0, notes.size() - maxNotes);
+        if (!notes.isEmpty()) result.getDynamicObject()->setProperty(track->itemID.toString(), notes);
+    }
+    return result;
 }
 
 var Session::executeMidiRecall(const String& method, const var& p) {

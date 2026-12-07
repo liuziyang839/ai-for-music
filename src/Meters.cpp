@@ -91,7 +91,7 @@ var Meters::sample(Session& session, bool playing) {
         else if (isBuiltinGranular(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), builtinGranularStatistics(*plugin, object({{"light", true}})));
         else if (isModernSampler(*plugin)) devices.getDynamicObject()->setProperty(plugin->itemID.toString(), samplerStatistics(*plugin, object({{"light", true}})));
     return object({{"master", master ? master->read(playing) : var(Array<var>{0.0, 0.0})}, {"tracks", levels},
-        {"cues", cueMetersSnapshot(edit, playing)}, {"plugins", devices},
+        {"cues", cueMetersSnapshot(edit, playing)}, {"plugins", devices}, {"recording", session.recordingMeters()},
         {"masterLoudness", session.builtinContinuity ? session.builtinContinuity->masterStatistics() : var()}});
 }
 }

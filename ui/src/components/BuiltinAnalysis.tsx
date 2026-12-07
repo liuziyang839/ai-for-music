@@ -5,7 +5,7 @@ import { backend, useStore } from "../store";
 import { EqualiserPanel } from "./device/EqualiserPanel";
 import type { Param } from "./Devices";
 import { DeviceKnob, Group, Readout, Segmented, Toggle, type DeviceContext } from "./device/kit";
-import { drawFrequencyGrid, token, tracePath } from "./device/theme";
+import { AXIS_BOTTOM, AXIS_LEFT, drawFrequencyGrid, FONT_AXIS, token, tracePath } from "./device/theme";
 
 export function isAnalysisType(type?: string) {
   return type === "afm_spectral_eq" || type === "afm_lufs" || type === "afm_spectrum";
@@ -68,19 +68,23 @@ function Loudness({ data, props }: { data?: BuiltinTelemetry; props: Props }) {
   const ctx = deviceContext(props), p = lookup(props.params);
   const target = data?.targetLUFS ?? -14;
   const canvas = useCanvas((ctx2d, width, height) => {
-    const top = -6, bottom = -42;
-    const y = (lufs: number) => (top - Math.max(bottom, Math.min(top, lufs))) / (top - bottom) * height;
+    // loudness (LUFS) in the left gutter, the last minute to its right
+    const top = -6, bottom = -42, left = AXIS_LEFT, pad = 6;
+    const y = (lufs: number) => pad + (top - Math.max(bottom, Math.min(top, lufs))) / (top - bottom) * (height - pad * 2);
+    ctx2d.font = FONT_AXIS;
     for (let lufs = -6; lufs >= -42; lufs -= 6) {
       ctx2d.strokeStyle = token("--dev-grid"); ctx2d.lineWidth = 1;
-      ctx2d.beginPath(); ctx2d.moveTo(0, Math.round(y(lufs)) + .5); ctx2d.lineTo(width, Math.round(y(lufs)) + .5); ctx2d.stroke();
-      ctx2d.font = '9px "JetBrains Mono", monospace'; ctx2d.fillStyle = token("--dev-axis"); ctx2d.fillText(String(lufs), 4, y(lufs) - 3);
+      ctx2d.beginPath(); ctx2d.moveTo(left, Math.round(y(lufs)) + .5); ctx2d.lineTo(width, Math.round(y(lufs)) + .5); ctx2d.stroke();
+      ctx2d.fillStyle = token("--dev-axis"); ctx2d.textBaseline = "middle";
+      ctx2d.fillText(String(lufs), left - 4 - ctx2d.measureText(String(lufs)).width, y(lufs));
     }
+    ctx2d.textBaseline = "alphabetic";
     ctx2d.fillStyle = token("--dev-curve-fill");
-    ctx2d.fillRect(0, y(target + 1), width, y(target - 1) - y(target + 1));
+    ctx2d.fillRect(left, y(target + 1), width - left, y(target - 1) - y(target + 1));
     ctx2d.strokeStyle = token("--dev-curve"); ctx2d.setLineDash([3, 4]); ctx2d.lineWidth = 1;
-    ctx2d.beginPath(); ctx2d.moveTo(0, Math.round(y(target)) + .5); ctx2d.lineTo(width, Math.round(y(target)) + .5); ctx2d.stroke(); ctx2d.setLineDash([]);
+    ctx2d.beginPath(); ctx2d.moveTo(left, Math.round(y(target)) + .5); ctx2d.lineTo(width, Math.round(y(target)) + .5); ctx2d.stroke(); ctx2d.setLineDash([]);
     const history = value?.history ?? [];
-    const x = (index: number) => index / Math.max(1, history.length - 1) * width;
+    const x = (index: number) => left + index / Math.max(1, history.length - 1) * (width - left);
     ctx2d.strokeStyle = token("--dev-signal-peak"); ctx2d.lineWidth = 1;
     if (tracePath(ctx2d, history.map((row, index): [number, number] => [x(index), y(row[1])]))) ctx2d.stroke();
     if (history[0]?.length > 2) {
@@ -103,7 +107,7 @@ function Loudness({ data, props }: { data?: BuiltinTelemetry; props: Props }) {
     </div>
     <div className="dev-display">
       <canvas ref={canvas} className="loudness-history" aria-label="最近一分钟瞬时响度历史" />
-      <span className="dev-tag" style={{ left: "auto", right: 8 }}>目标 {target.toFixed(0)} LUFS</span>
+      <span className="dev-tag">最近一分钟 · 目标 {target.toFixed(0)} LUFS</span>
     </div>
     <div className="dev-controls">
       <Group title="目标"><DeviceKnob ctx={ctx} param={p("target")} label="目标" size="l" />
@@ -132,9 +136,9 @@ function SpectrumPanel({ plugin, params, setParameter, reload, menu, data }: Pro
   const maximum = Math.min(24000, (data?.sampleRate ?? 48000) * .49);
   const canvas = useCanvas((ctx, width, height) => {
     const x = (frequency: number) => frequencyToPosition(frequency, maximum) * width;
-    const plot = height - 14;
+    const plot = height - AXIS_BOTTOM;
     const rows = [-12, -24, -36, -48, -60, -72, -84].map((db) => ({ y: plot * (-db / 100), label: db % 24 === 0 ? String(db) : undefined }));
-    drawFrequencyGrid(ctx, width, height, x, maximum, rows);
+    const labels = drawFrequencyGrid(ctx, width, height, x, maximum, rows);
     for (const spectrum of data?.spectrum?.channels ?? []) {
       const points = (values: number[]) => {
         const list: [number, number][] = [];
@@ -153,6 +157,7 @@ function SpectrumPanel({ plugin, params, setParameter, reload, menu, data }: Pro
       ctx.strokeStyle = token("--dev-signal-peak"); ctx.lineWidth = 1;
       if (tracePath(ctx, points(spectrum.peakHoldDb))) ctx.stroke();
     }
+    labels();
   }, { followZoom: true, signature: () => [data, maximum] });
   const ctx: DeviceContext = { plugin, set: setParameter, reload, menu };
   const p = lookup(params);

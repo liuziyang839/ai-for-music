@@ -5,6 +5,7 @@ import { createNativeBackend, hasNativeBackend } from "./bridge/native";
 import { loadSizes, type PanelSizes } from "./lib/layout";
 import type { Activity, Backend, Clip, GrooveAudioCapture, GrooveTarget, Meters, Note, Response, SceneQuantize, Session, Transport } from "./bridge/types";
 import { usePreferences } from "./lib/preferences";
+import { feedLiveTake } from "./lib/liveTake";
 
 export const backend: Backend = hasNativeBackend() ? createNativeBackend() : createMockBackend();
 // The host applies the saved interface size itself; the browser mock restores its CSS stand-in.
@@ -243,10 +244,24 @@ export const useStore = create<State>((set, get) => ({
   selectClips: (ids, editId) => set((st) => ({ selectedClipIds: ids, editClipId: editId === undefined ? st.editClipId : editId })),
   toast: (text, kind = "info") => {
     const id = Date.now() + Math.random();
-    set((st) => ({ toasts: [...st.toasts.slice(-3), { id, kind, text }] }));
+    // The same message again (a repeated click, a retried command) restarts its timer instead of stacking a copy.
+    set((st) => ({ toasts: [...st.toasts.filter((t) => t.text !== text || t.kind !== kind).slice(-3), { id, kind, text }] }));
     setTimeout(() => set((st) => ({ toasts: st.toasts.filter((t) => t.id !== id) })), kind === "error" ? 6000 : 3000);
   },
 }));
+
+/** Record / stop (R, the transport button). Like Logic, with no armed track the take goes to the selected audio or
+ *  instrument track: the host arms it for this pass with its default input and disarms it afterwards. */
+export function toggleRecording() {
+  const st = useStore.getState();
+  const s = st.session;
+  if (!s) return;
+  if (s.recording || s.tracks.some((t) => t.armed)) return void cmd("transport.record");
+  const target = s.tracks.find((t) => t.id === st.selectedTrackId && (t.kind === "audio" || t.kind === "instrument"));
+  if (!target) return st.toast("先选中一条音频轨或乐器轨（或点亮轨道上的 R），再按录音");
+  if (target.frozen) return st.toast("先解冻这条轨道，再录音", "error");
+  return void cmd("transport.record", { trackId: target.id });
+}
 
 /** Send a command through the shared engine command layer. Throws nothing; reports errors as toasts. */
 export async function cmd<T = any>(method: string, params: Record<string, unknown> = {}, expectedRevision?: number): Promise<T | undefined> {
@@ -514,6 +529,8 @@ export function translateError(e: string): string {
     [/Punch range must be at least 20 milliseconds/i, "补录区间至少需要 20 毫秒"],
     [/Punch range exceeds the project/i, "补录区间超出了工程时长上限"],
     [/Punch recording uses audio inputs/i, "补录适用于音频轨。请先关闭乐器轨的录音准备 R。"],
+    [/^No armed tracks/i, "没有轨道处于录音准备：选中一条音频轨或乐器轨再按录音，或点亮轨道上的 R"],
+    [/has no available audio input device/i, "这条轨道没有可用的音频输入：在检查器里选择输入，或在音频设置里打开输入设备"],
     [/Stop recording before (changing the loop|changing the punch|changing armed tracks|changing the time signature|moving the playhead|editing takes|changing the tempo|deleting an armed track)/i, "请先停止录音"],
     [/Selection extends beyond this take/i, "这遍录音没有覆盖所选范围"],
     [/Choose a range inside the visible clip/i, "请选择片段内有录音的范围"],
@@ -681,7 +698,7 @@ backend.on("afm_transport", (t) => {
   receiveTransport(t);
 
 });
-backend.on("afm_meters", (m) => { meters = m; });
+backend.on("afm_meters", (m) => { meters = m; feedLiveTake(m, transportRef.current.positionBeats); });
 backend.on("afm_activity", (a) => useStore.setState((st) => ({ activity: [a, ...st.activity].slice(0, 200) })));
 
 export const transportRef: { current: Transport } = { current: useStore.getState().transport };
