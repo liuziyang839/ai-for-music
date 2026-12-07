@@ -2,7 +2,7 @@
 .audio-tabs { display: inline-flex; align-items: center; gap: 1px; padding: 2px; margin-left: 8px; border-radius: 5px; background: var(--inset); flex: none; }
 .audio-tabs button { height: 20px; padding: 0 9px; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); font: 11px var(--font); cursor: pointer; }
 .audio-tabs button:hover { color: var(--text); background: var(--hover); }
-.audio-tabs button.on { color: var(--text); background: var(--raised); font-weight: 600; }
+.audio-tabs button.on { color: var(--text); background: var(--sel-bg, var(--raised)); box-shadow: var(--sel-shadow, none); font-weight: 600; }
 
 /* sample editor */
 .smp { display: flex; flex-direction: column; height: 100%; min-height: 0; outline: 0; }
@@ -41,7 +41,7 @@
 .smp-op { height: 22px; padding: 0 8px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--text) 6%, var(--panel)); color: var(--text); font: 11.5px var(--font); cursor: pointer; }
 .smp-op:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 12%, var(--panel)); }
 .smp-op:disabled { color: var(--text-3); cursor: default; opacity: .6; }
-.smp-op.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.smp-op.on { background: var(--sel-bg, var(--raised)); color: var(--text); font-weight: 600; box-shadow: var(--sel-shadow, none); }
 
 .smp-draft { margin-top: 8px; padding: 8px 9px; border-radius: 7px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 7px; }
 .smp-draft-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
@@ -55,7 +55,7 @@
 .smp-curves { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
 .smp-curves button { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); font: 11px var(--font); cursor: pointer; }
 .smp-curves button:hover { background: var(--hover); }
-.smp-curves button.on { background: var(--accent-soft); color: var(--accent); }
+.smp-curves button.on { background: var(--sel-bg, var(--raised)); color: var(--text); font-weight: 600; box-shadow: var(--sel-shadow, none); }
 .smp-draft-actions { display: flex; align-items: center; gap: 6px; }
 .smp-draft-actions .btn { gap: 4px; }
 .smp-scope { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--text-2); }
@@ -83,6 +83,6 @@
 .smp-dev { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; height: 24px; padding: 0 8px; border: 0; border-radius: 5px;
   background: transparent; color: var(--text); font: 11.5px var(--font); cursor: pointer; text-align: left; }
 .smp-dev:hover { background: var(--hover); }
-.smp-dev.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.smp-dev.on { background: var(--sel-bg, var(--raised)); font-weight: 600; box-shadow: var(--sel-shadow, none); }
 .smp-dev span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .smp-dev small { flex: none; font-size: 9.5px; color: var(--text-3); }

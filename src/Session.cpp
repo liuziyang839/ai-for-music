@@ -790,6 +790,7 @@ bool Session::isReadOnly(const String& method) {
     if (method == "routing.latency") return true;
     if (method == "monitor.get" || method == "mixer.snapshots" || method == "mixer.snapshot_diff") return true;
     if (method == "tomi.export") return true;
+    if (method == "audio.silence_detect") return true;   // strip-silence preview (AudioClipEdits)
     return method == "midi_controller.list" || method == "midi_map.list" || method == "test.midi.capture" || method == "plugins.settings" || method == "session.sync" || method == "recovery.status" || method == "session.get" || method == "plugins.list" || method == "plugin.parameters" || method == "plugin.isolation.status"
         || method == "jobs.get" || method == "audio.devices" || method == "audio.peaks" || method == "audio.transients" || method == "audio.transient_preview"
         || method == "takes.get" || method == "midi_takes.get" || method == "automation.params" || method == "plugin.state"

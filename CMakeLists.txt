@@ -232,6 +232,7 @@ target_sources(AIForMusic PRIVATE src/BuiltinEPiano.cpp src/EPianoDSP.cpp src/EP
 target_sources(AIForMusic PRIVATE src/BuiltinOrgan.cpp src/OrganDSP.cpp src/OrganPresets.cpp)
 target_sources(AIForMusic PRIVATE src/BuiltinPhysMod.cpp src/PhysModDSP.cpp src/PhysModPresets.cpp)
 target_sources(AIForMusic PRIVATE src/BuiltinGranular.cpp src/GranularDSP.cpp src/GranularPresets.cpp)
+target_sources(AIForMusic PRIVATE src/AudioClipEdits.cpp)
 target_sources(AFMBuiltinDSPTest PRIVATE tests/MultisampleDSPTest.cpp src/MultisampleDSP.cpp src/MultisampleFormats.cpp src/MultisamplePresets.cpp)
 target_sources(AFMBuiltinDSPTest PRIVATE tests/DrumSynthDSPTest.cpp src/DrumSynthDSP.cpp src/DrumSynthPresets.cpp)
 target_sources(AFMBuiltinDSPTest PRIVATE tests/EPianoDSPTest.cpp src/EPianoDSP.cpp src/EPianoPresets.cpp)

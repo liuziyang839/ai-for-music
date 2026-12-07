@@ -32,6 +32,7 @@ import { Patterns } from "./components/Patterns";
 import { TomiView } from "./components/TomiView";
 import { Cues } from "./components/Cues";
 import { CrossfadeDialog, openCrossfade } from "./components/Crossfade";
+import { AudioEditDialogs } from "./components/AudioEditDialogs";
 import { GrooveDialog } from "./components/Groove";
 import { MidiToolsDialog, openMidiTools } from "./components/MidiTools";
 import { LogicalEditorDialog } from "./components/LogicalEditor";
@@ -521,6 +522,7 @@ export function App() {
       <FloatingBuiltinDevices />
       <SongMapDialog />
       <CrossfadeDialog />
+      <AudioEditDialogs />
       <GrooveDialog />
       <MidiToolsDialog />
       <LogicalEditorDialog />

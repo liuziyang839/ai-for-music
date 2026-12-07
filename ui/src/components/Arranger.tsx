@@ -46,6 +46,7 @@ import { MARKER_BAND, SIGNATURE_BAND, TEMPO_BAND, SongMapBands, openSongMap, rul
 import { harmonyBandHeight, openHarmony } from "./Harmony";
 import { TrackListHeader, type Band } from "./TrackListHeader";
 import { crossfadePair, openCrossfade } from "./Crossfade";
+import { openRepeat, openStripSilence } from "./AudioEditDialogs";
 import { dropMidiFile } from "./FileExchange";
 import { dropSamplerFile, isAudioSampleFile, withUploadedSample } from "../lib/sampleImport";
 import { audioProcessItems } from "./AudioProcess";
@@ -71,7 +72,8 @@ const PPB_MIN = 2, PPB_MAX = 400, TH_MIN = 36, TH_MAX = 220;
 
 type Drag =
   | { kind: "move"; ids: string[]; dBeat: number; dTrack: number; copy: boolean }
-  | { kind: "resize"; id: string; start: number; length: number }
+  | { kind: "resize"; id: string; start: number; length: number; stretch?: boolean }
+  | { kind: "slip"; id: string; dBeat: number }
   | { kind: "fade"; id: string; side: FadeSide; beat: number }
   | { kind: "gain"; id: string; db: number }
   | { kind: "genv"; id: string; points: GainPoint[] }
@@ -572,8 +574,11 @@ export function Arranger() {
             if (outEnd - outStart > 1e-9 && beat > outStart) g *= fadeGain(c.fadeOutCurve, Math.max(0, Math.min(1, (outEnd - beat) / (outEnd - outStart))));
             return g;
           };
+          // Slip (Ctrl+Alt drag): the audio slides inside the still clip; what slides in is drawn after release.
+          const slipPx = d?.kind === "slip" && d.id === c.id ? d.dBeat * p : 0;
           for (let px = first; px < last; px++) {
-            const i = Math.floor(px * scale);
+            if (slipPx && (px - slipPx < 0 || px - slipPx >= cw)) continue;
+            const i = Math.floor((px - slipPx) * scale);
             const g = envelope(px);
             const lo = Math.max(-1, Math.min(1, (peaks[i * 2] ?? 0) * g)), hi2 = Math.max(-1, Math.min(1, (peaks[i * 2 + 1] ?? 0) * g));
             const y0 = mid - (hi2 * chh) / 2, y1 = mid - (lo * chh) / 2;
@@ -1106,19 +1111,40 @@ export function Arranger() {
         const g = ev.shiftKey ? 0 : snap;
         const minLen = g && g !== 4 ? g : 0.0625;
         const at = (raw: number) => snapPoint(raw, { grid: g, session, pixelsPerBeat: view.current.ppb, events: ev.shiftKey ? undefined : resizeEvents });
+        // Alt (Option) while dragging an audio clip's edge time-stretches it instead of trimming (Logic's Option-drag).
+        const stretch = ev.altKey && clip.type === "audio";
         if (edge === "r") {
           const end = Math.max(clip.startBeat + minLen, at(b));
-          drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: end - clip.startBeat };
+          drag.current = { kind: "resize", id: clip.id, start: clip.startBeat, length: end - clip.startBeat, stretch };
         } else {
           const start = Math.max(0, Math.min(end0 - minLen, at(b)));
-          drag.current = { kind: "resize", id: clip.id, start, length: end0 - start };
+          drag.current = { kind: "resize", id: clip.id, start, length: end0 - start, stretch };
         }
       }, () => {
         const d = drag.current as Extract<Drag, { kind: "resize" }>;
         if (d.start !== clip.startBeat || d.length !== clip.lengthBeats)
-          cmd("clip.resize", { clipId: clip.id, startBeat: d.start, lengthBeats: d.length }).finally(() => { drag.current = null; });
+          cmd(d.stretch ? "clip.stretch" : "clip.resize", { clipId: clip.id, startBeat: d.start, lengthBeats: d.length }).finally(() => { drag.current = null; });
         else drag.current = null;
       });
+      return;
+    }
+
+    // Ctrl+Alt drag inside an audio clip slips its content: the clip stays, the audio moves (Cubase's Ctrl+Alt drag,
+    // Logic's Option+Command drag).
+    if (clip.type === "audio" && e.ctrlKey && e.altKey && !track.frozen) {
+      st.selectClips([clip.id], st.editClipId);
+      drag.current = { kind: "slip", id: clip.id, dBeat: 0 };
+      dragPointer(e, (dx, _dy, ev) => {
+        const raw = dx / view.current.ppb, g = ev.shiftKey ? 0 : snap;
+        drag.current = { kind: "slip", id: clip.id, dBeat: g && g !== 4 ? Math.round(raw / g) * g : raw };
+      }, () => {
+        const d = drag.current as Extract<Drag, { kind: "slip" }>;
+        if (Math.abs(d.dBeat) > 1e-9)
+          void cmd<{ clamped?: boolean }>("clip.slip", { clipId: clip.id, deltaBeats: d.dBeat }).then((r) => {
+            if (r?.clamped) useStore.getState().toast("已滑到素材的尽头");
+          }).finally(() => { drag.current = null; });
+        else drag.current = null;
+      }, () => { drag.current = null; });
       return;
     }
 
@@ -1266,6 +1292,17 @@ export function Arranger() {
           ...(!h.clip.takeStack ? [{ label: "采样编辑", icon: <I.Wave />, kbd: "双击", action: () => openSampleEditor(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "在 Warp 中对齐音频", icon: <I.Wave />, action: () => openWarp(h.clip.id, h.track.id) }] : []),
           ...(!h.clip.takeStack ? [{ label: "检测音频起音…", icon: <I.Scissors />, action: () => openWarp(h.clip.id, h.track.id, "transients") }] : []),
+          ...(!h.clip.takeStack && !h.clip.warp ? [{ label: "剥离静音…", icon: <I.Scissors />, note: "按电平把静音切掉，留下有声音的部分",
+            action: () => openStripSilence(h.clip.id) }] : []),
+          ...(["in", "out"] as const).map((side) => {
+            // Fade curve right on the clip, like Logic / Cubase (the inspector keeps the numbers).
+            const current = side === "in" ? h.clip.fadeInCurve : h.clip.fadeOutCurve;
+            const names: [string, string][] = [["linear", "线性"], ["equal_power", "等功率"], ["slow", "慢起"], ["smooth", "平滑 S 形"]];
+            return { label: `${side === "in" ? "淡入" : "淡出"}曲线：${names.find(([k]) => k === (current ?? "linear"))?.[1] ?? "线性"}…`, icon: <I.Wave />,
+              action: () => openMenu({ clientX: e.clientX, clientY: e.clientY }, [{ header: side === "in" ? "淡入曲线" : "淡出曲线" },
+                ...names.map(([curve, name]) => ({ label: name, checked: (current ?? "linear") === curve,
+                  action: () => void cmd("clip.audio_set", { clipId: h.clip.id, [side === "in" ? "fadeInCurve" : "fadeOutCurve"]: curve }) }))]) };
+          }),
           ...audioProcessItems(h.clip, !!session?.recording),
           { label: "分析音频 / 转为 MIDI…", icon: <I.Note />, action: () => openAudioAnalysis(h.clip.id) },
           { label: "分析歌曲（拍点 / 速度 / 和弦）…", icon: <I.Sparkle />, action: () => openSongAnalysis(h.clip.id) },
@@ -1279,6 +1316,7 @@ export function Arranger() {
         { label: "智能速度…", icon: <I.Wave />, action: () => openSmartTempo(h.clip.id) },
         { label: "转为音频轨…", icon: <I.Wave />, action: () => openTrackRender(h.track.id, "bounce", ids) },
         { label: "复制一份", kbd: "Ctrl+D", action: () => duplicateClips(ids) },
+        { label: ids.length > 1 ? `重复 ${ids.length} 个片段…` : "重复…", note: "接在后面复制多份", action: () => openRepeat(ids) },
         { label: ids.length > 1 ? `复制 ${ids.length} 个片段` : "复制", kbd: "Ctrl+C", action: () => void copySelectedClips(false) },
         { label: "剪切", kbd: "Ctrl+X", action: () => void copySelectedClips(true) },
         { label: `${pasteLabel()}到这里`, disabled: !canPaste(), note: canPaste() ? undefined : "剪贴板是空的",

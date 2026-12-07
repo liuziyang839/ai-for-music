@@ -507,6 +507,17 @@ export function createMockBackend(): Backend {
     }),
     "section.preview": (p) => arrangeSection(p, false),
     "clip.crossfade_preview": (p) => crossfade(p, false),
+    // Strip Silence preview: a synthetic level picture (phrases with gaps) and the regions above the threshold.
+    "audio.silence_detect": (p) => {
+      const [, clip] = findClip(p.clipId);
+      const threshold = p.thresholdDb ?? -40, n = 200;
+      const levels = Array.from({ length: n }, (_, i) => { const t = i / n; const phrase = Math.sin(t * Math.PI * 7) > -.2; return phrase ? -12 - 10 * Math.abs(Math.sin(t * 40)) : -58 + 4 * Math.sin(t * 90); });
+      const regions: [number, number][] = [];
+      for (let i = 0; i < n;) { if (levels[i] < threshold) { i++; continue; } let j = i; while (j < n && levels[j] >= threshold) j++;
+        regions.push([clip.startBeat + i / n * clip.lengthBeats, clip.startBeat + j / n * clip.lengthBeats]); i = j; }
+      const sounding = regions.reduce((sum, [a, b]) => sum + b - a, 0);
+      return { clipId: clip.id, startBeat: clip.startBeat, lengthBeats: clip.lengthBeats, regions, silentFraction: 1 - sounding / clip.lengthBeats, levels };
+    },
     "tempo.convert": (p) => p.beats ? p.beats.map((beat: number) => locate(beat, "beat"))
       : p.seconds.map((seconds: number) => locate(seconds, "seconds")),
     "session.get": stateSnapshot,
@@ -825,6 +836,17 @@ export function createMockBackend(): Backend {
       relocateMockClip(copy, p.startBeat ?? c.startBeat + c.lengthBeats, timeAt, beatAt);
       (p.trackId ? findTrack(p.trackId) : t).clips.push(copy);
       return { clipId: copy.id };
+    },
+    "clip.repeat": (p) => {
+      const [t, c] = findClip(p.clipId);
+      const clipIds: string[] = [];
+      let from = c;
+      for (let i = 0; i < p.count; i++) {
+        const copy = { ...clone(from), id: uid() };
+        relocateMockClip(copy, from.startBeat + from.lengthBeats, timeAt, beatAt);
+        t.clips.push(copy); clipIds.push(copy.id); from = copy;
+      }
+      return { clipIds };
     },
     "clip.split": (p) => {
       const [t, c] = findClip(p.clipId);

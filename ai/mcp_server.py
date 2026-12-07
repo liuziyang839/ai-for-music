@@ -2442,6 +2442,54 @@ def clip_normalize(clip_id: Id, target_db: Annotated[float, Field(ge=-24, le=0, 
                    "Normalized audio clip.", clip_id=clip_id)
 
 
+def _silence_fields(clip_id: str, threshold_db: float, min_silence_ms: float, pre_ms: float, post_ms: float,
+                    min_region_ms: float) -> dict[str, Any]:
+    return {"clipId": clip_id, "thresholdDb": threshold_db, "minSilenceMs": min_silence_ms, "preMs": pre_ms,
+            "postMs": post_ms, "minRegionMs": min_region_ms}
+
+
+@_tool()
+def strip_silence(clip_id: Id,
+                  threshold_db: Annotated[float, Field(ge=-96, le=0, allow_inf_nan=False, description="Level below which audio counts as silence")] = -40,
+                  min_silence_ms: Annotated[float, Field(ge=1, le=10000, allow_inf_nan=False, description="Shorter pauses are kept (not cut)")] = 100,
+                  pre_ms: Annotated[float, Field(ge=0, le=2000, allow_inf_nan=False, description="Time kept before each region's attack")] = 10,
+                  post_ms: Annotated[float, Field(ge=0, le=5000, allow_inf_nan=False, description="Time kept after each region's release")] = 60,
+                  min_region_ms: Annotated[float, Field(ge=0, le=10000, allow_inf_nan=False, description="Shorter sounds (clicks) are removed too")] = 30,
+                  fade_ms: Annotated[float, Field(ge=0, le=500, allow_inf_nan=False, description="Fade on each new cut edge")] = 5,
+                  preview: bool = False) -> dict[str, Any]:
+    """Strip silence from an audio clip (Logic's Strip Silence / Cubase's Detect Silence): split it around the regions
+    above threshold_db and remove the silent pieces, in one undo step. preview=True only reports the regions
+    [[startBeat, endBeat]] (timeline beats), the silent fraction and a dBFS level overview, changing nothing."""
+    fields = _silence_fields(clip_id, threshold_db, min_silence_ms, pre_ms, post_ms, min_region_ms)
+    if preview:
+        return _read("audio.silence_detect", fields)
+    return _result(_mutate("clip.strip_silence", {**fields, "fadeMs": fade_ms}), "Stripped silence from the audio clip.", clip_id=clip_id)
+
+
+@_tool()
+def edit_audio_clip_timing(clip_id: Id, action: Literal["slip", "stretch", "repeat"],
+                           delta_beats: Annotated[float | None, Field(ge=-100000, le=100000, allow_inf_nan=False)] = None,
+                           start_beat: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+                           length_beats: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None,
+                           count: Annotated[int | None, Field(ge=1, le=64)] = None) -> dict[str, Any]:
+    """Audio clip timing edits, each one undo step:
+    slip (delta_beats): move the audio inside the clip's window, the clip stays (positive = content later); fades stay at the edges.
+    stretch (start_beat, length_beats): time-stretch the whole clip to a new span, pitch kept (25%..400%); not for warped or tempo-following clips.
+    repeat (count): copy the clip count times right after itself (works for MIDI clips too)."""
+    if action == "slip":
+        if delta_beats is None:
+            raise ValueError("slip needs delta_beats")
+        return _result(_mutate("clip.slip", {"clipId": clip_id, "deltaBeats": delta_beats}), "Slipped the clip's audio.", clip_id=clip_id)
+    if action == "stretch":
+        if start_beat is None or length_beats is None:
+            raise ValueError("stretch needs start_beat and length_beats")
+        return _result(_mutate("clip.stretch", {"clipId": clip_id, "startBeat": start_beat, "lengthBeats": length_beats}),
+                       "Time-stretched the clip.", clip_id=clip_id)
+    if count is None:
+        raise ValueError("repeat needs count")
+    return _result(_mutate("clip.repeat", {"clipId": clip_id, "count": count}), f"Repeated the clip {count} times.", clip_id=clip_id)
+
+
 def _crossfade_fields(left_clip_id: str, right_clip_id: str, length_ms: float | None, curve: CrossfadeCurve) -> dict[str, Any]:
     if left_clip_id == right_clip_id:
         raise ValueError("Choose two different audio clips on one track")

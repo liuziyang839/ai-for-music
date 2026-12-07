@@ -2,6 +2,7 @@
 #include "Commands.h"
 #include "BuiltinMultisample.h"
 #include "BuiltinGranular.h"
+#include "AudioClipEdits.h"
 #include "ProjectLifecycle.h"
 #include "TextSave.h"
 #include "ScoreSettings.h"
@@ -447,6 +448,7 @@ var Session::execute(const String& method, const var& p) {
             return true;
         }
     }
+    if (handlesAudioClipEdit(method)) return executeAudioClipEdit(*this, method, p);
     if (method.startsWith("midi.") || method.startsWith("clip.") || method == "audio.import") return executeClips(method, p);
     if (method.startsWith("plugin.") || method.startsWith("plugins.")) return executePlugins(method, p);
     if (method == "edit.history") {
