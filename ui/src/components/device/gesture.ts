@@ -39,11 +39,11 @@ export function useDisplayDrag(ctx: DeviceContext) {
     const move = (dx: number, dy: number, ev?: PointerEvent) => {
       values = compute(dx, dy, !!ev?.shiftKey).map((v) => Math.max(0, Math.min(1, v)));
       setPreview(Object.fromEntries(targets.map((p, i) => [p.id, values[i]])));
-      live?.update(values.length === 1 ? values[0] : values);
+      live?.update(values);  // the gesture was opened with a list of targets, so it always takes a list (even of one)
     };
     const finish = (cancelled: boolean) => {
       cancel.current = undefined;
-      const done = live ? live.finish(values.length === 1 ? values[0] : values, cancelled)
+      const done = live ? live.finish(values, cancelled)
         : cancelled ? Promise.resolve() : Promise.all(targets.map((p, i) => ctx.set(p, values[i])));
       void Promise.resolve(done).catch(report).finally(() => setPreview({}));
     };
